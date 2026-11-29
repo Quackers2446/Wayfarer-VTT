@@ -4,6 +4,7 @@ import {distanceFt, log, makeActor, occupies} from "./combat.mjs";
 import {bestiaryTokenPath} from "./rules-library.mjs";
 
 const YP_FIRST = "/assets/yawning-portal/1st-floor.webp";
+const YP_SECOND = "/assets/yawning-portal/2nd-floor.webp";
 const isYpHub = (map) => map?.module === "YPHub";
 
 const COMMONER = bestiaryTokenPath({name: "Commoner", source: "MM"});
@@ -19,6 +20,12 @@ export const HUB_TABLES = [
 ];
 
 export const HUB_PATRONS = [
+  {
+    hubId: "sable", name: "Sable", x: 18, y: 20,
+    statName: "Noble", source: "MM", tokenArt: NOBLE,
+    lines: ["Twenty-one pays three to two. The wheel has one green zero.", "If it lands on the zero again, it's the wheel's turn to buy a drink."],
+    greet: ["Cards or the wheel?"],
+  },
   {
     hubId: "mira",
     name: "Mira",
@@ -81,8 +88,28 @@ export const HUB_PATRONS = [
   },
 ];
 
+const UPSTAIRS_PATRONS = [
+  {hubId:"sister-bran",name:"Sister Bran",x:8,y:14,statName:"Acolyte",source:"MM",tokenArt:ACOLYTE,
+    lines:["Mind the candle by the stairs. It burns for a delver who's still missing.", "Come sit. I'll find a clean bandage."],
+    greet:["Show me where it hurts."]},
+  {hubId:"osric",name:"Osric",x:11,y:14,statName:"Commoner",source:"MM",tokenArt:COMMONER,
+    lines:["The wrong turn is usually the one someone inked in later.", "Don't set your ale on that. It took me three years to draw."],
+    greet:["Oil on your fingers? Don't touch the maps."]},
+];
+
+function patronName(actor) {
+  return String(actor?.name || "").replace(/\s\d+$/, "").trim();
+}
+
 function ensurePatron(battle, map, spec) {
+  // Prefer hubId; otherwise adopt a Map Studio / template copy that lost hubId on an older save.
   let actor = battle.actors.find((entry) => entry.hubId === spec.hubId);
+  if (!actor) {
+    actor = battle.actors.find((entry) =>
+      entry.side !== "party" &&
+      !entry.hubId &&
+      patronName(entry) === spec.name);
+  }
   if (!actor) {
     actor = makeActor({
       name: spec.name,
@@ -107,6 +134,7 @@ function ensurePatron(battle, map, spec) {
     actor.sceneKey = map.key;
     battle.actors.push(actor);
   } else {
+    actor.hubId = spec.hubId;
     actor.hubPatron = true;
     actor.ambientLines ??= spec.lines;
     actor.greetLines ??= spec.greet;
@@ -115,17 +143,40 @@ function ensurePatron(battle, map, spec) {
     actor.tokenArt ??= spec.tokenArt;
     if (actor.x == null) { actor.x = spec.x; actor.y = spec.y; }
   }
+  // Drop duplicate copies (template at saved seat + seed at default seat).
+  battle.actors = battle.actors.filter((entry) => {
+    if (entry === actor) return true;
+    if (entry.hubId === spec.hubId) return false;
+    if (entry.side !== "party" && patronName(entry) === spec.name && (entry.hubPatron || !entry.hubId)) return false;
+    return true;
+  });
   return actor;
 }
 
 /** Place authored patrons in the first-floor common room. */
 export function seedHubPatrons(map, battle) {
-  if (!isYpHub(map) || map.key !== YP_FIRST) return;
-  for (const spec of HUB_PATRONS) ensurePatron(battle, map, spec);
+  if (!isYpHub(map)) return;
+  const patrons = map.key === YP_FIRST ? HUB_PATRONS : map.key === YP_SECOND ? UPSTAIRS_PATRONS : [];
+  const onAnotherFloor = map.key === YP_FIRST ? UPSTAIRS_PATRONS :
+    map.key === YP_SECOND ? HUB_PATRONS : [...HUB_PATRONS,...UPSTAIRS_PATRONS];
+  const foreignIds = new Set(onAnotherFloor.map(patron=>patron.hubId));
+  battle.actors = battle.actors.filter(actor=>!foreignIds.has(actor.hubId) ||
+    (actor.sceneKey && actor.sceneKey!==map.key));
+  if (!patrons.length) return;
+  for (const spec of patrons) ensurePatron(battle, map, spec);
   battle.story ??= {visited: [], rescued: false};
   battle.story.hub ??= {};
   battle.story.hub.ambience ??= {nextBark: Date.now() + 5500, lastSpeaker: ""};
 }
+
+const exchanges = [
+  ["mira","torvin","I sold you fifty feet of rope. You came back with twelve.",
+    "A fair trade. The other thirty-eight are holding up a bridge."],
+  ["lirael","pell","There’s a copper for the missing on the rim. Leave it there.",
+    "I know. I put it there."],
+  ["sister-bran","osric","The candle’s gone out by the landing.",
+    "Take mine. I can draw the way home from memory."],
+];
 
 function pickLine(lines, avoid = "") {
   const choices = (lines ?? []).filter((line) => line && line !== avoid);
@@ -138,16 +189,32 @@ function pickLine(lines, avoid = "") {
  * Returns { actorId, name, lines } or null.
  */
 export function tickHubAmbience(battle, map, party = [], now = Date.now()) {
-  if (!isYpHub(map) || map.key !== YP_FIRST || battle.round) return null;
+  if (!isYpHub(map) || ![YP_FIRST, YP_SECOND].includes(map.key) || battle.round) return null;
   seedHubPatrons(map, battle);
   const ambience = battle.story.hub.ambience;
   if (now < (ambience.nextBark ?? 0)) return null;
 
-  const heroes = party.filter((actor) => actor.side === "party" && occupies(actor));
-  const patrons = battle.actors.filter((actor) => actor.hubPatron && occupies(actor) && actor.hubId !== ambience.lastSpeaker);
+  const onFloor = (actor) => (actor.sceneKey ?? map.key) === map.key;
+  const heroes = party.filter((actor) => actor.side === "party" && occupies(actor) && onFloor(actor));
+  const patrons = battle.actors.filter(actor =>
+    actor.hubPatron && occupies(actor) && onFloor(actor) && actor.hubId !== ambience.lastSpeaker);
   if (!patrons.length) {
     ambience.nextBark = now + 8000;
     return null;
+  }
+
+  const exchange = exchanges.find(([speaker,partner]) => {
+    const first = patrons.find(patron => patron.hubId === speaker);
+    const second = patrons.find(patron => patron.hubId === partner);
+    return first && second && heroes.some(hero => distanceFt(hero,first) <= 25 && distanceFt(hero,second) <= 25);
+  });
+  if (exchange && Math.random() < .25) {
+    const [speaker,partner,line,reply] = exchange;
+    const first = patrons.find(actor => actor.hubId === speaker);
+    const second = patrons.find(actor => actor.hubId === partner);
+    ambience.lastSpeaker = speaker;
+    ambience.nextBark = now + 22000;
+    return {actorId:first.id,name:first.name,lines:[line],reply:{actorId:second.id,name:second.name,lines:[reply]}};
   }
 
   const scored = patrons.map((patron) => {
@@ -185,8 +252,11 @@ export function sitAtHubTable(battle, actor, table) {
   actor.y = table.y;
   actor.hubSitting = table.id;
   log(battle, actor.name + " sits at a table in the Yawning Portal.");
+  const floor = actor.sceneKey ?? null;
   const neighbor = battle.actors.find((entry) =>
-    entry.hubPatron && occupies(entry) && distanceFt(actor, entry) <= 15);
+    entry.hubPatron && occupies(entry) &&
+    (floor == null || (entry.sceneKey ?? floor) === floor) &&
+    distanceFt(actor, entry) <= 15);
   const reply = neighbor ? pickLine(neighbor.ambientLines ?? neighbor.greetLines) : null;
   return {
     status: actor.name + " settles onto the bench.",

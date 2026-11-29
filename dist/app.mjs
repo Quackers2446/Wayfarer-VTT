@@ -8,12 +8,12 @@ import './custom-select.mjs';
 import {registerSuggestions} from './search-suggestions.mjs';
 import {mountSpellRuleEditor} from './spell-rule-editor.mjs?v=spell-lib-layout';
 import {mountHomebrewDesk} from './homebrew-desk.mjs';
-import {mountMapStudio} from './map-studio.mjs?v=kennel-layout-3';
+import {mountMapStudio} from './map-studio.mjs?v=studio-stair-sync-1';
 import {listHomebrew} from './homebrew-store.mjs';
 import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs';
 import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
-import {setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs";
+import {setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=room-live8";
 import {archiveName, attachArchive, formatEntries, fullSpell, hasArchive, loadRules, restoreArchive, spellByKey, spellFacts} from "./rules-library.mjs";
 import {characterPage, characterProfile, fillSheetResults, initials, sheetPath} from "./character-view.mjs";
 import {localTokenBlob, paintCharacterPortraits, saveTokenImage, tokenPortrait} from "./character-token.mjs";
@@ -440,6 +440,9 @@ function render() {
       sessionRoute:location.hash.slice(6)});
     return;
   }
+  // Always tear down an active game BEFORE swapping the desk shell. Skipping this on
+  // #play left body-mounted overlays (dice theatre, speech, story toasts) covering every page.
+  showPlay(null);
   if (page === "map-studio") {
     if (!account.betaAdmin) {
       app.innerHTML = `<div class="shell"><main id="main" tabindex="-1" class="content"><div id="map-studio-mount"></div></main></div>`;
@@ -449,7 +452,6 @@ function render() {
     mountMapStudio(document.querySelector("#map-studio-mount"));
     return;
   }
-  if (page !== "play") showPlay(null);
   const visibleNav = navItems.filter(([id]) => id !== "map-studio" || account.betaAdmin);
   const pageLabel = hubEntry ? "Yawning Portal" : newRoom ? "New room" : page === "profile" ? "Profile" : (visibleNav.find(([id]) => id === page) ?? navItems.find(([id]) => id === page))[1];
   const crumbSep = icon("chevron", 13);
@@ -571,7 +573,10 @@ document.addEventListener("wayfarer:inspect", (event) => {
     ...imported, id:imported?.id ?? actor.id, name:actor.name, hp:actor.hp, maxHp:actor.maxHp,
     abilities:abilities.map((ability) => ({...ability,modifier:actor.ability?.[ability.abbr.toLowerCase()] ?? ability.modifier,
       save:actor.saves?.[ability.abbr.toLowerCase()] ?? ability.save})),
-    ac:actor.ac, speed:String(actor.speed), initiative:actor.initiative, tempHp:actor.tempHp,
+    ac:actor.ac, speed:String(actor.speed),
+    swimSpeed:Number.isFinite(actor.swimSpeed) ? actor.swimSpeed : imported?.swimSpeed,
+    flySpeed:Number.isFinite(actor.flySpeed) ? actor.flySpeed : imported?.flySpeed,
+    initiative:actor.initiative, tempHp:actor.tempHp,
     tokenImage:actor.tokenImage, tokenSession:actor.tokenSession, gameActorId:actor.side === "party" ? actor.id : undefined,
     spellDC:actor.spellDC, spellAttack:actor.spellAttack, spellSlots:actor.slots,
     attacks:actor.attacks,resources:actor.resources,classRules:actor.classRules,
@@ -1078,6 +1083,10 @@ document.addEventListener("click", async (event) => {
             if (vitals.ac != null) { char.ac = vitals.ac; char.sheetEdits.ac = vitals.ac; }
             if (vitals.initiative != null) { char.initiative = vitals.initiative; char.sheetEdits.initiative = vitals.initiative; }
             if (vitals.speed != null) { char.speed = String(vitals.speed); char.sheetEdits.speed = String(vitals.speed); }
+            if (vitals.swimSpeed != null) { char.swimSpeed = vitals.swimSpeed; char.sheetEdits.swimSpeed = vitals.swimSpeed; }
+            else { delete char.swimSpeed; if (char.sheetEdits) delete char.sheetEdits.swimSpeed; }
+            if (vitals.flySpeed != null) { char.flySpeed = vitals.flySpeed; char.sheetEdits.flySpeed = vitals.flySpeed; }
+            else { delete char.flySpeed; if (char.sheetEdits) delete char.sheetEdits.flySpeed; }
             if (vitals.proficiency != null) { char.proficiency = vitals.proficiency; char.sheetEdits.proficiency = vitals.proficiency; }
             if (vitals.passivePerception != null) { char.passivePerception = vitals.passivePerception; char.sheetEdits.passivePerception = vitals.passivePerception; }
           });
@@ -1367,7 +1376,11 @@ window.addEventListener("hashchange", (event) => {
     location.replace("#hub");
     return;
   }
-  const previous = currentRoute(new URL(event.oldURL).hash);
+  // oldURL can be missing/invalid in some embeds — never let that skip desk render (Rooms would
+  // update the hash while the game shell stayed on screen until refresh).
+  let previousHash = "";
+  try { previousHash = event.oldURL ? new URL(event.oldURL).hash : ""; } catch { /* ignore */ }
+  const previous = currentRoute(previousHash);
   const next = currentRoute();
   render();
   const sameSheet = next.character && next.character.id === previous.character?.id;

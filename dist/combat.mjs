@@ -15,7 +15,18 @@ import {modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, endStatus
 import {fireReactions} from "./reactions.mjs";
 import {dismissSummons, pruneDismissed} from "./summons.mjs";
 import {scaledTargets} from "./spell-scaling.mjs";
+import {
+  absoluteAltitude,
+  canFly,
+  canStepUp,
+  clampAltitude,
+  groundUnder,
+  resolveElevationAfterMove,
+  setAltitude as setAltitudeFt,
+  syncAbsoluteAltitude,
+} from "./elevation.mjs";
 export {modsOf, canReact, autoFailsSave, conditionTable};
+export {canFly, clampAltitude, syncAbsoluteAltitude} from "./elevation.mjs";
 
 const storedDamageTypes = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 const error = (message) => {throw new Error(message);};
@@ -462,6 +473,8 @@ export function placeToken(battle, actor, x, y, board) {
   if(!canStand(battle,actor,x,y,board)) error("The token's full space must fit inside the grid without walls or other creatures.");
   actor.x = x;
   actor.y = y;
+  syncAbsoluteAltitude(battle, actor);
+  clampAltitude(battle, board, actor);
 }
 
 function footprintClear(battle,actor,x,y,board) {
@@ -470,25 +483,33 @@ function footprintClear(battle,actor,x,y,board) {
     !battle.spellZones?.some(zone=>zone.blocksMovement&&zone.cells?.includes(keyAt(c.x,c.y))) &&
     (c.x===x || !crossesMapWall(board,{x:c.x-1,y:c.y},c,battle)) && (c.y===y || !crossesMapWall(board,{x:c.x,y:c.y-1},c,battle)));
 }
+/** Tokens on another hub floor (different sceneKey) do not block this board. */
+function onBoardFloor(actor,board){
+  if(!board?.key)return true;
+  return (actor.sceneKey ?? board.key)===board.key;
+}
+
 export function canStand(battle,actor,x,y,board) {
-  return footprintClear(battle,actor,x,y,board) && !battle.actors.some(other=>other.id!==actor.id && occupies(other) && overlaps({...actor,x,y},other));
+  return footprintClear(battle,actor,x,y,board) && !battle.actors.some(other=>other.id!==actor.id && onBoardFloor(other,board) && occupies(other) && overlaps({...actor,x,y},other));
 }
 
 function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor)} = {}) {
   const origin = keyAt(actor.x, actor.y);
   const destination = keyAt(x, y);
   const blockers = new Map();
-  const others=battle.actors.filter(entry=>entry.id!==actor.id && occupies(entry));
+  const others=battle.actors.filter(entry=>entry.id!==actor.id && onBoardFloor(entry,board) && occupies(entry));
   for(const entry of others) for(const cell of actorCells(entry)) blockers.set(keyAt(cell.x,cell.y),entry);
   const occupied=(col,row)=>others.some(other=>overlaps({...actor,x:col,y:row},other));
   if(x!=null && y!=null && !canStand(battle,actor,x,y,board)) error('That space is blocked or occupied.');
   if (blockers.has(destination)) error("Another token occupies that square.");
   // Spend the fewest feet first. At equal cost, favor cardinal steps and fewer bends.
   const compare=(a,b)=>a.cost-b.cost||a.diagonals-b.diagonals||a.bends-b.bends;
-  const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null};
+  const startAbs=absoluteAltitude(battle,actor);
+  const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs};
   const known = new Map([[origin,start]]);
   const pending = [start];
   let best = pending[0];
+  const flyingAbs=(cell)=>Number.isFinite(cell.absolute)?cell.absolute:startAbs;
   const trace = (cell) => {
     const path = [];
     for (let step = cell; step.previous; step = step.previous) path.push({x:step.x,y:step.y,cost:step.cost});
@@ -511,12 +532,24 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         if (dx && dy && (!footprintClear(battle,actor,cell.x+dx,cell.y,board) || !footprintClear(battle,actor,cell.x,cell.y+dy,board))) continue;
         const crossed=others.filter(other=>overlaps({...actor,x:col,y:row},other));
         if (crossed.some(other=>other.side!==actor.side && Math.abs(sizeRank(other)-sizeRank(actor))<2)) continue;
+        // Elevation: grounded creatures cannot walk up more than a 5 ft step without flight.
+        if (!canFly(actor)) {
+          const fromAbs = Number.isFinite(cell.absolute)
+            ? cell.absolute
+            : (absoluteAltitude(battle, {...actor, x: cell.x, y: cell.y}));
+          const toGround = groundUnder(battle, {...actor, x: col, y: row, altitudeFt: 0});
+          if (!canStepUp(actor, fromAbs, toGround)) continue;
+        }
         const difficult = actorCells({...actor,x:col,y:row}).some(c=>{
           const terrain=battle.terrain[keyAt(c.x,c.y)];
           return terrain==='difficult'||terrain==='water'||battle.spellZones?.some(zone=>zone.difficult&&zone.cells.includes(keyAt(c.x,c.y)));
         }) || crossed.length>0;
         const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0));
-        const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell};
+        const nextGround = groundUnder(battle, {...actor, x: col, y: row, altitudeFt: 0});
+        const nextAbsolute = canFly(actor) && flyingAbs(cell) > nextGround
+          ? flyingAbs(cell)
+          : nextGround;
+        const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell,absolute:nextAbsolute};
         if (cost > budget || known.has(next)&&compare(step,known.get(next))>=0) continue;
         known.set(next,step);
         pending.push(step);
@@ -569,6 +602,53 @@ export function approachForStrike(battle, attacker, target, weapon, map) {
   return true;
 }
 
+/**
+ * Move into interaction reach (doors, loot, features). `inReach(actorLike)` is true when
+ * close enough to act. Returns false if already in reach, true after moving.
+ * Combat may leave battle.movement set (OA) — queue the follow-up until it clears.
+ * Exploration walks with exploreToken (full path budget).
+ */
+export function approachForInteract(battle, actor, map, inReach) {
+  if (!occupies(actor)) error("Choose a character on the board.");
+  if (typeof inReach !== "function") error("Missing reach check.");
+  if (inReach(actor)) return false;
+
+  const exploration = !battle.round;
+  if (exploration) {
+    if (!actorIsUp(actor)) error("This character cannot move.");
+    if (incapacitated(actor)) error("This character is incapacitated.");
+  } else {
+    battle = turnView(battle, actor);
+    assertTurn(battle, actor);
+    if (!moveLeft(battle, actor)) error("Not enough movement to get within reach.");
+  }
+
+  const goal = (cell) => inReach({ ...actor, x: cell.x, y: cell.y });
+  const path = exploration
+    ? findPath(battle, actor, null, null, map, true, { goal, budget: Infinity })
+    : approachPath(battle, actor, map, goal);
+  if (!path?.cost) error("No path within reach.");
+
+  const freeStand = (cell) => !battle.actors.some((other) =>
+    other.id !== actor.id && occupies(other) && overlaps({ ...actor, ...cell }, other));
+
+  if (exploration) {
+    const dest = path.path.slice().reverse().find((cell) => goal(cell) && freeStand(cell));
+    if (!dest) error("No path within reach.");
+    exploreToken(battle, actor, dest.x, dest.y, map, (moving) => inReach(moving));
+    if (!inReach(actor)) error("Could not get within reach.");
+    return true;
+  }
+
+  const budget = moveLeft(battle, actor);
+  if (path.cost > budget) error("Not enough movement to get within reach.");
+  const step = path.path.slice().reverse().find((cell) =>
+    cell.cost <= budget && goal(cell) && freeStand(cell));
+  if (!step) error("Not enough movement to get within reach.");
+  moveToken(battle, actor, step.x, step.y, map);
+  return true;
+}
+
 export function previewMovement(battle, actor, x, y, board) {
   battle=turnView(battle,actor);
   if (!actorIsUp(actor) || !occupies(actor) || incapacitated(actor) || battle.movement || x < 0 || y < 0 || x >= board.cols || y >= board.rows) return null;
@@ -584,13 +664,20 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
   let distance = 0;
   for (const step of result.path) {
     advanceTime(battle,30/Math.max(5,speedOf(actor)));
-    const previousSquare={x:actor.x,y:actor.y};actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor,previousSquare);
+    const previousSquare={x:actor.x,y:actor.y};
+    const prevAbsolute=absoluteAltitude(battle,actor);
+    actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor,previousSquare);
+    resolveElevationAfterMove(battle, board, actor, {
+      prevAbsolute,
+      falling: true,
+      fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
+    });
     travelled.push({x:step.x,y:step.y});
     distance = step.cost;
     customZoneTriggers(battle,actor,'enter',previousSquare);refreshFollowZones(battle,actor,board);if(!actorIsUp(actor))break;
     // A route can cross friendly squares. The token must stop in a free square.
     if (battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor,...step},other))) continue;
-    if (stopAt(actor)) break;
+    if (stopAt(actor, previousSquare)) break;
   }
   if (distance) {
     log(battle,actor.name+" moves "+distance+" ft.");
@@ -637,8 +724,16 @@ function walkRemaining(battle, actor, board) {
       recordMovement();
       return;
     }
-    const previousSquare={x:actor.x,y:actor.y};actor.x = next.x;
-    actor.y = next.y;customZoneTriggers(battle,actor,'enter',previousSquare);syncCarriedBody(battle,actor,previousSquare);refreshFollowZones(battle,actor,board);
+    const previousSquare={x:actor.x,y:actor.y};
+    const prevAbsolute=absoluteAltitude(battle,actor);
+    actor.x = next.x;
+    actor.y = next.y;
+    resolveElevationAfterMove(battle, board, actor, {
+      prevAbsolute,
+      falling: true,
+      fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
+    });
+    customZoneTriggers(battle,actor,'enter',previousSquare);syncCarriedBody(battle,actor,previousSquare);refreshFollowZones(battle,actor,board);
     walk.index += 1;
     walk.passed = [];
     checkSpellTethers(battle,board);
@@ -866,6 +961,33 @@ export function fallingDamage(battle,actor,height,{slowFall=true}={},random=Math
     if(outcome.damage>0) actor.prone=true;
     return outcome;
   });
+}
+
+/** Raise/lower altitude in 5 ft steps (flight). Spends remaining movement in combat. */
+export function changeAltitude(battle, actor, nextAltitudeFt, board, {force = false} = {}) {
+  if (!actorIsUp(actor)) error("Choose a conscious creature.");
+  if (battle.movement || battle.classReaction) error("Resolve the pending reaction first.");
+  syncAbsoluteAltitude(battle, actor);
+  const result = setAltitudeFt(battle, board, actor, nextAltitudeFt, {
+    force,
+    spend: (feet) => {
+      if (!battle.round) return;
+      if (feet > moveLeft(battle, actor)) error("Not enough movement left to change altitude.");
+      if (currentActor(battle)?.id === actor.id) {
+        const view = turnView(battle, actor);
+        view.spent += feet;
+      } else {
+        const movement = battle.earlyMovement ??= {};
+        movement[actor.id] = (movement[actor.id] ?? 0) + feet;
+      }
+    },
+    fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
+  });
+  if (result.cost) {
+    log(battle, actor.name + (result.to > result.from ? " climbs " : " descends ") + result.cost + " ft · now " + result.to + " ft up");
+    recordAction(battle, actor, { action: "Altitude " + result.to + " ft", kind: "move", distance: result.cost });
+  }
+  return result;
 }
 
 export function resolveDeflection(battle,actor,target,{map,fits=false}={},random=Math.random) {

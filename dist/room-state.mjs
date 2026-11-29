@@ -1,10 +1,11 @@
 import {gridGeometry} from './map-grid.mjs';
-import {newBattle,canStand} from './combat.mjs';
+import {canStand, placeToken} from './combat.mjs';
 import {startingRegion,regionCells} from './encounters.mjs';
+import {cellsNearSpawn, defaultSpawn} from './spawn-points.mjs';
 
 // One canonical battle/character ledger belongs to a room. Scenes contain only
 // physical map data; they never contain another battle, party, XP or inventory.
-export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork'];
+export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt'];
 const clone=value=>structuredClone(value);
 const savedMap=map=>({...map,regions:map.regions.map(region=>({...region,entry:region.entry?{name:region.entry.name,entries:(region.entry.entries??[]).filter(entry=>entry?.type==='insetReadaloud')}:undefined}))});
 export function roomMapChoices(state,available=[]){
@@ -15,21 +16,84 @@ export function roomMapChoices(state,available=[]){
   return list.filter(m=>(m.playerAsset||!paired.has(m.asset))&&m.title!=='Player Version');
 }
 const scenery=battle=>Object.fromEntries(sceneFields.filter(key=>battle[key]!==undefined).map(key=>[key,clone(battle[key])]));
-const positions=battle=>Object.fromEntries(battle.actors.filter(actor=>actor.side==='party').map(actor=>[actor.id,{x:actor.x,y:actor.y}]));
+const positions=(battle,key)=>Object.fromEntries(battle.actors.filter(actor=>actor.side==='party' && (actor.sceneKey??key)===key).map(actor=>[actor.id,{x:actor.x,y:actor.y}]));
+
+function ensureWorldMap(state,map,alignment=null){
+  state.world??={version:1,maps:{}};
+  const existing=state.world.maps[map.key];
+  state.world.maps[map.key]={
+    map:savedMap(map),
+    partyPositions:existing?.partyPositions ?? {},
+    alignment:alignment ?? existing?.alignment ?? null,
+    environment:existing?.environment,
+  };
+  return state.world.maps[map.key];
+}
+
+/** Actors present on a floor. Party members use sceneKey (defaulting to the floor key). */
+export function actorsOnFloor(actors,mapKey,fallbackKey=mapKey){
+  return actors.filter(actor=>(actor.sceneKey ?? (actor.side==='party' ? fallbackKey : mapKey))===mapKey);
+}
+
 export function commitRoomState(previous,map,battle,alignment=null){
  const state={...previous},oldKey=previous?.currentMap?.key ?? map.key;
- const elsewhere=(previous?.battle?.actors ?? []).filter(actor=>actor.side!=='party' && (actor.sceneKey ?? oldKey)!==map.key);
- state.battle={...battle,actors:[...battle.actors.filter(actor=>actor.side==='party'),...elsewhere,...battle.actors.filter(actor=>actor.side!=='party').map(actor=>({...actor,sceneKey:map.key}))]};
+ const party=battle.actors.filter(actor=>actor.side==='party').map(actor=>({
+  ...actor,
+  sceneKey:actor.sceneKey ?? map.key,
+ }));
+ // Keep each NPC's sceneKey. Only default missing keys to this map (roomBattle-style commits).
+ const presentNpc=battle.actors.filter(actor=>actor.side!=='party').map(actor=>({
+  ...actor,
+  sceneKey:actor.sceneKey ?? map.key,
+ }));
+ const presentIds=new Set([...party,...presentNpc].map(actor=>actor.id));
+ if(map.module==='YPHub' && previous?.currentMap?.module==='YPHub'){
+  party.push(...(previous.battle?.actors??[]).filter(actor=>actor.side==='party' && !presentIds.has(actor.id) && (actor.sceneKey??oldKey)!==map.key));
+ }
+ const elsewhere=(previous?.battle?.actors ?? []).filter(actor=>actor.side!=='party' && !presentIds.has(actor.id) && (actor.sceneKey ?? oldKey)!==map.key);
+ state.battle={...battle,actors:[...party,...elsewhere,...presentNpc]};
  state.currentMap=map;state.alignment=alignment;
- state.world={version:1,maps:{...previous?.world?.maps,[map.key]:{map:savedMap(map),partyPositions:positions(battle),alignment}}};
+ state.world={version:1,maps:{...previous?.world?.maps}};
+ const scene=ensureWorldMap(state,map,alignment);
+ scene.map=savedMap(map);
+ scene.partyPositions=positions(state.battle,map.key);
+ scene.alignment=alignment;
+ scene.environment=scenery(battle);
+ state.world={version:1,maps:{...previous?.world?.maps,...state.world.maps,[map.key]:scene}};
  return state;
 }
+/** Save a viewed hub floor without changing the room's default map. */
+export function commitHubFloorState(previous,map,battle,alignment=null){
+  if(previous.currentMap.key===map.key)return commitRoomState(previous,map,battle,alignment);
+  const next=clone(previous),focusKey=next.currentMap.key;
+  const local=battle.actors.map(actor=>({...clone(actor),sceneKey:actor.sceneKey??map.key}));
+  const localIds=new Set(local.map(actor=>actor.id));
+  next.battle={
+    ...next.battle,
+    ...Object.fromEntries(Object.entries(battle).filter(([key])=>key!=='actors'&&!sceneFields.includes(key))),
+    actors:[...next.battle.actors.filter(actor=>!localIds.has(actor.id)&&(actor.sceneKey??focusKey)!==map.key),...local],
+  };
+  const scene=ensureWorldMap(next,map,alignment);
+  scene.alignment=alignment;
+  scene.environment={...scenery(battle),_ypFloorKey:map.key};
+  scene.partyPositions=positions(next.battle,map.key);
+  return next;
+}
+
 export function roomBattle(state,map=state.currentMap){
  const key=map.key;
- return {...state.battle,actors:state.battle.actors.filter(actor=>actor.side==='party'||(actor.sceneKey ?? key)===key)};
+ const fallback=state.currentMap?.key ?? key;
+ // Per-floor view: party and NPCs only appear on their sceneKey floor.
+ return {...state.battle,actors:actorsOnFloor(state.battle.actors,key,fallback)};
 }
 export function normalizeRoomState(state,map){
- if(state.world?.version===1 && state.currentMap)return state;
+ if(state.world?.version===1 && state.currentMap){
+  // Ensure party actors carry sceneKey for per-player floors.
+  for(const actor of state.battle?.actors ?? []){
+   if(actor.side==='party' && !actor.sceneKey)actor.sceneKey=state.currentMap.key;
+  }
+  return state;
+ }
  return commitRoomState(state,map,state.battle,state.alignment ?? null);
 }
 function relocateParty(state,nextMap,{allowModuleChange=false}={}){
@@ -40,43 +104,180 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
  const next=clone(state),scene=next.world.maps[nextMap.key];
  next.world.maps[state.currentMap.key].environment=scenery(state.battle);
  for(const field of sceneFields)delete next.battle[field];
+ // Template application flags and placement failures belong to the scene being left.
+ delete next.battle._fromTemplate;
+ delete next.battle.templateArtworkId;
+ delete next.battle.unplacedScene;
  Object.assign(next.battle,{terrain:{},markers:[],features:[]},scene?.environment ?? {});
  if(nextMap.sourceGrid){
   const squareFt=next.battle.gridSquareFt ?? null;
   nextMap={...nextMap,...gridGeometry(nextMap,scene?.alignment ?? nextMap.sourceGrid, squareFt)};
  }
  next.currentMap=clone(nextMap);next.alignment=scene?.alignment ?? null;
- if(allowModuleChange){
-  // Hub turns fog off; expeditions should use the normal default again unless the destination saved an override.
+ // Hub floors keep the tavern name; same-adventure map hops keep the campaign room name.
+ // Expeditions (allowModuleChange) rename to the destination map below.
+ if(next.room && nextMap.module==='YPHub'){
+  next.room={...next.room,name:'Yawning Portal',updatedAt:Date.now()};
+ }
+  if(allowModuleChange){
+  // Fog is per-map. Prefer the destination scene’s saved setting; otherwise default on (hub included).
   if(scene?.environment && Object.prototype.hasOwnProperty.call(scene.environment,'fogEnabled'))next.battle.fogEnabled=scene.environment.fogEnabled;
-  else delete next.battle.fogEnabled;
-  // Always rebind room.adventure so shared-session writes can leave the hub module.
+  else next.battle.fogEnabled=true;
+  const hub=nextMap.module==='YPHub';
+  const sameAdventure=next.room?.adventure===nextMap.module;
   next.room={
    ...(next.room ?? {}),
+   name:hub?'Yawning Portal':nextMap.title,
    adventure:nextMap.module,
-   adventureName:nextMap.module==='YPHub'?'Yawning Portal':(next.room?.adventureName || nextMap.title),
+   adventureName:hub?'Yawning Portal':(sameAdventure&&next.room?.adventureName?next.room.adventureName:nextMap.title),
+   kind:hub?'hub':'campaign',
    updatedAt:Date.now(),
   };
  }
- const active=roomBattle(next),party=active.actors.filter(actor=>actor.side==='party');
+ for(const actor of next.battle.actors.filter(entry=>entry.side==='party')){actor.x=null;actor.y=null;actor.sceneKey=nextMap.key;}
+ const party=next.battle.actors.filter(actor=>actor.side==='party');
  const attached=new Set(party.flatMap(actor=>[actor.carrying,actor.dragging]).filter(Boolean));
  // Carried/dragged creatures travel with their mover rather than remaining on the old map.
- for(const body of next.battle.actors)if(attached.has(body.id)){body.sceneKey=nextMap.key;if(!active.actors.some(actor=>actor.id===body.id))active.actors.push(body);}
- for(const actor of party){actor.x=null;actor.y=null;}
+ for(const body of next.battle.actors)if(attached.has(body.id))body.sceneKey=nextMap.key;
+ const active=roomBattle(next,nextMap);
  const entrance=startingRegion(nextMap),candidates=entrance?regionCells(nextMap,entrance):Array.from({length:nextMap.cols*nextMap.rows},(_,i)=>({x:i%nextMap.cols,y:Math.floor(i/nextMap.cols)}));
+ const arrival=defaultSpawn(active);
  for(const actor of party){
-  const remembered=scene?.partyPositions?.[actor.id],cell=[...(remembered?.x!=null?[remembered]:[]),...candidates].find(cell=>canStand(active,actor,cell.x,cell.y,nextMap));
+  const remembered=scene?.partyPositions?.[actor.id];
+  const nearSpawn=arrival?cellsNearSpawn(arrival,nextMap,({x,y})=>canStand(active,actor,x,y,nextMap)):null;
+  const cell=[...(remembered?.x!=null?[remembered]:[]),...(nearSpawn?[nearSpawn]:[]),...candidates].find(cell=>canStand(active,actor,cell.x,cell.y,nextMap));
   if(!cell)throw Error('There is no open arrival space for the party on this map.');
   actor.x=cell.x;actor.y=cell.y;
+  if(arrival)actor.spawnId=arrival.id;
   const body=active.actors.find(body=>body.id===actor.carrying||body.id===actor.dragging);if(body){body.x=actor.x;body.y=actor.y;}
  }
  active.spellZones=(active.spellZones??[]).filter(zone=>{if(zone.custom){if(zone.expires!=null&&zone.expires<=(active.elapsed??0))return false;if(zone.concentration===false)return true;return active.actors.find(actor=>actor.id===zone.caster)?.concentration?.name===zone.name;}return !zone.caster || active.actors.find(actor=>actor.id===zone.caster)?.concentration;});
- return commitRoomState(next,nextMap,active,next.alignment);
+ // commitRoomState merges party + elsewhere NPCs; pass full ledger with destination scenery.
+ return commitRoomState(next,nextMap,{...active,actors:next.battle.actors},next.alignment);
 }
+
+/**
+ * Move a single party actor to another floor in the same hub room.
+ * Does not relocate other PCs and does not force every client's scene UI.
+ * `currentMap` stays as the room default/focus; the actor's sceneKey is authoritative for views.
+ */
+export function travelActorFloor(state,actor,nextMap,landing=null){
+ state=normalizeRoomState(state,state.currentMap ?? nextMap);
+ if(!actor || actor.side!=='party')throw Error('Only a party member can change floors.');
+ if(state.currentMap.module!==nextMap.module)throw Error('Choose a map from this room’s adventure.');
+ if(state.battle.round || state.battle.movement || state.battle.classReaction)throw Error('Finish combat and pending reactions before changing floors.');
+ const next=clone(state);
+ const focusKey=next.currentMap.key;
+ const fromKey=actor.sceneKey ?? focusKey;
+ if(fromKey===nextMap.key){
+  const body=next.battle.actors.find(entry=>entry.id===actor.id);
+  if(body)body.sceneKey=nextMap.key;
+  return next;
+ }
+ // Persist the live battle scenery onto the focus floor.
+ const focusScene=ensureWorldMap(next,next.currentMap,next.alignment);
+ focusScene.environment={...scenery(next.battle),_ypFloorKey:focusKey,sceneReady:true};
+ focusScene.partyPositions=positions(next.battle,focusKey);
+
+ const fromScene=ensureWorldMap(next,next.world.maps[fromKey]?.map ?? next.currentMap,next.world.maps[fromKey]?.alignment);
+ if(fromKey===focusKey)fromScene.environment=focusScene.environment;
+ fromScene.partyPositions={...fromScene.partyPositions};
+
+ const destTemplate=next.world.maps[nextMap.key]?.map ?? nextMap;
+ const destScene=ensureWorldMap(next,destTemplate,next.world.maps[nextMap.key]?.alignment);
+ if(!next.world.maps[nextMap.key].map)destScene.map=savedMap(nextMap);
+
+ const body=next.battle.actors.find(entry=>entry.id===actor.id);
+ if(!body)throw Error('That character is not in this room.');
+ const prior=Number.isInteger(body.x)&&Number.isInteger(body.y)?{x:body.x,y:body.y}:null;
+ if(prior)fromScene.partyPositions[body.id]={x:prior.x,y:prior.y};
+
+ body.sceneKey=nextMap.key;
+ body.x=null;body.y=null;
+ delete body.spawnId;
+ delete body.hubSitting;
+
+ // Place using destination scenery + same-floor occupants only.
+ const destEnv=destScene.environment ?? {};
+ const floorActors=actorsOnFloor(next.battle.actors,nextMap.key,nextMap.key);
+ const placeBattle={terrain:{},markers:[],...destEnv,actors:floorActors};
+ const placeMap=nextMap.sourceGrid
+  ? {...nextMap,...gridGeometry(nextMap,destScene.alignment ?? nextMap.sourceGrid, placeBattle.gridSquareFt ?? null)}
+  : nextMap;
+ const entrance=startingRegion(placeMap);
+ const candidates=entrance?regionCells(placeMap,entrance):Array.from({length:placeMap.cols*placeMap.rows},(_,i)=>({x:i%placeMap.cols,y:Math.floor(i/placeMap.cols)}));
+ const arrival=defaultSpawn(placeBattle);
+ const remembered=destScene.partyPositions?.[body.id];
+ const paired=landing?.id && destEnv.features?.find(feature=>feature.stairId===landing.id);
+ const anchor=Number.isInteger(paired?.x)&&Number.isInteger(paired?.y) ? paired : landing ?? prior;
+ const stand=({x,y})=>canStand(placeBattle,body,x,y,placeMap);
+ const nearLanding=anchor?cellsNearSpawn(anchor,placeMap,stand,2):null;
+ const nearSpawn=arrival?cellsNearSpawn(arrival,placeMap,stand):null;
+ const options=landing?[anchor,nearLanding]:[anchor,nearLanding,nearSpawn,remembered,...candidates];
+ const cell=options.find(spot=>spot?.x!=null&&stand(spot));
+ if(!cell)throw Error(landing?'The far end of this stairway is blocked. Try a different staircase.':'There is no open arrival space on that floor.');
+ placeToken(placeBattle,body,cell.x,cell.y,placeMap);
+ if(arrival&&cell===nearSpawn)body.spawnId=arrival.id;
+ const carried=next.battle.actors.find(entry=>entry.id===body.carrying||entry.id===body.dragging);
+ if(carried){carried.sceneKey=nextMap.key;carried.x=body.x;carried.y=body.y;}
+
+ destScene.partyPositions={...destScene.partyPositions,[body.id]:{x:body.x,y:body.y}};
+ // Keep room default/focus map; clients resolve scene UI from actor.sceneKey.
+ focusScene.partyPositions=positions(next.battle,focusKey);
+ return next;
+}
+
 export function travelRoom(state,nextMap){
  return relocateParty(state,nextMap,{allowModuleChange:false});
 }
 /** Cross-module travel for authored hub ↔ expedition transitions. Preserves the party ledger. */
 export function travelExpedition(state,nextMap){
  return relocateParty(state,nextMap,{allowModuleChange:true});
+}
+
+/**
+ * Hydrate a client-local battle for viewing `map`, pulling floor scenery from world.maps when
+ * the viewer's floor differs from the room focus currentMap.
+ */
+export function hydrateFloorBattle(state,map){
+ const key=map.key;
+ const focus=state.currentMap?.key;
+ const full=state.battle;
+ const scene=state.world?.maps?.[key];
+ const env=key===focus ? scenery(full) : (scene?.environment ?? {});
+ // Prefer live battle fields when viewing the focus floor; otherwise use stored floor env.
+ const base=key===focus ? full : {...full,...Object.fromEntries(sceneFields.map(field=>[field,undefined])),...env};
+ return {...base,actors:actorsOnFloor(full.actors,key,focus ?? key)};
+}
+
+/**
+ * Client battle for the map the local viewer is looking at.
+ * Off-focus hub floors must clear missing scenery fields — otherwise 1st-floor fog walls /
+ * exploration memory leak onto 2nd/3rd when those keys are absent from world.maps env.
+ */
+export function clientFloorBattle(state,map){
+ const hydrated=hydrateFloorBattle(state,map);
+ const focus=state.currentMap?.key;
+ const offFocus=Boolean(map?.key && focus && map.key!==focus);
+ const next=clone({...state.battle,actors:hydrated.actors});
+ for(const field of sceneFields){
+  if(hydrated[field]!==undefined)next[field]=clone(hydrated[field]);
+  else if(offFocus)delete next[field];
+ }
+ if(!next.terrain)next.terrain={};
+ if(!next.features)next.features=[];
+ if(!next.markers)next.markers=[];
+ if(map?.key)next._ypFloorKey=map.key;
+ return next;
+}
+
+/** Resolve which map a client should show for a controlled/selected party actor. */
+export function viewerFloorMap(state,actor,available=[]){
+ const key=actor?.sceneKey ?? state.currentMap?.key;
+ if(!key)return state.currentMap;
+ if(state.currentMap?.key===key)return state.currentMap;
+ const fromWorld=state.world?.maps?.[key]?.map;
+ if(fromWorld)return fromWorld;
+ const found=available.find(entry=>entry.key===key);
+ return found ? clone(found) : state.currentMap;
 }

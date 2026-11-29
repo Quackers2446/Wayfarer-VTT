@@ -322,7 +322,10 @@ export function partyActor(record) {
     id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name, ac:character.ac, tokenImage:character.tokenImage,
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
     initiative:character.initiative ?? scores.dex ?? 0, dex:character.abilities[1]?.score, ability:scores, saves,
-    speed, darkvision:character.rulesDetails.darkvision, attacks, potions:healingItems(character.items),resist:character.resistances,
+    speed,
+    ...(Number.isFinite(character.swimSpeed) && character.swimSpeed > 0 ? {swimSpeed: character.swimSpeed} : {}),
+    ...(Number.isFinite(character.flySpeed) && character.flySpeed > 0 ? {flySpeed: character.flySpeed} : {}),
+    darkvision:character.rulesDetails.darkvision, attacks, potions:healingItems(character.items),resist:character.resistances,
     classRules:character.classRules,resources,swings:character.classRules?.swings ?? 1,
     proficiency:character.proficiency,
     skillBonuses:Object.fromEntries(character.skills.map((skill) => [ruleKey(skill.name),skill.bonus ?? skill.base])),
@@ -374,6 +377,18 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
   const baseAC = data.ac[0];
   const maxHp = hp ?? data.hp.average;
   const speed = data.speed?.walk;
+  const modeSpeed = (mode) => {
+    const value = data.speed?.[mode];
+    if (Number.isFinite(value)) return value;
+    if (value && Number.isFinite(value.number)) return value.number;
+    if (value === true) {
+      const walk = typeof speed === "number" ? speed : speed?.number;
+      return Number.isFinite(walk) ? walk : null;
+    }
+    return null;
+  };
+  const swimSpeed = modeSpeed("swim");
+  const flySpeed = modeSpeed("fly");
   const tokenArt = data.tokenHref?.type === "internal" ? data.tokenHref.path :
     data.hasToken || data.token ? bestiaryTokenPath(data.token ?? data) : null;
   const attacks = disarmed ? [] : data.attacks ?? data.action?.flatMap(monsterAttack) ?? [];
@@ -385,6 +400,8 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     cr:data.cr,rewardXp:Math.floor(xpForCR(data.cr)*(data.restXpMultiplier??1)),loot:disarmed ? [] : (data.attachedItems ?? []).filter(item=>typeof item==='string').map(itemFromReference),lootInitialized:true,rewardsPrepared:true,
     statName:data.name, source:data.source, tokenArt,creatureSize:data.size?.[0],
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
+    ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),
+    ...(Number.isFinite(flySpeed) && flySpeed > 0 ? {flySpeed} : {}),
     strength:data.str,dex:data.dex, initiative:modifier(data.dex) ?? 0, level:null,
     ability:Object.fromEntries(abilities.map((key) => [key,modifier(data[key])])),
     saves:Object.fromEntries(Object.entries(data.save ?? {}).map(([key,value]) => [key,Number(value)])),
@@ -419,14 +436,18 @@ const ypGeo = {
   sourceGrid: { width: YP_SIZE, height: YP_SIZE, x: 0, y: 0, divisions: 1 },
 };
 
-function ypFloor({ key, sceneId, title, asset, regions, id }) {
+/** Roof art shown when standing on 1st-floor outdoor/street cells. */
+export const YP_ROOF_KEY = "/assets/yawning-portal/roof.webp";
+
+function ypFloor({ key, sceneId, title, asset, regions, id, buildingRoofKey }) {
   return {
     module: "YPHub", key, sceneId, id: id ?? sceneId, title, asset, caption: "Yawning Portal",
     artist: "Yawning Portal map pack", regions, ...ypGeo,
+    ...(buildingRoofKey ? { buildingRoofKey } : {}),
   };
 }
 
-/** Five-floor private hub. Runtime MVP focuses on 1st ↔ 2nd; others stay selectable. */
+/** Five-floor private hub. Guest floors stack 1st ↔ 2nd ↔ 3rd via shared stair XY. */
 export const ypHubMaps = [
   ypFloor({
     key: "/assets/yawning-portal/1st-floor.webp",
@@ -434,6 +455,7 @@ export const ypHubMaps = [
     id: "yp-first",
     title: "Yawning Portal — First floor",
     asset: "/assets/yawning-portal/1st-floor.webp",
+    buildingRoofKey: YP_ROOF_KEY,
     regions: [
       { id: "entry", entry: { name: "Front entrance", entries: [
         { type: "insetReadaloud", entries: ["Warm light spills from the Yawning Portal. Adventurers come and go; the well in the common room yawns toward Undermountain."] },
@@ -444,9 +466,24 @@ export const ypHubMaps = [
       { id: "well", entry: { name: "The well", entries: [
         { type: "insetReadaloud", entries: ["A black shaft drops into Undermountain. Rope and rumor cling to the rim; descent waits for another day."] },
       ] }, points: ypCell(15, 11, 5, 5) },
-      { id: "stairs-up", entry: { name: "Stairs up", entries: [
-        { type: "insetReadaloud", entries: ["Wooden stairs climb to the guest floors above."] },
-      ] }, points: ypCell(3, 9, 4, 4) },
+      { id: "stairs-spiral-se", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["A spiral stair climbs toward the guest floors."] },
+      ] }, points: ypCell(27, 18, 3, 3) },
+      { id: "stairs-spiral-ne", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["A spiral stair climbs toward the guest floors."] },
+      ] }, points: ypCell(27, 5, 3, 3) },
+      { id: "stairs-service", entry: { name: "Cellar stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stone steps by the kitchen drop into the cellar."] },
+      ] }, points: ypCell(2, 5, 3, 3) },
+      { id: "stairs-kitchen", entry: { name: "Kitchen stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs by the kitchen climb to the rooms above."] },
+      ] }, points: ypCell(9, 5, 3, 3) },
+      { id: "stairs-west-mid", entry: { name: "West stairs", entries: [
+        { type: "insetReadaloud", entries: ["A west stairwell climbs toward the guest floors."] },
+      ] }, points: ypCell(8, 11, 3, 3) },
+      { id: "stairs-balcony-n", entry: { name: "Balcony stairs", entries: [
+        { type: "insetReadaloud", entries: ["Wooden stairs on the north wall climb to a balcony above the street."] },
+      ] }, points: ypCell(14, 3, 3, 3) },
       { id: "board", entry: { name: "Quest board", entries: [
         { type: "insetReadaloud", entries: ["A battered board near the door holds notices and leads for hire."] },
       ] }, points: ypCell(20, 21, 4, 3) },
@@ -459,9 +496,21 @@ export const ypHubMaps = [
     title: "Yawning Portal — Second floor",
     asset: "/assets/yawning-portal/2nd-floor.webp",
     regions: [
-      { id: "entry", entry: { name: "Landing", entries: [
-        { type: "insetReadaloud", entries: ["Quieter halls and guest rooms open off the landing. Stairs lead back to the common room."] },
-      ] }, points: ypCell(3, 9, 4, 4) },
+      { id: "stairs-spiral-se", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral down to the common room and up to the top floor."] },
+      ] }, points: ypCell(27, 18, 3, 3) },
+      { id: "stairs-spiral-ne", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral between the guest floors."] },
+      ] }, points: ypCell(27, 5, 3, 3) },
+      { id: "stairs-kitchen", entry: { name: "Kitchen stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs by the kitchen return to the common room."] },
+      ] }, points: ypCell(9, 5, 3, 3) },
+      { id: "stairs-west-mid", entry: { name: "West stairs", entries: [
+        { type: "insetReadaloud", entries: ["A stairwell climbs toward the top floor."] },
+      ] }, points: ypCell(8, 11, 3, 3) },
+      { id: "stairs-balcony-n", entry: { name: "Balcony stairs", entries: [
+        { type: "insetReadaloud", entries: ["Balcony stairs drop to the street below."] },
+      ] }, points: ypCell(14, 3, 3, 3) },
       { id: "lodging", entry: { name: "Guest rooms", entries: [
         { type: "insetReadaloud", entries: ["A place to plan in private before the next departure."] },
       ] }, points: ypCell(8, 8, 18, 12) },
@@ -474,7 +523,18 @@ export const ypHubMaps = [
     title: "Yawning Portal — Third floor",
     asset: "/assets/yawning-portal/3rd-floor.webp",
     regions: [
-      { id: "entry", entry: { name: "Upper landing", entries: ["More lodging above the bustle of the common room."] }, points: ypCell(3, 9, 4, 4) },
+      { id: "stairs-spiral-se", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral back down through the guest floors."] },
+      ] }, points: ypCell(27, 18, 3, 3) },
+      { id: "stairs-spiral-ne", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral back down through the guest floors."] },
+      ] }, points: ypCell(27, 5, 3, 3) },
+      { id: "stairs-west-mid", entry: { name: "West stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs return to the second floor."] },
+      ] }, points: ypCell(8, 11, 3, 3) },
+      { id: "lodging", entry: { name: "Upper lodging", entries: [
+        { type: "insetReadaloud", entries: ["More lodging above the bustle of the common room."] },
+      ] }, points: ypCell(8, 8, 18, 12) },
     ],
   }),
   ypFloor({
@@ -494,6 +554,9 @@ export const ypHubMaps = [
     title: "Yawning Portal — Cellar",
     asset: "/assets/yawning-portal/cellar.webp",
     regions: [
+      { id: "stairs-service", entry: { name: "Cellar stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs climb back up to the kitchen and common room."] },
+      ] }, points: ypCell(2, 5, 3, 3) },
       { id: "entry", entry: { name: "Cellar", entries: ["Casks, stores, and a colder draft from somewhere deeper."] }, points: ypCell(10, 10, 14, 10) },
     ],
   }),
@@ -527,6 +590,7 @@ export const cragmawHideoutMap = {
  */
 export async function resolveExpeditionMap(destination) {
   const stub = destination ?? cragmawHideoutMap;
+  // Ambush (and other non-hideout LMoP stubs) keep their authored geometry.
   if (stub.module !== "LMoP" || stub.id !== "1ab") return structuredClone(stub);
   try {
     const maps = await moduleMaps("LMoP");

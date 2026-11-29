@@ -2,7 +2,11 @@ import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
 import {profilePortrait} from "./profile-photo.mjs";
 import {readVoice, postVoice} from "./multiplayer.mjs";
-import {MAX_RANGE_FT, FEET_PER_SQUARE, feetBetween, proximityGain} from "./spatial-voice-math.mjs";
+import {mapLineClear} from "./map-walls.mjs";
+import {
+  MAX_RANGE_FT, FEET_PER_SQUARE, feetBetween, proximityGain, proximityGainWithWalls,
+  voiceBlockedByWalls, voiceEnclosure, echoWetGain,
+} from "./spatial-voice-math.mjs";
 
 const FALLBACK_ICE = [
   {urls: "stun:stun.cloudflare.com:3478"},
@@ -10,8 +14,8 @@ const FALLBACK_ICE = [
   {urls: "stun:stun1.l.google.com:19302"},
 ];
 const ONLINE_MS = 12000;
-const POLL_MS = 900;
-const HIDDEN_POLL_MS = 4000;
+const POLL_MS = 2500;
+const HIDDEN_POLL_MS = 8000;
 const ICE_REFRESH_MS = 50 * 60 * 1000;
 const GAIN_TIME_CONSTANT = 0.08;
 const SPEAK_THRESHOLD = 0.018;
@@ -74,9 +78,12 @@ export function createSpatialVoice(sessionId, controller) {
   const voicePosKey = "wayfarer-voice-widget-pos-v1";
   const voiceHideKey = "wayfarer-voice-widget-hidden-v1";
   let drag = null;
-  let channelHidden = (() => {
-    try {return localStorage.getItem(voiceHideKey) === "1";} catch {return false;}
-  })();
+  // Never auto-open the floating channel on room join — Join lives in the top bar.
+  let channelHidden = true;
+  try {
+    // Only restore an explicit "shown" preference; default stays hidden.
+    if (localStorage.getItem(voiceHideKey) === "0") channelHidden = false;
+  } catch {}
 
   function setChannelHidden(hidden) {
     channelHidden = !!hidden;
@@ -95,9 +102,10 @@ export function createSpatialVoice(sessionId, controller) {
   function applyChannelPos(pos = readSavedPos()) {
     if (drag) return;
     if (!pos) {
+      // Default: tucked under the top-right chrome, not over the board center.
       channel.style.left = "";
-      channel.style.top = "";
-      channel.style.right = "10px";
+      channel.style.top = "8px";
+      channel.style.right = "8px";
       channel.removeAttribute("data-dragged");
       return;
     }
@@ -189,23 +197,58 @@ export function createSpatialVoice(sessionId, controller) {
   let localMeter;
   let audioCtx;
   let masterGain;
+  let roomConvolver;
+  let roomWetGain;
   let iceServers = FALLBACK_ICE;
   let iceFetchedAt = 0;
   let battleRef = null;
+  let mapRef = null;
   let motionRef = null;
   let playersRef = [];
   let selectedId = "";
   let spatialRaf;
   let speakKey = "";
 
+  function makeRoomImpulse(ctx) {
+    // Short, soft noise tail — reads as a small room, not a hall.
+    const seconds = 0.28;
+    const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+    const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
+    for (let channel = 0; channel < impulse.numberOfChannels; channel++) {
+      const data = impulse.getChannelData(channel);
+      for (let i = 0; i < length; i++) {
+        const env = Math.pow(1 - i / length, 2.8);
+        data[i] = (Math.random() * 2 - 1) * env * (channel ? 0.85 : 1);
+      }
+    }
+    return impulse;
+  }
+
   function ensureAudio() {
     if (!audioCtx) {
       audioCtx = new AudioContext();
       masterGain = audioCtx.createGain();
       masterGain.connect(audioCtx.destination);
+      roomConvolver = audioCtx.createConvolver();
+      roomConvolver.buffer = makeRoomImpulse(audioCtx);
+      roomWetGain = audioCtx.createGain();
+      roomWetGain.gain.value = 0;
+      roomConvolver.connect(roomWetGain);
+      roomWetGain.connect(audioCtx.destination);
     }
     if (audioCtx.state === "suspended") void audioCtx.resume();
     return audioCtx;
+  }
+
+  function setRoomEcho(enclosure) {
+    if (!roomWetGain || !audioCtx) return;
+    const wet = echoWetGain(enclosure);
+    try {
+      roomWetGain.gain.cancelScheduledValues(audioCtx.currentTime);
+      roomWetGain.gain.setTargetAtTime(wet, audioCtx.currentTime, GAIN_TIME_CONSTANT);
+    } catch {
+      roomWetGain.gain.value = wet;
+    }
   }
 
   function makeMeter(stream) {
@@ -306,7 +349,13 @@ export function createSpatialVoice(sessionId, controller) {
 
   function speakingList() {
     return [...speakingUntil.keys()]
-      .filter((id) => isSpeaking(id) && (id === controller ? joined : members.some((member) => member.id === id && member.online)))
+      .filter((id) => {
+        if (!isSpeaking(id)) return false;
+        if (id === controller) return joined;
+        if (!members.some((member) => member.id === id && member.online)) return false;
+        // Hide "is talking" chips when the peer is too far or behind a wall.
+        return !peers.get(id)?.outOfRange;
+      })
       .sort((a, b) => (a === controller ? 0 : 1) - (b === controller ? 0 : 1) || a.localeCompare(b));
   }
 
@@ -352,6 +401,7 @@ export function createSpatialVoice(sessionId, controller) {
       if (flags.deafened) return "Deafened";
       if (flags.muted) return "Muted";
       if (peer?.outOfRange) return "Too far to hear";
+      if (peer?.walled) return "Muffled";
       return identity.kind === "character" ? (playerOf(member.id).username || "Player") : "Connected";
     }
     if (link === "failed") return "Audio link failed";
@@ -417,13 +467,14 @@ export function createSpatialVoice(sessionId, controller) {
   function render() {
     const online = members.filter((member) => member.online);
     const showChannelBtn = channelHidden
-      ? `<button type="button" class="game-button" data-voice="show-channel" aria-label="Show voice panel" title="Show voice panel">${icon("headphones", 16)}<span class="game-button-label">Voice panel</span></button>`
+      ? `<button type="button" class="game-button" data-voice="show-channel" aria-label="Show voice panel" title="Show voice panel">${icon("headphones", 16)}<span class="game-button-label">Voice</span></button>`
       : "";
     if (!joined) {
-      // Join lives only in the voice panel; the bar just reopens it when hidden.
-      root.innerHTML = channelHidden
-        ? `<div class="game-voice-bar">${showChannelBtn}</div>`
-        : "";
+      // Always keep a Join entry in the bar so mobile (and hidden-panel) users can find voice.
+      root.innerHTML = `<div class="game-voice-bar">
+        <button type="button" class="game-button game-voice-join" data-voice="join" ${joining ? "disabled" : ""} aria-label="${joining ? "Joining voice" : "Join proximity voice"}" title="Join proximity voice">${icon("mic", 16)}<span class="game-button-label">${joining ? "Joining…" : "Join voice"}</span></button>
+        ${showChannelBtn}
+      </div>`;
     } else {
       root.innerHTML = `<div class="game-voice-bar game-voice-live" title="You’re in proximity voice">
         <span class="game-voice-live-label">${icon("headphones", 14)} In voice</span>
@@ -437,17 +488,44 @@ export function createSpatialVoice(sessionId, controller) {
     paintSpeaking();
   }
 
+  function openVoicePanel() {
+    setChannelHidden(false);
+    render();
+    try {
+      channel.scrollIntoView?.({block: "nearest", inline: "nearest"});
+    } catch {}
+  }
+
+  let liveChannel = null;
+  let livePollPaused = false;
+
   async function signal(to, kind, payload) {
-    await postVoice(sessionId, {
-      controller,
-      action: "signal",
-      signal: {to, kind, payload, signalId: crypto.randomUUID()},
-    });
+    const signal = {to, kind, payload, signalId: crypto.randomUUID()};
+    if (liveChannel?.connected && liveChannel.sendVoice("signal", { signal, muted, deafened })) return;
+    await postVoice(sessionId, { controller, action: "signal", signal });
   }
 
   async function publishState() {
     if (!joined) return;
+    liveChannel?.setVoiceState?.({ muted, deafened });
+    if (liveChannel?.connected && liveChannel.sendVoice("state", { muted, deafened })) return;
     await postVoice(sessionId, {controller, action: "state", muted, deafened});
+  }
+
+  function applyLiveVoice(msg) {
+    if (!msg || stopped) return;
+    if (Array.isArray(msg.members)) syncMembers(msg.members);
+    if (joined && Array.isArray(msg.signals)) {
+      for (const message of msg.signals) void handleSignal(message);
+      if (msg.after != null) cursor = msg.after;
+    }
+    ensureFrame();
+  }
+
+  function attachLive(live) {
+    liveChannel = live || null;
+    livePollPaused = Boolean(live?.connected);
+    live?.setVoiceState?.({ muted, deafened, join: joined });
   }
 
   function closePeer(id) {
@@ -459,6 +537,7 @@ export function createSpatialVoice(sessionId, controller) {
     peer.source?.disconnect();
     peer.panner?.disconnect();
     peer.gain?.disconnect();
+    try {peer.gain?.disconnect(roomConvolver);} catch {}
     releaseRemoteAudio(peer);
     peers.delete(id);
     speakingUntil.delete(id);
@@ -494,6 +573,7 @@ export function createSpatialVoice(sessionId, controller) {
     peer.source?.disconnect();
     peer.panner?.disconnect();
     peer.gain?.disconnect();
+    try {peer.gain?.disconnect(roomConvolver);} catch {}
     releaseRemoteAudio(peer);
     // Chromium often won't decode remote WebRTC audio into Web Audio unless the
     // stream also has an HTMLMediaElement sink. Keep it silent; spatial gain plays it.
@@ -509,10 +589,11 @@ export function createSpatialVoice(sessionId, controller) {
     const source = audioCtx.createMediaStreamSource(stream);
     const panner = audioCtx.createPanner();
     panner.panningModel = "HRTF";
-    panner.distanceModel = "inverse";
+    // Proximity gain owns loudness vs feet; keep panner rolloff light so HRTF doesn't crush volume by ~30 ft.
+    panner.distanceModel = "linear";
     panner.refDistance = 1;
     panner.maxDistance = MAX_RANGE_FT / FEET_PER_SQUARE;
-    panner.rolloffFactor = 1.35;
+    panner.rolloffFactor = 0.2;
     panner.coneInnerAngle = 360;
     panner.coneOuterAngle = 360;
     const gain = audioCtx.createGain();
@@ -520,6 +601,7 @@ export function createSpatialVoice(sessionId, controller) {
     source.connect(panner);
     panner.connect(gain);
     gain.connect(masterGain);
+    if (roomConvolver) gain.connect(roomConvolver);
     peer.audioEl = audioEl;
     peer.source = source;
     peer.panner = panner;
@@ -801,16 +883,24 @@ export function createSpatialVoice(sessionId, controller) {
     } else if (listener && listenerNode.setPosition) {
       listenerNode.setPosition(listener.x, 0, listener.y);
     }
+    let echoMix = 0;
+    let echoSamples = 0;
     for (const [id, peer] of peers) {
       if (!peer.panner || !peer.gain) continue;
       const remoteActor = actorForController(battleRef, id);
       const pos = gridPos(remoteActor, motionRef);
       const distance = feetBetween(listener, pos);
+      const walled = Boolean(listener && pos && voiceBlockedByWalls(mapRef, battleRef, listener, pos, mapLineClear));
       // No token for either side → full-volume table voice (avoids a silent "connected" call).
-      // Both tokens placed → proximity falloff.
+      // Both tokens placed → proximity falloff; walls/closed doors muffle instead of muting.
       if (!listener || !pos) setPeerGain(peer, 1);
-      else setPeerGain(peer, proximityGain(distance));
+      else setPeerGain(peer, proximityGainWithWalls(distance, walled));
       peer.outOfRange = Boolean(listener && pos && proximityGain(distance) <= 0);
+      peer.walled = walled;
+      if (listener && pos) {
+        echoMix += voiceEnclosure(mapRef, battleRef, listener, pos, mapLineClear);
+        echoSamples += 1;
+      }
       if (!pos) continue;
       if (peer.panner.positionX) {
         peer.panner.positionX.value = pos.x;
@@ -820,6 +910,9 @@ export function createSpatialVoice(sessionId, controller) {
         peer.panner.setPosition(pos.x, 0, pos.y);
       }
     }
+    // Soft room ring from how enclosed you (and the speaker) are — open maps stay dry.
+    if (echoSamples) setRoomEcho(echoMix / echoSamples);
+    else setRoomEcho(listener ? voiceEnclosure(mapRef, battleRef, listener, null, mapLineClear) : 0);
   }
 
   function tickFrame() {
@@ -843,8 +936,21 @@ export function createSpatialVoice(sessionId, controller) {
 
   async function poll() {
     if (stopped || pollBusy) return;
-    pollBusy = true;
     clearTimeout(timer);
+    // Prefer the room live socket for members/signals/heartbeat while it is up.
+    if (liveChannel?.connected) {
+      livePollPaused = true;
+      if (joined) {
+        liveChannel.setVoiceState?.({ muted, deafened, join: true });
+        liveChannel.sendVoice("heartbeat", { muted, deafened });
+        if (Date.now() - iceFetchedAt > ICE_REFRESH_MS) void refreshIce(true);
+      }
+      ensureFrame();
+      if (!stopped) timer = setTimeout(poll, document.hidden ? HIDDEN_POLL_MS : 8000);
+      return;
+    }
+    livePollPaused = false;
+    pollBusy = true;
     try {
       const snapshot = await readVoice(sessionId, controller, joined ? cursor : undefined);
       if (stopped) return;
@@ -886,12 +992,14 @@ export function createSpatialVoice(sessionId, controller) {
         stopStream(stream);
         return;
       }
+      // HTTP join still fetches TURN/ICE; live channel takes over signaling after that.
       const result = await postVoice(sessionId, {controller, action: "join", muted: false, deafened: false});
       if (stopped || epoch !== joinEpoch) {
         stopStream(stream);
         try {await postVoice(sessionId, {controller, action: "leave"});} catch {}
         return;
       }
+      liveChannel?.sendVoice?.("join", { muted: false, deafened: false });
       localStream = stream;
       stream = null;
       disposeMeter(localMeter);
@@ -950,6 +1058,7 @@ export function createSpatialVoice(sessionId, controller) {
     localStream = null;
     speakingUntil.clear();
     if (wasJoined) {
+      liveChannel?.sendVoice?.("leave", {});
       try {await postVoice(sessionId, {controller, action: "leave"});} catch {}
     }
     status = "";
@@ -998,6 +1107,9 @@ export function createSpatialVoice(sessionId, controller) {
     element: root,
     get isJoined() {return joined;},
     get members() {return members;},
+    openPanel: openVoicePanel,
+    attachLive,
+    applyLiveVoice,
     mount(slot) {
       if (slot && root.parentElement !== slot) slot.replaceChildren(root);
       const channelSlot = document.querySelector(".game-voice-channel-slot");
@@ -1006,16 +1118,18 @@ export function createSpatialVoice(sessionId, controller) {
       mountSpeakingHud();
       render();
     },
-    syncPositions({battle, tokenPositions, selected} = {}) {
+    syncPositions({battle, map, tokenPositions, selected} = {}) {
       // Motion path only — no DOM rebuild (giant maps were paying 60fps voice HTML).
       battleRef = battle ?? battleRef;
+      mapRef = map ?? mapRef;
       motionRef = tokenPositions ?? motionRef;
       if (selected) selectedId = selected;
       updateSpatial();
       ensureFrame();
     },
-    sync({battle, players, tokenPositions, selected} = {}) {
+    sync({battle, map, players, tokenPositions, selected} = {}) {
       battleRef = battle ?? battleRef;
+      mapRef = map ?? mapRef;
       playersRef = players ?? playersRef;
       motionRef = tokenPositions ?? motionRef;
       if (selected) selectedId = selected;

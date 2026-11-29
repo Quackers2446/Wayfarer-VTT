@@ -5,7 +5,7 @@ export function tokenHealth(actor){
   const current=actor.dead?0:amount(actor.hp),maximum=amount(actor.maxHp),temporary=amount(actor.tempHp);
   return {current,maximum,temporary,fraction:maximum?Math.min(1,current/maximum):0,label:`${current} / ${maximum}${temporary?' +'+temporary:''}`};
 }
-export function drawTokenHealth(c,map,actor,scaleX,scaleY,{selected=false}={}){
+export function drawTokenHealth(c,map,actor,scaleX,scaleY,{selected=false,altitudeLabel=''}={}){
   const health=tokenHealth(actor),[x,y]=cellCenter(map,actor),radius=tokenRadius(map,actor);
   c.save();c.translate(x,y);c.scale(1/scaleX,1/scaleY);
   const diameter=2*radius*scaleX,font=Math.max(8,Math.min(10.5,diameter*.14));
@@ -23,5 +23,16 @@ export function drawTokenHealth(c,map,actor,scaleX,scaleY,{selected=false}={}){
   if(health.temporary){c.fillStyle='#86cfe8';c.fillRect(left+1,top+1,(width-2)*Math.min(1,health.temporary/Math.max(1,health.maximum)),1.5);}
   c.restore();shape();c.lineWidth=selected?1.2:0.8;c.strokeStyle=actor.dead?'#8c8d80':selected?'#ffe6aa':'#bca677';c.stroke();
   c.textAlign='center';c.textBaseline='middle';c.lineJoin='round';c.lineWidth=2;c.strokeStyle='#151018';c.strokeText(health.label,left+width/2,top+height/2+.2);c.fillStyle=actor.dead?'#c2c1b6':'#fff5dd';c.fillText(health.label,left+width/2,top+height/2+.2);
+  if(altitudeLabel){
+    const altFont=Math.max(7,font-1);
+    c.font=`600 ${altFont}px system-ui`;
+    const altWidth=Math.max(28,c.measureText(altitudeLabel).width+8);
+    const altHeight=altFont+3;
+    const altLeft=Math.max(2-x*scaleX,Math.min(-altWidth/2,(map.width-x)*scaleX-altWidth-2));
+    const altTop=top-altHeight-2;
+    c.fillStyle='#0d1c24ee';c.fillRect(altLeft,altTop,altWidth,altHeight);
+    c.strokeStyle='#7ec8e3';c.lineWidth=0.8;c.strokeRect(altLeft,altTop,altWidth,altHeight);
+    c.fillStyle='#d7f3ff';c.fillText(altitudeLabel,altLeft+altWidth/2,altTop+altHeight/2+.2);
+  }
   c.restore();
 }

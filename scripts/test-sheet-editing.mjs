@@ -82,15 +82,65 @@ assert.match(editorHtml, /name="ac"[^>]*value="14"/, "AC is autofilled in value"
 assert.match(editorHtml, /name="maxHp"[^>]*value="24"/, "Max HP is autofilled in value");
 assert.match(editorHtml, /name="hp"[^>]*value="24"/, "HP is autofilled in value");
 assert.match(editorHtml, /name="initiative"[^>]*value="2"/, "Initiative is autofilled in value");
+assert.match(editorHtml, /name="swimSpeed"/, "Swim speed field is present");
+assert.match(editorHtml, /name="flySpeed"/, "Fly speed field is present");
 assert.match(editorHtml, /name="score-wis"[^>]*value="16"/, "Wisdom score is autofilled in value");
 assert.match(editorHtml, /name="score-dex"[^>]*value="14"/, "Dexterity score is autofilled in value");
 assert.match(editorHtml, /name="maximum-1"[^>]*value="4"/, "Level 1 max spell slots autofilled");
 assert.match(editorHtml, /name="current-1"[^>]*value="4"/, "Level 1 current spell slots autofilled");
 assert.match(editorHtml, /name="maximum-2"[^>]*value="2"/, "Level 2 max spell slots autofilled");
 
+// 1b. Species traits auto-populate swim / fly speeds when the sheet leaves them blank
+const aarakocra = enrichCharacter({
+  ...testCharacter,
+  id: "flyer-1",
+  name: "Sky Runner",
+  species: "Aarakocra (EEPC)",
+  speed: "",
+  flySpeed: undefined,
+  swimSpeed: undefined,
+  sheetEdits: {},
+});
+assert.equal(aarakocra.flySpeed, 50, "Aarakocra (EEPC) rules fill fly speed 50");
+assert.equal(aarakocra.speed, "25", "Aarakocra (EEPC) rules fill walking speed");
+assert.match(sheetEditor(aarakocra, sheetSkills), /name="flySpeed"[^>]*value="50"/, "Derived fly speed shows in the editor");
+
+const flyEqualsWalk = enrichCharacter({
+  ...testCharacter,
+  id: "flyer-2",
+  name: "Winged Kin",
+  species: "Aarakocra",
+  speed: "",
+  flySpeed: undefined,
+  sheetEdits: {},
+});
+assert.equal(flyEqualsWalk.flySpeed, 30, "MPMM Aarakocra fly:true resolves to walking speed");
+
+const lizardfolk = enrichCharacter({
+  ...testCharacter,
+  id: "swimmer-1",
+  name: "Marsh Walker",
+  species: "Lizardfolk",
+  speed: "",
+  flySpeed: undefined,
+  swimSpeed: undefined,
+  sheetEdits: {},
+});
+assert.equal(lizardfolk.swimSpeed, 30, "Lizardfolk rules fill swim speed");
+assert.match(characterPage(lizardfolk, "overview"), /Swim speed[\s\S]*30 ft/, "Overview shows swim speed");
+assert.match(characterPage(aarakocra, "overview"), /Fly speed[\s\S]*50 ft/, "Overview shows fly speed");
+
+const flyOverride = enrichCharacter({
+  ...aarakocra,
+  sheetEdits: {flySpeed: 40},
+});
+assert.equal(flyOverride.flySpeed, 40, "Sheet edits override species fly speed");
+
 // 2. Verify Overview section has quick-edit buttons
 const overviewHtml = characterPage(testCharacter, "overview");
 assert.match(overviewHtml, /data-action="edit-vitals"/, "Vitals have edit button");
+assert.match(overviewHtml, /Swim speed/, "Vitals list swim speed");
+assert.match(overviewHtml, /Fly speed/, "Vitals list fly speed");
 assert.match(overviewHtml, /data-action="edit-abilities"/, "Ability scores have edit button");
 assert.match(overviewHtml, /data-action="edit-details"/, "Character details have edit button");
 assert.match(overviewHtml, /data-action="add-attack"/, "Quick actions have add action button");

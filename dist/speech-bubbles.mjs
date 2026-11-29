@@ -54,11 +54,21 @@ export function createSpeechBubbles() {
     for (const id of [...active.keys()]) clearActor(id);
   }
 
+  function observable(actor) {
+    if (!actor || actor.x == null || actor.y == null) return false;
+    if (typeof view?.canShow === "function") return Boolean(view.canShow(actor));
+    return true;
+  }
+
   function placeOne(entry) {
     if (!view?.surface?.isConnected || !view.map || !entry?.actor) return;
     const {map, surface} = view;
     const actor = entry.actor;
     if (actor.x == null || actor.y == null) return;
+    const show = observable(actor);
+    entry.el.hidden = !show;
+    entry.el.setAttribute("aria-hidden", show ? "false" : "true");
+    if (!show) return;
     const bounds = surface.getBoundingClientRect();
     const frame = surface.closest(".board-frame")?.getBoundingClientRect();
     if (!frame || bounds.width < 1 || bounds.height < 1) return;
@@ -114,7 +124,7 @@ export function createSpeechBubbles() {
 
   function showLine(actorId, text, {name, hold = HOLD_MS} = {}) {
     const actor = view?.battle?.actors?.find((entry) => entry.id === actorId);
-    if (!actor || !text) return Promise.resolve(false);
+    if (!actor || !text || !observable(actor)) return Promise.resolve(false);
     clearActor(actorId);
     const layer = ensureHost();
     const el = document.createElement("div");
@@ -144,12 +154,15 @@ export function createSpeechBubbles() {
   async function say(actorId, lines, options = {}) {
     const sequence = spokenLines(lines);
     if (!sequence.length) return false;
+    let shown = false;
     for (let i = 0; i < sequence.length; i++) {
-      if (!view?.battle?.actors?.some((entry) => entry.id === actorId)) return false;
-      await showLine(actorId, sequence[i], {
+      if (!view?.battle?.actors?.some((entry) => entry.id === actorId)) return shown;
+      const ok = await showLine(actorId, sequence[i], {
         name: options.name,
         hold: i === sequence.length - 1 ? (options.hold ?? HOLD_MS) : Math.min(HOLD_MS, 1600 + sequence[i].length * 12),
       });
+      if (!ok) return shown;
+      shown = true;
       if (i < sequence.length - 1) {
         await new Promise((resolve) => {
           const gap = setTimeout(resolve, LINE_GAP_MS);
@@ -158,7 +171,7 @@ export function createSpeechBubbles() {
         });
       }
     }
-    return true;
+    return shown;
   }
 
   return {
@@ -171,7 +184,11 @@ export function createSpeechBubbles() {
       for (const [id, entry] of active) {
         const actor = next.battle?.actors?.find((item) => item.id === id);
         if (!actor || actor.x == null) clearActor(id);
-        else entry.actor = actor;
+        else {
+          entry.actor = actor;
+          // Drop mid-speech if the speaker ducks behind a wall / fog.
+          if (!observable(actor)) clearActor(id);
+        }
       }
       place();
     },

@@ -4,7 +4,11 @@ import {readFile, readdir} from 'node:fs/promises';
 import {sessionRequest} from '../worker/session.mjs';
 import {newBattle} from '../dist/combat.mjs';
 import {trainingMap, trainingActors} from '../dist/encounters.mjs';
-import {proximityGain} from '../dist/spatial-voice-math.mjs';
+import {
+  proximityGain, proximityGainWithWalls, WALL_MUFFLE, voiceBlockedByWalls,
+  enclosureFactor, voiceEnclosure, echoWetGain, MAX_VOICE_ECHO,
+} from '../dist/spatial-voice-math.mjs';
+import {mapLineClear, addWall, addDoor, addWindow} from '../dist/map-walls.mjs';
 
 const db = new DatabaseSync(':memory:');
 db.exec('PRAGMA foreign_keys=ON');
@@ -179,9 +183,52 @@ delete env.CLOUDFLARE_API_TOKEN;
 delete env.TURN_DISABLED;
 
 assert.equal(proximityGain(0), 1);
-assert.equal(proximityGain(35), 1);
-assert.ok(proximityGain(40) > 0 && proximityGain(40) < 1);
-assert.equal(proximityGain(45), 0);
-assert.equal(proximityGain(50), 0);
+assert.equal(proximityGain(25), 1, "full volume nearby");
+assert.ok(proximityGain(40) < 1 && proximityGain(40) > 0.7, "a little quieter by 40 ft");
+assert.ok(proximityGain(70) > 0.15 && proximityGain(70) < 0.55, "noticeably quieter mid-far");
+assert.ok(proximityGain(90) > 0 && proximityGain(90) < 0.2, "soft near cutoff");
+assert.equal(proximityGain(100), 0, "silent at 100 ft");
+assert.equal(proximityGain(120), 0);
 
-console.log('Spatial voice auth, ICE/TURN, signaling, and proximity math passed.');
+// Walls / closed doors mute proximity voice; windows and open doors do not.
+const voiceMap = {cols: 10, rows: 10};
+const voiceBattle = {wallData: {manual: true, walls: [], doors: []}, terrain: {}};
+assert.equal(voiceBlockedByWalls(voiceMap, voiceBattle, {x: 1, y: 1}, {x: 3, y: 1}, mapLineClear), false);
+addWall(voiceBattle.wallData, 2, 1, 2, 2);
+assert.equal(voiceBlockedByWalls(voiceMap, voiceBattle, {x: 1, y: 1}, {x: 3, y: 1}, mapLineClear), true, 'wall occludes voice');
+assert.ok(Math.abs(proximityGainWithWalls(10, true) - WALL_MUFFLE) < 1e-9, 'near voice through a wall is muffled, not silent');
+assert.equal(proximityGainWithWalls(10, false), 1, 'clear line stays full volume nearby');
+assert.equal(proximityGainWithWalls(120, true), 0, 'out of range stays silent even through walls');
+voiceBattle.wallData.walls = [];
+const closed = addDoor(voiceBattle.wallData, 2, 1, 2, 2, 'closed');
+assert.equal(voiceBlockedByWalls(voiceMap, voiceBattle, {x: 1, y: 1}, {x: 3, y: 1}, mapLineClear), true, 'closed door muffles voice');
+closed.state = 'open';
+assert.equal(voiceBlockedByWalls(voiceMap, voiceBattle, {x: 1, y: 1}, {x: 3, y: 1}, mapLineClear), false, 'open door allows clear voice');
+voiceBattle.wallData.doors = [];
+addWindow(voiceBattle.wallData, 2, 1, 2, 2);
+assert.equal(voiceBlockedByWalls(voiceMap, voiceBattle, {x: 1, y: 1}, {x: 3, y: 1}, mapLineClear), false, 'window allows clear voice');
+
+// Enclosed rooms get a soft echo send; open maps stay dry.
+const openMap = {cols: 20, rows: 20};
+const openBattle = {wallData: {manual: true, walls: [], doors: []}, terrain: {}};
+assert.ok(enclosureFactor(openMap, openBattle, {x: 10, y: 10}, mapLineClear) < 0.2, 'open field is barely enclosed');
+assert.equal(echoWetGain(0), 0, 'no enclosure → dry');
+assert.equal(echoWetGain(1), MAX_VOICE_ECHO, 'full enclosure hits the soft wet cap');
+assert.ok(echoWetGain(0.4) > 0 && echoWetGain(0.4) < MAX_VOICE_ECHO * 0.5, 'partial enclosure stays subtle');
+
+const roomBattle = {wallData: {manual: true, walls: [], doors: []}, terrain: {}};
+// 3×3 cell closet around (5,5): walls on the perimeter edges (vertex coords).
+for (let x = 4; x <= 7; x++) {
+  addWall(roomBattle.wallData, x, 4, x + 1, 4);
+  addWall(roomBattle.wallData, x, 7, x + 1, 7);
+}
+for (let y = 4; y <= 7; y++) {
+  addWall(roomBattle.wallData, 4, y, 4, y + 1);
+  addWall(roomBattle.wallData, 7, y, 7, y + 1);
+}
+const roomEnc = enclosureFactor(openMap, roomBattle, {x: 5, y: 5}, mapLineClear);
+assert.ok(roomEnc > 0.55, `small room should feel enclosed (got ${roomEnc})`);
+assert.ok(voiceEnclosure(openMap, roomBattle, {x: 5, y: 5}, {x: 5, y: 5}, mapLineClear) > 0.55, 'same-room blend stays enclosed');
+assert.ok(echoWetGain(roomEnc) > 0.05 && echoWetGain(roomEnc) <= MAX_VOICE_ECHO, 'room wet mix is noticeable but capped');
+
+console.log('Spatial voice auth, ICE/TURN, signaling, proximity math, wall muffling, and room echo passed.');

@@ -15,6 +15,14 @@ export function actorCells(actor) {
 }
 export const containsCell=(actor,x,y)=>x>=actor.x && y>=actor.y && x<actor.x+tokenSize(actor) && y<actor.y+tokenSize(actor);
 export const overlaps=(a,b)=>a.x<b.x+tokenSize(b) && b.x<a.x+tokenSize(a) && a.y<b.y+tokenSize(b) && b.y<a.y+tokenSize(a);
-export const spaceDistance=(a,b)=>Math.max(0,a.x-(b.x+tokenSize(b)-1),b.x-(a.x+tokenSize(a)-1),a.y-(b.y+tokenSize(b)-1),b.y-(a.y+tokenSize(a)-1))*5;
+/** Planar Chebyshev distance in feet (no elevation). */
+export const planarDistance=(a,b)=>Math.max(0,a.x-(b.x+tokenSize(b)-1),b.x-(a.x+tokenSize(a)-1),a.y-(b.y+tokenSize(b)-1),b.y-(a.y+tokenSize(a)-1))*5;
+/** 3D Chebyshev: max(planar, |ΔabsoluteAltitude|). Uses cached absoluteAltitudeFt when set. */
+export function spaceDistance(a,b){
+  const planar=planarDistance(a,b);
+  const az=Number.isFinite(a?.absoluteAltitudeFt)?a.absoluteAltitudeFt:(Number(a?.altitudeFt)||0);
+  const bz=Number.isFinite(b?.absoluteAltitudeFt)?b.absoluteAltitudeFt:(Number(b?.altitudeFt)||0);
+  return Math.max(planar,Math.abs(az-bz));
+}
 export const touchesArea=(actor,area)=>actorCells(actor).some(({x,y})=>area.has(x+':'+y));
 export const tokenRadius=(map,actor)=>map.size*(creatureSize(actor)==='T' ? .21 : tokenSize(actor)/2-.08);

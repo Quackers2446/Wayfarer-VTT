@@ -1,10 +1,11 @@
 /** Shared map-template load / save / apply for Map Studio and first-time populate. */
 import { accountRequest, accountState } from "./account-client.mjs";
-import { newBattle, placeToken, canStand, keyAt } from "./combat.mjs";
+import { makeActor, newBattle, placeToken, canStand, keyAt } from "./combat.mjs";
 import { actorCells } from "./actor-space.mjs";
 import { creatureActor } from "./encounters.mjs";
 import { normalizeFeature, markerFromFeature } from "./room-features.mjs";
 import { createSpawnMarker, spawnMarkers } from "./spawn-points.mjs";
+import { normalizeElevation } from "./elevation.mjs";
 
 export const TEMPLATE_VERSION = 1;
 const CACHE_KEY = "wayfarer-map-templates-v1";
@@ -28,6 +29,7 @@ export function emptyTemplate() {
     grid: null,
     wallData: null,
     fog: null,
+    elevation: null,
     spawns: [],
     actors: null,
     features: null,
@@ -48,7 +50,7 @@ function validWalls(v) {
     Array.isArray(v[type]) && v[type].length <= 2000 &&
     v[type].every((s) => s && typeof s === "object" &&
       ["x1", "y1", "x2", "y2"].every((k) => finitePoint(s[k])) &&
-      (type !== "doors" || (typeof s.id === "string" && ["open", "closed", "locked", "secret"].includes(s.state))))
+      (type !== "doors" || (typeof s.id === "string" && ["open", "closed", "locked", "secret", "window"].includes(s.state))))
   ));
 }
 
@@ -74,6 +76,11 @@ function validSpawn(entry) {
     typeof entry.name === "string" && entry.name.length > 0 && entry.name.length <= 40;
 }
 
+function validStringList(value, maxItems, maxLen) {
+  return Array.isArray(value) && value.length <= maxItems &&
+    value.every((line) => typeof line === "string" && line.length <= maxLen);
+}
+
 function validActorPlacement(entry) {
   return entry && typeof entry === "object" &&
     typeof entry.name === "string" && entry.name.length > 0 && entry.name.length <= 120 &&
@@ -87,7 +94,14 @@ function validActorPlacement(entry) {
     (entry.statName == null || (typeof entry.statName === "string" && entry.statName.length <= 120)) &&
     (entry.marker == null || (typeof entry.marker === "string" && entry.marker.length <= 4)) &&
     (entry.chained == null || typeof entry.chained === "boolean") &&
-    (entry.studioNotes == null || (typeof entry.studioNotes === "string" && entry.studioNotes.length <= 4000));
+    (entry.studioNotes == null || (typeof entry.studioNotes === "string" && entry.studioNotes.length <= 4000)) &&
+    (entry.altitudeFt == null || (Number.isFinite(entry.altitudeFt) && entry.altitudeFt >= 0 && entry.altitudeFt <= 10000)) &&
+    (entry.flySpeed == null || (Number.isFinite(entry.flySpeed) && entry.flySpeed >= 0 && entry.flySpeed <= 1000)) &&
+    (entry.hubId == null || (typeof entry.hubId === "string" && entry.hubId.length > 0 && entry.hubId.length <= 40)) &&
+    (entry.hubPatron == null || typeof entry.hubPatron === "boolean") &&
+    (entry.tokenArt == null || (typeof entry.tokenArt === "string" && entry.tokenArt.length <= 240)) &&
+    (entry.ambientLines == null || validStringList(entry.ambientLines, 12, 240)) &&
+    (entry.greetLines == null || validStringList(entry.greetLines, 8, 240));
 }
 
 /** Normalize / clamp a template payload. Returns null when invalid. */
@@ -104,6 +118,8 @@ export function normalizeTemplate(raw) {
   } : null);
   if (!validWalls(raw.wallData)) return null;
   if (!validFog(raw.fog)) return null;
+  const elevation = raw.elevation == null ? null : normalizeElevation(raw.elevation);
+  if (raw.elevation != null && elevation == null) return null;
   if (raw.spawns != null && (!Array.isArray(raw.spawns) || raw.spawns.length > 200 || !raw.spawns.every(validSpawn))) return null;
   if (raw.actors != null && (!Array.isArray(raw.actors) || raw.actors.length > 400 || !raw.actors.every(validActorPlacement))) return null;
   if (raw.features != null && (!Array.isArray(raw.features) || raw.features.length > 400)) return null;
@@ -134,11 +150,19 @@ export function normalizeTemplate(raw) {
       ...(a.marker ? { marker: String(a.marker).slice(0, 4) } : {}),
       ...(a.chained ? { chained: true } : {}),
       ...(a.studioNotes ? { studioNotes: String(a.studioNotes).slice(0, 4000) } : {}),
+      ...(Number.isFinite(a.altitudeFt) && a.altitudeFt > 0 ? { altitudeFt: Number(a.altitudeFt) } : {}),
+      ...(Number.isFinite(a.flySpeed) && a.flySpeed > 0 ? { flySpeed: Number(a.flySpeed) } : {}),
+      ...(a.hubId ? { hubId: String(a.hubId).slice(0, 40) } : {}),
+      ...(a.hubPatron ? { hubPatron: true } : {}),
+      ...(a.tokenArt ? { tokenArt: String(a.tokenArt).slice(0, 240) } : {}),
+      ...(Array.isArray(a.ambientLines) ? { ambientLines: a.ambientLines.map((line) => String(line).slice(0, 240)).slice(0, 12) } : {}),
+      ...(Array.isArray(a.greetLines) ? { greetLines: a.greetLines.map((line) => String(line).slice(0, 240)).slice(0, 8) } : {}),
     })),
     features: raw.features == null ? null : raw.features.map((f) => normalizeFeature(f, {
       moduleId: raw.moduleId, mapKey: raw.mapKey, regionId: f.regionId || f.origin,
     })),
     markers: raw.markers == null ? null : structuredClone(raw.markers).slice(0, 400),
+    elevation,
     notes,
     artworkId: artworkId ?? (typeof raw.artwork_id === "string" ? raw.artwork_id : null),
   };
@@ -168,6 +192,13 @@ export function captureTemplateFromBattle(battle, { notes = "", artworkId = null
         ...(a.marker ? { marker: a.marker } : {}),
         ...(a.chained ? { chained: true } : {}),
         ...(a.studioNotes || a.notes ? { studioNotes: a.studioNotes || a.notes } : {}),
+        ...(Number.isFinite(a.altitudeFt) && a.altitudeFt > 0 ? { altitudeFt: a.altitudeFt } : {}),
+        ...(Number.isFinite(a.flySpeed) && a.flySpeed > 0 ? { flySpeed: a.flySpeed } : {}),
+        ...(a.hubId ? { hubId: a.hubId } : {}),
+        ...(a.hubPatron ? { hubPatron: true } : {}),
+        ...(a.tokenArt ? { tokenArt: a.tokenArt } : {}),
+        ...(Array.isArray(a.ambientLines) ? { ambientLines: a.ambientLines } : {}),
+        ...(Array.isArray(a.greetLines) ? { greetLines: a.greetLines } : {}),
       };
     });
   const features = Array.isArray(battle.features) ? battle.features.map((f) => structuredClone(f)) : [];
@@ -179,13 +210,25 @@ export function captureTemplateFromBattle(battle, { notes = "", artworkId = null
     ...(battle.gridOverlay != null ? { gridOverlay: battle.gridOverlay } : {}),
     ...(battle.gridSquareFt === 5 || battle.gridSquareFt === 10 ? { gridSquareFt: battle.gridSquareFt } : {}),
   };
+  const elevation = Object.prototype.hasOwnProperty.call(battle, "ceilingFt") || Object.keys(battle.regionCeilings ?? {}).length
+    ? {
+        ceilingFt: battle.ceilingFt ?? null,
+        regions: { ...(battle.regionCeilings ?? {}) },
+      }
+    : null;
   return normalizeTemplate({
     version: TEMPLATE_VERSION,
     grid: Object.keys(grid).length ? grid : null,
     wallData: battle.wallData ? structuredClone(battle.wallData) : null,
-    fog: (battle.fogEnabled != null || battle.fogSettings)
-      ? { fogEnabled: Boolean(battle.fogEnabled), fogSettings: battle.fogSettings ? structuredClone(battle.fogSettings) : undefined }
-      : null,
+    fog: battle.fogCleared
+      ? null
+      : (battle.fogEnabled || battle.fogSettings)
+        ? {
+            fogEnabled: Boolean(battle.fogEnabled),
+            fogSettings: battle.fogSettings ? structuredClone(battle.fogSettings) : undefined,
+          }
+        : null,
+    elevation,
     spawns,
     actors,
     features,
@@ -195,10 +238,10 @@ export function captureTemplateFromBattle(battle, { notes = "", artworkId = null
   });
 }
 
-export function cacheTemplateLocally(module, mapKey, template) {
+export function cacheTemplateLocally(module, mapKey, template, updatedAt=Date.now()) {
   const cache = readCache();
   cache[templateStorageKey(module, mapKey)] = {
-    module, mapKey, template, updatedAt: Date.now(),
+    module, mapKey, template, updatedAt,
   };
   writeCache(cache);
 }
@@ -206,6 +249,14 @@ export function cacheTemplateLocally(module, mapKey, template) {
 export function readLocalTemplate(module, mapKey) {
   const entry = readCache()[templateStorageKey(module, mapKey)];
   return entry?.template ? normalizeTemplate(entry.template) : null;
+}
+
+/** Local cache row (template + updatedAt) for cross-floor merges. */
+export function readLocalTemplateEntry(module, mapKey) {
+  const entry = readCache()[templateStorageKey(module, mapKey)];
+  if (!entry?.template) return null;
+  const template = normalizeTemplate(entry.template);
+  return template ? { module: entry.module, mapKey: entry.mapKey, updatedAt: entry.updatedAt ?? 0, template } : null;
 }
 
 export function listLocalTemplates() {
@@ -241,47 +292,43 @@ export async function listMapTemplates() {
 
 const remoteMiss = new Set();
 
-export async function loadMapTemplate(module, mapKey) {
+export async function loadMapTemplateEntry(module,mapKey,{refresh=false}={}) {
   if (!module || !mapKey) return null;
-  const key = templateStorageKey(module, mapKey);
-  const local = readLocalTemplate(module, mapKey);
-  if (local) return local;
-  if (!accountState().user) return null;
-  if (remoteMiss.has(key)) return null;
+  const key = templateStorageKey(module,mapKey);
+  const local = readLocalTemplateEntry(module,mapKey);
+  if (!accountState().user || (!refresh && (local || remoteMiss.has(key)))) return local;
   try {
-    const remote = await accountRequest(templateApiPath(module, mapKey));
-    if (remote.template == null) {
-      remoteMiss.add(key);
-      return null;
-    }
+    const remote = await accountRequest(templateApiPath(module,mapKey));
     const template = normalizeTemplate(remote.template ?? remote);
-    if (template) {
-      remoteMiss.delete(key);
-      cacheTemplateLocally(module, mapKey, template);
-      return template;
-    }
-    remoteMiss.add(key);
-    return null;
+    if (!template || remote.template == null) return local;
+    const updatedAt = remote.updatedAt ?? 0;
+    if (local && local.updatedAt > updatedAt) return local;
+    remoteMiss.delete(key);
+    cacheTemplateLocally(module,mapKey,template,updatedAt);
+    return {module,mapKey,updatedAt,template};
   } catch (error) {
-    // Legacy 404 or transient errors — keep editing from local/empty.
     if (error?.status === 404) remoteMiss.add(key);
-    return null;
+    return local;
   }
 }
 
-export async function saveMapTemplate(module, mapKey, template) {
+export async function loadMapTemplate(module,mapKey) {
+  return (await loadMapTemplateEntry(module,mapKey))?.template ?? null;
+}
+
+export async function saveMapTemplate(module, mapKey, template, { skipRemote = false } = {}) {
   const normalized = normalizeTemplate(template);
   if (!normalized) throw new Error("This map template is invalid or too large.");
   cacheTemplateLocally(module, mapKey, normalized);
   remoteMiss.delete(templateStorageKey(module, mapKey));
-  if (!accountState().user) return { template: normalized, source: "local" };
+  if (skipRemote || !accountState().user) return { template: normalized, source: "local" };
   if (!accountState().betaAdmin) throw new Error("Only a beta admin can publish map templates.");
   const remote = await accountRequest(templateApiPath(module, mapKey), {
     method: "PUT",
     body: { template: normalized },
   });
   const saved = normalizeTemplate(remote.template ?? normalized);
-  cacheTemplateLocally(module, mapKey, saved);
+  cacheTemplateLocally(module, mapKey, saved, remote.updatedAt ?? Date.now());
   return { template: saved, source: "remote" };
 }
 
@@ -311,7 +358,7 @@ export async function uploadTemplateArtwork(module, mapKey, blob) {
 export async function applyMapTemplate(map, battle, template, { loadActors = true } = {}) {
   const normalized = normalizeTemplate(template);
   if (!normalized || !battle || !map) return { applied: false };
-  const flags = { actors: false, features: false, spawns: false, walls: false, fog: false, grid: false };
+  const flags = { actors: false, features: false, spawns: false, walls: false, fog: false, grid: false, elevation: false };
 
   if (normalized.grid) {
     if (normalized.grid.gridManual) battle.gridManual = structuredClone(normalized.grid.gridManual);
@@ -336,7 +383,19 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
     if (normalized.fog.fogSettings) {
       battle.fogSettings = { ...battle.fogSettings, ...structuredClone(normalized.fog.fogSettings) };
     }
+    battle.fogCleared = false;
     flags.fog = true;
+  } else if (Object.prototype.hasOwnProperty.call(normalized, "fog") && normalized.fog == null) {
+    battle.fogEnabled = false;
+    battle.fogSettings = undefined;
+    battle.fogCleared = true;
+    flags.fog = true;
+  }
+
+  if (normalized.elevation) {
+    battle.ceilingFt = normalized.elevation.ceilingFt;
+    battle.regionCeilings = { ...(normalized.elevation.regions ?? {}) };
+    flags.elevation = true;
   }
 
   if (Array.isArray(normalized.spawns) && normalized.spawns.length) {
@@ -381,25 +440,63 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
   if (normalized.actors != null) {
     flags.actors = true;
     if (loadActors) {
+      // Template actors replace prior non-party tokens (same source-of-truth as features).
+      // Party tokens stay so travel/party ledgers are not wiped mid-apply.
+      battle.actors = (battle.actors ?? []).filter((a) => a.side === "party");
       const occupied = new Set(
-        (battle.actors ?? []).filter((a) => Number.isInteger(a.x)).flatMap((a) => actorCells(a).map((c) => keyAt(c.x, c.y))),
+        battle.actors.filter((a) => Number.isInteger(a.x)).flatMap((a) => actorCells(a).map((c) => keyAt(c.x, c.y))),
       );
       for (const [index, placement] of normalized.actors.entries()) {
         try {
           const lookupName = placement.statName || placement.name;
-          const base = await creatureActor({
-            name: lookupName,
-            source: placement.source || "MM",
-            side: placement.side,
-            hp: placement.maxHp ?? placement.hp,
-          });
-          if (!base) continue;
-          const actor = structuredClone(base);
+          let actor = null;
+          try {
+            const base = await creatureActor({
+              name: lookupName,
+              source: placement.source || "MM",
+              side: placement.side,
+              hp: placement.maxHp ?? placement.hp,
+            });
+            if (base) {
+              actor = structuredClone(base);
+              actor.side = placement.side || base.side || "hostile";
+              actor.name = placement.name || base.name;
+              if (placement.statName) actor.statName = placement.statName;
+              else if (lookupName && lookupName !== actor.name) actor.statName = lookupName;
+            }
+          } catch {
+            actor = null;
+          }
+          // Hub / studio placements keep coords even when bestiary lookup fails.
+          if (!actor && (map.module === "YPHub" || placement.hubId || placement.hubPatron)) {
+            const maxHp = placement.maxHp ?? placement.hp ?? 8;
+            actor = makeActor({
+              name: placement.name || lookupName || "Patron",
+              side: placement.side || "neutral",
+              creatureType: "humanoid",
+              hp: placement.hp ?? maxHp,
+              maxHp,
+              ac: placement.ac ?? 10,
+              initiative: 0,
+              dex: 10,
+              x: placement.x,
+              y: placement.y,
+              ...(placement.statName ? { statName: placement.statName } : lookupName ? { statName: lookupName } : {}),
+              ...(placement.source ? { source: placement.source } : {}),
+              ...(placement.hubId ? { hubId: placement.hubId } : {}),
+              ...(placement.hubPatron ? { hubPatron: true } : {}),
+              ...(placement.tokenArt ? { tokenArt: placement.tokenArt } : {}),
+              ...(Array.isArray(placement.ambientLines) ? { ambientLines: placement.ambientLines } : {}),
+              ...(Array.isArray(placement.greetLines) ? { greetLines: placement.greetLines } : {}),
+              attacks: [],
+            });
+          }
+          if (!actor) {
+            battle.unplacedScene ??= {};
+            battle.unplacedScene.template = (battle.unplacedScene.template ?? 0) + 1;
+            continue;
+          }
           actor.id = "template:" + (map.key || map.id) + ":" + index + ":" + crypto.randomUUID().slice(0, 8);
-          actor.side = placement.side || base.side || "hostile";
-          actor.name = placement.name || base.name;
-          if (placement.statName) actor.statName = placement.statName;
-          else if (lookupName && lookupName !== actor.name) actor.statName = lookupName;
           const maxHp = placement.maxHp ?? placement.hp;
           if (maxHp != null) actor.maxHp = maxHp;
           if (placement.hp != null) actor.hp = placement.hp;
@@ -409,6 +506,13 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
           if (placement.marker) actor.marker = placement.marker;
           if (placement.chained) actor.chained = true;
           if (placement.studioNotes) actor.studioNotes = placement.studioNotes;
+          if (Number.isFinite(placement.flySpeed) && placement.flySpeed > 0) actor.flySpeed = placement.flySpeed;
+          if (Number.isFinite(placement.altitudeFt) && placement.altitudeFt > 0) actor.altitudeFt = placement.altitudeFt;
+          if (placement.hubId) actor.hubId = placement.hubId;
+          if (placement.hubPatron) actor.hubPatron = true;
+          if (placement.tokenArt) actor.tokenArt = placement.tokenArt;
+          if (Array.isArray(placement.ambientLines)) actor.ambientLines = placement.ambientLines;
+          if (Array.isArray(placement.greetLines)) actor.greetLines = placement.greetLines;
           const cell = canStand(battle, actor, placement.x, placement.y, map)
             ? { x: placement.x, y: placement.y }
             : null;

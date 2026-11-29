@@ -1,6 +1,7 @@
-import {tokenAtPoint} from './grid-view.mjs';
+import {tokenAtPoint, featureAtPoint} from './grid-view.mjs';
 import {cellCenter} from './map-grid.mjs';
 import {tokenRadius} from './actor-space.mjs';
+import {doorInteractPrompt, doorWithinReach, interactableDoorAt} from './map-walls.mjs';
 
 export function createTokenHover(onHover) {
   let view,point,tooltip,hovered;
@@ -11,29 +12,87 @@ export function createTokenHover(onHover) {
   }
   const id='token-name-tooltip';
   function hide() {
+    // Drop target classes before hover notify so cursor restore does not still see door-target.
+    if(view?.surface) clearTargets(view.surface);
     setHovered(undefined);
     if(tooltip) tooltip.hidden=true;
     if(view?.surface?.getAttribute('aria-describedby')===id) view.surface.removeAttribute('aria-describedby');
   }
+  function clearTargets(surface) {
+    surface.classList.remove('door-target','feature-target');
+    delete surface.dataset.doorCursor;
+  }
   function clear() {point=null;hide();}
-  function refresh() {
-    if(!point || !view?.surface?.isConnected || view.gesturing() || document.elementFromPoint(point.x,point.y)!==view.surface) {hide();return;}
-    const {map,battle,surface,visible}=view,bounds=surface.getBoundingClientRect();
-    const x=(point.x-bounds.left)*map.width/bounds.width,y=(point.y-bounds.top)*map.height/bounds.height;
-    const actor=tokenAtPoint(map,battle,x,y,visible);
-    if(!actor) {hide();return;}
-    setHovered(actor.id);
+  function ensureTooltip() {
     if(!tooltip) {
       tooltip=document.createElement('div');tooltip.id=id;tooltip.className='token-name-tooltip';tooltip.setAttribute('role','tooltip');document.body.append(tooltip);
     }
-    tooltip.textContent=actor.name;tooltip.dataset.actor=actor.id;tooltip.hidden=false;surface.setAttribute('aria-describedby',id);
-    const [cx,cy]=cellCenter(map,actor),frame=surface.closest('.board-frame').getBoundingClientRect();
-    const width=tooltip.offsetWidth,height=tooltip.offsetHeight,screenX=bounds.left+cx/map.width*bounds.width,screenY=bounds.top+cy/map.height*bounds.height;
-    const radius=tokenRadius(map,actor)/map.height*bounds.height;
+    return tooltip;
+  }
+  function placeTooltip(map,surface,cx,cy,radiusPx) {
+    const tip=ensureTooltip();
+    tip.hidden=false;surface.setAttribute('aria-describedby',id);
+    const bounds=surface.getBoundingClientRect();
+    const frame=surface.closest('.board-frame')?.getBoundingClientRect() ?? bounds;
+    const width=tip.offsetWidth,height=tip.offsetHeight;
+    const screenX=bounds.left+cx/map.width*bounds.width;
+    const screenY=bounds.top+cy/map.height*bounds.height;
     const left=Math.max(8,frame.left+4),right=Math.min(innerWidth-8,frame.right-4),top=Math.max(8,frame.top+4),bottom=Math.min(innerHeight-8,frame.bottom-4);
-    tooltip.style.left=Math.max(left,Math.min(right-width,screenX-width/2))+'px';
-    const above=screenY-radius-height-7;
-    tooltip.style.top=Math.max(top,Math.min(bottom-height,above>=top ? above : screenY+radius+7))+'px';
+    tip.style.left=Math.max(left,Math.min(right-width,screenX-width/2))+'px';
+    const above=screenY-radiusPx-height-7;
+    tip.style.top=Math.max(top,Math.min(bottom-height,above>=top ? above : screenY+radiusPx+7))+'px';
+  }
+  function refresh() {
+    if(!point || !view?.surface?.isConnected || view.gesturing() || document.elementFromPoint(point.x,point.y)!==view.surface) {hide();return;}
+    const {map,battle,surface,visible,markers,wallData,fog,revealSecret,combat,sight,listener}=view,bounds=surface.getBoundingClientRect();
+    const x=(point.x-bounds.left)*map.width/bounds.width,y=(point.y-bounds.top)*map.height/bounds.height;
+    const actor=tokenAtPoint(map,battle,x,y,visible);
+    clearTargets(surface);
+    if(actor) {
+      setHovered(actor.id);
+      const tip=ensureTooltip();
+      const absolute=Number.isFinite(actor.absoluteAltitudeFt)?actor.absoluteAltitudeFt:(Number(actor.altitudeFt)||0);
+      const altitude=absolute>0?` · ${absolute} ft up`:'';
+      tip.textContent=actor.name+altitude;tip.dataset.actor=actor.id;delete tip.dataset.feature;delete tip.dataset.door;
+      const [cx,cy]=cellCenter(map,actor);
+      const radius=tokenRadius(map,actor)/map.height*bounds.height;
+      placeTooltip(map,surface,cx,cy,radius);
+      return;
+    }
+    const cw=map.cellWidth??map.size,ch=map.cellHeight??map.size;
+    const gx=(x-(map.offsetX??0))/cw,gy=(y-(map.offsetY??0))/ch;
+    const door=interactableDoorAt(wallData ?? battle?.wallData, gx, gy, undefined, {
+      fog:Boolean(fog),
+      fogOn:Boolean(fog),
+      revealSecret:Boolean(revealSecret),
+      sight:fog ? sight : null,
+    });
+    if(door) {
+      surface.classList.add('door-target');
+      surface.dataset.doorCursor = door.state === 'open' ? 'doorExit' : 'doorEnter';
+      setHovered('door:'+door.id);
+      const tip=ensureTooltip();
+      const reachActor = listener || null;
+      const inReach = !reachActor || doorWithinReach(reachActor, door, 5);
+      tip.textContent=doorInteractPrompt(door,{combat:Boolean(combat), inReach}) || 'Door';
+      tip.dataset.door=door.id;delete tip.dataset.actor;delete tip.dataset.feature;
+      tip.hidden=false;
+      surface.setAttribute('aria-describedby',id);
+      return;
+    }
+    const feature=featureAtPoint(map, markers ?? battle?.markers ?? [], x, y);
+    if(feature) {
+      setHovered('feature:'+feature.id);
+      surface.classList.add('feature-target');
+      const tip=ensureTooltip();
+      const detail=(feature.surfaceText || feature.detail || '').trim();
+      tip.textContent=detail && detail !== feature.name ? `${feature.name} — ${detail}` : (feature.name || 'Feature');
+      tip.dataset.feature=feature.id;delete tip.dataset.actor;delete tip.dataset.door;
+      const [cx,cy]=cellCenter(map,feature);
+      placeTooltip(map,surface,cx,cy,map.size*0.35/map.height*bounds.height);
+      return;
+    }
+    hide();
   }
   document.addEventListener('pointermove',event=>{
     if(event.target!==view?.surface || event.pointerType==='touch' || event.buttons) {clear();return;}

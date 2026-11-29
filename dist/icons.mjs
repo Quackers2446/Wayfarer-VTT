@@ -1,7 +1,11 @@
 const paths = {
   sword:'<path d="m14 3 7-1-1 7L9 20l-5-5L14 3zm-6 9 4 4M3 22l4-4M2 15l7 7"/>',
-  bow:'<path d="M4 3c10-3 20 7 17 17L4 3zm0 0L2 22l19-2M3 21 17 7m-3 0h3v3"/>',
-  fist:'<path d="M8 13V5a2 2 0 0 1 4 0v6m0-6a2 2 0 0 1 4 0v6m0-4a2 2 0 0 1 4 0v7c0 4-2 7-6 7h-3c-2 0-3-1-4-3l-4-6c-1-2 2-4 3-2l2 3zm2 8v2m7-2v2"/>',
+  // Drawn bow: limbs + one pulled string (no resting chord) + arrow.
+  bow: '<path d="M7 3c7-.8 12 4.5 13 9"/><path d="M7 21c7 .8 12-4.5 13-9"/><path d="M7 3 4.8 12 7 21"/><path d="M5.2 12H19"/><path d="M16.2 9.6 21 12l-4.8 2.4"/>',
+  // Open hand (interact / use) — four fingers + separate thumb, no fused pinky.
+  hand: '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2"/><path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2"/><path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-1.35-5.45-3.5l-1.1-2.4a2 2 0 0 1 3.5-1.9L10 14"/><path d="M14 14v-2"/>',
+  // Closed fist — knuckles + slender thumb branching from the left palm edge.
+  fist: '<path d="M8 11V8.2a1.35 1.35 0 0 1 2.7 0"/><path d="M10.7 10V7.2a1.35 1.35 0 0 1 2.7 0v2.8"/><path d="M13.4 9.5V7.6a1.35 1.35 0 0 1 2.7 0V11"/><path d="M16.1 10V9.1a1.35 1.35 0 0 1 2.7 0v4.1a5 5 0 0 1-5 5h-.85A5 5 0 0 1 8 13.2V11.6"/><path d="M8 11.6c-1.25.1-2 0.9-2 1.95 0 .9.6 1.55 1.55 1.7"/>',
   flame:'<path d="M13 2c2 7-4 7-1 11 2-1 3-3 3-5 7 7 6 14-3 14-8 0-11-7-5-13-1 5 0 5 1 6-2-7 5-8 5-13z"/>',
   potion:'<path d="M9 2h6m-5 0v6L4 17c-2 3 1 5 3 5h10c2 0 5-2 3-5l-6-9V2M6 14h12M8 18h3"/>',
   home: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
@@ -29,7 +33,12 @@ const paths = {
   check: '<path d="m5 12 4 4L19 6"/>',
   link: '<path d="M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-1.5 1.5m2.5 6a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l1.5-1.5"/>',
   flag: '<path d="M4 22V3m0 1c5-4 10 4 16 0v11c-6 4-11-4-16 0"/>',
-  footprints: '<path d="M8 13c1.8 0 3-1.9 3-4 0-1.8-.7-3.5-2-4.5C7.8 3.5 6 5.3 6 7.5c0 1.6.7 5.5 2 5.5zm0 3c-1.3 0-2 1-2 2.5S6.9 21 8 21s2-.9 2-2.5S9.3 16 8 16zm8-5c1.3 0 2-3.9 2-5.5 0-2.2-1.8-4-3-3-1.3 1-2 2.7-2 4.5 0 2.1 1.2 4 3 4zm0 3c-1.3 0-2 1-2 2.5s.9 2.5 2 2.5 2-1 2-2.5-.7-2.5-2-2.5z"/>',
+  // Staggered shoe soles (heel + ball) — reads as footprints, not blobs.
+  footprints: '<path d="M7.2 4.2c1.7-.2 3.1 1.1 3.1 2.9 0 1.2-.6 2.2-1.4 2.6-.6.3-1.3.2-1.8-.2C6.3 8.8 5.6 7.5 5.8 6c.1-1 .6-1.7 1.4-1.8z"/><path d="M5.6 11.2c1.1-.15 2.2.55 2.55 1.7.45 1.5-.35 3.1-1.7 3.55-1.1.35-2.25-.25-2.65-1.35-.5-1.4.2-2.95 1.45-3.5.1-.05.2-.1.35-.4z"/><path d="M16.5 8.2c1.7-.2 3.1 1.1 3.1 2.9 0 1.2-.6 2.2-1.4 2.6-.6.3-1.3.2-1.8-.2-.8-.7-1.5-2-1.3-3.5.1-1 .6-1.7 1.4-1.8z"/><path d="M14.9 15.2c1.1-.15 2.2.55 2.55 1.7.45 1.5-.35 3.1-1.7 3.55-1.1.35-2.25-.25-2.65-1.35-.5-1.4.2-2.95 1.45-3.5.1-.05.2-.1.35-.4z"/>',
+  // Simple hung door + knob for open/close hover.
+  door: '<path d="M6 21V5a2 2 0 0 1 2-2h9v18"/><path d="M4 21h16"/><circle cx="14" cy="12" r="1"/>',
+  doorEnter: '<path d="M10 7V4h10v16H10v-3M3 12h12m-4-4 4 4-4 4"/>',
+  doorExit: '<path d="M13 7V4H4v16h9v-3M9 12h12m-4-4 4 4-4 4"/>',
   award: '<circle cx="12" cy="8" r="5"/><path d="m9 12-2 9 5-3 5 3-2-9"/>',
   eye: '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.4"/>',
   sparkles: '<path d="M12 2l1.7 6.3L20 10l-6.3 1.7L12 18l-1.7-6.3L4 10l6.3-1.7L12 2zM19 13l.8 3.2L23 17l-3.2.8L19 21l-.8-3.2L15 17l3.2-.8L19 13z"/>',
@@ -44,4 +53,11 @@ const paths = {
 };
 export function icon(name, size = 19) {
   return '<svg class="icon" aria-hidden="true" width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + (paths[name] ?? paths.file) + '</svg>';
+}
+
+/** CSS cursor using an action glyph (hotspot near top-left of the icon). */
+export function iconCursor(name, { color = "#e8d48a", size = 28, hotspot = 4 } = {}) {
+  const body = paths[name] ?? paths.file;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${hotspot} ${hotspot}, crosshair`;
 }

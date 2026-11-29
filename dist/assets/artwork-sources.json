@@ -95,6 +95,15 @@
       "sourcePath": "user-provided kennel rock PNG",
       "notes": "Custom map prop for kennel ropes/tether. See assets/kennel/CREDITS.txt.",
       "sha256": "1b4581895c4d7531b175b76405f241a3cd64ac4473e28bb1e536455e5365e1f9"
+    },
+    {
+      "file": "assets/lmop-ambush/triboar-trail.jpg",
+      "title": "Triboar Trail — goblin ambush",
+      "publication": "Wayfarer local ambush map",
+      "sourcePath": "user-supplied trail ambush JPEG",
+      "notes": "Local LMoP Goblin Arrows ambush map. Confirm redistribution rights before public deploy. See assets/lmop-ambush/CREDITS.txt.",
+      "sha256": "af08db7224f257c2d343f616f032bdd0ec54c9f296477d88b0aed2e9abae2c15",
+      "grid": { "cols": 20, "rows": 20, "cellPx": 51.2, "width": 1024, "height": 1024 }
     }
   ]
 }

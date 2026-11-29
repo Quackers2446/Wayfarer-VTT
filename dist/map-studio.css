@@ -111,6 +111,20 @@ body:has(.map-studio-main) {
   overscroll-behavior: none;
 }
 
+/* Match play.css so wall/fog drawing hits #play-grid, not the raster canvas. */
+.map-studio-stage .board-raster {
+  pointer-events: none;
+}
+
+.map-studio-stage #play-grid {
+  pointer-events: auto;
+  z-index: 1;
+}
+
+.map-studio-stage .wall-editor-host {
+  z-index: 4;
+}
+
 .map-studio-board-chrome {
   position: absolute;
   z-index: 2;

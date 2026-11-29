@@ -1,6 +1,6 @@
 import {tokenSize} from './actor-space.mjs';
 import {actorIsUp,condition,hasFeature,occupies,keyAt,canSee} from './combat.mjs';
-import {getWallData,mapWalls,mapFloor} from './map-walls.mjs';
+import {doorBlocksVision,getWallData,mapWalls,mapFloor} from './map-walls.mjs';
 import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {exploredCells,rememberCells,saveExplored} from './fog-memory.mjs';
 import {actorPartyId} from './parties.mjs';
@@ -8,25 +8,39 @@ import {isCenterlineVisionZone,visionSegmentsForZone} from './spell-shapes.mjs';
 const cache=new WeakMap(),holders=new WeakMap(),combined=new WeakMap();
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 export const fogSettings=b=>({sharedVision:true,remember:true,opacity:1,exploredOpacity:.65,softness:2,blockMovement:true,...b.fogSettings});
+/** Normal (open / lit) sight — darkvision only extends this in darkness systems; never shrinks it. */
+export const DEFAULT_VISION_FT = 90;
+
 export function visionSettings(actor) {
-  const range=actor.astralVisage || hasFeature(actor,"Devil's Sight") ? 120 : Number.isFinite(actor.darkvision) ? Math.max(30,Math.min(120,actor.darkvision)) : 30;
-  return {enabled:true,range,angle:360,facing:0,...actor.vision};
+  // Open/lit baseline is 90 ft. Darkvision / Devil's Sight can raise the fog radius, never cut it.
+  const range = actor.astralVisage || hasFeature(actor, "Devil's Sight")
+    ? 120
+    : Number.isFinite(actor.darkvision)
+      ? Math.max(DEFAULT_VISION_FT, Math.min(120, actor.darkvision))
+      : DEFAULT_VISION_FT;
+  return { enabled: true, range, angle: 360, facing: 0, ...actor.vision };
 }
 function viewerPartyId(battle,controller) {
   if(controller==null) return null;
   const mine=battle.actors.find(actor=>actor.side==='party' && battle.controllers?.[actor.id]===controller);
   return mine ? actorPartyId(mine) : null;
 }
-export function visionActors(battle,controller) {
+export function visionActors(battle,controller,map) {
   const partyId=viewerPartyId(battle,controller);
+  const floor=map?.key;
   return battle.actors.filter(actor=>actor.side==='party' && actorIsUp(actor) && occupies(actor) && !condition(actor,'Asleep') && visionSettings(actor).enabled &&
+    (!floor || (actor.sceneKey ?? floor)===floor) &&
     (partyId==null || actorPartyId(actor)===partyId) &&
     (controller==null || fogSettings(battle).sharedVision || !battle.controllers?.[actor.id] || battle.controllers[actor.id]===controller));
 }
 export function blockingSegments(battle,map) {
   const data=getWallData(map,battle),walls=mapWalls(map,battle),segments=[];
   if(data && (data.manual || data.walls?.length || data.doors?.length)) {
-    segments.push(...(data.walls ?? []).filter(s=>s.blocksVision!==false),...(data.doors ?? []).filter(s=>s.state!=='open' && s.blocksVision!==false));
+    segments.push(
+      ...(data.walls ?? []).filter(s=>s.blocksVision!==false),
+      // Windows must stay see-through here (same rules as mapLineClear / doorBlocksVision).
+      ...(data.doors ?? []).filter(doorBlocksVision),
+    );
   } else if(walls?.rows) {
     for(let y=0;y<map.rows;y++)for(let x=0;x<map.cols;x++) if(mapFloor(map,x,y,battle)) {
       for(const [dx,dy,a,b] of [[-1,0,[x,y],[x,y+1]],[1,0,[x+1,y],[x+1,y+1]],[0,-1,[x,y],[x+1,y]],[0,1,[x,y+1],[x+1,y+1]]])
@@ -50,16 +64,20 @@ function memoryHolder(battle,id) {
 }
 function visibilityKey(battle,map) {
   return [map.key,map.cols,map.rows,battle.wallRevision,JSON.stringify(getWallData(map,battle)),JSON.stringify(battle.terrain),JSON.stringify(battle.spellZones),
-    ...visionActors(battle).map(a=>[a.id,a.x,a.y,tokenSize(a),a.astralVisage,JSON.stringify(a.vision),a.darkvision].join(':'))].join('/');
+    ...visionActors(battle,null,map).map(a=>[a.id,a.x,a.y,tokenSize(a),a.astralVisage,JSON.stringify(a.vision),a.darkvision].join(':'))].join('/');
 }
-function polygonFor(actor,segments,map) {
+function polygonFor(actor,segments) {
   const settings=visionSettings(actor),radius=clamp(Number(settings.range)||0,0,300)/5;
   if(!radius)return [];
   const size=tokenSize(actor);
   const origin={x:actor.x+size/2,y:actor.y+size/2},facing=(Number(settings.facing)||0)*Math.PI/180,half=clamp(Number(settings.angle)||360,1,360)*Math.PI/360;
+  const edges=segments
+    .filter(s=>Math.min(s.x1,s.x2)<=origin.x+radius && Math.max(s.x1,s.x2)>=origin.x-radius &&
+      Math.min(s.y1,s.y2)<=origin.y+radius && Math.max(s.y1,s.y2)>=origin.y-radius)
+    .map(segmentEnds);
   const angles=[];
   for(let i=0;i<=128;i++)angles.push(-half+i*half*2/128);
-  for(const segment of segments)for(const p of segmentEnds(segment)) {
+  for(const edge of edges)for(const p of edge) {
     if(Math.hypot(p.x-origin.x,p.y-origin.y)>radius+1)continue;
     const angle=Math.atan2(p.y-origin.y,p.x-origin.x)-facing;
     for(const offset of [-.00001,0,.00001]) {let a=Math.atan2(Math.sin(angle+offset),Math.cos(angle+offset));if(Math.abs(a)<=half)angles.push(a);}
@@ -67,7 +85,7 @@ function polygonFor(actor,segments,map) {
   angles.sort((a,b)=>a-b);
   const points=angles.map(angle=>{
     const to={x:origin.x+Math.cos(angle+facing)*radius,y:origin.y+Math.sin(angle+facing)*radius};let best=to,distance=1;
-    for(const wall of segments) {const hit=segmentIntersection(origin,to,...segmentEnds(wall));if(hit && hit.t>1e-7 && hit.t<distance){distance=hit.t;best=hit;}}
+    for(const [a,b] of edges) {const hit=segmentIntersection(origin,to,a,b);if(hit && hit.t>1e-7 && hit.t<distance){distance=hit.t;best=hit;}}
     return {x:best.x,y:best.y};
   });
   return half<Math.PI ? [origin,...points] : points;
@@ -75,56 +93,131 @@ function polygonFor(actor,segments,map) {
 function inside(point,polygon) {
   let result=false;for(let i=0,j=polygon.length-1;i<polygon.length;j=i++) {const a=polygon[i],b=polygon[j];if((a.y>point.y)!==(b.y>point.y) && point.x<(b.x-a.x)*(point.y-a.y)/(b.y-a.y)+a.x)result=!result;}return result;
 }
+function actorVision(battle,map,actor,segments,position) {
+  const origin=position ? {...actor,...position} : actor;
+  // Grid-based spell obscuration still needs integer cells.
+  const rulesActor=position ? {...actor,x:Math.round(position.x),y:Math.round(position.y)} : actor;
+  const zones=(battle.spellZones??[]).filter(z=>z.blocksVision!==false && (z.name!=='Darkness' || !(actor.astralVisage || hasFeature(actor,"Devil's Sight"))));
+  const inZone=zones.some(z=>z.cells.includes(keyAt(rulesActor.x,rulesActor.y)));
+  const {x:ox,y:oy}=origin;
+  const polygon=inZone
+    ? [{x:ox,y:oy},{x:ox+1,y:oy},{x:ox+1,y:oy+1},{x:ox,y:oy+1}]
+    : polygonFor(origin,[...segments,...zones.flatMap(visionSegmentsForZone)]);
+  const visible=new Set(),r=Math.ceil(clamp(Number(visionSettings(actor).range)||0,0,300)/5)+4;
+  for(let y=Math.max(0,Math.floor(oy)-r);y<Math.min(map.rows,oy+r+1);y++)
+    for(let x=Math.max(0,Math.floor(ox)-r);x<Math.min(map.cols,ox+r+1);x++) {
+      // The fractional raycast already checks physical walls for the presentation frame.
+      if(mapFloor(map,x,y,battle) && inside({x:x+.5,y:y+.5},polygon) &&
+        (position && !zones.length || canSee(battle,rulesActor,{x,y},map))) visible.add(keyAt(x,y));
+    }
+  // Wall/ring tiles sit on the occluder centerline and remain visible at their near face.
+  if(!inZone)for(const zone of zones) {
+    if(!isCenterlineVisionZone(zone))continue;
+    for(const cell of zone.cells??[]) {
+      const [x,y]=String(cell).split(':').map(Number);
+      if(!Number.isFinite(x)||!Number.isFinite(y)||!mapFloor(map,x,y,battle))continue;
+      if(Math.hypot(x+0.5-(ox+tokenSize(actor)/2),y+0.5-(oy+tokenSize(actor)/2))>r)continue;
+      if(canSee(battle,rulesActor,{x,y},map))visible.add(keyAt(x,y));
+    }
+  }
+  if(polygon.length)visible.add(keyAt(rulesActor.x,rulesActor.y));
+  return {polygon,visible};
+}
 export function visionData(battle,map) {
   const key=visibilityKey(battle,map),old=cache.get(battle);if(old?.key===key)return old;
   const segments=blockingSegments(battle,map),perActor=new Map(),all=new Set();
   // Include map edges so no visibility ray escapes the artwork.
   segments.push({x1:0,y1:0,x2:map.cols,y2:0},{x1:map.cols,y1:0,x2:map.cols,y2:map.rows},{x1:map.cols,y1:map.rows,x2:0,y2:map.rows},{x1:0,y1:map.rows,x2:0,y2:0});
-  for(const actor of visionActors(battle)) {
-    const zones=(battle.spellZones??[]).filter(z=>z.blocksVision!==false).filter(z=>z.name!=='Darkness' || !(actor.astralVisage || hasFeature(actor,"Devil's Sight")));
-    // Walls/rings occlude along cell-center polylines so their own tiles (and spell FX) stay visible.
-    const zoneSegments=zones.flatMap(visionSegmentsForZone);
-    const inZone=zones.some(z=>z.cells.includes(keyAt(actor.x,actor.y)));
-    const polygon=inZone ? [{x:actor.x,y:actor.y},{x:actor.x+1,y:actor.y},{x:actor.x+1,y:actor.y+1},{x:actor.x,y:actor.y+1}] : polygonFor(actor,[...segments,...zoneSegments],map),visible=new Set(),r=Math.ceil(clamp(Number(visionSettings(actor).range)||0,0,300)/5)+4;
-    for(let y=Math.max(0,actor.y-r);y<Math.min(map.rows,actor.y+r+1);y++)for(let x=Math.max(0,actor.x-r);x<Math.min(map.cols,actor.x+r+1);x++)
-      if(mapFloor(map,x,y,battle) && inside({x:x+.5,y:y+.5},polygon) && canSee(battle,actor,{x,y},map)) {visible.add(keyAt(x,y));all.add(keyAt(x,y));}
-    // Wall/ring tiles sit on the occluder centerline — still reveal them when canSee reaches that face.
-    if(!inZone)for(const zone of zones){
-      if(!isCenterlineVisionZone(zone))continue;
-      for(const cell of zone.cells??[]){
-        const [x,y]=String(cell).split(':').map(Number);
-        if(!Number.isFinite(x)||!Number.isFinite(y)||!mapFloor(map,x,y,battle))continue;
-        if(Math.hypot(x+0.5-(actor.x+tokenSize(actor)/2),y+0.5-(actor.y+tokenSize(actor)/2))>r)continue;
-        if(canSee(battle,actor,{x,y},map)){visible.add(keyAt(x,y));all.add(keyAt(x,y));}
-      }
-    }
-    // A token's own square is visible even if it is exactly on a wall endpoint.
-    if(polygon.length){visible.add(keyAt(actor.x,actor.y));all.add(keyAt(actor.x,actor.y));}
-    perActor.set(actor.id,{polygon,visible});
+  for(const actor of visionActors(battle,null,map)) {
+    const view=actorVision(battle,map,actor,segments);
+    perActor.set(actor.id,view);
+    for(const cell of view.visible)all.add(cell);
   }
-  const data={key,perActor,all,views:new Map()};cache.set(battle,data);return data;
+  const data={key,segments,perActor,all,views:new Map()};cache.set(battle,data);return data;
+}
+function mergeViews(actors,viewFor) {
+  const visible=new Set(),polygons=[];
+  for(const actor of actors) {
+    const view=viewFor(actor);
+    if(!view)continue;
+    polygons.push(view.polygon);
+    for(const cell of view.visible)visible.add(cell);
+  }
+  return {visible,polygons};
 }
 export function viewerVision(battle,map,controller) {
-  const data=visionData(battle,map),actors=visionActors(battle,controller),key=actors.map(a=>a.id).join('|');
-  if(!data.views.has(key)) {
-    const visible=new Set(),polygons=[];
-    for(const actor of actors) {const view=data.perActor.get(actor.id);if(view){polygons.push(view.polygon);for(const cell of view.visible)visible.add(cell);}}
-    data.views.set(key,{visible,polygons});
-  }
+  const data=visionData(battle,map),actors=visionActors(battle,controller,map),key=actors.map(a=>a.id).join('|');
+  if(!data.views.has(key))data.views.set(key,mergeViews(actors,actor=>data.perActor.get(actor.id)));
   return data.views.get(key);
 }
-export function rememberDynamicVision(battle,map) {
+
+/** Presentation-only sight and exploration while the board interpolates token positions. */
+export function createMovingFog(now=()=>performance.now()) {
+  let scope,frame,stationary,animatedMemory,nextSample=0;
+  return {
+    get active() {return animatedMemory!==undefined;},
+    sample(battle,map,controller,roomId,motion) {
+      const actors=visionActors(battle,controller,map);
+      const viewScope=JSON.stringify([roomId,map.key,map.cols,map.rows,controller,viewerPartyId(battle,controller),fogSettings(battle).sharedVision]);
+      if(scope!==viewScope) {
+        scope=viewScope;frame=stationary=animatedMemory=undefined;nextSample=0;
+      }
+      const moving=actors.some(actor=>motion.moving(actor.id));
+      const settings=fogSettings(battle);
+      if(!moving) {
+        const vision=viewerVision(battle,map,controller),memory=viewerMemory(battle,map,controller);
+        const signature=JSON.stringify(settings);
+        if(animatedMemory || stationary?.vision!==vision || stationary.memory!==memory ||
+          stationary.revision!==memory.revision || stationary.signature!==signature) {
+          animatedMemory=undefined;
+          stationary={vision,memory,revision:memory.revision,signature,bytes:memory.bytes.slice()};
+          frame={...vision,memory,settings};
+        }
+        return frame;
+      }
+      const time=now();
+      if(animatedMemory && time<nextSample)return frame;
+      nextSample=time+40;
+      if(!animatedMemory) {
+        // Authoritative exploration may already include the full route.
+        animatedMemory={cols:map.cols,rows:map.rows,bytes:stationary?.bytes.slice() ?? new Uint8Array(Math.ceil(map.cols*map.rows/8)),revision:0};
+      }
+      const data=visionData(battle,map);
+      const vision=mergeViews(actors,actor=>motion.moving(actor.id)
+        ? actorVision(battle,map,actor,data.segments,motion.positions.get(actor.id))
+        : data.perActor.get(actor.id));
+      if(settings.remember)rememberCells(animatedMemory,vision.visible);
+      frame={...vision,memory:animatedMemory,settings};
+      return frame;
+    },
+    reset() {scope=frame=stationary=animatedMemory=undefined;nextSample=0;},
+  };
+}
+export function rememberDynamicVision(battle,map,moves=[]) {
   for(const id of Object.keys(battle.fogMemoryByActor??{}))if(!battle.actors.some(a=>a.id===id && a.side==='party'))delete battle.fogMemoryByActor[id];
   if(!fogSettings(battle).remember)return;
-  const data=visionData(battle,map);rememberCells(exploredCells(battle,map),data.all);
-  for(const [id,view] of data.perActor) {
-    const holder=memoryHolder(battle,id);rememberCells(exploredCells(holder,map),view.visible);saveExplored(holder,map);
-    if(holder.fogMemory)(battle.fogMemoryByActor ??= {})[id]=holder.fogMemory;
+  const data=visionData(battle,map),shared=exploredCells(battle,map);
+  rememberCells(shared,data.all);
+  for(const actor of visionActors(battle,null,map)) {
+    const holder=memoryHolder(battle,actor.id),memory=exploredCells(holder,map);
+    rememberCells(memory,data.perActor.get(actor.id).visible);
+    for(const move of moves) {
+      if(move.actor!==actor.id)continue;
+      for(const {x,y} of move.path??[]) {
+        if(x===actor.x && y===actor.y)continue;
+        const {visible}=actorVision(battle,map,{...actor,x,y},data.segments);
+        rememberCells(memory,visible);
+        rememberCells(shared,visible);
+      }
+    }
+    saveExplored(holder,map);
+    if(holder.fogMemory)(battle.fogMemoryByActor ??= {})[actor.id]=holder.fogMemory;
   }
 }
 export function viewerMemory(battle,map,controller) {
   const partyId=viewerPartyId(battle,controller);
-  const actors=battle.actors.filter(a=>a.side==='party' && (partyId==null || actorPartyId(a)===partyId) &&
+  const floor=map?.key;
+  const actors=battle.actors.filter(a=>a.side==='party' && (!floor || (a.sceneKey ?? floor)===floor) && (partyId==null || actorPartyId(a)===partyId) &&
     (controller==null || fogSettings(battle).sharedVision || !battle.controllers?.[a.id] || battle.controllers[a.id]===controller));
   if(fogSettings(battle).remember && (controller==null || fogSettings(battle).sharedVision) && partyId==null)return exploredCells(battle,map);
   if(fogSettings(battle).remember && fogSettings(battle).sharedVision && partyId){

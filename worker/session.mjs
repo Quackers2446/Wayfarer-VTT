@@ -4,7 +4,7 @@ import {newRoomOwner,ownerHash,ownsRoom} from './room-owner.mjs';
 import {newPlayerCredential,playerCredentialHash,matchesPlayerCredential} from './player-auth.mjs';
 const api = "/api/sessions";
 const sessionId = "[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}";
-const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/tokens/([\\da-f]{64}))?$`);
+const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/tokens/([\\da-f]{64}))?$`);
 const uuid = new RegExp(`^${sessionId}$`);
 const chatHistory = 200;
 const voiceSignalHistory = 240;
@@ -29,6 +29,22 @@ function reply(value, status = 200, extraHeaders = {}) {
 }
 
 const fail = (status,message) => reply({message},status);
+
+/** Fan out a live-room event through the RoomSync Durable Object (best-effort). */
+async function notifyRoomSync(env, session, kind, extra = {}) {
+  try {
+    if (!env.ROOM_SYNC || !session) return;
+    const id = env.ROOM_SYNC.idFromName(String(session).toLowerCase());
+    const stub = env.ROOM_SYNC.get(id);
+    await stub.fetch(new Request("https://room-sync/notify?op=notify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId: String(session).toLowerCase(), kind, ...extra }),
+    }));
+  } catch (error) {
+    console.error("RoomSync notify failed", error);
+  }
+}
 
 /** Short-lived TURN credentials are reusable across joins in the same isolate. */
 let turnCache = {at: 0, value: null};
@@ -177,16 +193,20 @@ function validRoom(room) {
     [room.adventure,room.adventureName,room.hubSession].every(value=>value==null || typeof value==='string' && value.length<=160) &&
     (room.kind==null || room.kind==='hub' || room.kind==='campaign') &&
     (room.hubSession==null || uuid.test(room.hubSession)) &&
+    (room.expeditionPartyIds==null || Array.isArray(room.expeditionPartyIds) && room.expeditionPartyIds.length>=1 &&
+      room.expeditionPartyIds.length<=2 && new Set(room.expeditionPartyIds).size===room.expeditionPartyIds.length &&
+      room.expeditionPartyIds.every(id=>typeof id==='string' && /^party-\d{1,8}$/.test(id))) &&
     [room.createdAt,room.updatedAt].every(value=>value==null || Number.isSafeInteger(value) && value>0);
 }
 
 const optionalRange=(o,k,min,max)=>o[k]==null || Number.isFinite(o[k]) && o[k]>=min && o[k]<=max;
 function validRest(rest){return rest==null||record(rest)&&(rest.shortUsed==null||Number.isInteger(rest.shortUsed)&&rest.shortUsed>=0&&rest.shortUsed<=2)&&(rest.encounterProgress==null||record(rest.encounterProgress)&&Object.keys(rest.encounterProgress).length<=200&&Object.values(rest.encounterProgress).every(n=>Number.isFinite(n)&&n>=0&&n<1e9))&&(rest.tableChoices==null||record(rest.tableChoices)&&Object.keys(rest.tableChoices).length<=200&&Object.values(rest.tableChoices).every(id=>typeof id==='string'&&id.length<=300));}
 function validVision(v){return v==null || record(v) && (v.enabled==null || typeof v.enabled==='boolean') && optionalRange(v,'range',0,300) && optionalRange(v,'angle',1,360) && optionalRange(v,'facing',0,360);}
-function validWalls(v){return v==null || record(v) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret'].includes(s.state))));}
+function validWalls(v){return v==null || record(v) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret','window'].includes(s.state))));}
 function validFogSettings(v){return v==null || record(v) && ['sharedVision','remember','blockMovement'].every(k=>v[k]==null || typeof v[k]==='boolean') && optionalRange(v,'opacity',0,1) && optionalRange(v,'exploredOpacity',0,1) && optionalRange(v,'softness',0,5);}
 
-const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork']);
+// Keep in sync with room-state.mjs sceneFields (environment snapshots on map travel).
+const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt']);
 function validState(state) {
   const battle = state?.battle;
   const alignment = state?.alignment;
@@ -328,6 +348,39 @@ async function create(request, env) {
   if(input.state.room) input.state.room={...input.state.room,name:input.state.room.name.trim(),createdAt:Date.now(),updatedAt:Date.now()};
   // Public player identifiers are display/control metadata, never deletion credentials.
   if(input.state.room)delete input.state.room.ownerController;
+  const room = input.state.room;
+  const account=await accounts.identity(request,env);
+  let id = crypto.randomUUID();
+  if (input.expeditionId != null) {
+    if (typeof input.expeditionId!=='string' || !uuid.test(input.expeditionId) ||
+        room?.kind!=='campaign' || !room.hubSession || !room.expeditionPartyIds || input.map.module!=='LMoP' || artwork) {
+      return fail(400,"The expedition departure is invalid.");
+    }
+    const seat = await authorizePlayerSeat(request,env,room.hubSession,input.controller);
+    if (seat.error) return seat.error;
+    const row = await env.DB.prepare("SELECT state FROM game_sessions WHERE id=?").bind(room.hubSession).first();
+    if (!row) return fail(404,"The tavern room could not be found.");
+    const hub = JSON.parse(row.state);
+    const plan = hub.battle.story?.hubExpeditions?.[room.expeditionPartyIds[0]];
+    if (hub.room?.kind!=='hub' || plan?.id!==input.expeditionId ||
+        JSON.stringify(plan.partyIds)!==JSON.stringify(room.expeditionPartyIds) ||
+        !plan.partyIds.every(party=>hub.battle.story.hubExpeditions[party]?.id===plan.id)) {
+      return fail(409,"The party’s departure changed. Return to the tavern and try again.");
+    }
+    const members = hub.battle.actors.filter(actor=>actor.side==='party' && plan.partyIds.includes(actor.partyId ?? 'party-1'));
+    const eligible = new Map(members.map(actor=>[actor.id, hub.battle.controllers?.[actor.id]]));
+    if (!members.some(actor=>hub.battle.controllers?.[actor.id]===seat.controller)) {
+      return fail(403,"Claim a character in this party before departing.");
+    }
+    const incoming = input.state.battle.actors.filter(actor=>actor.side==='party');
+    if (incoming.length!==eligible.size || new Set(incoming.map(actor=>actor.id)).size!==eligible.size ||
+        incoming.some(actor=>!eligible.has(actor.id) || input.state.battle.controllers?.[actor.id]!==eligible.get(actor.id))) {
+      return fail(409,"The party roster changed. Reopen the expedition from the tavern.");
+    }
+    id = plan.id;
+    const saved = await env.DB.prepare("SELECT revision FROM game_sessions WHERE id=?").bind(id).first();
+    if (saved) return reply({id,revision:saved.revision});
+  }
   const map = JSON.stringify(input.map), state = JSON.stringify(input.state);
   if (bytes(map) > maxMapBytes || bytes(state) > maxStateBytes) return fail(413,"The encounter is too large to share.");
   if (artwork && (!(artwork instanceof Blob) || !imageTypes.has(artwork.type) || artwork.size > maxImageBytes || !artwork.size)) {
@@ -343,9 +396,7 @@ async function create(request, env) {
     if (total > maxSessionTokenBytes) return fail(413,"The party’s token images are too large to share together.");
     tokens.set(hash,blob);
   }
-  const id = crypto.randomUUID();
   const owner=await newRoomOwner(request);
-  const account=await accounts.identity(request,env);
   const uploaded = [];
   try {
     if (artwork) {
@@ -357,11 +408,15 @@ async function create(request, env) {
       await imageStore(env).put(key,await blob.arrayBuffer(),{httpMetadata:{contentType:blob.type}});
       uploaded.push(key);
     }
-    await env.DB.prepare("INSERT INTO game_sessions (id,map,state,artwork_type,owner_key_hash) VALUES (?,?,?,?,?)")
+    const inserted = await env.DB.prepare("INSERT INTO game_sessions (id,map,state,artwork_type,owner_key_hash) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
       .bind(id,map,state,artwork?.type ?? null,owner.hash).run();
+    if (input.expeditionId && !inserted.meta.changes) {
+      const saved = await env.DB.prepare("SELECT revision FROM game_sessions WHERE id=?").bind(id).first();
+      return reply({id,revision:saved.revision});
+    }
     if(account)await accounts.addRoom(env,account,id,true);
   } catch (error) {
-    await Promise.allSettled(uploaded.map((key) => imageStore(env).delete(key)));
+    if (!input.expeditionId) await Promise.allSettled(uploaded.map((key) => imageStore(env).delete(key)));
     throw error;
   }
   return Response.json({id,revision:0},{status:201,headers:{...headers,"Set-Cookie":owner.cookie}});
@@ -404,7 +459,8 @@ async function update(request, env, id) {
   }
   if(metadata?.room) {
     const original=JSON.parse(metadata.room);
-    input.state.room={...original,...input.state.room,createdAt:original.createdAt,ownerController:original.ownerController};
+    input.state.room={...original,...input.state.room,createdAt:original.createdAt,ownerController:original.ownerController,
+      hubSession:original.hubSession,expeditionPartyIds:original.expeditionPartyIds};
   }
   if(input.state.room) input.state.room={...input.state.room,name:input.state.room.name.trim(),updatedAt:Date.now()};
   const state = JSON.stringify(input.state);
@@ -416,10 +472,29 @@ async function update(request, env, id) {
       .bind(state, mapPayload, id, input.revision).run()
     : await env.DB.prepare("UPDATE game_sessions SET state=?, revision=revision+1 WHERE id=? AND revision=?")
       .bind(state, id, input.revision).run();
-  if (result.meta.changes) return reply({revision:input.revision + 1});
+  if (result.meta.changes) {
+    const revision = input.revision + 1;
+    await notifyRoomSync(env, id, "state", { revision });
+    return reply({revision});
+  }
   const current = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
   if (!current) return fail(404,"This session could not be found.");
   return reply({state:JSON.parse(current.state),revision:current.revision},409);
+}
+
+async function sessionLive(request, env, id, url) {
+  if (!env.ROOM_SYNC) return fail(503, "Live sync is unavailable on this deployment.");
+  const controller = url.searchParams.get("controller");
+  const seat = await authorizePlayerSeat(request, env, id, controller);
+  if (seat.error) return seat.error;
+  if (!await env.DB.prepare("SELECT id FROM game_sessions WHERE id=?").bind(id).first()) {
+    return fail(404, "This session could not be found.");
+  }
+  const stub = env.ROOM_SYNC.get(env.ROOM_SYNC.idFromName(id.toLowerCase()));
+  const forward = new URL(request.url);
+  forward.searchParams.set("session", id.toLowerCase());
+  forward.searchParams.set("controller", seat.controller);
+  return stub.fetch(new Request(forward, request));
 }
 
 async function sessionPlayers(request, env, id) {
@@ -496,6 +571,7 @@ async function sessionPlayers(request, env, id) {
     WHERE s.session_id=? ORDER BY s.joined_at, s.controller`).bind(id).all();
   if(account)await accounts.addRoom(env,account,id);
   const players = results.map(({id,username,last_seen,photo}) => ({id,username,online:now - last_seen < 60000,...(photo?{photo}:{})}));
+  await notifyRoomSync(env, id, "players");
   return reply({player:player.username,players}, 200, guestAuthCookie ? {"Set-Cookie": guestAuthCookie} : {});
 }
 
@@ -553,7 +629,9 @@ async function sessionVoice(request, env, id, url) {
       env.DB.prepare("DELETE FROM session_voice_signals WHERE session_id=? AND (from_controller=? OR to_controller=?)")
         .bind(id, controller, controller),
     ]);
-    return reply({members: await voiceMembers(env, id, now)});
+    const members = await voiceMembers(env, id, now);
+    await notifyRoomSync(env, id, "voice", { signals: [], after: 0 });
+    return reply({members});
   }
   if (action === "ice") {
     const ice = await turnIceServers(env);
@@ -600,6 +678,17 @@ async function sessionVoice(request, env, id, url) {
   }
   await env.DB.prepare("DELETE FROM session_voice WHERE session_id=? AND last_seen < ?").bind(id, now - 45000).run();
   const members = await voiceMembers(env, id, now);
+  let signals = [];
+  if (action === "signal") {
+    const latest = await env.DB.prepare(
+      "SELECT sequence AS id, from_controller AS \"from\", kind, payload, sent_at AS time FROM session_voice_signals WHERE session_id=? AND from_controller=? ORDER BY sequence DESC LIMIT 1",
+    ).bind(id, controller).first();
+    if (latest) {
+      try { signals = [{ ...latest, payload: JSON.parse(latest.payload) }]; }
+      catch { signals = []; }
+    }
+  }
+  await notifyRoomSync(env, id, "voice", { signals, after: signals[0]?.id ?? 0 });
   if (action === "join") {
     const ice = await turnIceServers(env);
     return reply({members, ...ice});
@@ -644,13 +733,18 @@ async function sessionChat(request, env, id, after) {
   const player = await env.DB.prepare("SELECT username FROM session_players WHERE session_id=? AND controller=?")
     .bind(id,input.sender).first();
   const author = character?.name.slice(0,80) || player?.username || alias || "Guest " + input.sender.slice(0,4).toUpperCase();
+  const sentAt = Date.now();
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO session_chat (session_id,message_id,author,body,sent_at,profile_id)
-      VALUES (?,?,?,?,?,?) ON CONFLICT (session_id,message_id) DO NOTHING`).bind(id,input.messageId,author,message,Date.now(),character?null:account?.id??null),
+      VALUES (?,?,?,?,?,?) ON CONFLICT (session_id,message_id) DO NOTHING`).bind(id,input.messageId,author,message,sentAt,character?null:account?.id??null),
     env.DB.prepare(`DELETE FROM session_chat WHERE session_id=? AND sequence <= (
       SELECT sequence FROM session_chat WHERE session_id=? ORDER BY sequence DESC LIMIT 1 OFFSET ?
     )`).bind(id,id,chatHistory),
   ]);
+  const inserted = await env.DB.prepare(
+    "SELECT sequence AS id, author, body, sent_at AS time, profile_id AS profileId FROM session_chat WHERE session_id=? AND message_id=?",
+  ).bind(id, input.messageId).first();
+  if (inserted) await notifyRoomSync(env, id, "chat", { messages: [inserted] });
   return new Response(null,{status:204,headers});
 }
 
@@ -735,6 +829,7 @@ export async function sessionRequest(request, env) {
     }
     // The unlisted, randomly generated session ID is the guest's invitation and access credential.
     if (match?.[3]) return await sessionToken(request,env,match[1],match[3]);
+    if (match?.[2] === "/live") return await sessionLive(request, env, match[1], url);
     if (match?.[2] === "/players") return await sessionPlayers(request,env,match[1]);
     if (match?.[2] === "/voice") return await sessionVoice(request,env,match[1],url);
     if (match?.[2] === "/chat") return await sessionChat(request,env,match[1],url.searchParams.get("after"));

@@ -67,20 +67,38 @@ function enemyTurn(battle, map, actor, heroes, random) {
   if (actor.prone && speedOf(actor) && moveLeft(battle,actor) >= speedOf(actor)/2) {
     turnAction(battle,actor,"stand");
   }
-  const weapons = actor.attacks.filter((weapon) => Number.isFinite(weapon.bonus) && diceTerms(weapon.damage))
-    .flatMap((weapon) => weapon.thrown ? [weapon,{...weapon,...weapon.thrown,name:weapon.name+" (thrown)"}] : [weapon])
-    .sort((a,b) => Number(Boolean(a.normalRange)) - Number(Boolean(b.normalRange)));
+  let weapons = actor.attacks.filter((weapon) => Number.isFinite(weapon.bonus) && diceTerms(weapon.damage))
+    .flatMap((weapon) => weapon.thrown ? [weapon,{...weapon,...weapon.thrown,name:weapon.name+" (thrown)"}] : [weapon]);
+  // LMoP ambush: melee rushers prefer scimitar; bow goblins prefer shortbow and stay back.
+  if (actor.ambushRole === "ranged") {
+    weapons = weapons.slice().sort((a, b) => Number(Boolean(b.normalRange)) - Number(Boolean(a.normalRange)));
+  } else if (actor.ambushRole === "melee") {
+    weapons = weapons.slice().sort((a, b) => Number(Boolean(a.normalRange)) - Number(Boolean(b.normalRange)));
+  } else {
+    weapons = weapons.slice().sort((a, b) => Number(Boolean(a.normalRange)) - Number(Boolean(b.normalRange)));
+  }
+  const rangedOnly = actor.ambushRole === "ranged"
+    ? weapons.filter((weapon) => weapon.normalRange)
+    : weapons;
   const targets = heroes.filter((target) => canAct(target) && !charmedBy(actor,target)).sort((a,b) => distanceFt(actor,a)-distanceFt(actor,b));
-  if (!battle.action && !attackTarget(battle,map,actor,targets,weapons,true)) {
-    approach(battle,map,actor,targets,weapons);
+  const nearest = targets[0];
+  if (actor.ambushRole === "ranged" && nearest && distanceFt(actor, nearest) <= 5 && actor.nimbleEscape && !battle.bonusUsed) {
+    // Step off the party before shooting when possible.
+    turnAction(battle, actor, "bonus-disengage");
+    approach(battle, map, actor, targets, rangedOnly.length ? rangedOnly : weapons);
     if (battle.movement) return;
   }
+  if (!battle.action && !attackTarget(battle,map,actor,targets, rangedOnly.length ? rangedOnly : weapons, true)) {
+    approach(battle, map, actor, targets, actor.ambushRole === "ranged" && rangedOnly.length ? rangedOnly : weapons);
+    if (battle.movement) return;
+  }
+  const strikeWeapons = actor.ambushRole === "ranged" && rangedOnly.length ? rangedOnly : weapons;
   while (canAct(actor) && (!battle.action || battle.action === "attack") && battle.attacksMade < actor.swings) {
     // Imported multiattack can restrict the weapons used for each strike.
     const routine = actor.multiattack?.[battle.attacksMade];
     const attack = attackTarget(battle,map,actor,targets.filter(canAct),
-      routine ? weapons.filter(({name}) => name === routine.name) : weapons) ??
-      (!battle.action && routine ? attackTarget(battle,map,actor,targets.filter(canAct),weapons) : null);
+      routine ? strikeWeapons.filter(({name}) => name === routine.name) : strikeWeapons) ??
+      (!battle.action && routine ? attackTarget(battle,map,actor,targets.filter(canAct),strikeWeapons) : null);
     if (!attack) break;
     const {weapon,target} = attack;
     rollStrike(battle,actor,target,weapon,{map,mode:routine?.name === weapon.name && routine.disadvantage ? "disadvantage" : ""},random);

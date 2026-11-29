@@ -8,21 +8,33 @@ import { directional, needsEndpoint } from './spell-shapes.mjs';
 import { allowsWallRing, formRule } from './spell-animation-library.mjs';
 import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction } from './reactions.mjs';
 import { resetSceneBoard } from "./board-reset.mjs";
-import { commitRoomState, normalizeRoomState, roomBattle, travelRoom, travelExpedition, roomMapChoices } from "./room-state.mjs";
-import { hubActions, isYpHub, runHubAction, seedYpHubScene, ypDefaultMap } from "./hub-quests.mjs";
+import { clientFloorBattle, commitHubFloorState, commitRoomState, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
+import { runTavernGame, tavernGameState } from "./tavern-games.mjs";
+import { ROULETTE_DURATION } from "./tavern-games-view.mjs";
+import { applyReturnedTavernSupplies, hasTavernConversation, performTavernChoice, tavernContact, tavernConversation, tavernJournal, tavernSupplyFingerprint, tavernWallet } from "./tavern-life.mjs";
+import { ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubPartyQuest, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
 import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
 import {
   betrayKennelPack, checkKennelApproach, followKennelAllies, kennelActions, pullAlertedDen, runKennelAction, seedKennelWolves,
 } from "./kennel-wolves.mjs";
 import { checkLookoutFlood } from "./cragmaw-flood.mjs";
+import {
+  ambushActions,
+  ambushHoldingFire,
+  checkGoblinAmbush,
+  isGoblinAmbush,
+  refreshAmbushCleared,
+  runAmbushAction,
+  seedGoblinAmbush,
+} from "./goblin-ambush.mjs";
 import { prepareMonsterRewards } from "./encounter-rewards.mjs";
 import { withinReach, takeLoot, lootContents, carryBody, dragBody, dropBody, placeBody, syncRewardSheets, bodyWeight, initializeTreasure, releaseRevivedBodies, searchRegion, investigateFeature, useFeature, featureCardModel, applyPassiveFeatureHints, triggerFeaturesAt, recordFeatureDiscovery } from "./world-interactions.mjs";
-import { featuresInRegion, visibleFeaturePips, setFeatureState, syncMarkerForFeature } from "./room-features.mjs";
+import { featuresInRegion, visibleFeaturePips, setFeatureState, syncMarkerForFeature, featureProximityEvents, inferPresentAs } from "./room-features.mjs";
 import { createFloatingPanels } from "./floating-panels.mjs";
 import { createWallEditor } from './wall-editor.mjs';
 import { applyBakedWalls } from './baked-walls.mjs';
 import { clearApiKey } from './ai-forecast.mjs';
-import { fogSettings, visionSettings, viewerVision, viewerMemory } from './dynamic-fog.mjs';
+import { createMovingFog, fogSettings, visionActors, visionSettings, viewerVision, viewerMemory } from './dynamic-fog.mjs';
 // Temporarily disable Gemini wall forecast — wipe any remembered browser key.
 try { clearApiKey(); } catch { /* ignore */ }
 import { knownRooms, forgetRoom, rememberRoom, rememberRooms, roomList } from './adventure-rooms.mjs';
@@ -34,7 +46,8 @@ import { enrichCharacter } from "./character-rules.mjs";
 import { characterProfile, initials } from "./character-view.mjs";
 import { alignArtwork, artworkFitIsDefault, defaultSquareFeet, fitsCurrentGrid, gridGeometry, migrateGridState, normalizeArtworkFit } from "./map-grid.mjs";
 import { areaKey, populateScene, rosterTokens } from "./scene-populate.mjs";
-import { applyMapTemplate, loadMapTemplate } from "./map-templates.mjs";
+import { applyMapTemplate, loadMapTemplate, templateArtworkUrl } from "./map-templates.mjs";
+import { accountState } from "./account-client.mjs";
 import { gameScreen } from "./game-screen.mjs";
 import { createHealthPresentation } from "./health-presentation.mjs";
 import { createCombatCues } from "./combat-cues.mjs";
@@ -57,12 +70,12 @@ import {
   isAttackablePc, isCombatFoe, isPvpCombat, partyFull, partyLabel, partyMembers, sameParty
 } from "./parties.mjs";
 import { exploredCells, hasExplored, saveExplored, forgetExploration } from "./fog-memory.mjs";
-import { addDoor, addWall, doorAt, mapFloor, mapWalls, removeDoor, removeWall, segKey, toggleDoor } from "./map-walls.mjs";
+import { addDoor, addWall, doorAt, doorInVision, doorWithinReach, getWallData, interactableDoorAt, mapFloor, mapWalls, pointToSegmentDistance, removeDoor, removeWall, segKey, toggleDoor } from "./map-walls.mjs";
 import { escape, plural, signed, text } from "./format.mjs";
-import { icon } from "./icons.mjs";
+import { icon, iconCursor } from "./icons.mjs";
 import { attachArchive, archiveName, formatEntries, hasArchive, hostedMapImage, mapImage, monsterRecord } from "./rules-library.mjs";
 import { cellCenter, creatureActor, isBuiltinModule, moduleMaps, moduleMapsOrBuiltin, partyActor, regionAt, regionCells, resolveExpeditionMap, roomNotes, roomRoster, startingRegion, trainingActors, trainingMap } from "./encounters.mjs";
-import { cellsNearSpawn, createSpawnMarker, findSpawn, removeSpawnMarker, spawnMarkers } from "./spawn-points.mjs";
+import { cellsNearSpawn, createSpawnMarker, defaultSpawn, findSpawn, removeSpawnMarker, resolveSpawn, spawnMarkers } from "./spawn-points.mjs";
 import { listHomebrew } from "./homebrew-store.mjs";
 import { monsterStatBlock } from "./homebrew-schema.mjs";
 import { defeatedCreature, drawGrid, gridPosition, nearestGridEdge, terrainAt } from "./grid-view.mjs";
@@ -71,12 +84,21 @@ import {
   listRooms, deleteRoom, artworkURL, createSession, inviteURL, joinPanel, readSession, recentSession, rememberedHubSession, rememberedUsername, sessionCode, sessionHash,
   syncSessionPlayers, tablePanel, writeSession
 } from "./multiplayer.mjs";
+import { connectSessionLive } from "./session-live.mjs";
 import {
   actorIsUp, applyDamage, armorClass, breathTypes, castSpell, checkSpellTethers, condition, currentActor, deathSave, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
   endConcentration, endInitiative, endTurn, fallingDamage, hasFeature, incapacitated, joinInitiative, keyAt, moveLeft,
-  approachForStrike, exploreToken, heal, lineClear, log, movementGroup, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
+  approachForInteract, approachForStrike, canSee, exploreToken, heal, lineClear, log, movementGroup, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
   rollStrike, sneakAttackStatus, slotRank, spellCells, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
+  canFly, changeAltitude, clampAltitude, syncAbsoluteAltitude,
 } from "./combat.mjs";
+import {
+  altitudeOf,
+  absoluteAltitude,
+  elevationLabel,
+  ensureElevationDefaults,
+  groundUnder,
+} from "./elevation.mjs";
 
 const saveKey = "wayfarer-encounters-v1";
 const defaultPageTitle = document.title;
@@ -95,6 +117,13 @@ let combatChoice = "";
 let battle;
 let room;
 let art;
+/** Roof overlay for outdoor cutaway / legacy composite. */
+let roofArt = null;
+/** When true, roof is punched by current vision on the live overlay. */
+let roofCutaway = false;
+let sceneViewSignature = "";
+/** Decoded hub map images keyed by asset URL — avoid re-fetch/re-decode on floor swaps. */
+const hubArtCache = new Map();
 let cursor;
 let tool = "room";
 let pending = false;
@@ -207,8 +236,17 @@ function scheduleHubAmbience() {
       scheduleHubAmbience();
       return;
     }
-    const bark = tickHubAmbience(battle, map, battle.actors.filter((actor) => actor.side === "party"));
+    const bark = tickHubAmbience(battle, map, battle.actors.filter((actor) => actor.side === "party" && onViewerFloor(actor)));
     if (bark?.actorId) speechBubbles.say(bark.actorId, bark.lines, { name: bark.name });
+    if (bark?.reply) {
+      const {actorId,name,lines} = bark.reply;
+      const scope = table?.id, floor = map.key;
+      setTimeout(() => {
+        if (context?.game && map.key === floor && table?.id === scope && !battle.round && !document.hidden) {
+          speechBubbles.say(actorId,lines,{name});
+        }
+      },2700);
+    }
     scheduleHubAmbience();
   }, 4500);
 }
@@ -290,18 +328,25 @@ const tokenHover = createTokenHover(id => {
   hoverFrame=requestAnimationFrame(()=>{
     hoverFrame=null;
     if(animatedBoard?.camera===camera && camera && context?.game)paintAnimationFrame();
+    syncAimCursor(root()?.querySelector("#play-grid"));
   });
 });
 let animatedBoard;
+const movingFog = createMovingFog();
 let voiceSyncFrame = 0;
 function paintAnimationFrame() {
-  if (animatedBoard && animatedBoard.camera === camera && context?.game) { const { drawingMap, state, options } = animatedBoard; camera.paint((canvas, view) => drawGrid(canvas, view, drawingMap, state, options)); }
-  else paintBoard();
+  if (animatedBoard && animatedBoard.camera === camera && context?.game) {
+    const { drawingMap, state, options } = animatedBoard;
+    const fog = options.fog && (movingFog.active || state.actors.some(actor => actor.side === "party" && tokenMotion.moving(actor.id)))
+      ? sampleBoardFog() : options.fog;
+    if (fog !== options.fog) paintBoard(fog);
+    else camera.paint((canvas, view) => drawGrid(canvas, view, drawingMap, state, options));
+  } else paintBoard();
   // Voice proximity does not need 60fps DOM during token slides — positions only.
   if (table?.voice && !voiceSyncFrame) {
     voiceSyncFrame = requestAnimationFrame(() => {
       voiceSyncFrame = 0;
-      table?.voice?.syncPositions?.({battle, tokenPositions: tokenMotion.positions, selected: selectedId});
+      table?.voice?.syncPositions?.({battle, map, tokenPositions: tokenMotion.positions, selected: selectedId});
     });
   }
 }
@@ -569,7 +614,12 @@ async function enterHubSession() {
   try {
     await launchGame({ roomName: "Yawning Portal", username, roomKind: "hub" }, characters);
   } catch (error) {
-    if (location.hash === route) status = error.message;
+    if (location.hash === route) {
+      const timedOut = error?.name === "TimeoutError" || /signal timed out|aborted|timeout/i.test(error?.message || "");
+      status = timedOut
+        ? "Opening the tavern took too long. Check your connection and try again."
+        : (error.message || "Could not open the tavern.");
+    }
   } finally {
     if (battle === fresh) ({ battle, selectedId, room, tool, category, previewState, map } = previous);
     pending = false;
@@ -577,48 +627,132 @@ async function enterHubSession() {
   }
 }
 
-/** Leave the hub session and open a campaign room seeded with the party at the destination map. */
-async function openCampaignFromHub(destinationMap) {
+/** Copy party vitals/loot and hub quest flags from the campaign session into the hub session. */
+async function syncHubFromCampaign(hubId, campaignId, campaignState) {
+  if (!hubId || !campaignState?.battle) return;
+  const campaignHub = campaignState.battle.story?.hub;
+  const campaignParty = (campaignState.battle.actors ?? []).filter((actor) => actor.side === "party");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const snapshot = await readSession(hubId);
+    const hubState = structuredClone(snapshot.state);
+    hubState.battle ??= { actors: [] };
+    hubState.battle.story ??= {};
+    if (campaignHub) {
+      for (const partyId of campaignState.room?.expeditionPartyIds ?? [DEFAULT_PARTY_ID]) {
+        Object.assign(hubPartyQuest(hubState.battle, partyId), campaignHub);
+      }
+    }
+    if (expeditionParties(hubState.battle).length <= 1 && Array.isArray(campaignState.battle.story?.discoveries)) {
+      hubState.battle.story.discoveries ??= [];
+      for (const entry of campaignState.battle.story.discoveries) {
+        if (entry?.key && !hubState.battle.story.discoveries.some((item) => item.key === entry.key)) {
+          hubState.battle.story.discoveries.push(structuredClone(entry));
+        }
+      }
+    }
+    for (const member of campaignParty) {
+      const hubMember = (hubState.battle.actors ?? []).find((actor) => actor.id === member.id && actor.side === "party");
+      if (!hubMember) continue;
+      // Keep purchases made by players already back at the tavern when others return later.
+      if (hubMember.tavernCheckpoint?.campaignId === campaignId &&
+          hubMember.tavernUpdate !== hubMember.tavernCheckpoint.update &&
+          hubMember.tavernUpdate !== member.tavernUpdate) continue;
+      hubMember.tavernCheckpoint = {
+        campaignId, update:member.tavernUpdate, fingerprint:await tavernSupplyFingerprint(member),
+      };
+      if (member.tavernUpdate) hubMember.tavernUpdate = member.tavernUpdate;
+      else delete hubMember.tavernUpdate;
+      for (const key of ["hp", "maxHp", "tempHp", "ac", "items", "potions", "currency", "xp", "slots", "resources", "conditions", "dead", "stable", "successes", "failures"]) {
+        if (member[key] !== undefined) hubMember[key] = structuredClone(member[key]);
+      }
+    }
+    hubState.room = { ...(hubState.room ?? {}), updatedAt: Date.now() };
+    const result = await writeSession(hubId, snapshot.revision, hubState);
+    if (!result.state) return;
+  }
+  throw new Error("The tavern changed while saving. Try returning again.");
+}
+
+/** Apply supplies collected since a character returned to the tavern. */
+async function replenishExpedition(snapshot, hubBattle, campaignId) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const state = snapshot.state;
+    const controlled = state.battle.actors.filter(actor => state.battle.controllers?.[actor.id] === controller);
+    let changed = false;
+    for (const actor of controlled) {
+      const hubActor = hubBattle.actors.find(member => member.id === actor.id && hubBattle.controllers?.[member.id] === controller);
+      if (hubActor && await applyReturnedTavernSupplies(actor,hubActor,campaignId)) changed = true;
+    }
+    if (!changed) return;
+    if (state.battle.round) throw new Error("Finish the current encounter before bringing supplies from the tavern.");
+    syncRewardSheets(state.battle);
+    const result = await writeSession(campaignId,snapshot.revision,state);
+    if (!result.state) return;
+    snapshot = result;
+  }
+  throw new Error("The expedition changed while loading supplies. Open it again.");
+}
+
+async function openCampaignFromHub({destinationMap, plan}) {
   if (!table?.state) throw new Error("Depart from the Yawning Portal hub session.");
   const hubId = table.id;
   const username = rememberedUsername() || table.player || "Adventurer";
   status = "Opening the expedition room…";
   redraw();
+  let existing = false;
+  if (plan?.id) {
+    try {
+      const snapshot = await readSession(plan.id);
+      const room = snapshot.state?.room;
+      if (room?.hubSession !== hubId || JSON.stringify(room.expeditionPartyIds) !== JSON.stringify(plan.partyIds)) {
+        throw new Error("The expedition no longer matches this departure.");
+      }
+      existing = snapshot;
+    }
+    catch (error) { if (error.status !== 404) throw error; }
+  }
+  if (existing) {
+    await replenishExpedition(existing,battle,plan.id);
+    await syncSessionPlayers(plan.id, controller, username);
+    rememberedHubSession(hubId);
+    leaveTable();
+    location.hash = sessionHash(plan.id);
+    return;
+  }
   const resolved = await resolveExpeditionMap(destinationMap);
   if (resolved.module === "LMoP" && resolved.id === "1ab" && (resolved.regions?.length ?? 0) < 3) {
     throw new Error("Attach your 5etools archive so Cragmaw Hideout can load its rooms, creatures, and map art.");
   }
-  // Resume the linked campaign when returning to the same expedition from the hub.
-  const linked = knownRooms().find((room) =>
-    room.kind === "campaign" &&
-    room.hubSession === hubId &&
-    (room.mapKey === resolved.key || room.adventure === resolved.module));
-  if (linked?.id) {
-    rememberedHubSession(hubId);
-    leaveTable();
-    location.hash = sessionHash(linked.id);
-    return;
-  }
-  const previous = tableState();
+  const previous = expeditionStateForParties(tableState(), plan);
   const moved = travelExpedition(previous, resolved);
   const destination = moved.currentMap;
   const active = roomBattle(moved, destination);
-  if (!active.sceneReady && destination.module !== "training") await populateScene(destination, active);
-  await applyBakedWalls(destination, active);
+  await prepareExpeditionScene(destination, active);
+  if (isGoblinAmbush(destination)) seedGoblinAmbush(destination, active);
   const hostiles = active.actors.filter((actor) => actor.side === "hostile" || actor.side === "neutral");
   if (destination.module === "LMoP" && destination.id === "1ab" && !hostiles.length) {
     throw new Error("Cragmaw Hideout did not load its creatures. Re-attach the 5etools archive and depart again.");
   }
+  if (isGoblinAmbush(destination) && !hostiles.some((actor) => actor.ambushGoblin)) {
+    throw new Error("The Triboar Trail ambush failed to seed. Reload and depart again.");
+  }
   for (const member of active.actors.filter((entry) => entry.side === "party")) discoverStory(active, destination, member);
   rememberVision(active, destination);
+  if (isGoblinAmbush(destination)) {
+    const notice = checkGoblinAmbush(active, destination, active.actors.find((actor) => actor.side === "party"));
+    if (notice) {
+      try { sessionStorage.setItem("wayfarer-ambush-notice", JSON.stringify(notice.toast || null)); } catch { /* ignore */ }
+    }
+  }
   const state = commitRoomState(moved, destination, active, moved.alignment);
   const adventureName = context.adventures.find((entry) => entry.id === destination.module)?.name ?? destination.title;
   state.room = {
-    name: destination.title,
+    name: destination.title + " · " + (plan.mode === "together" ? "Together" : partyLabel(plan.partyIds[0])),
     adventure: destination.module,
     adventureName,
     kind: "campaign",
     hubSession: hubId,
+    expeditionPartyIds: plan.partyIds,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -627,11 +761,19 @@ async function openCampaignFromHub(destinationMap) {
     const hash = partyTokenImage(actor);
     if (!hash) { delete actor.tokenImage; continue; }
     actor.tokenImage = hash;
-    if (!tokens.has(hash)) tokens.set(hash, await localTokenBlob(hash));
+    if (!tokens.has(hash)) {
+      let blob = await localTokenBlob(hash);
+      if (!blob) {
+        const response = await fetch(`/api/sessions/${hubId}/tokens/${hash}`, {signal: AbortSignal.timeout(12000)});
+        if (!response.ok) throw new Error("A party token image could not be copied. Try departing again.");
+        blob = await response.blob();
+      }
+      tokens.set(hash, blob);
+    }
   }
   const arrivalKeys = (state.battle.story?.discoveries ?? []).slice(-2).map((entry) => entry.key).filter(Boolean);
   try { sessionStorage.setItem("wayfarer-arrival-story", JSON.stringify(arrivalKeys)); } catch { /* ignore */ }
-  const result = await createSession({ ...destination, detectedGrid: null }, state, null, tokens, controller);
+  const result = await createSession({ ...destination, detectedGrid: null }, state, null, tokens, controller, plan.id);
   rememberedHubSession(hubId);
   rooms = rememberRoom(result.id, destination, state);
   await syncSessionPlayers(result.id, controller, username).catch(() => null);
@@ -643,9 +785,12 @@ let pathPreview;
 let previewMessage = "";
 /** After a hub interact saves, open a campaign room or return to the tavern. */
 let pendingHubDepart = null;
+let tavernTalk = null;
 let pendingHubReturn = false;
 /** Weapon attack waiting for move-into-range (and any opportunity attacks) to finish. */
 let pendingStrike = null;
+/** Door / loot / feature action waiting for approach (and OA) to finish — same pattern as strikes. */
+let pendingInteract = null;
 let interactionPosition = null;
 let objectTarget = null, bodyPlacement = '', potionUse = 'drink', featureTargetId = '';
 let spellEnd=null,spellHotSide='left',spellWallForm='wall',controlledZone=null;
@@ -671,7 +816,10 @@ try { preferredGame = JSON.parse(localStorage.getItem(activeMapKey)); } catch { 
 function root() { return document.querySelector("#play-mount"); }
 function saveBattle(entry = map, state = battle) {
   if (table) return;
-  previewState=commitRoomState(previewState,entry,state,entry.printedGrid ?? null);
+  const alignment = state.gridManual ?? state.alignedGrid ?? entry.printedGrid ?? null;
+  previewState = isYpHub(entry) && previewState?.currentMap
+    ? commitHubFloorState(previewState,entry,state,alignment)
+    : commitRoomState(previewState,entry,state,alignment);
   try { localStorage.setItem(previewKey, JSON.stringify(previewState)); } catch {
     status = "Browser storage is unavailable. This encounter will last until the page closes.";
   }
@@ -683,12 +831,49 @@ async function decodeMapImage(blob, entry) {
     const image = new Image();
     image.src = url;
     await image.decode();
-    if (entry && Math.abs(image.naturalWidth / image.naturalHeight / (entry.width / entry.height) - 1) > .15) {
+    if (entry && entry.width && entry.height && Math.abs(image.naturalWidth / image.naturalHeight / (entry.width / entry.height) - 1) > .15) {
       throw new Error("This image’s aspect ratio is too far from this map. Crop it closer, or pick the matching map variant.");
     }
     return image;
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+async function cachedHubImage(assetUrl, loader) {
+  if (!assetUrl) return null;
+  const hit = hubArtCache.get(assetUrl);
+  if (hit instanceof Promise) return hit;
+  if (hit?.naturalWidth) return hit;
+  const pending = Promise.resolve()
+    .then(loader)
+    .then((image) => {
+      if (image?.naturalWidth) hubArtCache.set(assetUrl, image);
+      else hubArtCache.delete(assetUrl);
+      return image;
+    })
+    .catch((error) => {
+      hubArtCache.delete(assetUrl);
+      throw error;
+    });
+  hubArtCache.set(assetUrl, pending);
+  return pending;
+}
+
+/** Sync peek at a decoded hub image already in cache (skips in-flight promises). */
+function cachedHubImageSync(assetUrl) {
+  const hit = hubArtCache.get(assetUrl);
+  return hit?.naturalWidth ? hit : null;
+}
+
+function prefetchHubArtwork() {
+  for (const url of [YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF]) {
+    if (hubArtCache.has(url)) continue;
+    void cachedHubImage(url, async () => {
+      const response = await fetch(url);
+      if (!response.ok) return null;
+      return decodeMapImage(await response.blob(), null);
+    }).catch(() => null);
   }
 }
 
@@ -702,7 +887,14 @@ const wallEditor = createWallEditor({
   }
 });
 const displayVision = () => viewerVision(battle, map, table ? controller : null).visible;
-const fogActive = () => !wallEditor.active && (battle.fogEnabled ?? fogOfWarEnabled);
+/** Fog-off is an admin test switch only — players always see fog on expedition maps. */
+const canToggleFog = () => Boolean(accountState().betaAdmin);
+const fogActive = () => {
+  if (wallEditor.active) return false;
+  // Admin can toggle fog off for testing; everyone else always sees fog (hub included).
+  if (!canToggleFog()) return true;
+  return battle.fogEnabled ?? fogOfWarEnabled;
+};
 
 function viewerParty() {
   const mine = battle.actors.find((actor) => actor.side === "party" && (table ? battle.controllers?.[actor.id] === controller : actor.id === selectedId))
@@ -711,11 +903,31 @@ function viewerParty() {
   return mine?.side === "party" ? actorPartyId(mine) : null;
 }
 
+/** Controlled/selected party member that drives this client's map scene UI. */
+function viewerSceneActor() {
+  if (!battle) return null;
+  const owned = table
+    ? battle.actors.find((actor) => actor.side === "party" && battle.controllers?.[actor.id] === controller)
+    : null;
+  const selected = selectedActor();
+  if (selected?.side === "party" && (!table || canControl(selected))) return selected;
+  return owned ?? battle.actors.find((actor) => actor.side === "party" && canControl(actor)) ?? null;
+}
+
+function onViewerFloor(actor) {
+  if (!actor || !map) return true;
+  return (actor.sceneKey ?? map.key) === map.key;
+}
+
 function visibleTokens(sight = context?.game ? displayVision() : null, { includeDefeated = false } = {}) {
   if (!sight) return null;
   const myParty = viewerParty();
+  const dmView = !table || table.role === "dm";
   return new Set(battle.actors.filter((actor) => {
+    if (!onViewerFloor(actor)) return false;
     if (actor.side === "party" && (!myParty || sameParty({side: "party", partyId: myParty}, actor))) return true;
+    // Hidden hostiles stay off the party board until spotted / ambush springs (DM still sees them).
+    if (!dmView && condition(actor, "Hidden") && actor.side !== "party") return false;
     const revealed = (!condition(actor, "Invisible") && occupies(actor) || includeDefeated && defeatedCreature(actor)) &&
       (!fogActive() || touchesArea(actor, sight));
     return revealed;
@@ -742,11 +954,16 @@ function boardFeatureMarkers(sight = context?.game ? displayVision() : null) {
       kind,
       state: feature.state,
       name: feature.name,
+      detail: feature.surfaceText || feature.truthText || feature.name,
+      surfaceText: feature.surfaceText,
       x: feature.x,
       y: feature.y,
       hinted: feature.state === "hinted",
       revealed: feature.state === "revealed" || feature.state === "resolved" || feature.state === "triggered",
       looted: feature.looted,
+      presentAs: feature.presentAsResolved ?? inferPresentAs(feature),
+      items: feature.items,
+      lootCurrency: feature.lootCurrency,
       feature: true,
     };
   });
@@ -799,15 +1016,48 @@ function paintTokenPreviews(images) {
   }
 }
 
+/** Load Map Studio template + populate + baked walls; fog defaults on (hub included). */
+async function prepareExpeditionScene(destination, active) {
+  const fresh = !active.sceneReady;
+  // Template first (incl. YPHub), then authored populate / hub seed — same order as Map Studio.
+  if (fresh && destination.module !== "training" && !isGoblinAmbush(destination)) {
+    if (!active._fromTemplate) {
+      try {
+        const template = await loadMapTemplate(destination.module, destination.key);
+        if (template) await applyMapTemplate(destination, active, template);
+      } catch { /* offline / unsigned-in */ }
+    }
+    await populateScene(destination, active);
+  }
+  await applyBakedWalls(destination, active);
+  if (destination.module === "YPHub") {
+    seedYpHubScene(destination, active);
+
+  }
+  // Fresh scenes default fog on (hub + expeditions). Saved per-map overrides stay.
+  if (active.fogEnabled == null) active.fogEnabled = true;
+  ensureElevationDefaults(active, destination);
+}
+
 function ensureScene(entry = map, state = battle) {
   if (entry.module === "training") return Promise.resolve();
-  if (entry.module === "YPHub") seedYpHubScene(entry, state);
+  // Already-ready hub: fill any missing NPCs/props without reloading the template.
+  if (entry.module === "YPHub" && state.sceneReady) {
+    seedYpHubScene(entry, state);
+    return Promise.resolve();
+  }
   if (entry.module === "LMoP" && entry.id === "1ab" && state.sceneReady) seedKennelWolves(entry, state);
-  if (state.sceneReady && (state.wallData || entry.module === "YPHub")) return Promise.resolve();
+  if (isGoblinAmbush(entry) && state.sceneReady) {
+    seedGoblinAmbush(entry, state);
+    const notice = checkGoblinAmbush(state, entry, state.actors.find((actor) => actor.side === "party"));
+    if (notice?.toast) presentAmbushResult(notice);
+  }
+  if (state.sceneReady && (state.wallData || entry.module === "YPHub" || isGoblinAmbush(entry))) return Promise.resolve();
   if (sceneJobs.has(state)) return sceneJobs.get(state);
   const fresh = !state.sceneReady;
   const loading = (async () => {
-    // Seed Map Studio walls/fog/grid before baked walls so studio walls win.
+    // Seed Map Studio walls/fog/grid/actors before baked walls so studio edits win.
+    // Do not hub-seed before the template — premature seed NPCs were kept over studio moves.
     if (fresh && !state._fromTemplate) {
       try {
         const template = await loadMapTemplate(entry.module, entry.key);
@@ -815,8 +1065,16 @@ function ensureScene(entry = map, state = battle) {
       } catch { /* offline / unsigned-in */ }
     }
     const [baked] = await Promise.all([applyBakedWalls(entry, state), fresh ? populateScene(entry, state) : null]);
-    if (entry.module === "YPHub") seedYpHubScene(entry, state);
+    if (entry.module === "YPHub") {
+      seedYpHubScene(entry, state);
+
+      // Do not block tavern entry on every-floor wall prefetch — stairs load scenery on demand.
+    }
+    // Fresh scenes default fog on (hub + expeditions). Saved template overrides stay.
+    if (state.fogEnabled == null) state.fogEnabled = true;
+    ensureElevationDefaults(state, entry);
     if (entry.module === "LMoP" && entry.id === "1ab") seedKennelWolves(entry, state);
+    if (isGoblinAmbush(entry)) seedGoblinAmbush(entry, state);
     if (baked && map === entry && battle === state) rememberVision(state, entry);
     if ((baked || fresh) && !table && battle===state && map.key===entry.key) saveBattle(entry,state);
   })().catch(() => {
@@ -839,7 +1097,13 @@ function wallAimRule() {
   return spellDef && needsEndpoint(spellDef) ? spellDef : null;
 }
 
-function paintBoard() {
+function sampleBoardFog() {
+  if (context?.game && fogActive()) return movingFog.sample(battle, map, table ? controller : null, table?.id, tokenMotion);
+  movingFog.reset();
+  return null;
+}
+
+function paintBoard(fog = sampleBoardFog()) {
   const element = root();
   if (!element || !camera) return;
   prepareHealth();
@@ -854,10 +1118,10 @@ function paintBoard() {
   const footprint=spellSquare&&spellDef?customSpellCells(spellDef,actor,spellSquare,map,{end:aimEnd,hotSide:spellHotSide}):spellSquare ? effect && (effect.area || effect.cone) && actor ?
     spellCells(battle, actor, spellSquare, effect, map, slotRank(castSlot || firstRank || actor.resources?.pactMagic?.slotLevel || effect.level)) :
     new Set([keyAt(spellSquare.x, spellSquare.y)]) : null;
-  const vision = context.game ? viewerVision(battle, map, table ? controller : null) : null;
+  const vision = fog ?? (context?.game ? viewerVision(battle, map, table ? controller : null) : null);
   const sight = vision?.visible;
   const visible = visibleTokens(sight, { includeDefeated: true });
-  const selectedTarget = context.game && category === "weapon" && canControl(actor)
+  const selectedTarget = context?.game && category === "weapon" && canControl(actor)
     ? combatSelection(actor, visible).target?.id : targetId;
   const tokenImages = collectArtwork(visible);
   paintTokenPreviews(tokenImages);
@@ -868,15 +1132,24 @@ function paintBoard() {
   const previewCursor=cursor?.movement && (tool!=="move" || !["move","interact"].includes(category) || bodyPlacement) ? null : cursor;
   const options = {
     room: context.game && tool !== "room" ? null : room, selected: actor?.id, target: selectedTarget, hovered: context.game ? tokenHover.hovered : undefined, cursor:previewCursor, art,
+    roofArt: roofArt || null,
+    roofOpacity: 0.42,
+    roofCutaway,
     tokenPositions: context.game ? tokenMotion.positions : null, movementLabels: context.game ? tokenMotion.labels : null,
-    path: pathPreview, visible, fog: fogActive() && sight ? { ...vision, memory: viewerMemory(battle, map, table ? controller : null), settings: fogSettings(battle) } : null,
+    path: pathPreview, visible, fog,
     wallEditor: wallEditor.active ? wallEditor : null,
     // Hide 5etools room outlines while artwork is loading — show a loader instead of the schematic.
     footprint, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
     markers: (() => {
-      const shown = visibleMarkers(sight);
+      const shown = visibleMarkers(sight).filter((marker) => marker.type !== "spawn");
       const ids = new Set(shown.map((marker) => marker.id));
-      for (const spawn of spawnMarkers(battle)) if (!ids.has(spawn.id)) shown.push(spawn);
+      // Spawn flags are authoring chrome — only paint them while placing/editing spawns.
+      if (tool === "spawn") {
+        for (const spawn of spawnMarkers(battle)) if (!ids.has(spawn.id)) {
+          ids.add(spawn.id);
+          shown.push(spawn);
+        }
+      }
       for (const pip of boardFeatureMarkers(sight)) {
         if (ids.has(pip.id)) {
           const existing = shown.find((marker) => marker.id === pip.id);
@@ -910,12 +1183,18 @@ function paintBoard() {
   const fogSettingsKey = options.fog?.settings
     ? [options.fog.settings.opacity, options.fog.settings.exploredOpacity, options.fog.settings.softness, options.fog.settings.remember ? 1 : 0].join(",")
     : "";
+  const foggedZoneCells = fog && (battle.spellZones ?? []).map(zone => zone.cells.filter(key => {
+    if (fog.visible.has(key)) return true;
+    const [x,y] = key.split(":").map(Number);
+    return hasExplored(fog.memory,x,y);
+  }).join(",")).join("|");
   options.backgroundKey = [
     map.key,
     options.overlay,
     options.showRegions ? 1 : 0,
     options.room?.id ?? "",
-    options.fog ? "fog:" + (options.fog.memory?.revision ?? 0) + ":" + fogSettingsKey : "nofog",
+    options.fog ? "fog:" + fogSettingsKey : "nofog",
+    foggedZoneCells || "",
     battle.wallRevision ?? 0,
     fit ? [fit.scale, fit.offsetX, fit.offsetY].join(",") : "",
     Object.keys(battle.terrain || {}).length,
@@ -923,18 +1202,48 @@ function paintBoard() {
     options.markers.map((marker) => [marker.id, marker.x, marker.y, marker.type, marker.kind || "", marker.state || "", marker.hinted ? 1 : 0, marker.revealed ? 1 : 0, marker.looted ? 1 : 0].join(":")).join("|"),
     options.footprint ? [...options.footprint].join(",") : "",
     options.wallEditor ? "walls" : "",
+    sceneViewSignature,
+    roofCutaway ? "cutaway" : roofArt ? "roof" : "noroof",
   ].join("/");
-  const paintState = { ...battle, artworkFit: liveArtFit, actors: battle.actors.map(actor => displayedActor(actor)) };
+  const paintState = {
+    ...battle,
+    artworkFit: liveArtFit,
+    actors: battle.actors.filter(onViewerFloor).map((entry) => displayedActor(entry)),
+  };
   animatedBoard = { camera, drawingMap, state: paintState, options };
   camera.paint((canvas, view) => drawGrid(canvas, view, drawingMap, paintState, options));
   syncMapLoadingOverlay();
   const frame = element.querySelector('.board-frame')?.parentElement;
   if (frame) { let bar = frame.querySelector('.wall-editor-host'); if (wallEditor.active) { if (!bar) { bar = document.createElement('div'); bar.className = 'wall-editor-host'; frame.append(bar); } bar.innerHTML = wallEditor.toolbar(); } else bar?.remove(); }
-  tokenHover.sync({ map: drawingMap, battle: { ...battle, actors: battle.actors.map(actor => tokenMotion.positions.has(actor.id) && context.game ? { ...displayedActor(actor), ...tokenMotion.positions.get(actor.id) } : displayedActor(actor)) }, visible, surface: element.querySelector('#play-grid'), gesturing: () => camera?.gesturing() });
+  tokenHover.sync({
+    map: drawingMap,
+    battle: { ...battle, actors: battle.actors.filter(onViewerFloor).map(actor => tokenMotion.positions.has(actor.id) && context.game ? { ...displayedActor(actor), ...tokenMotion.positions.get(actor.id) } : displayedActor(actor)) },
+    visible,
+    markers: options.markers,
+    wallData: getWallData(drawingMap, battle),
+    fog: fogActive(),
+    sight: fogActive() ? sight : null,
+    listener: selectedActor(),
+    revealSecret: table?.role === "dm",
+    combat: Boolean(battle.round),
+    surface: element.querySelector('#play-grid'),
+    gesturing: () => camera?.gesturing(),
+  });
   speechBubbles.sync({
     map: drawingMap,
     battle,
     surface: element.querySelector("#play-grid"),
+    // Party chatter always shows; NPC/hostiles only when a local viewer can see them (fog + walls).
+    canShow(actor) {
+      if (!actor || actor.x == null) return false;
+      // Off-floor NPCs/party must not keep chatting on this client's scene.
+      if (!onViewerFloor(actor)) return false;
+      if (actor.side === "party") return true;
+      if (fog && !touchesArea(actor, fog.visible)) return false;
+      const viewers = visionActors(battle, table ? controller : null, drawingMap);
+      if (!viewers.length) return !sight;
+      return viewers.some((viewer) => canSee(battle, viewer, actor, drawingMap));
+    },
   });
   combatCues.aimPreview(aimingWall && aimEnd ? {
     square: spellSquare,
@@ -943,6 +1252,39 @@ function paintBoard() {
     rule: spellDef,
     cells: footprint ? [...footprint] : [],
   } : null);
+  syncAimCursor(element.querySelector("#play-grid"));
+}
+
+/** When an action needs a map click, show that action’s glyph as the cursor. */
+function syncAimCursor(surface) {
+  if (!surface) return;
+  const doorCursor = surface.dataset.doorCursor;
+  if (doorCursor) {
+    surface.style.cursor = iconCursor(doorCursor, { size: 26, hotspot: 13 });
+    surface.dataset.aimCursor = doorCursor;
+    return;
+  }
+  const clickAim = {
+    interact: "hand",
+    investigate: "search",
+    "use-feature": "hand",
+    search: "search",
+  };
+  let glyph = clickAim[category] || null;
+  // Move uses the default board cursor — footprints on the pointer felt too heavy.
+  if (!glyph && hotbarSelection && category !== "move") {
+    try {
+      const entry = hotbarEntries(selectedActor()).find((item) => item.id === hotbarSelection);
+      if (entry && entry.mode !== "move" && !entry.instant && !entry.inspect) glyph = entry.symbol || null;
+    } catch { /* hotbar not ready during early paint */ }
+  }
+  if (glyph) {
+    surface.style.cursor = iconCursor(glyph);
+    surface.dataset.aimCursor = glyph;
+  } else {
+    surface.style.removeProperty("cursor");
+    delete surface.dataset.aimCursor;
+  }
 }
 
 function currentSquareFt() {
@@ -1105,6 +1447,15 @@ function updateArtwork() {
 }
 
 async function loadArtwork(entry, file, sharedURL) {
+  // Hub outdoor / roof-composite art is owned by syncViewerArtwork. A parallel floor
+  // fetch (join, map switch, room-maps) would finish later and wipe the roof on the next paint.
+  if (!file && !sharedURL && isYpHub(entry ?? map)) {
+    const viewer = viewerSceneActor();
+    if (occupies(viewer) && ypViewerViewMode(battle, entry ?? map, viewer).mode === "roofCutaway") {
+      void syncViewerArtwork();
+      return;
+    }
+  }
   artworkRequest?.abort();
   const request = new AbortController();
   artworkRequest = request;
@@ -1124,9 +1475,9 @@ async function loadArtwork(entry, file, sharedURL) {
     updateArtwork();
     return;
   }
-  // Drop the previous map image immediately so travel never keeps the old board art or schematic rooms.
-  art = null;
-  customArtwork = null;
+  // Keep the previous frame on screen until the replacement is ready (no schematic flash).
+  const previousArt = art;
+  customArtwork = file || null;
   artworkLoading = true;
   artworkNote = "Loading map artwork…";
   updateArtwork();
@@ -1140,8 +1491,13 @@ async function loadArtwork(entry, file, sharedURL) {
       image = await decodeMapImage(file, entry);
     } else {
       if (typeof displayAsset === "string" && displayAsset.startsWith("/assets/")) {
-        const response = await fetch(displayAsset, { signal: request.signal });
-        if (response.ok) image = await decodeMapImage(await response.blob(), entry);
+        // Hub assets are shared via hubArtCache — do not abort the fetch with this request's
+        // signal or a floor-switch abort poisons the cache and leaves a black board.
+        image = await cachedHubImage(displayAsset, async () => {
+          const response = await fetch(displayAsset);
+          if (!response.ok) return null;
+          return decodeMapImage(await response.blob(), entry);
+        }).catch(() => null);
       }
       let embedded = image ? null : await mapImage(displayAsset).catch(() => null);
       if (!current()) return;
@@ -1153,8 +1509,11 @@ async function loadArtwork(entry, file, sharedURL) {
       // Resilient fallback: if the preferred variant fails to load, fall back to the alternate
       if (!image && fallbackAsset && fallbackAsset !== displayAsset && current()) {
         if (typeof fallbackAsset === "string" && fallbackAsset.startsWith("/assets/")) {
-          const response = await fetch(fallbackAsset, { signal: request.signal });
-          if (response.ok) image = await decodeMapImage(await response.blob(), entry).catch(() => null);
+          image = await cachedHubImage(fallbackAsset, async () => {
+            const response = await fetch(fallbackAsset);
+            if (!response.ok) return null;
+            return decodeMapImage(await response.blob(), entry);
+          }).catch(() => null);
         }
         const fbEmbedded = image ? null : await mapImage(fallbackAsset).catch(() => null);
         if (fbEmbedded) image = await decodeMapImage(fbEmbedded, entry).catch(() => null);
@@ -1175,18 +1534,22 @@ async function loadArtwork(entry, file, sharedURL) {
         if ((battle.gridOverlay ?? "artwork") === "artwork") battle.gridOverlay = "printed";
         artworkNote = "Using your map image. Move the picture under the rooms (image scale / shift), then save placement. Grid guides are optional.";
       }
-    } else {
+    } else if (!previousArt) {
       art = null;
       customArtwork = null;
       artworkNote = "Map artwork is unavailable. Showing the schematic.";
+    } else {
+      artworkNote = "Map artwork is unavailable. Keeping the previous view.";
     }
   } catch (error) {
     if (!current()) return;
-    art = null;
-    customArtwork = null;
+    if (!previousArt) {
+      art = null;
+      customArtwork = null;
+    }
     artworkNote = file
       ? (error instanceof Error && error.message.includes("aspect ratio") ? error.message : "The map image could not be read.")
-      : "Map artwork is unavailable. Showing the schematic.";
+      : previousArt ? "Map artwork is unavailable. Keeping the previous view." : "Map artwork is unavailable. Showing the schematic.";
   } finally {
     clearTimeout(timeout);
     if (current()) {
@@ -1195,6 +1558,153 @@ async function loadArtwork(entry, file, sharedURL) {
       else updateArtwork();
     }
   }
+}
+
+async function decodeHubAsset(url, signal) {
+  if (!url) return null;
+  try {
+    if (typeof url === "string" && (url.startsWith("/assets/") || url.startsWith("/api/"))) {
+      return await cachedHubImage(url, async () => {
+        const response = await fetch(url, { signal });
+        if (!response.ok) return null;
+        return decodeMapImage(await response.blob(), null);
+      });
+    }
+    const embedded = await mapImage(url).catch(() => null);
+    if (embedded) return decodeMapImage(embedded, map).catch(() => null);
+  } catch { /* aborted / missing */ }
+  return null;
+}
+
+/** Outdoor roof cutaway / floor art for the local viewer's actor. */
+async function syncViewerArtwork() {
+  const actor = viewerSceneActor();
+  if (!isYpHub(map)) {
+    roofArt = null; roofCutaway = false;
+    return;
+  }
+  // Even mid-transition (no token yet), still load this floor's art — otherwise cellar/2nd
+  // paint as a black fog void until something else triggers a reload.
+  if (!actor || !occupies(actor)) {
+    roofArt = null; roofCutaway = false;
+    const plain = "plain:" + map.key;
+    if (sceneViewSignature !== plain || !art) {
+      sceneViewSignature = plain;
+      await loadArtwork(map);
+    }
+    return;
+  }
+  const view = ypViewerViewMode(battle, map, actor);
+  const templateArt = templateArtworkUrl(map.module,map.key,battle.templateArtworkId);
+  // Mode/floor only — never key on x,y or every step reloads art and busts the board cache.
+  const signature = [view.mode, view.baseMapKey, view.roofAsset || "", actor.sceneKey || map.key,templateArt || ""].join("|");
+  if (signature === sceneViewSignature && art) return;
+  const previousParts = sceneViewSignature.split("|");
+  const previousMode = previousParts[0];
+  const previousBase = previousParts[1];
+  const previousTemplate = previousParts[4];
+  sceneViewSignature = signature;
+  if (view.mode === "interior") {
+    roofArt = null; roofCutaway = false;
+    // Reload whenever the floor art underlay changes — not only when leaving roof cutaway.
+    // Otherwise 1st→cellar / 2nd→3rd keeps the previous painting under the new fog (strange lock-in).
+    if (!art || previousMode === "roofCutaway" || previousMode === "roofOnly" || previousMode === "roofOverInterior"
+        || previousBase !== view.baseMapKey || previousTemplate !== (templateArt || "")) {
+      await loadArtwork(map,null,templateArt);
+      if (templateArt && !art) await loadArtwork(map);
+    } else updateArtwork();
+    return;
+  }
+  // Outdoor: interior underlay + roof punched by current vision on the live overlay.
+  artworkRequest?.abort();
+  const request = new AbortController();
+  artworkRequest = request;
+  artworkLoading = true;
+  artworkNote = art ? "Updating map artwork…" : "Loading map artwork…";
+  updateArtwork();
+  try {
+    const base = ypMapByKey(view.baseMapKey) ?? map;
+    const [baseImage, overlay] = await Promise.all([
+      decodeHubAsset(templateArt || base.asset || base.key, request.signal),
+      decodeHubAsset(view.roofAsset, request.signal),
+    ]);
+    if (artworkRequest !== request) return;
+    if (baseImage) art = baseImage;
+    roofArt = overlay;
+    roofCutaway = Boolean(overlay);
+    artworkNote = baseImage
+      ? (overlay ? "Rooftop cutaway — look through windows and open doors." : "Hub map artwork loaded.")
+      : "Map artwork is unavailable. Showing the schematic.";
+    prefetchHubArtwork();
+  } finally {
+    if (artworkRequest === request) {
+      artworkLoading = false;
+      updateArtwork();
+    }
+  }
+}
+
+/**
+ * Switch this client's map scene UI to the floor of `actor` without forcing other clients.
+ * Hydrates floor scenery from world.maps when the room focus currentMap differs.
+ */
+async function adoptViewerFloor(state, actor, { resetCamera = true } = {}) {
+  const available = moduleMapsOrBuiltin(state.currentMap?.module || moduleId) ?? maps;
+  const destination = viewerFloorMap(state, actor, available);
+  if (!destination) return;
+
+  const sameFloor = map?.key === destination.key;
+  if (!sameFloor) {
+    artworkRequest?.abort();
+    artworkRequest = null;
+    if (resetCamera) {
+      camera?.destroy();
+      camera = null;
+      focusedGameMap = null;
+    }
+    tokenMotion.reset();
+    combatCues.reset();
+    speechBubbles.clear();
+    tokenHover.clear();
+    art = null;
+    roofArt = null; roofCutaway = false;
+    sceneViewSignature = "";
+    customArtwork = null;
+    detectedGrid = null;
+    gridDraft = null;
+    artFitDraft = null;
+    calibrateGrid = false;
+    map = structuredClone(destination);
+    const scene = state.world?.maps?.[map.key];
+    if (map.sourceGrid) Object.assign(map,gridGeometry(map,scene?.alignment ?? map.sourceGrid,scene?.environment?.gridSquareFt ?? null));
+    moduleId = map.module;
+    room = startingRegion(map);
+    cursor = null;
+    queuedMove = null;
+    pathPreview = null;
+    previewMessage = "";
+    spellSquare = null;
+    pendingSquare = null;
+    resetActionSelection();
+    tavernTalk = null;
+    objectTarget = null; bodyPlacement = ""; featureTargetId = ""; interactionPosition = null;
+    pendingInteract = null;
+    selectedSpawnId = "";
+    tool = "move";
+    category = "move";
+    // Show cached floor art immediately so a rejected save / slow fetch cannot strand a black void.
+    art = cachedHubImageSync(map.asset || map.key);
+  }
+  // Full actor ledger + this floor's scenery (fog/walls/features). Clears foreign fog when off-focus.
+  battle = clientFloorBattle(state, map);
+  maps = roomMapChoices(state, available);
+  if (table) table.state = state;
+  else previewState = state;
+  preferredGame = { module: moduleId, map: map.key };
+  try { localStorage.setItem(activeMapKey, JSON.stringify(preferredGame)); } catch { /* ignore */ }
+  // Await hub floor art so cellar/2nd/3rd never flash a black fog board before the webp lands.
+  await syncViewerArtwork();
+  if (!isYpHub(map) && !art && (map.asset || map.playerAsset)) await loadArtwork(map);
 }
 
 /** Reset camera/art/selection when hub stairs or expedition travel changes the active map. */
@@ -1209,6 +1719,8 @@ function adoptTravelMap(destination, active, state) {
   speechBubbles.clear();
   tokenHover.clear();
   art = null;
+  roofArt = null; roofCutaway = false;
+  sceneViewSignature = "";
   customArtwork = null;
   detectedGrid = null;
   gridDraft = null;
@@ -1233,7 +1745,8 @@ function adoptTravelMap(destination, active, state) {
   else previewState = state;
   preferredGame = { module: moduleId, map: map.key };
   try { localStorage.setItem(activeMapKey, JSON.stringify(preferredGame)); } catch { }
-  loadArtwork(map);
+  if (isYpHub(map)) void syncViewerArtwork();
+  else loadArtwork(map);
 }
 
 function useMap(entry,{fresh=false}={}) {
@@ -1344,6 +1857,16 @@ function presentFloodResult(result) {
   if (result.toast) storyToasts.show(result.toast, { force: true, duration: 11000 });
   if (result.lookout && result.spotted) {
     beginCombat(result.spotted, result.lookout, true);
+  }
+}
+function presentAmbushResult(result) {
+  if (!result) return;
+  if (result.status) status = result.status;
+  if (result.toast) storyToasts.show(result.toast, { force: true, duration: 11000 });
+  // Ambush title only after the goblins spring — keep room header in sync.
+  if (result.engage && isGoblinAmbush(map) && table?.state?.room) {
+    const sprungTitle = map.title || "Triboar Trail — Goblin Ambush";
+    table.state.room = { ...table.state.room, name: sprungTitle, updatedAt: Date.now() };
   }
 }
 function onlinePlayerIds(players) {
@@ -1765,9 +2288,28 @@ function manualHP() {
     </form>
   </details><details class="manual-hp"><summary>Falling damage</summary><form id="fall-form" class="play-form">
     ${field("Falling character", "fall-target", actors.filter(canControl).map(actor => option(actor.id, actor.name, actor.id === selectedId)))}
-    ${input("Fall height (ft)", "fall-height", 10, "number", 'min="0" max="10000" step="5" required')}
+    ${input("Fall height (ft)", "fall-height", Math.max(10, absoluteAltitude(battle, actors.find((a) => a.id === selectedId) || {}) || 10), "number", 'min="0" max="10000" step="5" required')}
     <label><input name="slow-fall" type="checkbox" checked> Use Slow Fall if available (reaction)</label>
     <button class="button outline small" type="submit">Resolve fall</button></form></details>`;
+}
+
+function altitudeControls(actor) {
+  if (!actor || !occupies(actor) || !canControl(actor)) return "";
+  const flying = canFly(actor);
+  const abs = absoluteAltitude(battle, actor);
+  const ground = groundUnder(battle, actor);
+  const alt = altitudeOf(actor);
+  const label = elevationLabel(battle, actor);
+  const dm = table?.role === "dm";
+  if (!flying && !dm && alt <= 0) return "";
+  return `<div class="altitude-controls" role="group" aria-label="Altitude">
+    <p class="party-help">${label ? escape(label) : "On the ground"}${ground ? ` · ledge ${ground} ft` : ""}${flying ? " · can fly" : ""}</p>
+    <div class="play-action-row">
+      <button type="button" class="button outline small" data-play="altitude-up" ${!flying && !dm ? "disabled" : ""}>+5 ft</button>
+      <button type="button" class="button outline small" data-play="altitude-down" ${alt <= 0 && !dm ? "disabled" : ""}>−5 ft</button>
+      <button type="button" class="button outline small" data-play="altitude-land" ${abs <= ground ? "disabled" : ""}>Land</button>
+    </div>
+  </div>`;
 }
 
 function tokenPanel() {
@@ -1786,7 +2328,7 @@ function tokenPanel() {
           <canvas data-creature-portrait="${escape(entry.id)}" hidden></canvas>
         </span>
         <span><strong>${escape(entry.name)}</strong><small>${entry.hp} / ${entry.maxHp} HP · AC ${entry.ac}
-          ${entry.side === "hostile" ? " · Game controlled" : entry.side === "neutral" ? " · Neutral" : ""}${entry.tempHp ? " · +" + entry.tempHp + " temp" : ""}${entry.prone ? " · Prone" : ""}${entry.dead ? " · Defeated" : ""}</small></span>
+          ${entry.side === "hostile" ? " · Game controlled" : entry.side === "neutral" ? " · Neutral" : ""}${entry.tempHp ? " · +" + entry.tempHp + " temp" : ""}${elevationLabel(battle, entry) ? " · " + escape(elevationLabel(battle, entry)) : ""}${entry.prone ? " · Prone" : ""}${entry.dead ? " · Defeated" : ""}</small></span>
         ${battle.round ? `<span class="initiative-value" title="Initiative">${entry.initiativeRoll ?? index + 1}</span>` : ""}
       </button>`).join("")}</div>` : sceneJobs.has(battle) ? '<p role="status">Placing room tokens…</p>' : '<p>Add a party member or a creature from the room entries.</p>'}
     ${setupControls()}
@@ -1950,9 +2492,94 @@ function playPage() {
     </div></details>`:""}</section>`;
 }
 
+function openTavernTalk(place) {
+  const actor = selectedActor();
+  if (!canControl(actor) || !tavernContact(battle,map,actor,place)) return false;
+  if (tavernTalk?.place === place && tavernTalk.actorId === actor.id && tavernTalk.roomId === table?.id &&
+      tavernTalk.mapKey === map.key) return true;
+  tavernTalk = {place,actorId:actor.id,mapKey:map.key,roomId:table?.id,tab:"blackjack",bet:"red",stake:1};
+  redraw();
+  return true;
+}
+
+function approachTavernPatron(patron) {
+  const actor = selectedActor();
+  if (!hasTavernConversation(patron.hubId) || !canControl(actor)) return false;
+  if (openTavernTalk(patron.hubId)) return true;
+  const floor = map.key, connection = table;
+  void interact(() => {
+    requireControl(actor);
+    approachForInteract(battle,actor,map,candidate => Boolean(tavernContact(battle,map,candidate,patron.hubId)));
+  },{remaining:0}).then(saved => {
+    if (saved && map.key === floor && table === connection && selectedActor()?.id === actor.id) {
+      openTavernTalk(patron.hubId);
+    }
+  });
+  return true;
+}
+
+function roomStoryPanel() {
+  return storyPanel(battle,map,isYpHub(map) ? tavernJournal(battle,selectedActor()) : null);
+}
+
+function tavernTalkModel(actor) {
+  if (!tavernTalk || !canControl(actor) || actor?.id !== tavernTalk.actorId ||
+      map.key !== tavernTalk.mapKey || table?.id !== tavernTalk.roomId) {
+    tavernTalk = null;
+    return null;
+  }
+  const conversation = tavernConversation(battle,map,actor,tavernTalk.place);
+  if (!conversation) {
+    tavernTalk = null;
+    return null;
+  }
+  if (!conversation.casino) return {...conversation,reply:tavernTalk.reply};
+  const state = tavernGameState(battle,actor);
+  const elapsed = tavernTalk.spin?.id === state.roulette?.id && tavernTalk.spin
+    ? performance.now()-tavernTalk.spin.started : null;
+  return {...conversation,reply:tavernTalk.reply,games:{
+    tab:state.blackjack && !state.blackjack.outcome ? "blackjack" : tavernTalk.tab,
+    stake:tavernTalk.stake,bet:tavernTalk.bet,state,elapsed,balance:tavernWallet(actor),pending:tavernTalk.pendingSpin,
+  }};
+}
+
+function playTavernGame(play,id) {
+  const talk = tavernTalk;
+  const model = tavernTalkModel(selectedActor())?.games;
+  if (!model || model.pending || (model.elapsed != null && model.elapsed < ROULETTE_DURATION) || table?.writing) return;
+  if (play === "tavern-game-tab") talk.tab = id;
+  if (play === "tavern-stake") talk.stake = Number(id);
+  if (play === "tavern-bet") talk.bet = /^\d+$/.test(id) ? Number(id) : id;
+  if (play !== "tavern-game") { redraw(); return; }
+  talk.reply = "";
+  const wheel = id === "spin";
+  if (wheel) talk.pendingSpin = {balance:Math.max(0,model.balance-talk.stake*10)};
+  let result;
+  void interact(() => {
+    const actor = selectedActor();
+    requireControl(actor);
+    if (!tavernContact(battle,map,actor,talk.place)) throw new Error("Move closer to the table.");
+    result = runTavernGame(battle,actor,id,{stake:talk.stake,bet:talk.bet});
+  },{remaining:0}).then(saved => {
+    if (tavernTalk !== talk) return;
+    talk.pendingSpin = false;
+    if (!saved) talk.reply = status;
+    if (wheel && saved) {
+      const time = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ROULETTE_DURATION;
+      if (time) {
+        talk.spin = {id:result.id,started:performance.now()};
+        setTimeout(() => {
+          if (tavernTalk === talk && talk.spin?.id === result.id) redraw();
+        },time+50);
+      }
+    }
+    redraw();
+  });
+}
+
 function redraw() {
   const element = root();
-  if (!element) return;
+  if (!element || !context) return;
   closeDistantInteraction();
   const active = document.activeElement?.id;
   if (context.game && table?.state) document.title = (table.state.room?.name || map.title) + ' · Wayfarer';
@@ -2021,18 +2648,23 @@ function redraw() {
   const showActionsSheet = !compact || actionsSheetOpen;
   const aiming = Boolean(hotbarTools || pendingSquare || (selectedEntry && selectedEntry.mode !== 'move') || ['investigate','use-feature','interact','spell-zone','spell-zone-choice','zone-beam'].includes(category));
   const aimMessage = aiming ? aimBannerCopy(hotbarActorNow, selectedEntry || (pendingSquare ? { mode: 'move', name: 'Move' } : null)) : '';
+  // Tavern hub: no table Tools (fog/walls/grid) — keep the Yawning Portal loop simple.
+  if (isYpHub(map) && toolsOpen) toolsOpen = false;
+  const showTools = !isYpHub(map);
+  const nearbyStoryActions = canControl(selectedNow)
+    ? [...hubActions(battle,map,selectedNow,{hubSessionId:table?.id}), ...kennelActions(battle,map,selectedNow), ...ambushActions(battle,map,selectedNow)]
+    : [];
   element.innerHTML = context.game ? gameScreen({
     map, battle, roomName: table?.state?.room?.name, saveStatus: table?.writing ? 'Saving…' : table?.online ? 'Saved' : 'Offline', selected: displayedActor(selectedNow), party: battle.actors.filter((actor) => actor.side === "party").map(actor => displayedActor(actor)),
     visibleInitiative: visibleTokens(),
-    category, actions: gameOptions(selectedNow), tacticalTools: tableTools(), status,
+    tavernConversation: tavernTalkModel(selectedNow),
+    category, actions: altitudeControls(selectedNow) + gameOptions(selectedNow), tacticalTools: showTools ? tableTools() : "", status,
     hotbar: hotbarActorNow ? renderActionBar(barEntries, hotbarActorNow, { tab: hotbarTab, filter: hotbarFilter, query: hotbarSearch, selected: hotbarSelection, expanded: hotbarExpanded || (compact && showActionsSheet), utilitiesOpen: hotbarTools }) : '',
-    hubActions: canControl(selectedNow)
-      ? [...hubActions(battle, map, selectedNow), ...kennelActions(battle, map, selectedNow)]
-      : [],
-    actionPanelOpen: Boolean(hotbarTools || selectedEntry && selectedEntry.mode !== 'move' || pendingSquare || battle.classReaction || battle.movement || ['investigate','use-feature','interact'].includes(category) || hotbarActorNow && (!actorIsUp(hotbarActorNow) || incapacitated(hotbarActorNow)) || canControl(hotbarActorNow) && (canRescue(battle, map, hotbarActorNow) || hubActions(battle, map, hotbarActorNow).length || kennelActions(battle, map, hotbarActorNow).length)),
+    hubActions: nearbyStoryActions,
+    actionPanelOpen: Boolean(hotbarTools || selectedEntry && selectedEntry.mode !== 'move' || pendingSquare || battle.classReaction || battle.movement || ['investigate','use-feature','interact'].includes(category) || hotbarActorNow && (!actorIsUp(hotbarActorNow) || incapacitated(hotbarActorNow)) || altitudeControls(selectedNow) || canControl(selectedNow) && (canRescue(battle,map,selectedNow) || nearbyStoryActions.length)),
     resourceControls: renderActionResources(hotbarActorNow, battle, hotbarFilter),
-    logOpen: eventLogPlacement !== 'hidden' && eventLogMode !== 'collapsed' && (eventLogPlacement !== 'chat' || !table || Boolean(table?.chat?.isOpen)), logHistory: table?.state?.battle.log ?? battle.log, eventLogMode, eventLogPlacement, toolsOpen, destination: previewMessage, cursor, hasToken: Boolean(cameraToken()),
-    storyOpen, storyContent: storyOpen ? storyPanel(battle, map) : "",
+    logOpen: eventLogPlacement !== 'hidden' && eventLogMode !== 'collapsed' && (eventLogPlacement !== 'chat' || !table || Boolean(table?.chat?.isOpen)), logHistory: table?.state?.battle.log ?? battle.log, eventLogMode, eventLogPlacement, toolsOpen: showTools && toolsOpen, showTools, destination: previewMessage, cursor, hasToken: Boolean(cameraToken()),
+    storyOpen, storyContent: storyOpen ? roomStoryPanel() : "",
     rescueAvailable: canControl(selectedNow) && canRescue(battle, map, selectedNow),
     canAct: canControl(selectedNow), controllers: table ? battle.controllers ?? {} : null, controller,
     restOpen,restContent:restOpen?restPanel():'',
@@ -2050,10 +2682,12 @@ function redraw() {
     grid.scrollLeft = hotbarScroll.left; grid.scrollTop = hotbarScroll.top;
   }
   if (nextHotbar) {
-    const tabs = nextHotbar.querySelector('.hotbar-tabs'), selected = tabs.querySelector('[aria-pressed="true"]');
+    const tabs = nextHotbar.querySelector('.hotbar-tabs'), selected = tabs?.querySelector('[aria-pressed="true"]');
     if (hotbarScroll && nextHotbar.dataset.hotbarView.split('|')[0] === hotbarScroll.view.split('|')[0]) tabs.scrollLeft = hotbarScroll.tabs;
-    if (selected.offsetLeft < tabs.scrollLeft) tabs.scrollLeft = selected.offsetLeft;
-    else if (selected.offsetLeft + selected.offsetWidth > tabs.scrollLeft + tabs.clientWidth) tabs.scrollLeft = selected.offsetLeft + selected.offsetWidth - tabs.clientWidth;
+    if (selected) {
+      if (selected.offsetLeft < tabs.scrollLeft) tabs.scrollLeft = selected.offsetLeft;
+      else if (selected.offsetLeft + selected.offsetWidth > tabs.scrollLeft + tabs.clientWidth) tabs.scrollLeft = selected.offsetLeft + selected.offsetWidth - tabs.clientWidth;
+    }
   }
   const chatSlot = element.querySelector(".game-chat-slot");
   const activeChat = table?.chat ?? (localChat ??= createGameChat("local", (selectedActor()?.name ?? "Player")));
@@ -2065,7 +2699,7 @@ function redraw() {
   const voiceSlot = element.querySelector(".game-voice-slot");
   if (table?.voice && voiceSlot) {
     table.voice.mount(voiceSlot);
-    table.voice.sync({battle, players: table.players ?? [], tokenPositions: tokenMotion.positions, selected: selectedId});
+    table.voice.sync({battle, map, players: table.players ?? [], tokenPositions: tokenMotion.positions, selected: selectedId});
   }
   floatingPanels.mount(element.querySelector(".game-screen"));
   if (context.game) storyToasts.mount(element.querySelector(".game-stage"));
@@ -2142,6 +2776,47 @@ function toolsSection(id, title, body, open = false) {
   return `<details class="tools-section"${open ? " open" : ""} data-tools-section="${escape(id)}"><summary>${escape(title)}</summary><div class="tools-section-body">${body}</div></details>`;
 }
 
+/** Toggle Tools/Party/Story/etc without destroying the board camera (full redraw was blanking the map). */
+function syncGameFlyout({ paint = false } = {}) {
+  const screen = root()?.querySelector(".game-screen");
+  const stage = screen?.querySelector(".game-stage");
+  if (!screen || !stage || !context?.game || !camera) return false;
+  if (isYpHub(map)) toolsOpen = false;
+
+  const chatOpen = (table?.chat ?? localChat)?.isOpen ?? false;
+  const logOpen = eventLogPlacement !== "hidden" && eventLogMode !== "collapsed" &&
+    (eventLogPlacement !== "chat" || !table || Boolean(table?.chat?.isOpen));
+  const menuOpen = tableOpen || partyOpen || restOpen || storyOpen || toolsOpen || chatOpen || logOpen;
+  screen.querySelector(".game-top-menu")?.toggleAttribute("open", menuOpen);
+
+  for (const [action, open] of [
+    ["game-tools", toolsOpen],
+    ["game-party", partyOpen],
+    ["game-table", tableOpen],
+    ["game-story", storyOpen],
+    ["game-rest", restOpen],
+  ]) {
+    for (const button of screen.querySelectorAll(`[data-play="${action}"]`)) {
+      button.setAttribute("aria-pressed", String(open));
+      if (action === "game-rest") button.setAttribute("aria-expanded", String(open));
+    }
+  }
+
+  for (const flyout of stage.querySelectorAll(":scope > .game-flyout")) flyout.remove();
+
+  let html = "";
+  if (storyOpen) html = `<aside class="game-flyout story-flyout" aria-label="Story journal">${roomStoryPanel()}</aside>`;
+  else if (restOpen) html = `<aside class="game-flyout rest-flyout" aria-label="Party rest">${restPanel()}</aside>`;
+  else if (toolsOpen && !isYpHub(map)) html = `<aside class="game-flyout tools-flyout" aria-label="Table tools">${tableTools()}</aside>`;
+  else if (partyOpen) html = `<aside class="game-flyout tools-flyout party-flyout" aria-label="Party management">${partyManagement()}</aside>`;
+  else if (tableOpen) {
+    html = `<aside class="game-flyout tools-flyout session-panel" aria-label="Multiplayer">${tablePanel(table, context.characters, battle, tableMessage, needsHostSignIn, controller)}</aside>`;
+  }
+  if (html) stage.insertAdjacentHTML("beforeend", html);
+  if (paint) paintBoard();
+  return true;
+}
+
 function tableTools() {
   if (!toolsOpen) return "";
   const tools = [
@@ -2153,7 +2828,10 @@ function tableTools() {
   ];
   const display = actionButton("Dice animations: " + (combatCues.diceEnabled ? "On" : "Off"), "dice-effects") +
     '<p class="party-help">Spell visuals by <a href="https://jb2a.com/" target="_blank" rel="noopener">JB2A — Jules &amp; Ben</a> · <a href="/assets/animations/credits.json" target="_blank" rel="noopener">CC BY-NC-SA 4.0 / credits</a></p>' +
-    actionButton("Fog of War: " + ((battle.fogEnabled ?? fogOfWarEnabled) ? "On" : "Off"), "toggle-fog") +
+    (canToggleFog()
+      ? actionButton("Fog of War: " + ((battle.fogEnabled ?? fogOfWarEnabled) ? "On" : "Off"), "toggle-fog") +
+        '<p class="party-help">Admin only — turn fog off for testing. Players always see fog.</p>'
+      : "") +
     (map.playerAsset ? actionButton("Map artwork: " + (battle.showDmArtwork ? "DM notes" : "Player version"), "toggle-dm-artwork") : "") +
     `<p id="map-art-note" class="play-hint" role="status">${escape(artworkNote)}</p>` +
     field('Chat & activity', 'activity-placement', [['chat', 'One panel (chat + log)'], ['separate', 'Stacked panels'], ['hidden', 'Hide activity log']].map(([value, label]) => option(value, label, eventLogPlacement === value)));
@@ -2172,29 +2850,49 @@ function tableTools() {
     toolsSection("encounter", "Encounter", encounter);
 }
 
+function hubPartyIsOpen(partyId) {
+  return !isYpHub(map) || !battle.story?.hubExpeditions?.[partyId]?.id;
+}
+
+function switchableHubParty(actor) {
+  if (!table || !isYpHub(map) || battle.round || !actor || actor.kennelAlly ||
+      battle.controllers?.[actor.id] !== controller || !hubPartyIsOpen(actorPartyId(actor))) return null;
+  return battle.parties.find(party => party.id !== actorPartyId(actor) &&
+    hubPartyIsOpen(party.id) && !partyFull(battle, party.id));
+}
+
 function partyManagement() {
   ensureParties(battle);
   const members = battle.actors.filter(a => a.side === 'party');
   const eligible = context.characters.filter(c => !members.some(a => a.id === 'party:' + c.id));
   const parties = battle.parties;
-  const openParty = parties.find(party => !partyFull(battle, party.id)) ?? parties[0];
-  const partyOptions = parties.map(party => option(party.id, `${party.name} · ${partyMembers(battle, party.id).length}/${MAX_PARTY_SIZE}`, party.id === openParty?.id));
+  const availableParties = parties.filter(party => hubPartyIsOpen(party.id) && !partyFull(battle, party.id));
+  const openParty = availableParties[0];
+  const partyOptions = availableParties.map(party => option(party.id, `${party.name} · ${partyMembers(battle, party.id).length}/${MAX_PARTY_SIZE}`, party.id === openParty?.id));
   return `<h2>Parties · ${members.length} characters</h2>
- <p>Up to ${MAX_PARTY_SIZE} characters per party, and up to two parties on the same dungeon map. Rival parties share the map and can fight each other.</p>
+ <p>Up to ${MAX_PARTY_SIZE} characters per party. ${isYpHub(map) ? "Two parties can meet here and choose to depart separately or together." : "Parties on the same dungeon map can fight each other."}</p>
  <button type="button" class="button primary small" data-action="upload">${icon('plus', 16)} Import character sheet</button>
- ${canCreateParty(battle) ? `<div class="play-action-row"><button type="button" class="button outline small" data-play="create-party">Create rival party</button></div>` : '<p class="party-help">Two parties are already racing this dungeon.</p>'}
- ${eligible.length ? `<form id="game-party-form" class="play-form">
+ ${canCreateParty(battle) ? `<div class="play-action-row"><button type="button" class="button outline small" data-play="create-party">Create ${isYpHub(map) ? "another party" : "rival party"}</button></div>` : ""}
+ ${eligible.length && openParty ? `<form id="game-party-form" class="play-form">
  <label class="play-field" for="session-character">Choose an imported character<select id="session-character">${eligible.map(c => option(c.id, c.name, false)).join('')}</select></label>
  <label class="play-field" for="session-party">Join party<select id="session-party">${partyOptions.join('')}</select></label>
  ${spawnField("session-spawn", selectedSpawnId)}
- <button class="button primary small" type="submit">Add to party</button></form>` : `<p class="party-help">${context.characters.length ? 'All your imported characters are already in this adventure.' : 'No character sheets imported yet. Use Import character sheet above to get started.'}</p>`}
+ <button class="button primary small" type="submit">Add to party</button></form>` : `<p class="party-help">${eligible.length ? 'There are no open spots in these parties.' : context.characters.length ? 'All your imported characters are already in this adventure.' : 'No character sheets imported yet. Use Import character sheet above to get started.'}</p>`}
  ${battle.round ? '<p class="party-help">New characters roll initiative and join this encounter.</p>' : ''}
  ${parties.map(party => {
    const roster = partyMembers(battle, party.id);
    return `<h3>${escape(party.name)} · ${roster.length}/${MAX_PARTY_SIZE}</h3>
- <ul class="party-members">${roster.map(a => `<li><strong>${escape(a.name)}</strong><span>${a.hp} / ${a.maxHp} HP${table ? (battle.controllers?.[a.id] ? ' · Claimed' : ' · Available to claim') : ''}</span></li>`).join('') || '<li>No characters yet.</li>'}</ul>`;
+ <ul class="party-members">${roster.map(a => {
+   const owner = table ? battle.controllers?.[a.id] : null;
+   const mine = owner === controller;
+   const allyNpc = Boolean(a.kennelAlly);
+   const claimable = table && !allyNpc && (!owner || mine);
+   const destination = switchableHubParty(a);
+   const claimNote = !table || allyNpc ? '' : owner ? (mine ? ' · Your character' : ' · Claimed') : ' · Available to claim';
+   return `<li><div class="party-member-row"><strong>${escape(a.name)}</strong>${claimable ? `<button type="button" class="game-button party-claim-btn" data-play="claim-party" data-id="${escape(a.id)}" aria-label="${mine ? 'Release' : 'Claim'} ${escape(a.name)}">${mine ? 'Release' : 'Claim'}</button>` : ''}${destination ? `<button type="button" class="game-button party-claim-btn" data-play="switch-hub-party" data-id="${escape(a.id)}">Move to ${escape(destination.name)}</button>` : ''}</div><span>${a.hp} / ${a.maxHp} HP${claimNote}</span></li>`;
+ }).join('') || '<li>No characters yet.</li>'}</ul>`;
  }).join('')}
- <p class="party-help">${table ? 'After adding a character, use Claim beneath their portrait on the left to choose who plays them.' : 'Select a portrait on the left to open their sheet, or Control to play as them.'}</p><p role="status">${escape(status)}</p>`;
+ <p class="party-help">${table ? 'Tap Claim on a party portrait (left) or in this list to play as that character.' : 'Select a portrait on the left to open their sheet, or Control to play as them.'}</p><p role="status">${escape(status)}</p>`;
 }
 
 function dynamicFogTools() {
@@ -2242,11 +2940,21 @@ function advanceCombat() {
   if (partyEscaped(battle)) { endInitiative(battle); status = "Your party escaped. Free movement restored."; return; }
   checkSpellTethers(battle, map);
   const message = runEnemyTurns(battle, map);
+  // Sync motion before redraw so hostile walks (ambush rushes, etc.) animate like party moves.
+  if (context?.game) tokenMotion.sync(table?.id ?? map.key, battle);
   if (message && !status && (!context.game || !battle.round)) status = message;
   if (battle.round && !battle.movement && !isPvpCombat(battle) &&
     !battle.actors.some((actor) => actor.side === "hostile" && battle.order.includes(actor.id) && actorIsUp(actor) && occupies(actor))) {
     endInitiative(battle);
     status = context.game ? "Encounter cleared. Free movement restored." : "Encounter cleared.";
+    if (refreshAmbushCleared(battle, map)) {
+      status = "Ambush cleared. Goblin tracks lead north — follow them when ready.";
+      storyToasts.show({
+        key: "lmop-ambush-cleared",
+        name: "Trail secured",
+        entries: ["The goblins are down. Tracks from the wreck lead toward Cragmaw Hideout."],
+      }, { force: true, duration: 11000 });
+    }
   }
   if (context?.game && shouldPlayCombatVictory(roundBefore, battle, { partyWiped: partyDefeated(battle) })) {
     playCombatVictory();
@@ -2254,6 +2962,8 @@ function advanceCombat() {
 }
 
 function beginCombat(actor, enemy, noticed) {
+  // Ambush goblins only fight once the cart trap springs (or the party attacks after that).
+  if (ambushHoldingFire(battle, enemy)) return false;
   const reason = engageEnemy(battle, map, actor, enemy, noticed);
   if (!reason) return false;
   resetActionSelection();
@@ -2265,7 +2975,9 @@ function beginCombat(actor, enemy, noticed) {
 }
 
 function detectNearby(actor) {
-  return beginCombat(actor, enemyInSight(battle, map, actor), true);
+  const foe = (battle.actors ?? []).find((entry) =>
+    noticesEnemy(battle, map, actor, entry) && !ambushHoldingFire(battle, entry));
+  return beginCombat(actor, foe, true);
 }
 
 function checkGameCell(x, y, region, token) {
@@ -2342,8 +3054,9 @@ function checkGameCell(x, y, region, token) {
     return;
   }
   if (!actor) throw new Error("Choose a party member to move.");
+  let stairs;
   if (battle.round) moveToken(battle, actor, x, y, map);
-  else exploreToken(battle, actor, x, y, map, (moving) => {
+  else exploreToken(battle, actor, x, y, map, (moving, previousSquare) => {
     rememberVision(battle, map);
     discoverStory(battle, map, moving);
     const sprung = triggerFeaturesAt(battle, moving, map);
@@ -2353,6 +3066,9 @@ function checkGameCell(x, y, region, token) {
     }
     const hinted = applyPassiveFeatureHints(battle, map, moving);
     if (hinted.length) log(battle, moving.name + " senses something odd nearby.");
+    for (const entry of featureProximityEvents(battle, moving, { mapKey: map.key })) {
+      storyToasts.show(entry, { force: true, duration: 8000 });
+    }
     const kennel = checkKennelApproach(battle, map, moving);
     if (kennel) {
       status = kennel;
@@ -2365,8 +3081,16 @@ function checkGameCell(x, y, region, token) {
       presentFloodResult(floodWatch);
       return true;
     }
-    return detectNearby(moving);
+    const ambush = checkGoblinAmbush(battle, map, moving);
+    if (ambush) {
+      presentAmbushResult(ambush);
+      return true;
+    }
+    if (detectNearby(moving)) return true;
+    stairs = ypBalconyStep(map, previousSquare, moving);
+    return Boolean(stairs);
   });
+  if (stairs) return completeYpFloorTravel(actor, stairs, { walking: true });
   followKennelAllies(battle, map, actor);
   if (actor.hubSitting) {
     const table = HUB_TABLES.find((entry) => entry.id === actor.hubSitting);
@@ -2383,7 +3107,7 @@ async function loadRoster(records, area) {
 
 async function launchGame(hostOptions = null, characters = context.characters) {
   battle.spellRules=loadSpellRules();
-  if (map.module === "YPHub") seedYpHubScene(map, battle);
+  // ensureScene loads the Map Studio template first, then seeds any missing hub NPCs/props.
   await ensureScene();
   const entry = startingRegion(map);
   if (entry) room = entry;
@@ -2445,6 +3169,10 @@ function refreshPartyToken(actor, character) {
   for (const key of ["name", "ac", "speed", "darkvision", "initiative", "dex", "ability", "saves", "resist", "level", "attacks", "spells", "spellDC", "spellAttack", "spellAbility"]) {
     actor[key] = sheet[key];
   }
+  if (Number.isFinite(sheet.swimSpeed) && sheet.swimSpeed > 0) actor.swimSpeed = sheet.swimSpeed;
+  else delete actor.swimSpeed;
+  if (Number.isFinite(sheet.flySpeed) && sheet.flySpeed > 0) actor.flySpeed = sheet.flySpeed;
+  else delete actor.flySpeed;
   actor.maxHp = sheet.maxHp + (actor.aid ?? 0);
   actor.hp = Math.min(actor.hp, actor.maxHp);
   actor.slots ??= {};
@@ -2524,10 +3252,11 @@ function add(actor, area = room, partyId = DEFAULT_PARTY_ID, spawnId = null) {
     if (partyFull(battle, id)) throw new Error((battle.parties.find(party => party.id === id)?.name || "This party") + " already has four characters.");
     assignParty(actor, id);
   }
-  const spawn = findSpawn(battle, spawnId);
+  const spawn = resolveSpawn(battle, spawnId);
   const { x, y } = freeCell(area, actor, spawn);
   placeToken(battle, actor, x, y, map);
   actor.origin = areaKey(area);
+  actor.sceneKey = map.key;
   if (spawn) actor.spawnId = spawn.id;
   battle.actors.push(actor);
   if(battle.round && actor.side!=="neutral")joinInitiative(battle,actor);
@@ -2538,8 +3267,10 @@ function add(actor, area = room, partyId = DEFAULT_PARTY_ID, spawnId = null) {
 function spawnField(id = "play-spawn", selected = selectedSpawnId) {
   const spawns = spawnMarkers(battle);
   if (!spawns.length) return "";
+  const arrival = defaultSpawn(battle);
+  const defaultLabel = arrival ? `${arrival.name} (default)` : "Default entrance";
   return field("Spawn point", id, [
-    option("", "Default entrance", !selected),
+    option("", defaultLabel, !selected),
     ...spawns.map((marker) => option(marker.id, marker.name, marker.id === selected)),
   ]);
 }
@@ -2564,8 +3295,17 @@ function canUseMapSquare(x, y) {
   const choice = combatChoice === "" ? null : choices(actor)[Number(combatChoice)];
   const effect = choice?.mode === "spell" && supportedSpell(choice.data.reference || choice.data.key);
   if (category === "spell" && (effect?.area || effect?.cone || effect?.teleport)) return true;
-  return tool === "move" && ["move", "interact"].includes(category) && actor?.side === "party" && occupies(actor) &&
-    mapFloor(map, x, y, battle) && distanceFt(actor, { x, y }) <= 5;
+  if (!(tool === "move" && ["move", "interact"].includes(category) && actor?.side === "party" && occupies(actor))) return false;
+  if (!mapFloor(map, x, y, battle)) return false;
+  // Always allow a single adjacent step so fog memory gaps cannot soft-lock a token.
+  if (distanceFt(actor, { x, y }) <= 5) return true;
+  // Outdoor hub street: roof cutaway paints unseen shingles as if they were walkable.
+  // Keep street exploration moving within a short outdoor hop even after fog memory resets.
+  if (isYpHub(map) && isYpOutdoorCell(map, actor.x, actor.y) && isYpOutdoorCell(map, x, y)
+      && distanceFt(actor, { x, y }) <= 15) {
+    return true;
+  }
+  return false;
 }
 
 function checkCell(x, y, region) {
@@ -2595,7 +3335,7 @@ function checkCell(x, y, region) {
     status = `Spawn “${marker.name}” set at ${x + 1}, ${y + 1}.`;
     return;
   }
-  const token = battle.actors.find((actor) => occupies(actor) && containsCell(actor, x, y));
+  const token = battle.actors.find((actor) => onViewerFloor(actor) && occupies(actor) && containsCell(actor, x, y));
   if (tool === "move" && context.game) return checkGameCell(x, y, region, token);
   if (tool === "move") {
     if (token) {
@@ -2653,9 +3393,37 @@ function sharedSheet(record) {
   return sheet;
 }
 
-const tableState=()=>upgradeRoomState(
-  commitRoomState(table?.state ?? previewState,map,battle,map.printedGrid ?? null),map
-);
+function tableState() {
+  const previous = table?.state ?? previewState;
+  const alignment = battle.gridManual ?? battle.alignedGrid ?? map.printedGrid ?? null;
+  const next = isYpHub(map) && previous?.currentMap
+    ? commitHubFloorState(previous,map,battle,alignment)
+    : commitRoomState(previous,map,battle,alignment);
+  return upgradeRoomState(next,next.currentMap);
+}
+
+async function completeYpFloorTravel(climber, {travelActor: nextMap, landing, status: message}, { walking = false } = {}) {
+  if (walking) {
+    saveExplored(battle, map);
+    tokenMotion.sync(table?.id ?? map.key, battle);
+    paintBoard();
+  }
+  const previous = tableState();
+  const finishWalk = walking && tokenMotion.remaining(climber.id);
+  await Promise.all([
+    ensureYpFloorScenery(previous, nextMap),
+    finishWalk ? new Promise(resolve => setTimeout(resolve, finishWalk)) : undefined,
+  ]);
+  const moved = travelActorFloor(previous, climber, nextMap, landing);
+  const arrived = moved.battle.actors.find(actor => actor.id === climber.id);
+  const destination = viewerFloorMap(moved, arrived);
+  const active = clientFloorBattle(moved, destination);
+  const board = ypFloorGeometry(destination, active);
+  discoverStory(active, board, arrived);
+  rememberVision(active, board);
+  status = message;
+  return {floorTravel: commitHubFloorState(moved, board, active, moved.world.maps[board.key]?.alignment)};
+}
 
 async function hostTable({ roomName, username, roomKind, hubSession } = {}) {
   const route = location.hash;
@@ -2707,9 +3475,18 @@ async function hostTable({ roomName, username, roomKind, hubSession } = {}) {
     if (location.hash !== route) return;
     showInvitation = roomName ? null : result.id;
     location.hash = sessionHash(result.id);
+    // Background: warm Map Studio template cache so stair climbs don't wait on the network.
+    if (kind === "hub") {
+      void Promise.all(
+        [YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF].map((key) => loadMapTemplate("YPHub", key).catch(() => null)),
+      );
+    }
   } catch (error) {
     if (location.hash === route) {
-      setTableMessage(error.message);
+      const timedOut = error?.name === "TimeoutError" || /signal timed out|aborted|timeout/i.test(error?.message || "");
+      setTableMessage(timedOut
+        ? "Starting the tavern took too long. Check your connection and try again."
+        : error.message);
       if (error.status === 401) {
         needsHostSignIn = true;
         redraw();
@@ -2731,13 +3508,94 @@ function applyTableState(connection, snapshot) {
   const storyBefore = connection.state ? storyVersion(battle) : 0;
   snapshot={...snapshot,state:normalizeRoomState(snapshot.state,snapshot.state.currentMap ?? map)};
   const incomingMap=snapshot.state.currentMap;
-  if(incomingMap.key!==map.key){artworkRequest?.abort();camera?.destroy();camera=null;focusedGameMap=null;tokenMotion.reset();combatCues.reset();speechBubbles.clear();tokenHover.clear();map=structuredClone(incomingMap);art=null;customArtwork=null;detectedGrid=map.detectedGrid;gridDraft=null;room=startingRegion(map);cursor=null;queuedMove=null;resetActionSelection();tool='move';category='move';if(map.sourceGrid)Object.assign(map,gridGeometry(map,snapshot.state.alignment ?? map.sourceGrid));if(map.asset || map.playerAsset || snapshot.state.artworkMapKey===map.key)loadArtwork(map,null,snapshot.state.artworkMapKey===map.key?artworkURL(connection.id):null);}
+  const hub = incomingMap?.module === "YPHub";
+  // Prefer an owned/selected actor before resolving the local floor view.
+  const previewActors = snapshot.state.battle?.actors ?? [];
+  let previewSelected = previewActors.find((actor) => actor.id === selectedId && actor.side === "party");
+  const previewOwned = previewActors.find((actor) => actor.side === "party" && snapshot.state.battle.controllers?.[actor.id] === controller);
+  if (!previewSelected || (table && snapshot.state.battle.controllers?.[previewSelected.id] && snapshot.state.battle.controllers[previewSelected.id] !== controller)) {
+    previewSelected = previewOwned ?? previewActors.find((actor) => actor.side === "party") ?? null;
+  }
+  const viewerMap = hub
+    ? viewerFloorMap(snapshot.state, previewSelected, moduleMapsOrBuiltin("YPHub") ?? maps)
+    : incomingMap;
+  const switchMap = viewerMap && viewerMap.key !== map.key;
+  if (switchMap) {
+    artworkRequest?.abort();
+    camera?.destroy();
+    camera = null;
+    focusedGameMap = null;
+    tokenMotion.reset();
+    combatCues.reset();
+    speechBubbles.clear();
+    tokenHover.clear();
+    map = structuredClone(viewerMap);
+    art = hub ? cachedHubImageSync(map.asset || map.key) : null;
+    roofArt = null; roofCutaway = false;
+    sceneViewSignature = "";
+    customArtwork = null;
+    detectedGrid = map.detectedGrid;
+    gridDraft = null;
+    room = startingRegion(map);
+    cursor = null;
+    queuedMove = null;
+    resetActionSelection();
+    tool = "move";
+    category = "move";
+    const sceneAlign = snapshot.state.world?.maps?.[map.key]?.alignment ?? (map.key === incomingMap.key ? snapshot.state.alignment : null);
+    if (map.sourceGrid) Object.assign(map, gridGeometry(map, sceneAlign ?? map.sourceGrid));
+    // Hub artwork (floor or roof) loads after actors are applied via syncViewerArtwork.
+    if (!hub && (map.asset || map.playerAsset || snapshot.state.artworkMapKey === map.key)) {
+      loadArtwork(map, null, snapshot.state.artworkMapKey === map.key ? artworkURL(connection.id) : null);
+    }
+  } else if (!hub && incomingMap.key !== map.key) {
+    // Non-hub: room currentMap still drives the shared board.
+    artworkRequest?.abort();
+    camera?.destroy();
+    camera = null;
+    focusedGameMap = null;
+    tokenMotion.reset();
+    combatCues.reset();
+    speechBubbles.clear();
+    tokenHover.clear();
+    map = structuredClone(incomingMap);
+    art = null;
+    roofArt = null; roofCutaway = false;
+    sceneViewSignature = "";
+    customArtwork = null;
+    detectedGrid = map.detectedGrid;
+    gridDraft = null;
+    room = startingRegion(map);
+    cursor = null;
+    queuedMove = null;
+    resetActionSelection();
+    tool = "move";
+    category = "move";
+    if (map.sourceGrid) Object.assign(map, gridGeometry(map, snapshot.state.alignment ?? map.sourceGrid));
+    if (map.asset || map.playerAsset || snapshot.state.artworkMapKey === map.key) {
+      loadArtwork(map, null, snapshot.state.artworkMapKey === map.key ? artworkURL(connection.id) : null);
+    }
+  }
   setSpellRuleContext(snapshot.state.battle.spellRules ?? {});
-  const geometryChanged = JSON.stringify(map.printedGrid ?? null) !== JSON.stringify(snapshot.state.alignment);
+  const sceneAlignment = snapshot.state.world?.maps?.[map.key]?.alignment ?? (map.key===incomingMap.key ? snapshot.state.alignment : null);
+  const geometryChanged = JSON.stringify(map.printedGrid ?? null) !== JSON.stringify(sceneAlignment ?? null);
   connection.state = snapshot.state;maps=roomMapChoices(snapshot.state,maps);
   connection.revision = snapshot.revision;
   connection.online = true;
-  battle=structuredClone(roomBattle(snapshot.state,map));
+  // Full ledger for hub floors; hydrate this client's floor scenery when needed.
+  if (hub) {
+    battle = clientFloorBattle(snapshot.state, map);
+    if (switchMap || geometryChanged) Object.assign(map,ypFloorGeometry(map,{...battle,alignedGrid:battle.alignedGrid ?? sceneAlignment}));
+    if (switchMap) {
+      tavernTalk = null;
+      objectTarget = null; bodyPlacement = ""; featureTargetId = ""; interactionPosition = null;
+      pendingInteract = null;
+      selectedSpawnId = "";
+      storyToasts.clear({immediate:true});
+    }
+  } else {
+    battle = structuredClone(roomBattle(snapshot.state, map));
+  }
   for (const actor of battle.actors.filter((entry) => entry.side === "party" && !entry.classRules)) {
     const record = importedCharacter(actor) ?? battle.sheets?.[actor.id];
     if (!record) continue;
@@ -2749,9 +3607,10 @@ function applyTableState(connection, snapshot) {
   for (const actor of battle.actors.filter(actor => actor.side === "party")) {
     migratePactResources(actor);
     applyHestiasFury(actor);
+    if (!actor.sceneKey) actor.sceneKey = snapshot.state.currentMap?.key ?? map.key;
   }
   if (geometryChanged && map.sourceGrid) {
-    setAlignment(snapshot.state.alignment ?? map.sourceGrid);
+    if (!hub) setAlignment(sceneAlignment ?? map.sourceGrid);
     gridDraft = null;
     cursor = null;
   }
@@ -2761,6 +3620,7 @@ function applyTableState(connection, snapshot) {
   if (!battle.actors.some(actor => actor.id === selectedId && canControl(actor))) {
     selectedId = owned?.id ?? preferredPartyActor()?.id ?? battle.actors.find(actor => actorIsUp(actor) && canControl(actor))?.id ?? "";
   }
+  void syncViewerArtwork();
   // Remote catch-up: mark existing journal entries seen. Live discoveries still toast via revealStory.
   if (storyBefore === 0) {
     storyToasts.remember(battle);
@@ -2774,6 +3634,9 @@ function applyTableState(connection, snapshot) {
           if (entry) storyToasts.show(entry, { force: true });
         }
       }
+      const notice = JSON.parse(sessionStorage.getItem("wayfarer-ambush-notice") || "null");
+      sessionStorage.removeItem("wayfarer-ambush-notice");
+      if (notice?.key) storyToasts.show(notice, { force: true, duration: 11000 });
     } catch { /* ignore */ }
   } else if (storyBefore > 0 || !showInvitation) revealStory(storyBefore);
   if (turn !== selectedActor()?.id || round !== battle.round) {
@@ -2786,9 +3649,23 @@ function applyTableState(connection, snapshot) {
   }
 }
 
+function scheduleTablePoll(connection) {
+  clearTimeout(connection.timer);
+  // Live WebSocket owns updates while connected; HTTP poll is fallback only.
+  if (connection.live?.connected) return;
+  connection.timer = setTimeout(() => pollTable(connection), document.hidden ? 15000 : 5000);
+}
+
+function schedulePlayerPoll(connection) {
+  clearTimeout(connection.playerTimer);
+  if (connection.live?.connected) return;
+  connection.playerTimer = setTimeout(() => pollPlayers(connection), document.hidden ? 20000 : 12000);
+}
+
 async function pollTable(connection) {
   if (table !== connection || connection.reading) return;
   clearTimeout(connection.timer);
+  if (connection.live?.connected) return;
   connection.reading = true;
   try {
     if (connection.writing || camera?.gesturing()) return;
@@ -2812,13 +3689,14 @@ async function pollTable(connection) {
     }
   } finally {
     connection.reading = false;
-    if (table === connection) connection.timer = setTimeout(() => pollTable(connection), document.hidden ? 9000 : 1500);
+    if (table === connection) scheduleTablePoll(connection);
   }
 }
 
 async function pollPlayers(connection) {
   if (table !== connection || connection.readingPlayers || !connection.state) return;
   clearTimeout(connection.playerTimer);
+  if (connection.live?.connected) return;
   connection.readingPlayers = true;
   try {
     const result = await syncSessionPlayers(connection.id, controller);
@@ -2840,8 +3718,67 @@ async function pollPlayers(connection) {
     // A failed heartbeat leaves the last visible roster in place until the next poll.
   } finally {
     connection.readingPlayers = false;
-    if (table === connection) connection.playerTimer = setTimeout(() => pollPlayers(connection), document.hidden ? 15000 : 3500);
+    if (table === connection) schedulePlayerPoll(connection);
   }
+}
+
+function startSessionLive(connection) {
+  connection.live?.close();
+  connection.live = connectSessionLive({
+    sessionId: connection.id,
+    controller,
+    onState(msg) {
+      if (table !== connection || connection.writing || camera?.gesturing()) return;
+      // Ignore echoes of our own write and stale revisions.
+      if (!(msg.revision > connection.revision) || !msg.state) return;
+      applyTableState(connection, {
+        revision: msg.revision,
+        state: msg.state,
+        map: msg.map || msg.state.currentMap,
+        hasArtwork: msg.hasArtwork,
+      });
+      status = "";
+      tableMessage = "";
+      connection.online = true;
+      redraw();
+    },
+    onPlayers(players) {
+      if (table !== connection || !Array.isArray(players)) return;
+      const playersChanged = JSON.stringify(players) !== JSON.stringify(connection.players);
+      connection.players = players;
+      if (playersChanged && !connection.writing && !camera?.gesturing()) redraw();
+      if (!connection.writing && !camera?.gesturing() && hasOfflineClaims(players)) {
+        void interact(() => {
+          const released = clearOfflineClaims(connection.players);
+          if (released.length) {
+            log(battle, released.join(", ") + (released.length === 1 ? " was" : " were") +
+              " released (player away). Claim them or wait for the turn to skip.");
+          }
+        });
+      }
+    },
+    onVoice(msg) {
+      connection.voice?.applyLiveVoice?.(msg);
+    },
+    onChat(messages) {
+      connection.chat?.applyLiveChat?.(messages);
+    },
+    onStatus(value) {
+      connection.liveStatus = value;
+      if (table !== connection) return;
+      if (value === "open") {
+        connection.online = true;
+        clearTimeout(connection.timer);
+        clearTimeout(connection.playerTimer);
+      } else if (value === "closed" || value === "error") {
+        // Resume slowed HTTP polls until the socket reconnects.
+        scheduleTablePoll(connection);
+        schedulePlayerPoll(connection);
+      }
+    },
+  });
+  connection.voice?.attachLive?.(connection.live);
+  connection.chat?.attachLive?.(connection.live);
 }
 
 async function connectTable(connection, username) {
@@ -2864,9 +3801,23 @@ async function connectTable(connection, username) {
     rememberedUsername(entry.player);
     const original = await readSession(connection.id);
     if (table !== connection) return;
-    const snapshot = await upgradeOpenedRoom(original,
+    let snapshot = await upgradeOpenedRoom(original,
       (revision, state) => writeSession(connection.id, revision, state),
       () => table === connection);
+    if (table !== connection) return;
+    if (isYpHub(snapshot.state.currentMap ?? snapshot.map)) {
+      for (let attempt=0;attempt<2;attempt++) {
+        const draft = structuredClone(normalizeRoomState(snapshot.state,snapshot.map));
+        const owned = draft.battle.actors.find(actor=>draft.battle.controllers?.[actor.id]===controller)
+          ?? draft.battle.actors.find(actor=>actor.side==="party");
+        const floor = viewerFloorMap(draft,owned,moduleMapsOrBuiltin("YPHub"));
+        await ensureYpFloorScenery(draft,floor);
+        if (table !== connection || JSON.stringify(draft)===JSON.stringify(snapshot.state)) break;
+        const result = await writeSession(connection.id,snapshot.revision,draft);
+        if (!result.state) { snapshot={...snapshot,state:draft,revision:result.revision}; break; }
+        snapshot={...snapshot,...result};
+      }
+    }
     if (table !== connection) return;
     map=snapshot.state.currentMap ?? snapshot.map;maps=[map];if(snapshot.hasArtwork && !snapshot.state.artworkMapKey)snapshot.state.artworkMapKey=map.key;
     detectedGrid = map.detectedGrid;
@@ -2882,10 +3833,17 @@ async function connectTable(connection, username) {
     rooms = rememberRoom(connection.id, map, connection.state);
     tableOpen = showInvitation === connection.id;
     showInvitation = null;
-    if(map.asset || map.playerAsset || snapshot.state.artworkMapKey===map.key)loadArtwork(map,null,snapshot.state.artworkMapKey===map.key?artworkURL(connection.id):null);
+    // Hub: syncViewerArtwork already chose floor vs roof. A second floor fetch would finish later and steal the roof.
+    if(!isYpHub(map) && (map.asset || map.playerAsset || snapshot.state.artworkMapKey===map.key)) {
+      loadArtwork(map,null,snapshot.state.artworkMapKey===map.key?artworkURL(connection.id):null);
+    } else if (isYpHub(map)) {
+      prefetchHubArtwork();
+    }
     void loadRoomMaps(connection);
-    pollTable(connection);
-    connection.playerTimer = setTimeout(() => pollPlayers(connection), 3500);
+    startSessionLive(connection);
+    // Fallback polls stay armed only while the live socket is down.
+    scheduleTablePoll(connection);
+    schedulePlayerPoll(connection);
   } catch (failure) {
     if (table !== connection) return;
     if (failure.status === 404) { rooms = forgetRoom(connection.id); roomsError = 'This adventure room is no longer available.'; location.hash = '#play'; return; }
@@ -2899,13 +3857,21 @@ async function connectTable(connection, username) {
 
 function leaveTable() {
   if (!table) return;
-  clearTimeout(table.timer);
-  clearTimeout(table.playerTimer);
-  table.chat?.destroy();
-  void table.voice?.destroy();
-  artworkRequest?.abort();
-  ({ map, battle, maps,moduleId,art, artworkNote, customArtwork, detectedGrid, room, selectedId, tool } = table.solo);
+  const connection = table;
+  clearTimeout(connection.timer);
+  clearTimeout(connection.playerTimer);
+  // Drop the active table before closing the socket so onStatus("closed") cannot reschedule polls
+  // against a session we already left (those polls + redraws fight the desk after Rooms).
   table = null;
+  connection.live?.close();
+  connection.live = null;
+  connection.chat?.destroy();
+  void connection.voice?.destroy();
+  artworkRequest?.abort();
+  artworkRequest = null;
+  ({ map, battle, maps, moduleId, art, artworkNote, customArtwork, detectedGrid, room, selectedId, tool } = connection.solo);
+  roofArt = null; roofCutaway = false;
+  sceneViewSignature = "";
   lastPortraitClick = null;
   tableOpen = false;
   tableMessage = "";
@@ -2918,13 +3884,22 @@ function leaveTable() {
 export function showPlay(data) {
   const previousContext=context;
   context = data; document.title = defaultPageTitle;
-  if (!data?.game) { tokenMotion.reset(); queuedMove = null; }
+  if (!data?.game) { tokenMotion.reset(); queuedMove = null; wallEditor.setMode(""); }
   if (!data?.game) focusedGameMap = null;
   if (!data?.sessionRoute) leaveTable();
   if (!data) {
     tokenHover.clear();
     combatCues.reset();
     speechBubbles.clear();
+    storyToasts.mount(null);
+    camera?.destroy();
+    camera = null;
+    // Body-mounted FX can outlive #play-mount and cover the desk until a hard refresh.
+    for (const node of document.querySelectorAll(
+      ".dice-theatre, .voice-speaking-hud, .chat-toast-hud, .story-toast-hud, .combat-victory-hud, .speech-bubble-layer, .token-name-tooltip"
+    )) {
+      try { node.remove(); } catch { /* ignore */ }
+    }
     return;
   }
   if (!battle) useMap(previewState?.currentMap ?? trainingMap);
@@ -2970,10 +3945,10 @@ export function showPlay(data) {
 }
 
 document.addEventListener("wayfarer:spell-entries", () => {
-  if (context?.game && element?.isConnected) redraw();
+  if (context?.game && root()?.isConnected) redraw();
 });
 document.addEventListener("wayfarer:archive", () => {
-  if (context?.game && element?.isConnected) redraw();
+  if (context?.game && root()?.isConnected) redraw();
   if (root() && !pending && context && !table) {
     const preferred = context.game ? preferredGame : null;
     if(context.newRoom){void selectModule(roomDraft.adventure);return;}
@@ -2984,6 +3959,11 @@ document.addEventListener("wayfarer:archive", () => {
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && table?.state) {
+    if (table.live?.connected) {
+      table.live.send?.({ type: "heartbeat" });
+      table.chat?.refresh();
+      return;
+    }
     pollTable(table);
     pollPlayers(table);
     table.chat?.refresh();
@@ -2993,7 +3973,7 @@ document.addEventListener("visibilitychange", () => {
 async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}) {
   const connection = table;
   if (connection && (!connection.state || connection.writing)) return;
-  let succeeded = true;
+  let succeeded = true, floorTravel;
   const storyBefore = storyVersion(battle);
   const turnBefore = selectedActor()?.id;
   const roundBefore = battle.round;
@@ -3017,38 +3997,51 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
       await prepareMonsterRewards(battle);
     }
     const movementCursor = battle.actionEvents?.at(-1)?.id ?? 0;
-    await run();
-    if (context?.game && connection && battle.actionEvents?.some(event => event.id > movementCursor && event.kind === 'move')) { tokenMotion.sync(connection.id, battle); paintBoard(); }
-    syncRewardSheets(battle);
-    if (connection !== table) return;
-    if (!cosmetic && context?.game && battle.round) {
-      const heroes = battle.actors.filter((actor) => actor.side === "party");
-      for (const enemy of battle.actors.filter((actor) => actor.side === "hostile" && !battle.order.includes(actor.id))) {
-        if (heroes.some((hero) => noticesEnemy(battle, map, hero, enemy))) joinInitiative(battle, enemy);
+    floorTravel = (await run())?.floorTravel;
+    if (floorTravel && !connection) {
+      await adoptViewerFloor(floorTravel,floorTravel.battle.actors.find(actor=>actor.id===commandActor.id));
+      try { localStorage.setItem(previewKey,JSON.stringify(floorTravel)); } catch { /* storage unavailable */ }
+      redraw();
+      return true;
+    }
+    if (!floorTravel) {
+      if (context?.game && connection && battle.actionEvents?.some(event => event.id > movementCursor && event.kind === 'move')) { tokenMotion.sync(connection.id, battle); paintBoard(); }
+      syncRewardSheets(battle);
+      if (connection !== table) return;
+      if (!cosmetic && context?.game && battle.round) {
+        const heroes = battle.actors.filter((actor) => actor.side === "party");
+        for (const enemy of battle.actors.filter((actor) => actor.side === "hostile" && !battle.order.includes(actor.id))) {
+          if (heroes.some((hero) => noticesEnemy(battle, map, hero, enemy))) joinInitiative(battle, enemy);
+        }
       }
-    }
-    if (!cosmetic && context) {
-      advanceCombat();
-      // Hostile OA (or walk finish after a player OA) may clear movement for a queued move-then-attack.
-      if (resumePendingStrike()) advanceCombat();
-      if (turnBefore !== selectedActor()?.id || roundBefore !== battle.round) {
-        resetActionSelection();
-        category = "move";
+      if (!cosmetic && context) {
+        advanceCombat();
+        // Hostile OA (or walk finish after a player OA) may clear movement for a queued move-then-attack/interact.
+        if (resumePendingStrike()) advanceCombat();
+        if (resumePendingInteract()) advanceCombat();
+        if (turnBefore !== selectedActor()?.id || roundBefore !== battle.round) {
+          resetActionSelection();
+          category = "move";
+        }
       }
+      if (!cosmetic && context?.game && hotbarSelection) {
+        const actor = selectedActor(), entry = hotbarEntries(actor).find(entry => entry.id === hotbarSelection);
+        if (!entry || entryReason(actor, battle, entry, canControl(actor))) { resetActionSelection(); category = 'move'; }
+      }
+      if (!cosmetic && context?.game) {
+        for (const actor of battle.actors) discoverStory(battle, map, actor);
+        // Exploration remembers each step as it discovers the map. Combat records the traversed path.
+        const moves = roundBefore ? battle.actionEvents?.filter(event => event.id > movementCursor && event.kind === "move") : undefined;
+        rememberVision(battle, map, moves);
+        saveExplored(battle, map);
+        if (isYpHub(map)) void syncViewerArtwork();
+      }
+      syncRewardSheets(battle);
+      saveBattle();
     }
-    if (!cosmetic && context?.game && hotbarSelection) {
-      const actor = selectedActor(), entry = hotbarEntries(actor).find(entry => entry.id === hotbarSelection);
-      if (!entry || entryReason(actor, battle, entry, canControl(actor))) { resetActionSelection(); category = 'move'; }
-    }
-    if (!cosmetic && context?.game) {
-      for (const actor of battle.actors) discoverStory(battle, map, actor);
-      rememberVision(battle, map);
-      saveExplored(battle, map);
-    }
-    syncRewardSheets(battle);
-    saveBattle();
   } catch (failure) {
     status = failure instanceof Error ? failure.message : "The action could not be completed.";
+    if (compactPlayUi() && status) storyToasts.show(status, { force: true, duration: 7000 });
     succeeded = false;
     pendingHubDepart = null;
     pendingHubReturn = false;
@@ -3060,11 +4053,12 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
       redraw();
       return;
     }
+
   }
   if (connection !== table) return;
   if (succeeded && !cosmetic && context?.game) revealStory(storyBefore);
   if (connection) {
-    const next = tableState();
+    const next = floorTravel ?? tableState();
     try {
       if (JSON.stringify(next) !== JSON.stringify(connection.state)) {
         const result = await writeSession(connection.id, connection.revision, next);
@@ -3080,9 +4074,12 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
           }
           status = "Another player acted first. Review the board and try again.";
         } else {
-          connection.state = structuredClone(next);
-          connection.revision = result.revision;
-          connection.online = true;
+          if (floorTravel) applyTableState(connection,{state:next,revision:result.revision});
+          else {
+            connection.state = structuredClone(next);
+            connection.revision = result.revision;
+            connection.online = true;
+          }
         }
         tableMessage = "";
       }
@@ -3099,11 +4096,11 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
     pendingHubReturn = false;
     clearPendingStrike();
   } else if (pendingHubDepart) {
-    const destination = pendingHubDepart;
+    const departure = pendingHubDepart;
     pendingHubDepart = null;
     pendingHubReturn = false;
     try {
-      await openCampaignFromHub(destination);
+      await openCampaignFromHub(departure);
       return true;
     } catch (error) {
       status = error instanceof Error ? error.message : "The expedition room could not be opened.";
@@ -3113,6 +4110,14 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
   } else if (pendingHubReturn) {
     pendingHubReturn = false;
     const hubId = table?.state?.room?.hubSession || rememberedHubSession();
+    const campaignState = table ? tableState() : null;
+    try {
+      if (hubId && campaignState) await syncHubFromCampaign(hubId, table.id, campaignState);
+    } catch (error) {
+      status = error.message || "The expedition could not be saved to the tavern. Try returning again.";
+      if (context) redraw();
+      return false;
+    }
     leaveTable();
     location.hash = hubId ? sessionHash(hubId) : "#hub";
     return true;
@@ -3190,7 +4195,12 @@ function selectPartyMember(actor) {
   const same = selectedId === actor.id;
   selectedId=actor.id;tool="move";category="move";resetActionSelection();
   rememberPreferredFromActor(actor);
-  if (compactPlayUi()) actionsSheetOpen = same ? !actionsSheetOpen : true;
+  if (compactPlayUi()) {
+    const owned = Boolean(table && battle.controllers?.[actor.id] === controller);
+    // Unclaimed: keep the sheet closed so the Claim CTA in the HUD stays visible.
+    if (!owned && table && !battle.controllers?.[actor.id]) actionsSheetOpen = false;
+    else actionsSheetOpen = same ? !actionsSheetOpen : true;
+  }
   if(!battle.round)detectNearby(actor);
 }
 
@@ -3211,7 +4221,12 @@ function aimBannerCopy(actor, entry) {
   if (category === "spell-zone" || category === "spell-zone-choice") return `${name}: choose a destination on the map.`;
   if (category === "zone-beam") return `${name}: tap a creature for the beam.`;
   if (category === "interact") return `${name}: select a body or treasure nearby.`;
-  if (category === "investigate" || category === "use-feature") return `${name}: choose what to examine.`;
+  if (category === "investigate") return `${name}: choose what to examine.`;
+  if (category === "use-feature") {
+    return battle.round
+      ? `${name}: choose a mechanism — doors open/close free (no action).`
+      : `${name}: choose a mechanism or door.`;
+  }
   return `Using ${name}.`;
 }
 
@@ -3222,14 +4237,33 @@ document.addEventListener("click", (event) => {
     camera?.control(cameraControl.dataset.camera, cameraToken());
     return;
   }
-  if (event.target.closest?.('.game-exit') && table?.writing) { event.preventDefault(); status = 'Saving your action…'; redraw(); return; }
+  const exit = event.target.closest?.(".game-exit");
+  if (exit && table?.writing) {
+    event.preventDefault();
+    status = "Saving your action…";
+    redraw();
+    return;
+  }
+  // Leaving the table: tear down live sync immediately so a late WS/poll cannot repaint the game shell.
+  if (exit && table && /^#play\b/i.test(exit.getAttribute("href") || "")) {
+    leaveTable();
+  }
   if (event.target.id === "play-grid") {
     const pos = gridPosition(map, event.target, event);
     const { x, y, region, gx, gy, fx, fy, edge } = pos;
-    const wallData = battle.wallData;
-    const clickedDoor = doorAt(wallData, gx, gy, 0.45);
-    if (clickedDoor && (tool === "move" || tool === "room" || tool === "door")) {
-      void interact(() => { const door = toggleDoor(battle.wallData, clickedDoor.id); battle.wallRevision = (battle.wallRevision ?? 0) + 1; rememberVision(battle, map); saveExplored(battle, map); }, { cosmetic: true });
+    // Prefer battle walls; fall back to map-baked / template doors so clicks still resolve.
+    const wallData = getWallData(map, battle);
+    // Door toggle is always free (cosmetic) — never spends a combat action.
+    // Only target doors you can see; only open/close within 5 ft.
+    const fogOn = fogActive();
+    const sight = fogOn ? (animatedBoard?.drawingMap.key === map.key ? animatedBoard.options.fog?.visible : null) ?? displayVision() : null;
+    const clickedDoor = !wallEditor.active
+      ? interactableDoorAt(wallData, gx, gy, undefined, {
+        fog: fogOn, fogOn, revealSecret: table?.role === "dm", sight,
+      })
+      : null;
+    if (clickedDoor && (tool === "move" || tool === "room" || tool === "door" || category === "use-feature")) {
+      performDoorToggle(clickedDoor.id, clickedDoor);
       return;
     }
     if (tool === "wall") {
@@ -3280,6 +4314,12 @@ document.addEventListener("click", (event) => {
         redraw();
         return;
       }
+    }
+    if (isYpHub(map) && !battle.round && tool === "move" && ["move","interact"].includes(category)) {
+      const patron = battle.actors.find(actor =>
+        actor.hubPatron && onViewerFloor(actor) && occupies(actor) && containsCell(actor,x,y));
+      const visible = visibleTokens();
+      if (patron && (!visible || visible.has(patron.id)) && approachTavernPatron(patron)) return;
     }
     if (context.game && battle.round && ["move", "interact"].includes(category) && tool === "move" && matchMedia("(pointer: coarse)").matches &&
       !battle.actors.some((actor) => occupies(actor) && containsCell(actor, x, y))) {
@@ -3441,7 +4481,15 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (play === "dice-effects") { combatCues.toggleDice(); redraw(); return; }
-  if(play==='game-rest'){restOpen=!restOpen;partyOpen=false;toolsOpen=false;tableOpen=false;storyOpen=false;if(restOpen&&map.module!=='training')void loadRestEncounters().then(()=>{if(root())redraw();}).catch(error=>{status=error.message;if(root())redraw();});redraw();return;}
+  if (play === 'game-rest') {
+    restOpen = !restOpen; partyOpen = false; toolsOpen = false; tableOpen = false; storyOpen = false;
+    if (restOpen && map.module !== 'training') {
+      void loadRestEncounters().then(() => { if (root() && restOpen && !syncGameFlyout()) redraw(); })
+        .catch((error) => { status = error.message; if (root()) redraw(); });
+    }
+    if (!syncGameFlyout()) redraw();
+    return;
+  }
   if (play === 'try-again') {
     void interact(async () => {
       const leader = battle.actors.find((actor) => actor.side === 'party' && canControl(actor)) ?? selectedActor();
@@ -3463,14 +4511,56 @@ document.addEventListener("click", (event) => {
     redraw();
     return;
   }
-  if (play === 'game-party') { restOpen=false; partyOpen = !partyOpen; toolsOpen = false; tableOpen = false; storyOpen = false; redraw(); return; }
-  if (play === 'game-tools') { restOpen=false; partyOpen = false; toolsOpen = !toolsOpen; tableOpen = false; storyOpen = false; if (!toolsOpen) { tool = 'move'; gridDraft = null; artFitDraft = null; } redraw(); return; }
-  if (play === 'edit-walls') { toolsOpen = false; tool = 'move'; resetActionSelection(); wallEditor.setMode('draw'); redraw(); return; }
+  if (play === 'game-voice') {
+    restOpen = false; partyOpen = false; toolsOpen = false; tableOpen = false; storyOpen = false;
+    const voice = table?.voice;
+    if (voice?.openPanel) voice.openPanel();
+    else voice?.element?.querySelector?.('[data-voice="show-channel"], [data-voice="join"]')?.click?.();
+    redraw();
+    return;
+  }
+  if (play === 'game-party') {
+    restOpen = false; partyOpen = !partyOpen; toolsOpen = false; tableOpen = false; storyOpen = false;
+    if (!syncGameFlyout()) redraw();
+    return;
+  }
+  if (play === 'game-tools') {
+    if (isYpHub(map)) return;
+    restOpen = false; partyOpen = false; toolsOpen = !toolsOpen; tableOpen = false; storyOpen = false;
+    const draftsCleared = !toolsOpen && (gridDraft || artFitDraft || tool !== 'move');
+    if (!toolsOpen) { tool = 'move'; gridDraft = null; artFitDraft = null; }
+    if (!syncGameFlyout({ paint: Boolean(draftsCleared) })) redraw();
+    return;
+  }
+  if (play === 'edit-walls') {
+    if (isYpHub(map)) return;
+    toolsOpen = false; tool = 'move'; resetActionSelection(); wallEditor.setMode('draw'); redraw(); return;
+  }
   if(play==='sphere-control'){category='spell-zone';redraw();return;}
   if(play==='sphere-recast'){category='spell';controlledZone=null;spellSquare=null;redraw();return;}
   if (play === 'reset-fog-memory') { void interact(() => { forgetExploration(battle); delete battle.fogMemoryByActor; rememberVision(battle, map); saveExplored(battle, map); }, { cosmetic: true }); return; }
   if (play === "toggle-fog") {
+    if (!canToggleFog()) {
+      status = "Only a beta admin can turn fog off (for testing).";
+      redraw();
+      return;
+    }
     void interact(() => { battle.fogEnabled = !(battle.fogEnabled ?? fogOfWarEnabled); }, { cosmetic: true }); return;
+  }
+  if (play === "altitude-up" || play === "altitude-down" || play === "altitude-land") {
+    const actor = selectedActor();
+    if (!actor || !canControl(actor)) return;
+    const force = table?.role === "dm" && !canFly(actor);
+    void interact(() => {
+      syncAbsoluteAltitude(battle, actor);
+      const current = altitudeOf(actor);
+      const next = play === "altitude-land" ? 0
+        : play === "altitude-up" ? current + 5
+        : Math.max(0, current - 5);
+      changeAltitude(battle, actor, next, map, { force: force || play === "altitude-land" });
+      clampAltitude(battle, map, actor);
+    });
+    return;
   }
   if (play === "toggle-dm-artwork") {
     void interact(() => {
@@ -3488,18 +4578,18 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (play === "retry-session") { if (table?.error) connectTable(table); return; }
-  if (play === "game-table") { restOpen=false;
-    partyOpen = false;
-    tableOpen = !tableOpen;
+  if (play === "game-table") {
+    restOpen = false; partyOpen = false; tableOpen = !tableOpen;
+    const draftsCleared = tableOpen && (gridDraft || artFitDraft || tool !== "move");
     if (tableOpen) { toolsOpen = false; storyOpen = false; tool = "move"; gridDraft = null; artFitDraft = null; }
-    redraw();
+    if (!syncGameFlyout({ paint: Boolean(draftsCleared) })) redraw();
     return;
   }
-  if (play === "game-story") { restOpen=false;
-    partyOpen = false;
-    storyOpen = !storyOpen;
+  if (play === "game-story") {
+    restOpen = false; partyOpen = false; storyOpen = !storyOpen;
+    const draftsCleared = storyOpen && (gridDraft || artFitDraft || tool !== "move");
     if (storyOpen) { toolsOpen = false; tableOpen = false; tool = "move"; gridDraft = null; artFitDraft = null; }
-    redraw();
+    if (!syncGameFlyout({ paint: Boolean(draftsCleared) })) redraw();
     return;
   }
   if (play === "game-category") {
@@ -3521,12 +4611,20 @@ document.addEventListener("click", (event) => {
   if (play === 'potion-use') { potionUse = id === 'throw' ? 'throw' : 'drink'; redraw(); return; }
   if (play === 'world-select') { interactionPosition = null; objectTarget = { type: button.dataset.type, id }; bodyPlacement = ''; redraw(); return; }
   if (play === 'feature-select') { featureTargetId = id; redraw(); return; }
+  if (play === 'door-toggle') {
+    performDoorToggle(id);
+    return;
+  }
   if (play === 'feature-investigate' || play === 'feature-use') {
-    interact(() => {
+    const kind = play === 'feature-investigate' ? 'investigate' : 'use-feature';
+    void interact(() => {
       const actor = selectedActor();
       requireControl(actor);
       const feature = (battle.features ?? []).find((entry) => entry.id === featureTargetId);
-      if (play === 'feature-investigate') investigateFeature(battle, actor, feature, map);
+      if (!feature) throw new Error("Choose something to interact with.");
+      const inReach = featureReachCheck(feature, kind);
+      if (approachThenAct(actor, inReach, { kind, featureId: feature.id })) return;
+      if (kind === 'investigate') investigateFeature(battle, actor, feature, map);
       else useFeature(battle, actor, feature, map);
       status = battle.log.at(-1) ?? '';
     });
@@ -3536,6 +4634,14 @@ document.addEventListener("click", (event) => {
     if (play === 'world-place' || play === 'world-throw') { bodyPlacement = play === 'world-throw' ? 'throw' : 'place'; status = 'Choose an open map square ' + (bodyPlacement === 'throw' ? 'within 20 feet.' : 'within 5 feet.'); redraw(); return; }
     void interact(() => {
       const actor = selectedActor(); requireControl(actor); const source = worldObject();
+      if (!source) throw new Error("Choose a body or treasure.");
+      // Drop / place actions are already attached — no approach needed.
+      const needsReach = ['world-loot', 'world-carry', 'world-drag', 'world-help'].includes(play);
+      if (needsReach) {
+        const inReach = (who) => withinReach(battle, who, source, map)
+          || (source.carriedBy === who.id || source.draggedBy === who.id);
+        if (approachThenAct(actor, inReach, { kind: play, targetId: source.id, targetType: objectTarget?.type })) return;
+      }
       if (play === 'world-loot') takeLoot(battle, actor, source, map);
       if (play === 'world-carry') carryBody(battle, actor, source, map);
       if (play === 'world-drag') dragBody(battle, actor, source, map);
@@ -3556,6 +4662,37 @@ document.addEventListener("click", (event) => {
     launchGame().catch((error) => { status = error.message; }).finally(() => { pending = false; redraw(); });
     return;
   }
+  if (["tavern-game","tavern-stake","tavern-bet","tavern-game-tab"].includes(play)) {
+    playTavernGame(play,id);
+    return;
+  }
+  if (play === "tavern-close") { tavernTalk = null; redraw(); return; }
+  if (play === "hub-action" && id.startsWith("talk-patron:") && openTavernTalk(id.slice(12))) return;
+  if (play === "tavern-choice") {
+    const talk = tavernTalk;
+    if (!talk || !tavernTalkModel(selectedActor())) return;
+    let reply;
+    void interact(() => {
+      const actor = selectedActor();
+      requireControl(actor);
+      reply = performTavernChoice(battle,map,actor,talk.place,id,button.dataset.label);
+      status = reply;
+    },{remaining:0}).then(saved => {
+      if (saved !== undefined && tavernTalk === talk) {
+        talk.reply = saved ? reply : status;
+        redraw();
+      }
+    });
+    return;
+  }
+  const hubActor = play === "hub-action" && table && isYpHub(map) &&
+    ["ready-depart","depart-together","stairs-up","stairs-down","read-board"].includes(id) ? selectedActor() : null;
+  const hubTable = table, hubFloor = map.key;
+  const retryHubAction = hubActor ? () => {
+    const actor = selectedActor();
+    return table===hubTable && map.key===hubFloor && !battle.round && actor?.id===hubActor.id &&
+      actor.x===hubActor.x && actor.y===hubActor.y && canControl(actor);
+  } : undefined;
   interact(async () => {
     switch (play) {
       case "reset-art-fit":
@@ -3609,6 +4746,14 @@ document.addEventListener("click", (event) => {
       case "control-party":
         selectPartyMember(battle.actors.find(entry=>entry.id===id));
         break;
+      case "switch-hub-party": {
+        const actor = battle.actors.find(entry => entry.id === id);
+        const destination = switchableHubParty(actor);
+        if (!destination) throw new Error("That party has no open spots.");
+        assignParty(actor, destination.id);
+        status = actor.name + " joined " + destination.name + ".";
+        break;
+      }
       case "claim-party": {
         const claimTarget = battle.actors.find((actor) => actor.id === id && actor.side === "party");
         if (!table || !claimTarget) break;
@@ -3631,39 +4776,67 @@ document.addEventListener("click", (event) => {
         break;
       case "hub-action": {
         requireControl(selectedActor());
+        if (id === "listen-winch") {
+          status = performTavernChoice(battle,map,selectedActor(),"well","bells-listen","Listen at the winch");
+          storyToasts.show(status,{force:true});
+          break;
+        }
         const kennel = runKennelAction(id, battle, map, selectedActor());
         if (kennel) {
           presentKennelResult(kennel);
           break;
         }
-        const result = runHubAction(id, battle, map, selectedActor());
+        const ambushAct = runAmbushAction(id, battle, map, selectedActor());
+        if (ambushAct?.withdraw) {
+          if (ambushAct.status) status = ambushAct.status;
+          pendingHubReturn = true;
+          break;
+        }
+        const hubSessionId = isYpHub(map) ? table?.id : undefined;
+        if (hubSessionId && ["ready-depart", "depart-together"].includes(id) &&
+            battle.controllers?.[selectedActor()?.id] !== controller) {
+          throw new Error("Claim a character in that party before departing.");
+        }
+        const result = ambushAct ?? runHubAction(id, battle, map, selectedActor(), {hubSessionId});
         if (result.discovery) storyToasts.show(result.discovery);
         if (result.speech?.actorId) speechBubbles.say(result.speech.actorId, result.speech.lines, { name: result.speech.name });
         if (result.status) status = result.status;
         const roomKind = table?.state?.room?.kind ?? (isYpHub(map) ? "hub" : "campaign");
         // Hub ↔ campaign are separate sessions; stairs stay in-session.
         if (result.travelExpedition && roomKind === "hub" && !isYpHub(result.travelExpedition)) {
-          pendingHubDepart = structuredClone(result.travelExpedition);
+          pendingHubDepart = {destinationMap: structuredClone(result.travelExpedition), plan: structuredClone(result.plan)};
           break;
         }
         if (result.travelExpedition && roomKind === "campaign" && isYpHub(result.travelExpedition)) {
           pendingHubReturn = true;
           break;
         }
+        if (result.travelActor) return completeYpFloorTravel(selectedActor(), result);
         if (result.travel || result.travelExpedition) {
           const nextMap = result.travel ?? result.travelExpedition;
           const expedition = Boolean(result.travelExpedition);
           const previous = table ? tableState() : (previewState ?? commitRoomState({ battle }, map, battle));
           const moved = expedition ? travelExpedition(previous, nextMap) : travelRoom(previous, nextMap);
-          const destination = moved.currentMap;
+          const destination = await resolveExpeditionMap(moved.currentMap);
+          if (destination.module === "LMoP" && destination.id === "1ab" && (destination.regions?.length ?? 0) < 3) {
+            throw new Error("Attach your 5etools archive so Cragmaw Hideout can load its rooms, creatures, and map art.");
+          }
+          moved.currentMap = destination;
           const active = roomBattle(moved, destination);
-          if (!active.sceneReady && destination.module !== "training") await populateScene(destination, active);
-          await applyBakedWalls(destination, active);
-          if (destination.module === "YPHub") seedYpHubScene(destination, active);
+          await prepareExpeditionScene(destination, active);
+          if (isGoblinAmbush(destination)) seedGoblinAmbush(destination, active);
+          if (destination.module === "LMoP" && destination.id === "1ab") seedKennelWolves(destination, active);
+          if (destination.module === "LMoP" && destination.id === "1ab") {
+            const hostiles = active.actors.filter((actor) => actor.side === "hostile" || actor.side === "neutral");
+            if (!hostiles.length) {
+              throw new Error("Cragmaw Hideout did not load its creatures. Re-attach the 5etools archive and try again.");
+            }
+          }
           for (const member of active.actors.filter((entry) => entry.side === "party")) discoverStory(active, destination, member);
           rememberVision(active, destination);
           const state = commitRoomState(moved, destination, active, moved.alignment);
           adoptTravelMap(destination, active, state);
+          if (table) rooms = rememberRoom(table.id, destination, state);
           if (!table) saveBattle(map, battle);
         }
         break;
@@ -3679,7 +4852,16 @@ document.addEventListener("click", (event) => {
       }
       case "token":
         if (battle.round) targetId = id;
-        else { selectedId = id; tool = "move"; }
+        else {
+          selectedId = id;
+          tool = "move";
+          if (isYpHub(map) && (table?.state || previewState)) {
+            const picked = battle.actors.find((entry) => entry.id === id);
+            if (picked?.side === "party" && (picked.sceneKey ?? map.key) !== map.key) {
+              await adoptViewerFloor(table?.state ?? previewState, picked, { resetCamera: true });
+            }
+          }
+        }
         break;
       case "add-party": {
         const character = context.characters.find((entry) => entry.id === selectedParty);
@@ -3800,7 +4982,7 @@ document.addEventListener("click", (event) => {
         }
         break;
     }
-  }, {remaining: ["short-rest", "long-rest", "reset"].includes(play) ? 0 : 6});
+  }, {retryMove: retryHubAction, remaining: ["short-rest", "long-rest", "reset"].includes(play) ? 0 : 6});
 });
 
 let lastMovementKeyAt = 0;
@@ -4007,6 +5189,7 @@ document.addEventListener('contextmenu', event => {
 document.addEventListener('keydown', event => {
   if (!context?.game || !root() || event.altKey || event.ctrlKey || event.metaKey || event.repeat ||
     event.target.closest?.('input,select,textarea,[contenteditable="true"],.game-event-slot') || document.querySelector('dialog[open]')) return;
+  if (event.key === 'Escape' && tavernTalk) { event.preventDefault(); tavernTalk = null; redraw(); return; }
   if (event.key === 'Escape' && (hotbarSelection || hotbarTools || pendingSquare)) { event.preventDefault(); resetActionSelection(); category = 'move'; tool = 'move'; redraw(); return; }
   if (!/^\d$/.test(event.key)) return;
   const tile = root().querySelector('[data-hotbar-shortcut="' + event.key + '"]');
@@ -4196,7 +5379,8 @@ function executeCombatSelection(form) {
     if (!beginCombat(actor, enemy, false)) throw new Error("Choose an enemy or player character to start combat.");
     return;
   }
-  if(choice.mode==='spell'&&effect?.custom&&!effect.area&&!battle.round&&effect.definition.effects.some(block=>block.kind!=='healing'&&(block.damage.length||block.condition||block.save))){
+  // Status-only buffs (Fly, etc.) have no damage[]; use ?. so exploration casts do not toast.
+  if(choice.mode==='spell'&&effect?.custom&&!effect.area&&!battle.round&&effect.definition.effects.some(block=>block.kind!=='healing'&&(block.damage?.length||block.condition||block.save))){
     const foe=battle.actors.find(enemy=>isCombatFoe(actor,enemy)&&actorIsUp(enemy)&&(target?.id===enemy.id||options.targets?.some(entry=>entry.id===enemy.id)));
     if(foe){beginCombat(actor,foe,false);if(!canTakeTurn(battle,actor))return;}
   }
@@ -4243,6 +5427,131 @@ function queuePendingStrike(actor, target, weapon, options) {
 
 function clearPendingStrike() {
   pendingStrike = null;
+  pendingInteract = null;
+}
+
+function clearPendingInteract() {
+  pendingInteract = null;
+}
+
+function queuePendingInteract(job) {
+  pendingInteract = {
+    ...job,
+    actorId: job.actorId,
+    mapKey: map.key,
+    round: battle.round,
+  };
+}
+
+/** Reach check for investigate (≤10 ft) vs use (adjacent). */
+function featureReachCheck(feature, kind) {
+  return (who) => {
+    if (!feature || !Number.isInteger(feature.x)) return true;
+    if (withinReach(battle, who, feature, map)) return true;
+    if (kind === "investigate" && distanceFt(who, feature) <= 10) return true;
+    return false;
+  };
+}
+
+/**
+ * Move into reach like attack approach. Returns true when the follow-up was queued
+ * for after movement / opportunity attacks.
+ */
+function approachThenAct(actor, inReach, job) {
+  if (!actor || inReach(actor)) return false;
+  const moved = approachForInteract(battle, actor, map, inReach);
+  if (moved && battle.movement) {
+    queuePendingInteract({ ...job, actorId: actor.id });
+    status = actor.name + " moves into reach…";
+    return true;
+  }
+  if (!inReach(actor)) throw new Error("Could not get within reach.");
+  return false;
+}
+
+function applyDoorToggle(doorId, knownDoor = null) {
+  const wallData = getWallData(map, battle);
+  const target = knownDoor || wallData?.doors?.find((door) => door.id === doorId);
+  if (!target) throw new Error("That door is gone.");
+  if (fogActive()) {
+    const sight = displayVision();
+    if (!doorInVision(target, sight, true)) throw new Error("You can’t see that door.");
+  }
+  if (!battle.wallData) battle.wallData = structuredClone(wallData);
+  const door = toggleDoor(battle.wallData, target.id);
+  if (!door) return;
+  battle.wallRevision = (battle.wallRevision ?? 0) + 1;
+  rememberVision(battle, map);
+  saveExplored(battle, map);
+  const verb = door.state === "open" ? "opened" : door.state === "locked" ? "locked" : "closed";
+  status = battle.round ? `Door ${verb} · free (no action).` : `Door ${verb}.`;
+}
+
+/** Click / Use door: approach into 5 ft when needed (same pattern as strike), then toggle for free. */
+function performDoorToggle(doorId, knownDoor = null) {
+  const wallData = getWallData(map, battle);
+  const target = knownDoor || wallData?.doors?.find((door) => door.id === doorId);
+  if (!target) {
+    status = "That door is gone.";
+    redraw();
+    return;
+  }
+  const actor = selectedActor();
+  const needMove = Boolean(actor && occupies(actor) && !doorWithinReach(actor, target, 5));
+  // Moving spends movement / can trigger OA — not cosmetic. Toggle itself stays free.
+  void interact(() => {
+    if (actor) {
+      requireControl(actor);
+      const inReach = (who) => doorWithinReach(who, target, 5);
+      if (approachThenAct(actor, inReach, { kind: "door", doorId: target.id })) return;
+    }
+    applyDoorToggle(target.id, target);
+  }, { cosmetic: !needMove || !battle.round });
+}
+
+function resumePendingInteract() {
+  if (!pendingInteract || battle.movement || battle.classReaction) return false;
+  const job = pendingInteract;
+  pendingInteract = null;
+  if (map.key !== job.mapKey || battle.round !== job.round) return false;
+  const actor = battle.actors.find((entry) => entry.id === job.actorId);
+  if (!actor || !actorIsUp(actor) || !canControl(actor) || !occupies(actor)) {
+    status = "The interaction could not continue after moving.";
+    return false;
+  }
+  try {
+    if (job.kind === "door") {
+      applyDoorToggle(job.doorId);
+      return true;
+    }
+    if (job.kind === "investigate" || job.kind === "use-feature") {
+      const feature = (battle.features ?? []).find((entry) => entry.id === job.featureId);
+      if (!feature) throw new Error("That is no longer here.");
+      if (!featureReachCheck(feature, job.kind)(actor)) throw new Error("Still out of reach.");
+      if (job.kind === "investigate") investigateFeature(battle, actor, feature, map);
+      else useFeature(battle, actor, feature, map);
+      status = battle.log.at(-1) ?? status;
+      return true;
+    }
+    if (["world-loot", "world-carry", "world-drag", "world-help"].includes(job.kind)) {
+      objectTarget = { type: job.targetType || "treasure", id: job.targetId };
+      const source = worldObject();
+      if (!source) throw new Error("That is no longer here.");
+      if (!withinReach(battle, actor, source, map) && source.carriedBy !== actor.id && source.draggedBy !== actor.id) {
+        throw new Error("Still out of reach.");
+      }
+      if (job.kind === "world-loot") takeLoot(battle, actor, source, map);
+      if (job.kind === "world-carry") carryBody(battle, actor, source, map);
+      if (job.kind === "world-drag") dragBody(battle, actor, source, map);
+      if (job.kind === "world-help") helpUp(battle, actor, source, map);
+      status = battle.log.at(-1) ?? status;
+      return true;
+    }
+    return false;
+  } catch (failure) {
+    status = failure instanceof Error ? failure.message : "The interaction could not continue after moving.";
+    return false;
+  }
 }
 
 /** Move into range when needed, then strike — or queue the strike if opportunity attacks pause movement. */
@@ -4369,10 +5678,11 @@ document.addEventListener("submit", (event) => {
         const spawnId = value("session-spawn") || selectedSpawnId || "";
         if (connection && actor.tokenImage) await uploadSessionToken(connection.id, actor.tokenImage);
         if (connection !== table) return;
+        if (!hubPartyIsOpen(chosenParty)) throw new Error("That party has already departed.");
         add(actor, room ?? startingRegion(map), chosenParty, spawnId || null);
         selectedSpawnId = spawnId || selectedSpawnId;
         (battle.sheets ??= {})[actor.id] = sharedSheet(character);
-        const spawn = findSpawn(battle, spawnId);
+        const spawn = resolveSpawn(battle, spawnId);
         status = actor.name + " joined " + (battle.parties.find(party => party.id === actorPartyId(actor))?.name || "the party")
           + (spawn ? " at " + spawn.name : "")
           + "." + (battle.round ? " Initiative: " + actor.initiativeRoll + "." : "");
@@ -4467,7 +5777,12 @@ document.addEventListener("submit", (event) => {
 });
 
 document.addEventListener('click', event => {
-  const button = event.target.closest?.('[data-wall-editor]'); if (button) { event.preventDefault(); event.stopImmediatePropagation(); void wallEditor.action(button.dataset.wallEditor); }
+  // Only handle the in-room wall toolbar — Map Studio has its own editor and must not be stolen.
+  const button = event.target.closest?.('[data-wall-editor]');
+  if (!button || !wallEditor.active || !root()?.contains(button)) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  void wallEditor.action(button.dataset.wallEditor);
 }, true);
 document.addEventListener('submit', event => {
   const form = event.target;
@@ -4499,6 +5814,21 @@ function closeDistantInteraction() {
   objectTarget = null; bodyPlacement = ''; resetActionSelection(); category = 'move'; tool = 'move';
 }
 function worldObject() { return objectTarget?.type === 'body' ? battle.actors.find(body => body.id === objectTarget.id) : battle.markers?.find(marker => marker.id === objectTarget?.id); }
+function nearbyInteractableDoors(actor) {
+  if (!actor || actor.x == null) return [];
+  const wallData = getWallData(map, battle);
+  if (!wallData?.doors?.length) return [];
+  const revealSecret = table?.role === "dm";
+  const fog = fogActive();
+  const sight = fog ? displayVision() : null;
+  return wallData.doors.filter((door) => {
+    if (door.state === "window") return false;
+    if (door.state === "secret" && fog && !revealSecret) return false;
+    if (fog && sight && !doorInVision(door, sight, true)) return false;
+    return doorWithinReach(actor, door, 5);
+  });
+}
+
 function featureExplorationPanel(actor, mode) {
   const region = regionAt(map, ...cellCenter(map, actor));
   const regionId = region ? areaKey(region) : null;
@@ -4508,23 +5838,34 @@ function featureExplorationPanel(actor, mode) {
     if (mode === 'investigate') return feature.state === 'hinted' || feature.state === 'revealed';
     return feature.state === 'revealed' || feature.state === 'triggered';
   });
+  const doors = mode === 'use-feature' ? nearbyInteractableDoors(actor) : [];
   const selected = candidates.find((feature) => feature.id === featureTargetId) ?? candidates[0];
   if (selected && selected.id !== featureTargetId) featureTargetId = selected.id;
   const card = featureCardModel(selected);
-  if (!candidates.length) {
+  const doorButtons = doors.map((door) => {
+    const verb = door.state === "open" ? "Close" : "Open";
+    const free = battle.round ? " · free" : "";
+    return `<button type="button" class="game-button" data-play="door-toggle" data-id="${escape(door.id)}">${escape(door.label || "Door")} · ${verb}${free}</button>`;
+  }).join("");
+  if (!candidates.length && !doors.length) {
     return `<p>${mode === 'investigate'
       ? 'Nothing here looks worth a closer look. Try Search first.'
-      : 'No revealed mechanisms or objects to use in this room.'}</p>`;
+      : 'No revealed mechanisms, objects, or nearby doors to use.'}</p>`;
   }
   const stateLabel = (state) => state === 'hinted' ? 'noticed' : state === 'revealed' ? 'known' : state === 'triggered' ? 'used' : state;
   const list = `<div class="world-objects">${candidates.map((feature) =>
     `<button type="button" class="game-button" data-play="feature-select" data-id="${escape(feature.id)}" aria-pressed="${feature.id === featureTargetId}">${escape(feature.name)} · ${escape(stateLabel(feature.state))}</button>`
-  ).join('')}</div>`;
-  if (!card) return list;
+  ).join('')}${doorButtons}</div>`;
+  if (!card) {
+    return list + (doors.length && battle.round
+      ? '<p class="play-hint">Opening or closing a door does not cost an action.</p>'
+      : '');
+  }
   const check = card.check ? `DC ${card.check.dc} ${card.check.skill}` : '';
   return `${list}<div class="feature-card"><div class="world-object-heading"><strong>${escape(card.name)}</strong><small>${escape(card.kind)}${check ? ' · ' + escape(check) : ''}${card.requiresItem ? ' · needs ' + escape(card.requiresItem) : ''}</small></div>
     <p>${escape(card.text)}</p>
-    <div class="item-action-choices">${mode === 'investigate' && card.canInvestigate ? actionButton('Investigate', 'feature-investigate', { primary: true }) : ''}${mode === 'use-feature' && card.canUse ? actionButton('Use', 'feature-use', { primary: true }) : ''}</div></div>`;
+    <div class="item-action-choices">${mode === 'investigate' && card.canInvestigate ? actionButton('Investigate', 'feature-investigate', { primary: true }) : ''}${mode === 'use-feature' && card.canUse ? actionButton('Use', 'feature-use', { primary: true }) : ''}</div></div>
+    ${doors.length && battle.round ? '<p class="play-hint">Opening or closing a door does not cost an action.</p>' : ''}`;
 }
 function selectUnderfootObject(actor) {
   if (!actor || !occupies(actor)) return null;
@@ -4556,6 +5897,52 @@ function worldInteractionPanel(actor) {
 }
 
 async function loadRoomMaps(connection){try{const available=moduleMapsOrBuiltin(map.module)??await moduleMaps(map.module);if(table!==connection)return;const fresh=available.find(m=>m.key===map.key);if(fresh?.playerAsset&&!map.playerAsset){map.playerAsset=fresh.playerAsset;if(!customArtwork&&!battle.showDmArtwork)loadArtwork(map);}maps=roomMapChoices(connection.state,available);if(toolsOpen)redraw();}catch{if(table===connection)maps=roomMapChoices(connection.state);}}
-async function changeRoomMap(entry){const connection=table;if(!connection?.state||connection.writing)return;connection.writing=true;status='Changing map…';redraw();try{const previous=tableState(),next=travelRoom(previous,entry),destination=next.currentMap,active=roomBattle(next,destination);if(!active.sceneReady&&destination.module!=='training')await populateScene(destination,active);await applyBakedWalls(destination,active);if(destination.module==='YPHub')seedYpHubScene(destination,active);for(const actor of active.actors.filter(actor=>actor.side==='party'))discoverStory(active,destination,actor);rememberVision(active,destination);for(const actor of active.actors.filter(actor=>actor.side==='party')){const enemy=enemyInSight(active,destination,actor);if(enemy){engageEnemy(active,destination,actor,enemy,true);break;}}const state=commitRoomState(next,destination,active,next.alignment),result=await writeSession(connection.id,connection.revision,state);if(table!==connection)return;if(result.state){applyTableState(connection,result);status='Another player acted first. Review the room before changing maps.';}else{applyTableState(connection,{state,revision:result.revision});rooms=rememberRoom(connection.id,map,state);status='Party arrived at '+map.title+'.';}}catch(error){status=error.message;}finally{connection.writing=false;if(table===connection)redraw();}}
+async function changeRoomMap(entry) {
+  const connection = table;
+  if (!connection?.state || connection.writing) return;
+  connection.writing = true;
+  status = "Changing map…";
+  redraw();
+  try {
+    const previous = tableState();
+    const next = travelRoom(previous, entry);
+    const destination = next.currentMap;
+    const active = roomBattle(next, destination);
+    // Match ensureScene: Map Studio template first, then populate / hub seed.
+    if (!active.sceneReady && destination.module !== "training") {
+      if (!active._fromTemplate) {
+        try {
+          const template = await loadMapTemplate(destination.module, destination.key);
+          if (template) await applyMapTemplate(destination, active, template);
+        } catch { /* offline / unsigned-in */ }
+      }
+      await populateScene(destination, active);
+    }
+    await applyBakedWalls(destination, active);
+    if (destination.module === "YPHub") seedYpHubScene(destination, active);
+    for (const actor of active.actors.filter((a) => a.side === "party")) discoverStory(active, destination, actor);
+    rememberVision(active, destination);
+    for (const actor of active.actors.filter((a) => a.side === "party")) {
+      const enemy = enemyInSight(active, destination, actor);
+      if (enemy) { engageEnemy(active, destination, actor, enemy, true); break; }
+    }
+    const state = commitRoomState(next, destination, active, next.alignment);
+    const result = await writeSession(connection.id, connection.revision, state);
+    if (table !== connection) return;
+    if (result.state) {
+      applyTableState(connection, result);
+      status = "Another player acted first. Review the room before changing maps.";
+    } else {
+      applyTableState(connection, { state, revision: result.revision });
+      rooms = rememberRoom(connection.id, map, state);
+      status = "Party arrived at " + map.title + ".";
+    }
+  } catch (error) {
+    status = error.message;
+  } finally {
+    connection.writing = false;
+    if (table === connection) redraw();
+  }
+}
 
 export function syncAccountCharacters(characters){if(context)context.characters=characters;}

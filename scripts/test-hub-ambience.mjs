@@ -29,4 +29,54 @@ assert.ok(bark?.actorId);
 assert.ok(bark.lines?.[0]);
 assert.ok(battle.story.hub.ambience.nextBark > Date.now());
 
+// Map Studio used to drop hubId on save — template copies + seed must not duplicate patrons.
+{
+  const studio = newBattle();
+  studio.actors.push(makeActor({
+    name: "Mira", side: "neutral", hp: 8, maxHp: 8, x: 3, y: 4,
+    // no hubId — as older templates stored them
+  }));
+  studio.actors.push(makeActor({
+    name: "Torvin", side: "neutral", hp: 8, maxHp: 8, x: 6, y: 7,
+  }));
+  seedHubPatrons(first, studio);
+  const miras = studio.actors.filter((actor) => String(actor.name).replace(/\s\d+$/, "") === "Mira");
+  const torvins = studio.actors.filter((actor) => String(actor.name).replace(/\s\d+$/, "") === "Torvin");
+  assert.equal(miras.length, 1, "Mira must not be duplicated by seed");
+  assert.equal(torvins.length, 1, "Torvin must not be duplicated by seed");
+  assert.equal(miras[0].x, 3);
+  assert.equal(miras[0].y, 4);
+  assert.equal(miras[0].hubId, "mira");
+  assert.equal(torvins[0].x, 6);
+  assert.equal(torvins[0].hubId, "torvin");
+}
+
 console.log("Hub ambience: patrons, sit, talk, and ambient barks verified.");
+
+const {blackjackValue,rouletteMultiplier,ROULETTE_WHEEL,runTavernGame} = await import("../dist/tavern-games.mjs");
+const {tavernWallet} = await import("../dist/tavern-life.mjs");
+assert.equal(blackjackValue(["A♥","A♣","9♠"]),21);
+assert.equal(blackjackValue(["K♥","Q♣","2♠"]),22);
+assert.equal(rouletteMultiplier(0,0),36);
+assert.equal(rouletteMultiplier("even",0),0);
+assert.equal(rouletteMultiplier("second",24),3);
+assert.equal(new Set(ROULETTE_WHEEL).size,37);
+const casino = newBattle();
+const bettor = makeActor({id:"bettor",name:"Gambler",side:"party",currency:{gp:10}});
+casino.actors.push(bettor);
+const opening = runTavernGame(casino,bettor,"deal",{stake:1},()=>1);
+assert.equal(opening.player.length,2);
+assert.ok(!opening.outcome);
+assert.equal(tavernWallet(bettor),990);
+assert.throws(()=>runTavernGame(casino,bettor,"spin",{stake:1,bet:0}),/Finish/);
+const settled = runTavernGame(casino,bettor,"double",{},()=>1);
+assert.equal(settled.player.length,3);
+assert.equal(settled.stake,20);
+assert.ok(settled.outcome);
+assert.throws(()=>runTavernGame(casino,bettor,"stand"),/Deal/);
+const preSpin=tavernWallet(bettor);
+const result=runTavernGame(casino,bettor,"spin",{stake:1,bet:0},()=>0);
+assert.equal(result.pocket,0);
+assert.equal(tavernWallet(bettor),preSpin+350);
+assert.throws(()=>runTavernGame(casino,bettor,"spin",{stake:1000,bet:0}),/wager/);
+console.log("Blackjack dealing, double down, roulette zero, and saved wagers verified.");

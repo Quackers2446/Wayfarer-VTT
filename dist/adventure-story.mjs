@@ -65,7 +65,15 @@ export function rescueSildar(battle, map, actor) {
   battle.story.rescued = true;
 }
 
-export function storyPanel(battle, map) {
+function tavernJournalPanel(entries) {
+  if (!entries) return "";
+  if (!entries.length) return `<section class="tavern-journal"><h3>Tavern leads</h3>
+    <p>Ask Cass about the missing supplies or speak with Lirael about the well. Mira sells supplies, Torvin runs the dice table, and upstairs Sister Bran tends to wounds.</p></section>`;
+  return `<section class="tavern-journal"><h3>Tavern leads</h3>
+    ${entries.map(({title,text}) => `<h4>${escape(title)}</h4><p>${escape(text)}</p>`).join("")}</section>`;
+}
+
+export function storyPanel(battle, map, tavernEntries = null) {
   const story = battle.story;
   const findKeys = new Set(story?.featureFinds ?? []);
   const allDiscoveries = story?.discoveries?.slice().reverse() ?? (story?.visited ?? []).slice().reverse().map(id=>map.regions.find(region=>region.id===id)).filter(Boolean).map(region=>({name:region.entry?.name,entries:region.entry?.entries?.find(entry=>entry?.type==='insetReadaloud')?.entries}));
@@ -74,6 +82,7 @@ export function storyPanel(battle, map) {
   return `<div class="story-heading"><h2>Story journal</h2>
     <button type="button" class="game-button" data-play="game-story">Close</button></div>
     <p class="story-journal-note">A record of what the party has already uncovered. New places still announce themselves as you explore.</p>
+  ${tavernJournalPanel(tavernEntries)}
     ${story?.rescued ? "<section><h3>Sildar is free</h3><p>Between breaths, Sildar tells you he believes the goblins took Gundren and his map to Cragmaw Castle. He asks you to see him safely to Phandalin, where someone might know the way to the castle.</p></section>" : ""}
     ${featureDiscoveries.length ? `<section><h3>Secrets &amp; finds</h3>${featureDiscoveries.map((entry) =>
       `<article class="story-find"><strong>${escape(entry.name ?? "Discovery")}</strong>${

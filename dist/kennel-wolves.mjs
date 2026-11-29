@@ -17,11 +17,12 @@ export const POLE_ID = "LMoP|1ab|021|chain-pole";
 export const ROCK_ASSET = "assets/kennel/tether-rock.png";
 /**
  * Board layout stamp.
- * 1 = hitch/pack one square west of the old rock-art cell (intended).
- * 2 = mistaken second west shift from an earlier version bump — corrected in 3.
- * 3 = restored intended cell; never west-shift again.
+ * 1 = one square west of rock-art (old intended).
+ * 2 = mistaken second west shift — corrected in 3.
+ * 3 = back to the one-west cell.
+ * 4 = one square east of that (rope/wolves on the adventure rock-art cell).
  */
-export const KENNEL_LAYOUT = 3;
+export const KENNEL_LAYOUT = 4;
 export const CALM_DC = 15;
 export const MEAT_NAME = "Scrap meat";
 export const MEAT_COST_SP = 2;
@@ -54,7 +55,7 @@ function canSeatKennel(map, battle, x, y, occupied = null) {
   return mapFloor(map, x, y, battle);
 }
 
-/** Apply the one-time kennel hitch offset; never stack west shifts on version bumps. */
+/** Migrate hitch to the adventure rock-art cell; reseat wolves around it afterward. */
 function applyKennelLayout(map, battle, rock) {
   if (!rock || !Number.isInteger(rock.x) || !Number.isInteger(rock.y)) return;
   const story = kennelStory(battle);
@@ -64,16 +65,13 @@ function applyKennelLayout(map, battle, rock) {
     rock.layout = KENNEL_LAYOUT;
     return;
   }
-  if (current < 1) {
-    // First correction only: one square west of the adventure rock-art cell.
-    const next = { x: rock.x - 1, y: rock.y };
-    if (canSeatKennel(map, battle, next.x, next.y)) {
-      rock.x = next.x;
-      rock.y = next.y;
-    }
-  } else if (current === 2) {
-    // Undo the accidental second west shift from KENNEL_LAYOUT=2.
-    const next = { x: rock.x + 1, y: rock.y };
+  // Fresh seeds stay on adventure/placement coords (no west nudge).
+  // Prior layouts that sat one (or two) west of rock-art move east onto that cell.
+  let east = 0;
+  if (current === 1 || current === 3) east = 1;
+  else if (current === 2) east = 2;
+  if (east > 0) {
+    const next = { x: rock.x + east, y: rock.y };
     if (canSeatKennel(map, battle, next.x, next.y)) {
       rock.x = next.x;
       rock.y = next.y;

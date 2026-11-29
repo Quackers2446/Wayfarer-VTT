@@ -11,6 +11,19 @@ const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2'
 function awake(battle,actor){if(!actorIsUp(actor)||incapacitated(actor))fail('Choose a conscious character.');if(battle.movement||battle.classReaction)fail('Resolve the pending reaction first.');if(battle.round&&!canTakeTurn(battle,actor))fail('Wait for this character’s turn.');}
 export function withinReach(battle,actor,object,map){return object && object.x!=null && object.y!=null && distanceFt(actor,object)<=5 && lineClear(battle,actor,object,map);}
 export function syncRewardSheets(battle){for(const actor of battle.actors.filter(a=>a.side==='party')){const sheet=battle.sheets?.[actor.id];if(sheet){if(actor.items)sheet.items=structuredClone(actor.items);if(actor.currency)sheet.currency=structuredClone(actor.currency);if(actor.xp!=null)sheet.xp=actor.xp;}}}
+export function grantInventoryItem(actor,item) {
+ const key=(item.reference ?? item.name).toLowerCase(),quantity=item.quantity ?? 1;
+ actor.items ??= [];
+ const existing=actor.items.find(entry=>(entry.reference ?? entry.name).toLowerCase()===key);
+ if(existing)existing.quantity=(existing.quantity??1)+quantity;
+ else actor.items.push({...item,quantity});
+ const formula=item.formula ?? potionFormula(item.name);
+ if(!formula)return;
+ actor.potions ??= [];
+ const potion=actor.potions.find(entry=>entry.name.toLowerCase()===item.name.toLowerCase());
+ if(potion)potion.quantity+=quantity;
+ else actor.potions.push({name:item.name,formula,quantity});
+}
 export function lootContents(source){return {items:(source?.loot ?? source?.items ?? []).filter(item=>item.quantity>0),currency:Object.fromEntries(Object.entries(source?.lootCurrency ?? {}).filter(([,amount])=>amount>0))};}
 export function takeLoot(battle,actor,source,map,index=null){
  awake(battle,actor);if(!source || source.side && !source.dead)fail('Loot is available on defeated creatures.');
@@ -22,11 +35,8 @@ export function takeLoot(battle,actor,source,map,index=null){
  const contents=lootContents(source),items=index==null?contents.items:contents.items.filter(item=>(source.loot ?? source.items).indexOf(item)===index);
  const coins=index==null?contents.currency:{};if(!items.length&&!Object.keys(coins).length)fail('Nothing remains to take.');
  return withActionEvent(battle,actor,{action:'Loot '+source.name,kind:'loot',target:source.name},()=>{
-  spendObjectAction(battle,actor,'loot');actor.items ??= [];
-  for(const item of items){const key=(item.reference ?? item.name).toLowerCase(),existing=actor.items.find(entry=>(entry.reference ?? entry.name).toLowerCase()===key),quantity=item.quantity;if(existing)existing.quantity=(existing.quantity??1)+quantity;else actor.items.push({...item});
-   const formula=item.formula ?? potionFormula(item.name);if(formula){actor.potions ??= [];const potion=actor.potions.find(p=>p.name.toLowerCase()===item.name.toLowerCase());if(potion)potion.quantity+=quantity;else actor.potions.push({name:item.name,formula,quantity});}
-   item.quantity=0;
-  }
+  spendObjectAction(battle,actor,'loot');
+  for(const item of items){grantInventoryItem(actor,item);item.quantity=0;}
   actor.currency ??= {};for(const [unit,amount] of Object.entries(coins)){actor.currency[unit]=(Number(actor.currency[unit])||0)+amount;source.lootCurrency[unit]=0;}
   source.looted=lootContents(source).items.length===0&&!Object.keys(lootContents(source).currency).length;
   actor.rewardsRevision=(actor.rewardsRevision??0)+1;syncRewardSheets(battle);
@@ -133,7 +143,7 @@ export function releaseRevivedBodies(battle,map){
  }
 }
 
-function skillModifier(actor, skill) {
+export function skillModifier(actor, skill) {
   const key = String(skill || "investigation").toLowerCase();
   const bonus = actor.skillBonuses?.[key];
   if (Number.isFinite(bonus)) return bonus;

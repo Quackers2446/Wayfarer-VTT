@@ -65,12 +65,19 @@ function health(character) {
   </div>`;
 }
 
+function feetStat(value) {
+  if (value == null || value === "") return "—";
+  if (typeof value === "number" && Number.isFinite(value)) return text(value) + " ft";
+  return /^\d+(\.\d+)?$/.test(String(value)) ? text(value) + " ft" : text(value);
+}
+
 function vitals(character) {
-  const speed = /^\d+(\.\d+)?$/.test(character.speed) ? text(character.speed) + " ft" : text(character.speed);
   const stats = [
     ["Armor class", text(character.ac), "shield"],
     ["Initiative", signed(character.initiative), "dice"],
-    ["Speed", speed, "footprints"],
+    ["Speed", feetStat(character.speed), "footprints"],
+    ["Swim speed", feetStat(character.swimSpeed), "footprints"],
+    ["Fly speed", feetStat(character.flySpeed), "footprints"],
     ["Proficiency", signed(character.proficiency), "award"],
     ["Passive perception", text(character.passivePerception), "eye"],
   ];

@@ -1,0 +1,7 @@
+Triboar Trail — goblin ambush battle map
+----------------------------------------
+File: triboar-trail.jpg
+
+User-supplied local map for the Lost Mine of Phandelver “Goblin Arrows”
+trail ambush. Confirm redistribution / license before public or commercial
+deploy. Replace with a rights-cleared map when available.

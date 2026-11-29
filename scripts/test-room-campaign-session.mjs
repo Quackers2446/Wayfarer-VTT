@@ -58,3 +58,35 @@ assert.equal(current.revision,upgraded.revision);
 assert.equal(current.state.roomDataVersion,upgraded.state.roomDataVersion);
 assert.equal((await api(path,'DELETE',{revision:current.revision})).status,204);
 console.log('Room API persists one campaign across maps; reload and room cards use the active map; stale-map writes, cross-adventure maps and nested per-map battles are rejected; hub expeditions can rebind the room module; creator cleanup verified.');
+
+const hubMap = {...trainingMap, key:'qa-hub', module:'YPHub'};
+const expeditionId = crypto.randomUUID();
+const companionController = crypto.randomUUID();
+const adventurers = trainingActors().filter(actor => actor.side === 'party').slice(0,2);
+adventurers.push({...structuredClone(adventurers[0]), id:'party:bravo', name:'Bravo'});
+adventurers[0].partyId = 'party-1';
+adventurers[1].partyId = 'party-2';
+const reservations = {'party-1':{id:expeditionId,mode:'separate',partyIds:['party-1']}};
+const hub = await api('/api/sessions','POST',{
+ map:hubMap, state:{room:{name:'Tavern',adventure:'YPHub',kind:'hub'}, battle:{
+  ...newBattle(), actors:adventurers,
+  controllers:{[adventurers[0].id]:controller,[adventurers[1].id]:companionController},
+  story:{hubExpeditions:reservations},
+ }},
+});
+assert.equal(hub.status,201,await hub.clone().text());
+const hubId = (await hub.json()).id;
+assert.equal((await api('/api/sessions/'+hubId+'/players','POST',{controller,username:'Party A'})).status,200);
+assert.equal((await api('/api/sessions/'+hubId+'/players','POST',{controller:companionController,username:'Party B'})).status,200);
+const departure = {map:expeditionMap,expeditionId,controller,state:{
+ room:{name:'Party A expedition',adventure:'LMoP',kind:'campaign',hubSession:hubId,expeditionPartyIds:['party-1']},
+ battle:{...newBattle(),actors:[adventurers[0]],controllers:{[adventurers[0].id]:controller}},
+}};
+assert.equal((await api('/api/sessions','POST',{...departure,controller:companionController})).status,403);
+const otherRoster = {...departure,state:{...departure.state,battle:{...departure.state.battle,actors:adventurers}}};
+assert.equal((await api('/api/sessions','POST',otherRoster)).status,409);
+const simultaneous = await Promise.all([api('/api/sessions','POST',departure),api('/api/sessions','POST',departure)]);
+assert.deepEqual(simultaneous.map(response=>response.status).sort(),[200,201]);
+for (const response of simultaneous) assert.equal((await response.json()).id,expeditionId);
+assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM game_sessions WHERE id=?').get(expeditionId).count,1);
+console.log('Two concurrent departure requests resolve to one saved room. Other parties and mismatched rosters cannot launch it.');

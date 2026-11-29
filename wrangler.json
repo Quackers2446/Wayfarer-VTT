@@ -16,5 +16,14 @@
       "database_id": "af23b966-91b0-416b-87f5-89140e7ddbd2",
       "migrations_dir": "drizzle"
     }
-  ]
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOM_SYNC",
+        "class_name": "RoomSync",
+        "script_name": "wayfarer-room-sync"
+      }
+    ]
+  }
 }

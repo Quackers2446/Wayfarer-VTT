@@ -161,20 +161,51 @@ const template = normalizeTemplate({
   features: [{
     kind: 'trap', name: 'Dart plate', regionId: 'entry',
     surfaceText: 'A raised tile.', truthText: 'Darts fire.',
-    x: 3, y: 3,
+    x: 3, y: 3, heightFt: 5,
   }],
+  elevation: {ceilingFt: 10, regions: {entry: 20}},
   grid: {gridOverlay: 'tactical', gridSquareFt: 5},
   notes: 'Studio default',
 });
 assert.ok(template);
+assert.equal(template.elevation.ceilingFt, 10);
+assert.equal(template.features[0].heightFt, 5);
 const applied = await applyMapTemplate(map, battle, template, {loadActors: true});
 assert.equal(applied.applied, true);
 assert.equal(battle.fogEnabled, true);
+assert.equal(battle.ceilingFt, 10);
+assert.equal(battle.regionCeilings.entry, 20);
+assert.equal(battle.features[0].heightFt, 5);
 assert.equal(battle.wallData.walls.length, 1);
 assert.equal(spawnMarkers(battle).length, 1);
 assert.equal(battle.features.length, 1);
 assert.equal(battle._fromTemplate.actors, true);
 assert.equal(battle._fromTemplate.features, true);
+
+// Hub-style placements: template actors replace prior non-party tokens and keep coords
+// even when bestiary lookup fails (makeActor fallback for hubId / hubPatron).
+{
+  const { makeActor } = await import('../dist/combat.mjs');
+  const hubBattle = newBattle();
+  hubBattle.actors = [
+    makeActor({ name: 'Hero', side: 'party', hp: 10, maxHp: 10, x: 1, y: 1 }),
+    makeActor({ name: 'Stale', side: 'neutral', hp: 8, maxHp: 8, x: 4, y: 4, hubId: 'mira' }),
+  ];
+  const hubTemplate = normalizeTemplate({
+    version: 1,
+    actors: [
+      { name: 'Mira', source: 'MM', side: 'neutral', x: 7, y: 8, hubId: 'mira', hubPatron: true, hp: 8, maxHp: 8 },
+    ],
+    features: [],
+  });
+  await applyMapTemplate(map, hubBattle, hubTemplate, { loadActors: true });
+  assert.equal(hubBattle.actors.filter((a) => a.side === 'party').length, 1, 'party kept');
+  assert.equal(hubBattle.actors.filter((a) => a.side !== 'party').length, 1, 'stale NPC replaced');
+  const mira = hubBattle.actors.find((a) => a.hubId === 'mira');
+  assert.equal(mira.x, 7);
+  assert.equal(mira.y, 8);
+  assert.equal(mira.hubPatron, true);
+}
 
 const capture = captureTemplateFromBattle(battle, {notes: 'Studio default'});
 assert.equal(capture.spawns.length, 1);

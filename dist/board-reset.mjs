@@ -1,3 +1,4 @@
+import {isGoblinAmbush, seedGoblinAmbush} from './goblin-ambush.mjs';
 import {preserveSpawnMarkers} from './spawn-points.mjs';
 import {seedYpHubScene} from './hub-quests.mjs';
 
@@ -12,11 +13,26 @@ export async function resetSceneBoard(battle, map, { populate, training, reviveP
   Object.assign(next, { order: [], turn: 0, round: 0, spent: 0, dash: 0, action: null,
     attacksMade: 0, bonusUsed: false, terrain: {}, markers: preserveSpawnMarkers(battle.markers), features: [], spellZones: [], sceneReady: false });
   for (const key of ['earlyMovement', 'sharedTurns', 'sharedEnded', 'combatId', 'unplacedScene', 'worldLootVersion']) delete next[key];
+  delete next._fromTemplate;
   if (reviveParty) restorePartyForRetry(next);
   if (map.module === 'training') {
     next.actors.push(...training().filter(actor => actor.side !== 'party'));
     next.sceneReady = true;
-  } else await populate(map, next);
+  } else if (isGoblinAmbush(map)) {
+    delete next.story?.ambush;
+    seedGoblinAmbush(map,next);
+    next.sceneReady = true;
+  } else {
+    const settings = ["wallData", "wallRevision", "fogEnabled", "fogSettings", "fogCleared", "alignedGrid", "gridManual",
+      "artworkFit", "gridOverlay", "gridSquareFt", "ceilingFt", "regionCeilings"];
+    const saved = Object.fromEntries(settings.map(key => [key, next[key]]));
+    await populate(map, next);
+    for (const key of settings) {
+      if (saved[key] === undefined) delete next[key];
+      else next[key] = saved[key];
+    }
+    next.markers = [...preserveSpawnMarkers(battle.markers), ...next.markers.filter(marker => marker.type !== "spawn")];
+  }
   // Hub NPCs/props are authored outside populateScene — put them back after a wipe.
   if (map.module === 'YPHub') seedYpHubScene(map, next);
   return next;

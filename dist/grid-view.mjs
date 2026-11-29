@@ -1,4 +1,5 @@
 import {drawTokenHealth} from './token-health.mjs';
+import {elevationLabel} from './elevation.mjs';
 import {drawMonsterArtwork} from "./monster-art.mjs";
 import {keyAt, occupies} from "./combat.mjs";
 import {regionAt} from "./encounters.mjs";
@@ -159,13 +160,16 @@ function dynamicFogTexture(map,{visible,memory,polygons,settings}) {
   }
   m.fillStyle = "#fff";
   m.fill(path);
-  // Clip to the hard polygon so blur cannot leak past walls; feather only inward.
-  c.save();
-  c.clip(path);
-  c.globalCompositeOperation = "destination-out";
-  c.filter = `blur(${visionBlur}px)`;
-  c.drawImage(mask, 0, 0);
-  c.restore();
+  // Empty path + clip() can leave the veil fully opaque with no punch-outs (looks like a black board).
+  if (polygons.some((points) => points.length)) {
+    // Clip to the hard polygon so blur cannot leak past walls; feather only inward.
+    c.save();
+    c.clip(path);
+    c.globalCompositeOperation = "destination-out";
+    c.filter = `blur(${visionBlur}px)`;
+    c.drawImage(mask, 0, 0);
+    c.restore();
+  }
 
   dynamicTextures.set(memory, {
     visible,
@@ -257,6 +261,12 @@ function drawMovement(c,map,cursor,path,scale,fog) {
     for(const square of squares)if(known(square)){
       tile(square,blocked?'#bf74564d':'#a6efc579',blocked?'#edb196':'#bdf7d7');
     }
+    // Footprints glyph centered on the destination (mirrors aim cursors for Use/etc).
+    if(!blocked){
+      const [cx,cy]=cellCenter(map,destination);
+      const size=Math.min(unit*.55,Math.max(14,18*px));
+      drawFootprintsGlyph(c,cx,cy-unit*.06,size,'#e8f8ee');
+    }
     const label=blocked?"Can't move here":cursor?.label;
     if(label){
       const [x,y]=cellCenter(map,destination);
@@ -265,12 +275,32 @@ function drawMovement(c,map,cursor,path,scale,fog) {
       c.font='650 '+font+'px system-ui';
       const width=c.measureText(label).width+2*pad;
       c.textBaseline='middle';c.textAlign='center';
-      const cy=y+unit*.28;
+      const cy=y+unit*.32;
       c.beginPath();c.roundRect(x-width/2,cy-h/2,width,h,h*.36);
       c.fillStyle='#14251fec';c.fill();c.strokeStyle=blocked?'#af775f':'#62ae8c';c.lineWidth=px;c.stroke();
       c.fillStyle=blocked?'#ffdccb':'#ddfbea';c.fillText(label,x,cy);
     }
   }
+  c.restore();
+}
+
+/** Compact footprints mark for movement hover (24×24 design space). */
+function drawFootprintsGlyph(c,cx,cy,size,color){
+  c.save();
+  c.translate(cx-size/2,cy-size/2);
+  c.scale(size/24,size/24);
+  c.strokeStyle=color;
+  c.fillStyle=color;
+  c.lineWidth=1.5;
+  c.lineCap='round';
+  c.lineJoin='round';
+  c.globalAlpha=.95;
+  // Left foot: ball + heel
+  c.beginPath();c.ellipse(8.2,7.2,2.6,3.4,-.15,0,Math.PI*2);c.stroke();
+  c.beginPath();c.ellipse(7.4,14.2,2.2,3.1,-.1,0,Math.PI*2);c.stroke();
+  // Right foot
+  c.beginPath();c.ellipse(16.2,11.2,2.6,3.4,.15,0,Math.PI*2);c.stroke();
+  c.beginPath();c.ellipse(15.4,18.2,2.2,3.1,.1,0,Math.PI*2);c.stroke();
   c.restore();
 }
 
@@ -387,127 +417,96 @@ function drawCrack(c, map, x, y, id, color, weight = 0.02) {
   c.stroke();
 }
 
-/**
- * In-world discovery cues: grounded props / environmental tells instead of diamond HUD glyphs.
- * Hinted = noticed (subtle). Revealed = known (readable prop). Triggered/resolved = spent.
- */
-function drawWorldFeature(c, map, marker) {
-  const [x, y] = cellCenter(map, marker);
+function presentAsOf(marker) {
+  if (marker.presentAs) return marker.presentAs;
   const kind = featureKindOf(marker);
-  const phase = featurePhase(marker);
-  const hinted = phase === "hinted" || marker.type === "hint";
-  const spent = phase === "triggered" || phase === "resolved";
-  const s = map.size;
-  c.save();
-  c.globalAlpha = hinted ? 0.62 : spent ? 0.48 : 1;
-
-  if (marker.type === "spawn") {
-    c.strokeStyle = "#8fd6a8";
-    c.lineWidth = Math.max(1.2, s * 0.028);
-    c.globalAlpha = 0.85;
-    c.beginPath();
-    c.ellipse(x, y + s * 0.02, s * 0.22, s * 0.14, 0, 0, Math.PI * 2);
-    c.stroke();
-    c.strokeStyle = "#c8f5d6aa";
-    c.lineWidth = Math.max(1, s * 0.016);
-    c.beginPath();
-    c.arc(x - s * 0.08, y + s * 0.02, s * 0.06, 0.2, Math.PI + 0.4);
-    c.stroke();
-    c.beginPath();
-    c.arc(x + s * 0.09, y - s * 0.01, s * 0.055, -0.3, Math.PI * 0.9);
-    c.stroke();
-    if (marker.name) {
-      c.font = "600 " + s * 0.16 + "px system-ui";
-      c.fillStyle = "#d9ffe6";
-      c.textAlign = "center";
-      c.textBaseline = "top";
-      c.fillText(marker.name, x, y + s * 0.22);
-    }
-    c.restore();
-    return;
-  }
-
-  if (hinted) {
-    if (kind === "trap" || kind === "hazard") {
-      drawFloorBloom(c, x, y, s * 0.34, kind === "trap" ? "a05142" : "8a6a3a", 0.22);
-      drawCrack(c, map, x, y, marker.id, kind === "trap" ? "#7a403688" : "#6a5a3888", 0.014);
-    } else if (kind === "treasure") {
-      drawFloorBloom(c, x, y, s * 0.36, "c4a35a", 0.28);
-      drawDustMotes(c, map, x, y, marker.id, "#f0d48acc", 4, 0.85);
-    } else if (kind === "creature_hint") {
-      drawFloorBloom(c, x, y, s * 0.3, "6a6558", 0.2);
-      drawDustMotes(c, map, x, y, marker.id, "#5a5348aa", 6, 1.1);
-    } else if (kind === "mechanism") {
-      drawFloorBloom(c, x, y, s * 0.3, "8a919c", 0.22);
-      drawDustMotes(c, map, x, y, marker.id, "#d7dde8bb", 3, 0.7);
-    } else {
-      // secret / lore / object — cool dust catching torchlight
-      drawFloorBloom(c, x, y, s * 0.32, "7a8a9a", 0.2);
-      drawDustMotes(c, map, x, y, marker.id, "#c5d4e0aa", 4, 0.9);
-    }
-    c.restore();
-    return;
-  }
-
+  if (kind === "trap" || kind === "hazard") return "trapMark";
   if (kind === "treasure") {
-    drawFloorBloom(c, x, y + s * 0.04, s * 0.38, "b8893a", spent ? 0.12 : 0.32);
-    // Low chest body
-    const w = s * 0.28, h = s * 0.16;
-    c.fillStyle = spent || marker.looted ? "#4a3a2888" : "#6b4a28";
-    c.strokeStyle = spent || marker.looted ? "#8a7a5a88" : "#e2c27a";
-    c.lineWidth = Math.max(1, s * 0.02);
+    const items = marker.items;
+    const count = Array.isArray(items) ? items.reduce((sum, entry) => sum + Math.max(1, Number(entry?.quantity) || 1), 0) : 0;
+    const currency = marker.lootCurrency && Object.values(marker.lootCurrency).some((n) => Number(n) > 0);
+    return count <= 1 && !currency ? "bag" : "chest";
+  }
+  if (kind === "lore" || kind === "secret" || kind === "creature_hint") return "none";
+  return "prop";
+}
+
+function drawTreasureChest(c, x, y, s, spent) {
+  const w = s * 0.3, h = s * 0.18;
+  c.fillStyle = spent ? "#4a3a2888" : "#6b4a28";
+  c.strokeStyle = spent ? "#8a7a5a88" : "#e2c27a";
+  c.lineWidth = Math.max(1, s * 0.02);
+  c.beginPath();
+  c.roundRect(x - w / 2, y - h * 0.1, w, h, s * 0.03);
+  c.fill();
+  c.stroke();
+  if (!spent) {
     c.beginPath();
-    c.roundRect(x - w / 2, y - h * 0.15, w, h, s * 0.03);
-    c.fill();
+    c.moveTo(x - w / 2, y + h * 0.08);
+    c.quadraticCurveTo(x, y - h * 0.55, x + w / 2, y + h * 0.08);
+    c.strokeStyle = "#f0d48a";
     c.stroke();
-    if (!(spent || marker.looted)) {
-      c.beginPath();
-      c.moveTo(x - w / 2, y + h * 0.05);
-      c.quadraticCurveTo(x, y - h * 0.55, x + w / 2, y + h * 0.05);
-      c.strokeStyle = "#f0d48a";
-      c.stroke();
-      // Coin scatter
-      const coins = ["#e8c45a", "#d4a84a", "#f2d98a"];
-      for (let i = 0; i < 3; i++) {
-        const cx = x + (i - 1) * s * 0.09 + (featureNoise(marker.id, i) - 0.5) * s * 0.04;
-        const cy = y + h * 0.55 + (featureNoise(marker.id, 9 + i) - 0.5) * s * 0.03;
-        c.fillStyle = coins[i];
-        c.beginPath();
-        c.ellipse(cx, cy, s * 0.045, s * 0.028, 0, 0, Math.PI * 2);
-        c.fill();
-      }
-    }
-  } else if (kind === "trap") {
-    drawFloorBloom(c, x, y, s * 0.36, "8a4030", spent ? 0.28 : 0.18);
-    // Pressure plate flush with the floor
-    const pad = s * 0.22;
-    c.fillStyle = spent ? "#3a2218aa" : "#3a322caa";
-    c.strokeStyle = spent ? "#c0705088" : "#a87858cc";
-    c.lineWidth = Math.max(1, s * 0.018);
+    c.fillStyle = "#e8b348";
     c.beginPath();
-    c.roundRect(x - pad, y - pad * 0.7, pad * 2, pad * 1.4, s * 0.02);
+    c.arc(x, y + h * 0.28, s * 0.035, 0, Math.PI * 2);
     c.fill();
-    c.stroke();
-    drawCrack(c, map, x, y, marker.id, spent ? "#d0806088" : "#6a403888", spent ? 0.028 : 0.016);
-  } else if (kind === "hazard") {
-    drawFloorBloom(c, x, y, s * 0.4, "6a7a38", spent ? 0.3 : 0.26);
-    c.fillStyle = spent ? "#4a503888" : "#5a6848aa";
-    c.beginPath();
-    c.ellipse(x, y + s * 0.02, s * 0.24, s * 0.14, featureNoise(marker.id, 2) * 0.4, 0, Math.PI * 2);
-    c.fill();
-    // Static vapor wisps
-    c.strokeStyle = "#a8b86888";
-    c.lineWidth = Math.max(1, s * 0.015);
-    for (let i = 0; i < 2; i++) {
-      const ox = (i - 0.5) * s * 0.12;
-      c.beginPath();
-      c.moveTo(x + ox, y + s * 0.06);
-      c.quadraticCurveTo(x + ox + s * 0.06, y - s * 0.08, x + ox - s * 0.02, y - s * 0.2);
-      c.stroke();
-    }
-  } else if (kind === "mechanism") {
-    drawFloorBloom(c, x, y, s * 0.3, "6a727c", 0.2);
-    // Iron peg + lever arm
+  }
+}
+
+function drawTreasureBag(c, x, y, s, spent) {
+  c.fillStyle = spent ? "#5a4a3888" : "#7a5a38";
+  c.strokeStyle = spent ? "#a0907088" : "#e2c27a";
+  c.lineWidth = Math.max(1, s * 0.018);
+  c.beginPath();
+  c.moveTo(x - s * 0.12, y + s * 0.02);
+  c.quadraticCurveTo(x - s * 0.14, y - s * 0.12, x, y - s * 0.16);
+  c.quadraticCurveTo(x + s * 0.14, y - s * 0.12, x + s * 0.12, y + s * 0.02);
+  c.quadraticCurveTo(x, y + s * 0.1, x - s * 0.12, y + s * 0.02);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  c.strokeStyle = spent ? "#8a7a5a66" : "#c4a35a";
+  c.beginPath();
+  c.moveTo(x, y - s * 0.16);
+  c.lineTo(x, y - s * 0.22);
+  c.stroke();
+}
+
+function drawTrapMark(c, x, y, s, spent) {
+  const arm = s * 0.28;
+  c.strokeStyle = spent ? "#c0392bcc" : "#e74c3c";
+  c.lineWidth = Math.max(2.2, s * 0.055);
+  c.lineCap = "round";
+  c.beginPath();
+  c.moveTo(x - arm, y - arm);
+  c.lineTo(x + arm, y + arm);
+  c.moveTo(x + arm, y - arm);
+  c.lineTo(x - arm, y + arm);
+  c.stroke();
+}
+
+/** Map Studio only — features with presentAs "none" (stairs, well, etc.). */
+function drawStudioHiddenMark(c, x, y, s, label) {
+  const r = s * 0.2;
+  c.strokeStyle = "#9ec5ff";
+  c.fillStyle = "#3a5a8888";
+  c.lineWidth = Math.max(1.2, s * 0.028);
+  c.setLineDash([Math.max(2, s * 0.05), Math.max(2, s * 0.04)]);
+  c.beginPath();
+  c.arc(x, y, r, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = "#d7e8ff";
+  c.font = "600 " + Math.max(8, s * 0.14) + "px system-ui";
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  const text = String(label || "·").slice(0, 10);
+  c.fillText(text, x, y);
+}
+
+function drawProp(c, x, y, s, spent, kind) {
+  if (kind === "mechanism") {
     const post = s * 0.07;
     c.fillStyle = "#3a4048";
     c.strokeStyle = "#c5cdd8";
@@ -527,75 +526,174 @@ function drawWorldFeature(c, map, marker) {
     c.beginPath();
     c.arc(x + (spent ? -post * 1.4 : post * 1.5), y - post * (spent ? 0.1 : 1.1), post * 0.35, 0, Math.PI * 2);
     c.fill();
-  } else if (kind === "secret") {
-    drawFloorBloom(c, x, y, s * 0.3, "5a6e8a", 0.16);
-    // Hairline panel seam in the floor/wall plane
-    c.strokeStyle = "#c5d4e0aa";
-    c.lineWidth = Math.max(1, s * 0.014);
-    const w = s * 0.26, h = s * 0.32;
-    c.strokeRect(x - w / 2, y - h / 2, w, h);
+    return;
+  }
+  // Generic interactable / board / crate prop
+  const w = s * 0.22, h = s * 0.24;
+  c.fillStyle = spent ? "#3a455088" : "#3a4a58cc";
+  c.strokeStyle = spent ? "#8a9aa888" : "#c5d4e0";
+  c.lineWidth = Math.max(1, s * 0.018);
+  c.beginPath();
+  c.moveTo(x - w * 0.35, y - h * 0.35);
+  c.lineTo(x + w * 0.35, y - h * 0.35);
+  c.lineTo(x + w * 0.45, y + h * 0.45);
+  c.lineTo(x - w * 0.45, y + h * 0.45);
+  c.closePath();
+  c.fill();
+  c.stroke();
+}
+
+/**
+ * Board discovery props: chest/bag treasure, trap red X, interactable props.
+ * No floor blooms — area lore uses proximity toasts instead.
+ */
+function drawWorldFeature(c, map, marker) {
+  const [x, y] = cellCenter(map, marker);
+  const kind = featureKindOf(marker);
+  const phase = featurePhase(marker);
+  const hinted = phase === "hinted" || marker.type === "hint";
+  const spent = phase === "triggered" || phase === "resolved" || marker.looted;
+  const known = phase === "revealed" || phase === "triggered" || phase === "resolved" || marker.studioHidden;
+  const s = map.size;
+  c.save();
+
+  if (marker.type === "spawn") {
+    c.strokeStyle = "#8fd6a8";
+    c.lineWidth = Math.max(1.2, s * 0.028);
+    c.globalAlpha = 0.85;
     c.beginPath();
-    c.moveTo(x, y - h / 2);
-    c.lineTo(x, y + h / 2);
+    c.ellipse(x, y + s * 0.02, s * 0.22, s * 0.14, 0, 0, Math.PI * 2);
     c.stroke();
-  } else if (kind === "creature_hint") {
-    drawFloorBloom(c, x, y, s * 0.32, "5a5548", 0.22);
-    drawDustMotes(c, map, x, y, marker.id, "#4a4538bb", 7, 1.15);
-    c.strokeStyle = "#6a6558cc";
-    c.lineWidth = Math.max(1, s * 0.016);
-    c.lineCap = "round";
-    for (let i = 0; i < 3; i++) {
-      const a = -0.6 + i * 0.5;
-      c.beginPath();
-      c.moveTo(x + Math.cos(a) * s * 0.04, y + Math.sin(a) * s * 0.04);
-      c.lineTo(x + Math.cos(a) * s * 0.2, y + Math.sin(a) * s * 0.16);
-      c.stroke();
+    if (marker.name) {
+      c.font = "600 " + s * 0.16 + "px system-ui";
+      c.fillStyle = "#d9ffe6";
+      c.textAlign = "center";
+      c.textBaseline = "top";
+      c.fillText(marker.name, x, y + s * 0.22);
     }
-  } else if (kind === "lore") {
-    drawFloorBloom(c, x, y, s * 0.28, "8a7a58", 0.18);
-    c.fillStyle = spent ? "#8a7a5a66" : "#d8c9a0cc";
-    c.strokeStyle = "#6a5a3acc";
-    c.lineWidth = Math.max(1, s * 0.014);
-    c.beginPath();
-    c.moveTo(x - s * 0.12, y - s * 0.1);
-    c.lineTo(x + s * 0.1, y - s * 0.12);
-    c.lineTo(x + s * 0.12, y + s * 0.12);
-    c.lineTo(x - s * 0.1, y + s * 0.1);
-    c.closePath();
-    c.fill();
-    c.stroke();
-    c.strokeStyle = "#5a4a2a88";
-    c.beginPath();
-    c.moveTo(x - s * 0.06, y - s * 0.02);
-    c.lineTo(x + s * 0.06, y - s * 0.04);
-    c.moveTo(x - s * 0.05, y + s * 0.04);
-    c.lineTo(x + s * 0.05, y + s * 0.02);
-    c.stroke();
-  } else {
-    // Generic object / prop — small urn or crate
-    drawFloorBloom(c, x, y, s * 0.3, "49647a", 0.18);
-    const w = s * 0.2, h = s * 0.22;
-    c.fillStyle = spent ? "#3a455088" : "#3a4a58cc";
-    c.strokeStyle = spent ? "#8a9aa888" : "#c5d4e0";
-    c.lineWidth = Math.max(1, s * 0.018);
-    c.beginPath();
-    c.moveTo(x - w * 0.35, y - h * 0.35);
-    c.lineTo(x + w * 0.35, y - h * 0.35);
-    c.lineTo(x + w * 0.45, y + h * 0.45);
-    c.lineTo(x - w * 0.45, y + h * 0.45);
-    c.closePath();
-    c.fill();
-    c.stroke();
-    c.beginPath();
-    c.ellipse(x, y - h * 0.35, w * 0.35, s * 0.03, 0, 0, Math.PI * 2);
-    c.stroke();
+    c.restore();
+    return;
   }
 
+  const present = presentAsOf(marker);
+  if (present === "none") {
+    // Play: invisible. Map Studio sets studioHidden so authors can see/move these.
+    if (!marker.studioHidden) {
+      c.restore();
+      return;
+    }
+    c.globalAlpha = 0.75;
+    drawStudioHiddenMark(c, x, y, s, marker.name || kind);
+    c.restore();
+    return;
+  }
+
+  if (present === "trapMark") {
+    // Hidden/hinted traps stay invisible until revealed or sprung.
+    if (!(known || phase === "triggered") && !marker.studioHidden) {
+      c.restore();
+      return;
+    }
+    c.globalAlpha = spent ? 0.55 : 1;
+    drawTrapMark(c, x, y, s, spent);
+    c.restore();
+    return;
+  }
+
+  if (present === "chest" || present === "bag") {
+    // Invisible until noticed or revealed (Map Studio forces known via studioHidden).
+    if (phase === "hidden" && !marker.studioHidden) {
+      c.restore();
+      return;
+    }
+    c.globalAlpha = hinted ? 0.55 : spent ? 0.45 : 1;
+    if (present === "bag") drawTreasureBag(c, x, y, s, spent);
+    else drawTreasureChest(c, x, y, s, spent);
+    c.restore();
+    return;
+  }
+
+  // prop
+  if (phase === "hidden" && !marker.studioHidden) {
+    c.restore();
+    return;
+  }
+  c.globalAlpha = hinted ? 0.6 : spent ? 0.45 : 1;
+  drawProp(c, x, y, s, spent, kind);
   c.restore();
 }
 
+/** Feature under a map pixel for hover tooltips (trap marks, treasure, props). */
+export function featureAtPoint(map, markers, px, py) {
+  if (!map || !markers?.length) return null;
+  const cellW = map.cellWidth ?? map.size;
+  const cellH = map.cellHeight ?? map.size;
+  let best = null;
+  let bestDist = Infinity;
+  for (const marker of markers) {
+    if (!Number.isInteger(marker.x) || !Number.isInteger(marker.y)) continue;
+    if (marker.type === "spawn") continue;
+    const present = presentAsOf(marker);
+    if (present === "none" && !marker.studioHidden) continue;
+    const phase = featurePhase(marker);
+    if (present === "trapMark" && phase !== "revealed" && phase !== "triggered" && phase !== "resolved" && !marker.studioHidden) continue;
+    if ((present === "chest" || present === "bag" || present === "prop") && phase === "hidden" && !marker.studioHidden) continue;
+    const [cx, cy] = cellCenter(map, marker);
+    const dist = Math.hypot(px - cx, py - cy);
+    const reach = map.size * (present === "trapMark" ? 0.42 : present === "none" ? 0.4 : 0.36);
+    if (dist <= reach && dist < bestDist) {
+      best = marker;
+      bestDist = dist;
+    }
+  }
+  return best;
+}
+
 const backgroundFrames=new WeakMap();
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor,backgroundKey}) {
+/** Draw roof then soft-punch current vision (same polygons/blur as fog — not square cells). */
+function drawVisionCutRoof(c, map, battle, roofArt, fog) {
+  if (!roofArt?.naturalWidth) return;
+  const dest = artworkDestination(map, battle?.artworkFit);
+  if (!(dest.width > 0 && dest.height > 0)) return;
+  const cellW = map.cellWidth ?? map.size;
+  const cellH = map.cellHeight ?? map.size;
+  const polygons = (fog?.polygons ?? []).filter((points) => points?.length);
+  c.save();
+  c.globalAlpha = 1;
+  c.drawImage(roofArt, 0, 0, roofArt.naturalWidth, roofArt.naturalHeight, dest.x, dest.y, dest.width, dest.height);
+  if (polygons.length) {
+    const path = new Path2D();
+    for (const points of polygons) {
+      path.moveTo(map.offsetX + points[0].x * cellW, map.offsetY + points[0].y * cellH);
+      for (const point of points.slice(1)) {
+        path.lineTo(map.offsetX + point.x * cellW, map.offsetY + point.y * cellH);
+      }
+      path.closePath();
+    }
+    const softness = Math.max(0, Number(fog?.settings?.softness) ?? 2);
+    const blur = Math.max(cellW * 0.35, (softness / 5) * cellW * 1.25);
+    // Clip to the hard vision polygon so blur feathers inward only (matches fog).
+    c.save();
+    c.clip(path);
+    c.globalCompositeOperation = "destination-out";
+    c.filter = `blur(${blur}px)`;
+    c.fillStyle = "#fff";
+    c.fill(path);
+    c.restore();
+  } else if (fog?.visible?.size) {
+    // Fallback when polygons are missing — still better than a hard opaque roof.
+    c.globalCompositeOperation = "destination-out";
+    c.fillStyle = "#fff";
+    for (const key of fog.visible) {
+      const [x, y] = key.split(":").map(Number);
+      if (!Number.isInteger(x) || !Number.isInteger(y)) continue;
+      c.fillRect(...cellBounds(map, { x, y }));
+    }
+  }
+  c.restore();
+}
+
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, showWalls = false, backgroundKey,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -628,7 +726,24 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
       const sw = (x1 - x0) / dest.width * art.naturalWidth;
       const sh = (y1 - y0) / dest.height * art.naturalHeight;
       c.drawImage(art, sx, sy, sw, sh, x0, y0, x1 - x0, y1 - y0);
+      // Vision-cut roof is painted on the live overlay so moves don't rebuild the board cache.
+      if (!roofCutaway && roofArt?.naturalWidth) {
+        const rsx = (x0 - dest.x) / dest.width * roofArt.naturalWidth;
+        const rsy = (y0 - dest.y) / dest.height * roofArt.naturalHeight;
+        const rsw = (x1 - x0) / dest.width * roofArt.naturalWidth;
+        const rsh = (y1 - y0) / dest.height * roofArt.naturalHeight;
+        c.save();
+        c.globalAlpha = Math.min(1, Math.max(0, Number(roofOpacity) || 0));
+        c.drawImage(roofArt, rsx, rsy, rsw, rsh, x0, y0, x1 - x0, y1 - y0);
+        c.restore();
+      }
     }
+  }
+  // Map Studio fog preview veil — part of the cached background (must be keyed in backgroundKey).
+  const veilAlpha = Math.min(0.96, Math.max(0, Number(veil) || 0));
+  if (veilAlpha > 0) {
+    c.fillStyle = `rgba(6, 10, 14, ${veilAlpha})`;
+    c.fillRect(left, top, width, height);
   }
   c.lineWidth = Math.max(1,map.size *.042);
 
@@ -686,7 +801,10 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     }
   }
 
-  if (wallEditor) drawWallsAndDoors(c, map, battle, fog);
+  // Walls only while editing / explicitly shown. Play hides FOW door/window placement chrome;
+  // interactable doors get a Use-style hover highlight on the live overlay instead.
+  if (wallEditor || showWalls) drawWallsAndDoors(c, map, battle, fog);
+  else drawWallsAndDoors(c, map, battle, fog, { doorsOnly: true });
 
   // When layered, fog is painted on the token overlay so vision changes don't rebuild artwork.
   if (fog && !layered) drawFog(c,map,fog);
@@ -743,6 +861,10 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     backgroundFrames.set(canvas,{key:backgroundKey,viewKey,overlay});
   }else if(cached){cached.overlay?.remove();backgroundFrames.delete(canvas);}
   c.save();c.setTransform(rasterScaleX*mapScaleX,0,0,rasterScaleY*mapScaleY,-view.x*rasterScaleX,-view.y*rasterScaleY);
+  if (roofCutaway && roofArt?.naturalWidth) {
+    c.imageSmoothingEnabled = true;
+    drawVisionCutRoof(c, map, battle, roofArt, fog);
+  }
   if (fog && layered) {
     c.imageSmoothingEnabled = true;
     drawFog(c, map, fog);
@@ -756,14 +878,20 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.
   for (const actor of tokens.filter(defeatedCreature)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale);
   for (const actor of tokens.filter(occupies)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale);
-  for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected});
-  for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected});
+  for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
+  for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
   for(const actor of tokens) {
     const label=movementLabels?.get(actor.id);if(!label) continue;
     const [x,y]=cellCenter(map,actor),top=y-tokenRadius(map,actor)-map.size*.12;
     c.font='600 '+map.size*.18+'px system-ui';c.textAlign='center';c.textBaseline='bottom';
     const width=c.measureText(label.text).width+map.size*.16;
     c.fillStyle='#122b23ed';c.fillRect(x-width/2,top-map.size*.24,width,map.size*.29);c.fillStyle='#f5e7c6';c.fillText(label.text,x,top);
+  }
+
+  // Door Use-style hover lives on the live overlay so it never bakes into the artwork cache.
+  if (typeof hovered === "string" && hovered.startsWith("door:")) {
+    const door = getWallData(map, battle)?.doors?.find((entry) => entry.id === hovered.slice(5));
+    if (door) drawDoorInteractHighlight(c, map, door);
   }
 
   if (cursor) {
@@ -794,7 +922,25 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   c.restore();
 }
 
-export function drawWallsAndDoors(c, map, battle, fog) {
+/** Use-style interact glow along a door leaf (play hover / Use aiming). */
+export function drawDoorInteractHighlight(c, map, door) {
+  if (!door) return;
+  const cw = map.cellWidth ?? map.size;
+  const ch = map.cellHeight ?? map.size;
+  const p1x = map.offsetX + door.x1 * cw, p1y = map.offsetY + door.y1 * ch;
+  const p2x = map.offsetX + door.x2 * cw, p2y = map.offsetY + door.y2 * ch;
+  c.save();
+  c.lineCap = "round";
+  c.strokeStyle = "#ffe7a688";
+  c.lineWidth = Math.max(3, map.size * 0.12);
+  c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
+  c.strokeStyle = "#fff3c8";
+  c.lineWidth = Math.max(1.5, map.size * 0.055);
+  c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
+  c.restore();
+}
+
+export function drawWallsAndDoors(c, map, battle, fog, { doorsOnly = false } = {}) {
   const wallData = getWallData(map, battle);
   if (!wallData || (!wallData.walls?.length && !wallData.doors?.length)) return;
   const cw = map.cellWidth ?? map.size;
@@ -802,7 +948,7 @@ export function drawWallsAndDoors(c, map, battle, fog) {
   const toPx = (gx, gy) => [map.offsetX + gx * cw, map.offsetY + gy * ch];
 
   // Draw walls
-  if (wallData.walls?.length) {
+  if (!doorsOnly && wallData.walls?.length) {
     c.save();
     c.lineCap = "round";
     c.lineJoin = "round";
@@ -810,6 +956,7 @@ export function drawWallsAndDoors(c, map, battle, fog) {
     // 1. Shadow / outline
     c.beginPath();
     for (const w of wallData.walls) {
+      if (w.blocksVision === false) continue;
       const [x1, y1] = toPx(w.x1, w.y1);
       const [x2, y2] = toPx(w.x2, w.y2);
       c.moveTo(x1, y1);
@@ -832,7 +979,8 @@ export function drawWallsAndDoors(c, map, battle, fog) {
     c.restore();
   }
 
-  // Draw doors
+  // Draw doors. Play mode (doorsOnly): map art already shows doors/windows — draw nothing
+  // except secret-as-wall under fog. Hover highlight still paints on the live overlay.
   for (const door of wallData.doors ?? []) {
     const [p1x, p1y] = toPx(door.x1, door.y1);
     const [p2x, p2y] = toPx(door.x2, door.y2);
@@ -855,8 +1003,10 @@ export function drawWallsAndDoors(c, map, battle, fog) {
       continue;
     }
 
+    if (doorsOnly) continue; // no door/window/secret FOW chrome or wood leaves in play
+
     if (door.state === "secret" && !fog) {
-      // DM view of secret door
+      // DM / editor view of secret door
       c.save();
       c.lineCap = "round";
       c.strokeStyle = "#b347d9";
@@ -881,7 +1031,40 @@ export function drawWallsAndDoors(c, map, battle, fog) {
       continue;
     }
 
-    // Door jambs at p1 and p2
+    // Windows: FOW placement chrome (cyan rail + W badge) only in editor / showWalls.
+    if (door.state === "window") {
+      c.save();
+      c.fillStyle = "#1e2823";
+      c.beginPath();
+      c.arc(p1x, p1y, map.size * 0.065, 0, Math.PI * 2);
+      c.arc(p2x, p2y, map.size * 0.065, 0, Math.PI * 2);
+      c.fill();
+      c.lineCap = "round";
+      c.strokeStyle = "#1a2e38";
+      c.lineWidth = Math.max(3, map.size * 0.1);
+      c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
+      c.strokeStyle = "#7ec8e3";
+      c.setLineDash([map.size * 0.06, map.size * 0.04]);
+      c.lineWidth = Math.max(2, map.size * 0.06);
+      c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
+      c.setLineDash([]);
+      c.beginPath();
+      c.arc(mx, my, map.size * 0.12, 0, Math.PI * 2);
+      c.fillStyle = "#16303a";
+      c.fill();
+      c.strokeStyle = "#a8e4f5";
+      c.lineWidth = map.size * 0.022;
+      c.stroke();
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      c.font = "700 " + (map.size * 0.16) + "px system-ui";
+      c.fillStyle = "#d7f3ff";
+      c.fillText("W", mx, my);
+      c.restore();
+      continue;
+    }
+
+    // Editor / Tools: wood door leaves for placement feedback.
     c.save();
     c.fillStyle = "#1e2823";
     c.beginPath();
@@ -912,36 +1095,21 @@ export function drawWallsAndDoors(c, map, battle, fog) {
       c.fillStyle = "#e8b348";
       c.beginPath(); c.arc(sx, sy, map.size * 0.035, 0, Math.PI * 2); c.fill();
     } else {
-      // Closed or locked door
+      // Closed or locked door leaf
       c.lineCap = "square";
-      // Shadow
       c.strokeStyle = "#170f0a";
       c.lineWidth = Math.max(3, map.size * 0.13);
       c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
-      // Wood bar
       c.strokeStyle = "#6e3816";
       c.lineWidth = Math.max(2, map.size * 0.095);
       c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
-      // Wood highlight
       c.strokeStyle = "#9c5728";
       c.lineWidth = Math.max(1, map.size * 0.025);
       c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
-
-      // Brass center fitting
       c.fillStyle = door.state === "locked" ? "#c0392b" : "#e8b348";
-      c.strokeStyle = "#2e1b08";
-      c.lineWidth = map.size * 0.02;
       c.beginPath();
-      c.arc(mx, my, map.size * 0.07, 0, Math.PI * 2);
+      c.arc(mx, my, map.size * 0.04, 0, Math.PI * 2);
       c.fill();
-      c.stroke();
-
-      if (door.state === "locked") {
-        c.fillStyle = "#ffffff";
-        c.beginPath();
-        c.arc(mx, my, map.size * 0.025, 0, Math.PI * 2);
-        c.fill();
-      }
     }
     c.restore();
   }

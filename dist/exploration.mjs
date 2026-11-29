@@ -3,6 +3,7 @@ import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, startInitiati
 import {cellCenter, regionAt} from "./encounters.mjs";
 import {mapWalls} from "./map-walls.mjs";
 import {actorPartyId, isAttackablePc, isCombatFoe, sameParty} from "./parties.mjs";
+import { resolveEncounterSurprise } from "./surprise.mjs";
 
 const roomGrids = new WeakMap();
 const roomNeighbors = [[-1,0],[1,0],[0,-1],[0,1]];
@@ -38,7 +39,7 @@ export function inSight(battle, map, partyMember, target, maxDistance = 30) {
 }
 
 export function partyVision(battle,map) {return visionData(battle,map).all;}
-export function rememberVision(battle,map) {rememberDynamicVision(battle,map);}
+export function rememberVision(battle,map,moves) {rememberDynamicVision(battle,map,moves);}
 
 export function noticesEnemy(battle,map,partyMember,enemy) {
   return hostile(enemy) && inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30);
@@ -48,7 +49,7 @@ export function enemyInSight(battle, map, actor) {
   return battle.actors.find((entry) => noticesEnemy(battle,map,actor,entry));
 }
 
-export function engageEnemy(battle, map, actor, enemy, noticed = false, random = Math.random) {
+export function engageEnemy(battle, map, actor, enemy, noticed = false, random = Math.random, options = {}) {
   if (!actorIsUp(actor) || !occupies(actor) || !enemy || !isCombatFoe(actor, enemy) || !actorIsUp(enemy) || !occupies(enemy)) return false;
   if (battle.round) return false;
   const pvp = isAttackablePc(actor, enemy);
@@ -71,20 +72,41 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
       if (actorPartyId(entry) === party) participants.add(entry.id);
     }
     const enemyRoom = roomId(map,enemy);
+    const wallData = mapWalls(map, battle);
+    const segmented = Boolean(wallData && ((wallData.walls?.length ?? 0) + (wallData.doors?.length ?? 0) > 0));
+    const openField = !segmented && (map.module === "training" || !map.regions.length);
     for (const entry of battle.actors.filter(hostile)) {
       const sameArea = (enemyRoom && roomId(map,entry) === enemyRoom) || (enemy.origin && enemy.origin === entry.origin);
       const kennelAlert = battle.story?.kennel?.alerted && entry.origin === "034";
-      if (entry.id === enemy.id || noticesEnemy(battle,map,actor,entry) || kennelAlert || (!mapWalls(map,battle) && sameArea)) participants.add(entry.id);
+      const nearby = openField && (distanceFt(entry, enemy) <= 60 || distanceFt(entry, actor) <= 60);
+      // Keep hidden ambush groups together. Dungeon rooms join through visibility, a shared roster, or an alert.
+      if (entry.id === enemy.id || noticesEnemy(battle,map,actor,entry) || kennelAlert ||
+        (!segmented && sameArea) || (enemy.origin && entry.origin === enemy.origin) ||
+        (enemy.ambushGoblin && entry.ambushGoblin) || nearby) {
+        participants.add(entry.id);
+      }
     }
     // Befriended kennel wolves join the scrap on the party's side.
     for (const ally of battle.actors.filter((entry) => entry.kennelAlly && entry.side === "party" && occupies(entry) && actorIsUp(entry))) {
       if (actorPartyId(ally) === party) participants.add(ally.id);
     }
   }
-  startInitiative(battle,random,participants);
-  return noticed
+  // Surprise before initiative so Surprised is set before the first turn.
+  let surprise = null;
+  if (options.surprise !== false) {
+    surprise = resolveEncounterSurprise(battle, map, participants, {
+      random,
+      noticed,
+      initiator: actor,
+      awareIds: options.awareIds,
+      denySurpriseFrom: options.denySurpriseFrom,
+    });
+  }
+  startInitiative(battle, random, participants);
+  const base = noticed
     ? enemy.name + " spotted " + actor.name + ". Initiative rolled."
     : actor.name + (pvp ? " attacked " : " engaged ") + enemy.name + ". Initiative rolled.";
+  return surprise?.surprised ? base + " Surprise!" : base;
 }
 
 

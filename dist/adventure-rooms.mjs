@@ -27,7 +27,7 @@ export function rememberRoom(id,map,state) {
   const room=state.room ?? {};
   const kind=room.kind==='hub'||map.module==='YPHub'?'hub':'campaign';
   return rememberRooms([{id,name:room.name || map.title,adventure:room.adventure || map.module,
-    adventureName:room.adventureName || map.module,mapName:map.title,mapKey:map.key,kind,
+    adventureName:room.adventureName || map.module,mapName:map.title,mapKey:map.key,mapId:map.id || null,kind,
     hubSession:typeof room.hubSession==='string'?room.hubSession:null,
     party:state.battle.actors.filter(actor=>actor.side==='party').map(actor=>actor.name),round:state.battle.round,
     createdAt:room.createdAt || Date.now(),updatedAt:room.updatedAt || Date.now(),lastVisited:Date.now()}]);

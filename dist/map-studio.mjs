@@ -12,10 +12,12 @@ import { hasArchive, hostedMapImage, mapImage, restoreArchive } from "./rules-li
 import {
   FEATURE_KINDS,
   FEATURE_STATES,
+  FEATURE_PRESENT_AS,
   normalizeFeature,
   markerFromFeature,
   syncMarkerForFeature,
   setFeatureState,
+  inferPresentAs,
 } from "./room-features.mjs";
 
 const OUTCOME_ONS = ["success", "fail", "use", "trigger"];
@@ -28,7 +30,8 @@ import { fogSettings } from "./dynamic-fog.mjs";
 import { populateScene } from "./scene-populate.mjs";
 import { applyBakedWalls } from "./baked-walls.mjs";
 import { seedKennelWolves } from "./kennel-wolves.mjs";
-import { seedYpHubScene } from "./hub-quests.mjs";
+import { isGoblinAmbush, seedGoblinAmbush, triboarAmbushMap } from "./goblin-ambush.mjs";
+import { seedYpHubScene, syncYpStairsToSiblingTemplates } from "./hub-quests.mjs";
 import { monsterArtwork } from "./monster-art.mjs";
 import {
   applyMapTemplate,
@@ -41,6 +44,12 @@ import {
   templateArtworkUrl,
   uploadTemplateArtwork,
 } from "./map-templates.mjs";
+import {
+  clampAltitude,
+  defaultCeilingForMap,
+  ensureElevationDefaults,
+  syncAbsoluteAltitude,
+} from "./elevation.mjs";
 
 const TOOLS = [
   ["select", "Select / pan", "target"],
@@ -49,6 +58,7 @@ const TOOLS = [
   ["feature", "Features / events", "sparkles"],
   ["walls", "Walls / doors", "shield"],
   ["fog", "Default fog", "eye"],
+  ["elevation", "Elevation", "fit"],
   ["grid", "Grid / size", "fit"],
   ["upload", "Upload map", "upload"],
 ];
@@ -58,8 +68,11 @@ function blankBattle() {
   battle.terrain = {};
   battle.markers = [];
   battle.features = [];
-  battle.fogEnabled = false;
+  battle.fogEnabled = true;
   battle.fogSettings = fogSettings(battle);
+  battle.fogCleared = false;
+  battle.ceilingFt = 10;
+  battle.regionCeilings = {};
   battle.wallData = { manual: true, walls: [], doors: [] };
   return battle;
 }
@@ -224,6 +237,9 @@ export function mountMapStudio(host) {
     const builtin = moduleMapsOrBuiltin(id);
     maps = builtin ?? (await moduleMaps(id).catch(() => []));
     maps = maps.filter((entry) => entry.title !== "Player Version" && !/\(player\)$/i.test(entry.title ?? ""));
+    if (id === "LMoP" && !maps.some((entry) => entry.id === triboarAmbushMap.id)) {
+      maps = [structuredClone(triboarAmbushMap), ...maps];
+    }
     if (!maps.length && id !== "training") {
       setStatus("No maps found for " + id + ". Attach the 5etools archive on Overview if this is a published adventure.");
     }
@@ -239,13 +255,17 @@ export function mountMapStudio(host) {
   /** Same first-open seeding as an adventure room (template overlays, then authored populate). */
   async function seedLikeAdventure() {
     if (!map || map.module === "training") return;
-    if (map.module === "YPHub") seedYpHubScene(map, battle);
+    // Template is applied in selectMap before this; hub seed only fills gaps afterward.
     await Promise.all([
       applyBakedWalls(map, battle).catch(() => false),
       populateScene(map, battle),
     ]);
-    if (map.module === "YPHub") seedYpHubScene(map, battle);
+    if (map.module === "YPHub") {
+      seedYpHubScene(map, battle);
+
+    }
     if (map.module === "LMoP" && map.id === "1ab") seedKennelWolves(map, battle);
+    if (isGoblinAmbush(map)) seedGoblinAmbush(map, battle);
   }
 
   function boardSummary() {
@@ -291,6 +311,11 @@ export function mountMapStudio(host) {
       // Board stays editable with whatever loaded so far.
     }
     if (request !== selectGeneration) return;
+    if (!Object.prototype.hasOwnProperty.call(battle, "ceilingFt") || battle.ceilingFt === 10) {
+      // Prefer module default when the blank board's 10 was never overridden by a template.
+      if (!template?.elevation) battle.ceilingFt = defaultCeilingForMap(map);
+    }
+    ensureElevationDefaults(battle, map);
     if (!statusText.startsWith("Could not")) {
       setStatus(template
         ? `Template + adventure seed — ${boardSummary()}.`
@@ -316,7 +341,7 @@ export function mountMapStudio(host) {
     if (wallEditor) return wallEditor;
     wallEditor = createWallEditor({
       state: () => ({
-        map, battle, surface: host.querySelector("#play-grid"),
+        map, battle, surface: boardGridSurface() || host.querySelector("#play-grid"),
         scope: (map?.module || "") + ":" + (map?.key || ""),
       }),
       commit: async (_before, next) => {
@@ -325,9 +350,35 @@ export function mountMapStudio(host) {
         markDirty();
         return true;
       },
-      change: () => { paintPanels(); boardPaint(); },
+      // Hover rubbers only need a board redraw — rebuilding the inspector/toolbar
+      // on every move stole clicks and made Draw/Door/Erase feel dead.
+      change: (opts) => {
+        if (!opts?.hover) {
+          paintPanels();
+          syncWallEditorHost();
+        }
+        boardPaint();
+      },
     });
     return wallEditor;
+  }
+
+  /** Match play UI: keep the wall toolbar on the board while editing. */
+  function syncWallEditorHost() {
+    const frame = host.querySelector(".board-frame");
+    if (!frame) return;
+    let bar = frame.querySelector(".wall-editor-host");
+    const editor = wallEditor;
+    if (editor?.active) {
+      if (!bar) {
+        bar = document.createElement("div");
+        bar.className = "wall-editor-host";
+        frame.append(bar);
+      }
+      bar.innerHTML = editor.toolbar();
+    } else {
+      bar?.remove();
+    }
   }
 
   function collectTokenImages() {
@@ -351,8 +402,9 @@ export function mountMapStudio(host) {
   }
 
   /**
-   * Map Studio is DM authoring — show traps, secrets, treasures, and other normally-hidden
-   * features on the board (Select/pan especially). Kennel hitch stays rope-only.
+   * Map Studio is DM authoring — show traps, secrets, treasures, presentAs:"none"
+   * (stairs/well/board), and other normally-hidden features on the board.
+   * Kennel hitch stays rope-only. Play still respects presentAs / state.
    */
   function studioBoardMarkers() {
     const byId = new Map();
@@ -365,7 +417,7 @@ export function mountMapStudio(host) {
       if (isKennelHitch(feature)) continue;
       const board = markerFromFeature(feature);
       const existing = byId.get(feature.id);
-      // Force visible drawing for hidden/hinted authoring (rooms still hide these from players).
+      // Force visible drawing for authoring (rooms still hide these from players).
       byId.set(feature.id, {
         ...(existing || {}),
         ...board,
@@ -376,7 +428,7 @@ export function mountMapStudio(host) {
         hinted: feature.state === "hinted",
         // Draw the full prop, not the faint "noticed" dust, so traps/secrets are editable.
         state: feature.state === "hidden" || feature.state === "hinted" ? "revealed" : (feature.state || "revealed"),
-        studioHidden: feature.state === "hidden" || feature.state === "hinted",
+        studioHidden: true,
         name: feature.name,
         kind: feature.kind,
       });
@@ -390,9 +442,14 @@ export function mountMapStudio(host) {
 
   function boardPaint() {
     if (!map || !camera) return;
-    const editor = tool === "walls" ? ensureWallEditor() : null;
+    const editor = (tool === "walls" || tool === "fog") ? ensureWallEditor() : null;
     const markers = studioBoardMarkers();
-    // Bust background cache when art/markers change (kennel hitch must not stick in the cache).
+    const settings = fogSettings(battle);
+    // Only veil while Fog is enabled — drawing walls with fog off stays fully lit.
+    const veil = (tool === "fog" && battle.fogEnabled)
+      ? Math.min(0.96, Math.max(0, Number(settings.opacity) || 0))
+      : 0;
+    // Bust background cache when art/markers/fog veil change (veil is baked into the cached layer).
     const markerKey = markers.map((m) => [m.id, m.x, m.y, m.type, m.kind || "", m.state || "", m.studioHidden ? 1 : 0].join(":")).join("|");
     const backgroundKey = [
       map.key || "map",
@@ -401,7 +458,8 @@ export function mountMapStudio(host) {
       tool,
       (battle.actors ?? []).filter((a) => a.chained).map((a) => a.id + "@" + a.x + "," + a.y).join(";"),
       markerKey,
-      "studio-show-hidden-v1",
+      "studio-show-hidden-v2",
+      veil > 0 ? "veil:" + veil.toFixed(3) : "noveil",
     ].join(":");
     const tokenImages = collectTokenImages();
     camera.paint((canvas, view) => {
@@ -414,7 +472,14 @@ export function mountMapStudio(host) {
         tokenImages, tokenPositions: null, movementLabels: null,
         overlay: art ? (battle.gridOverlay ?? "printed") : "tactical",
         wallEditor: editor,
-        backgroundKey,
+        showWalls: true,
+        backgroundKey: [
+          backgroundKey,
+          "walls:" + (battle.wallRevision ?? 0),
+          "w:" + (battle.wallData?.walls?.length ?? 0),
+          "d:" + (battle.wallData?.doors?.length ?? 0),
+        ].join(":"),
+        veil,
       });
     });
   }
@@ -446,6 +511,7 @@ export function mountMapStudio(host) {
     const discard = host.querySelector('[data-studio-action="discard"]');
     if (save) save.disabled = !map || !dirty;
     if (discard) discard.disabled = !map || !dirty;
+    if (tool === "walls" || tool === "fog") syncWallEditorHost();
   }
 
   function paintChrome() {
@@ -482,7 +548,20 @@ export function mountMapStudio(host) {
         `<option value="${k}"${feature.kind === k ? " selected" : ""}>${k}</option>`).join("")}</select></label>
       <label>State<select data-edit="feature" data-field="state">${FEATURE_STATES.map((s) =>
         `<option value="${s}"${feature.state === s ? " selected" : ""}>${s}</option>`).join("")}</select></label>
+      <label>Height (ft)<input data-edit="feature" data-field="heightFt" type="number" min="0" max="10000" step="5" value="${feature.heightFt ?? ""}" placeholder="0 = flat"></label>
       <label>Region id<input data-edit="feature" data-field="regionId" value="${escape(feature.regionId || feature.origin || "")}"></label>
+      <label>Board present-as<select data-edit="feature" data-field="presentAs">
+        <option value="">Auto (${escape(feature.presentAsResolved || inferPresentAs(feature))})</option>
+        ${FEATURE_PRESENT_AS.map((v) =>
+          `<option value="${v}"${feature.presentAs === v ? " selected" : ""}>${v}</option>`).join("")}
+      </select></label>
+      <p class="map-studio-hint">presentAs “none” stays invisible in play; Map Studio still draws a dashed mark so you can select/move it.</p>
+      <label>Hub action<input data-edit="feature" data-field="hubAction" value="${escape(feature.hubAction || "")}" placeholder="stairs-up, read-board…"></label>
+      <div class="map-studio-edit-row">
+        <label>Area radius (ft)<input data-edit="feature" data-field="radiusFt" type="number" min="0" max="10000" step="5" value="${feature.radiusFt ?? ""}" placeholder="lore toast"></label>
+        <label>Proximity (ft)<input data-edit="feature" data-field="proximityFt" type="number" min="0" max="10000" step="5" value="${feature.proximityFt ?? ""}" placeholder="interact cue"></label>
+      </div>
+      <label>Proximity message<textarea data-edit="feature" data-field="proximityMessage" rows="2" placeholder="defaults to surface text">${escape(feature.proximityMessage || "")}</textarea></label>
       <label>What players see (surface)<textarea data-edit="feature" data-field="surfaceText" rows="3">${escape(feature.surfaceText || "")}</textarea></label>
       <label>DM truth / interaction<textarea data-edit="feature" data-field="truthText" rows="3">${escape(feature.truthText || "")}</textarea></label>
       <label>Requires item<input data-edit="feature" data-field="requiresItem" value="${escape(feature.requiresItem || "")}" placeholder="optional item name"></label>
@@ -535,6 +614,11 @@ export function mountMapStudio(host) {
         <label>Max HP<input data-edit="actor" data-field="maxHp" type="number" min="1" value="${actor.maxHp ?? ""}"></label>
       </div>
       <label>AC<input data-edit="actor" data-field="ac" type="number" min="0" value="${actor.ac ?? ""}"></label>
+      <div class="map-studio-edit-row">
+        <label>Altitude (ft)<input data-edit="actor" data-field="altitudeFt" type="number" min="0" max="10000" step="5" value="${actor.altitudeFt ?? 0}"></label>
+        <label>Fly speed<input data-edit="actor" data-field="flySpeed" type="number" min="0" max="1000" step="5" value="${actor.flySpeed ?? 0}"></label>
+      </div>
+      <p class="map-studio-hint">Altitude is feet above the local ground / feature top. Fly speed &gt; 0 lets the creature leave the ground.</p>
       <label>Marker <span class="map-studio-hint">(token when art missing)</span>
         <input data-edit="actor" data-field="marker" value="${escape(actor.marker || "")}" maxlength="4"></label>
       <label class="map-studio-check"><input type="checkbox" data-edit="actor" data-field="chained"${actor.chained ? " checked" : ""}> Tethered / chained</label>
@@ -596,20 +680,70 @@ export function mountMapStudio(host) {
       `;
     }
     if (tool === "walls") {
-      return `<h2>Walls / doors</h2><p class="map-studio-hint">Use the wall toolbar on the board. Saved walls become the default for new rooms (baked walls will not overwrite them).</p>${ensureWallEditor().toolbar()}`;
+      const editor = ensureWallEditor();
+      // Done clears mode — re-arm Wall so Door/Window stay reachable without re-picking the tool.
+      editor.ensureMode("draw");
+      const segments = battle.wallData?.walls ?? [];
+      const drops = segments.filter(segment => segment.blocksVision === false).length;
+      const walls = segments.length - drops;
+      const doors = (battle.wallData?.doors ?? []).filter((d) => d.state !== "window").length;
+      const windows = (battle.wallData?.doors ?? []).filter((d) => d.state === "window").length;
+      return `
+        <h2>Walls and barriers</h2>
+        <p class="map-studio-hint"><strong>Wall</strong> blocks vision + movement. <strong>Door</strong> opens in play. <strong>Window</strong> and <strong>Drop edge</strong> block movement while preserving sight. Click two points for each segment.</p>
+        ${editor.toolbar()}
+        <p class="map-studio-hint">${walls} walls · ${doors} doors · ${windows} windows · ${drops} drop edges</p>
+        <button type="button" class="button outline" data-studio-action="clear-walls">Clear all walls &amp; doors</button>
+      `;
+    }
+    if (tool === "elevation") {
+      ensureElevationDefaults(battle, map);
+      const ceiling = battle.ceilingFt;
+      const regions = map.regions ?? [];
+      return `
+        <h2>Elevation</h2>
+        <p class="map-studio-hint">Indoor default 10 ft; set rooms to 20 ft. Unlimited for outdoor maps. Feature heights and creature altitude are edited on each object.</p>
+        <label>Map ceiling (ft)
+          <input data-edit="elevation" data-field="ceilingFt" type="number" min="0" max="10000" step="5" value="${ceiling == null ? "" : ceiling}" placeholder="blank = unlimited">
+        </label>
+        <div class="map-studio-edit-row">
+          <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="10">10 dungeon</button>
+          <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="20">20 tall</button>
+          <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="">Unlimited</button>
+        </div>
+        <h3 class="map-studio-subhead">Region ceilings</h3>
+        <p class="map-studio-hint">Blank inherits the map ceiling. Use 20 for larger chambers.</p>
+        ${regions.length ? regions.map((region) => {
+          const id = region.id || region.key || "";
+          const name = region.entry?.name || id || "region";
+          const value = battle.regionCeilings?.[id];
+          return `<label>${escape(name)} <span class="map-studio-hint">(${escape(id)})</span>
+            <input data-edit="elevation" data-field="regionCeiling" data-region="${escape(id)}" type="number" min="0" max="10000" step="5" value="${value ?? ""}" placeholder="inherit">
+          </label>`;
+        }).join("") : `<p class="map-studio-hint">This map has no regions yet.</p>`}
+      `;
     }
     if (tool === "fog") {
+      const editor = ensureWallEditor();
+      editor.ensureMode("draw");
       const settings = fogSettings(battle);
+      const walls = (battle.wallData?.walls?.length ?? 0) + (battle.wallData?.doors?.length ?? 0);
       return `
         <h2>Default fog</h2>
-        <label class="map-studio-check"><input type="checkbox" name="fog-enabled"${battle.fogEnabled ? " checked" : ""}> Fog enabled by default</label>
-        <label class="map-studio-check"><input type="checkbox" name="fog-shared"${settings.sharedVision ? " checked" : ""}> Shared vision</label>
-        <label class="map-studio-check"><input type="checkbox" name="fog-remember"${settings.remember ? " checked" : ""}> Remember explored</label>
-        <label class="map-studio-check"><input type="checkbox" name="fog-block"${settings.blockMovement ? " checked" : ""}> Block movement</label>
-        <label>Opacity %<input type="number" name="fog-opacity" min="0" max="100" value="${Math.round((settings.opacity ?? 1) * 100)}"></label>
-        <label>Explored opacity %<input type="number" name="fog-explored" min="0" max="100" value="${Math.round((settings.exploredOpacity ?? 0.65) * 100)}"></label>
-        <label>Softness<input type="number" name="fog-softness" min="0" max="5" step="0.1" value="${settings.softness ?? 2}"></label>
-        <button type="button" class="button" data-studio-action="apply-fog">Apply fog settings</button>
+        <p class="map-studio-hint">Draw walls, doors, windows, or drop edges with fog on or off. Drop edges stop movement while preserving sight.</p>
+        ${editor.toolbar()}
+        <label class="map-studio-check"><input type="checkbox" data-edit="fog" data-field="fogEnabled"${battle.fogEnabled ? " checked" : ""}> Fog enabled by default</label>
+        <label class="map-studio-check"><input type="checkbox" data-edit="fog" data-field="sharedVision"${settings.sharedVision ? " checked" : ""}> Shared vision</label>
+        <label class="map-studio-check"><input type="checkbox" data-edit="fog" data-field="remember"${settings.remember ? " checked" : ""}> Remember explored</label>
+        <label class="map-studio-check"><input type="checkbox" data-edit="fog" data-field="blockMovement"${settings.blockMovement ? " checked" : ""}> Walls block movement</label>
+        <label>Opacity %<input type="number" data-edit="fog" data-field="opacity" min="0" max="100" step="1" value="${Math.round((settings.opacity ?? 1) * 100)}"></label>
+        <p class="map-studio-hint">Preview veil only while Fog is checked (try 40–60%). Uncheck Fog to see the map clearly while editing walls.</p>
+        <label>Explored opacity %<input type="number" data-edit="fog" data-field="exploredOpacity" min="0" max="100" value="${Math.round((settings.exploredOpacity ?? 0.65) * 100)}"></label>
+        <label>Softness<input type="number" data-edit="fog" data-field="softness" min="0" max="5" step="0.1" value="${settings.softness ?? 2}"></label>
+        <p class="map-studio-hint">${battle.fogEnabled ? "Fog on" : "Fog off"}${battle.fogCleared ? " · cleared from template" : ""} · ${walls} vision walls</p>
+        ${ensureWallEditor().toolbar()}
+        <button type="button" class="button outline" data-studio-action="clear-fog">Remove fog defaults</button>
+        <button type="button" class="button outline" data-studio-action="clear-walls">Clear all walls &amp; doors</button>
       `;
     }
     if (tool === "grid") {
@@ -714,6 +848,7 @@ export function mountMapStudio(host) {
       // onTap runs only for real clicks (camera already filtered out pans).
       camera = createCamera(frame, controls, map, null, null, (event) => { void handleBoardTap(event); });
       boardPaint();
+      syncWallEditorHost();
       fitBoard();
     }
   }
@@ -936,7 +1071,10 @@ export function mountMapStudio(host) {
 
   function applyFeatureField(feature, field, value) {
     if (field === "name") feature.name = value;
-    else if (field === "kind" && FEATURE_KINDS.includes(value)) feature.kind = value;
+    else if (field === "kind" && FEATURE_KINDS.includes(value)) {
+      feature.kind = value;
+      feature.presentAsResolved = inferPresentAs(feature);
+    }
     else if (field === "state" && FEATURE_STATES.includes(value)) setFeatureState(feature, value);
     else if (field === "regionId") { feature.regionId = value; feature.origin = value; }
     else if (field === "surfaceText") feature.surfaceText = value;
@@ -958,6 +1096,30 @@ export function mountMapStudio(host) {
       const dc = Number(value);
       if (Number.isFinite(dc) && dc > 0) feature.passivePerceptionDC = dc;
       else delete feature.passivePerceptionDC;
+    } else if (field === "heightFt") {
+      const height = Number(value);
+      if (Number.isFinite(height) && height > 0) feature.heightFt = height;
+      else delete feature.heightFt;
+      for (const actor of battle.actors ?? []) syncAbsoluteAltitude(battle, actor);
+    } else if (field === "presentAs") {
+      if (FEATURE_PRESENT_AS.includes(value)) feature.presentAs = value;
+      else delete feature.presentAs;
+      feature.presentAsResolved = inferPresentAs(feature);
+    } else if (field === "hubAction") {
+      if (value.trim()) feature.hubAction = value.trim().slice(0, 80);
+      else delete feature.hubAction;
+    } else if (field === "radiusFt") {
+      const n = Number(value);
+      if (Number.isFinite(n) && n > 0) feature.radiusFt = Math.min(10000, n);
+      else delete feature.radiusFt;
+      feature.presentAsResolved = inferPresentAs(feature);
+    } else if (field === "proximityFt") {
+      const n = Number(value);
+      if (Number.isFinite(n) && n > 0) feature.proximityFt = Math.min(10000, n);
+      else delete feature.proximityFt;
+    } else if (field === "proximityMessage") {
+      if (value.trim()) feature.proximityMessage = value.trim().slice(0, 800);
+      else delete feature.proximityMessage;
     }
     syncMarkerForFeature(battle, feature);
     const marker = (battle.markers ?? []).find((entry) => entry.id === feature.id || entry.featureId === feature.id);
@@ -985,9 +1147,44 @@ export function mountMapStudio(host) {
     else if (field === "hp" || field === "maxHp" || field === "ac") {
       const n = Number(value);
       if (Number.isFinite(n) && n >= 0) actor[field] = n;
+    } else if (field === "altitudeFt") {
+      const n = Number(value);
+      if (Number.isFinite(n) && n > 0) actor.altitudeFt = n;
+      else delete actor.altitudeFt;
+      clampAltitude(battle, map, actor);
+    } else if (field === "flySpeed") {
+      const n = Number(value);
+      if (Number.isFinite(n) && n > 0) actor.flySpeed = n;
+      else delete actor.flySpeed;
     }
     refreshSelectedRefs();
-    touchDirty(field === "name" || field === "marker" || field === "side" || field === "chained");
+    touchDirty(field === "name" || field === "marker" || field === "side" || field === "chained" || field === "altitudeFt" || field === "flySpeed");
+  }
+
+  function applyElevationField(field, value, regionId) {
+    ensureElevationDefaults(battle, map);
+    if (field === "ceilingFt") {
+      if (value === "" || value == null) battle.ceilingFt = null;
+      else {
+        const n = Number(value);
+        if (Number.isFinite(n) && n > 0) battle.ceilingFt = n;
+        else if (n === 0) battle.ceilingFt = null;
+      }
+      for (const actor of battle.actors ?? []) clampAltitude(battle, map, actor);
+      touchDirty(true);
+      return;
+    }
+    if (field === "regionCeiling" && regionId) {
+      battle.regionCeilings ??= {};
+      if (value === "" || value == null) delete battle.regionCeilings[regionId];
+      else {
+        const n = Number(value);
+        if (Number.isFinite(n) && n > 0) battle.regionCeilings[regionId] = n;
+        else delete battle.regionCeilings[regionId];
+      }
+      for (const actor of battle.actors ?? []) clampAltitude(battle, map, actor);
+      touchDirty(true);
+    }
   }
 
   function applySpawnField(spawn, field, value) {
@@ -1023,6 +1220,49 @@ export function mountMapStudio(host) {
     touchDirty();
   }
 
+  function applyFogField(field, value, checked) {
+    battle.fogSettings = { ...fogSettings(battle) };
+    battle.fogCleared = false;
+    if (field === "fogEnabled") {
+      battle.fogEnabled = Boolean(checked);
+      // Force a full board rebuild so the cached background drops any prior veil.
+      markDirty();
+      setStatus(battle.fogEnabled ? "Fog preview on — adjust opacity or uncheck to clear the veil." : "Fog preview off — map fully visible; vision walls still editable.");
+      return;
+    }
+    if (field === "sharedVision" || field === "remember" || field === "blockMovement") {
+      battle.fogSettings[field] = Boolean(checked);
+      touchDirty();
+      return;
+    }
+    if (field === "opacity" || field === "exploredOpacity") {
+      const n = Number(value);
+      if (Number.isFinite(n)) battle.fogSettings[field] = Math.min(1, Math.max(0, n / 100));
+      touchDirty(true);
+      return;
+    }
+    if (field === "softness") {
+      const n = Number(value);
+      if (Number.isFinite(n)) battle.fogSettings.softness = Math.min(5, Math.max(0, n));
+      touchDirty(true);
+    }
+  }
+
+  function clearFogDefaults() {
+    battle.fogEnabled = false;
+    battle.fogSettings = fogSettings({ fogSettings: {} });
+    battle.fogCleared = true;
+    markDirty();
+    setStatus("Fog defaults removed from this template.");
+  }
+
+  function clearWalls() {
+    battle.wallData = { manual: true, walls: [], doors: [] };
+    battle.wallRevision = (battle.wallRevision ?? 0) + 1;
+    markDirty();
+    setStatus("Cleared all walls and doors.");
+  }
+
   host.addEventListener("input", (event) => {
     const t = event.target;
     if (!(t instanceof HTMLElement)) return;
@@ -1044,6 +1284,13 @@ export function mountMapStudio(host) {
     if (t.dataset.edit === "outcome") {
       const feature = liveFeature();
       if (feature) applyOutcomeField(feature, Number(t.dataset.index), t.dataset.field, t.value);
+      return;
+    }
+    if (t.dataset.edit === "fog") {
+      applyFogField(t.dataset.field, t.value, t.checked);
+    }
+    if (t.dataset.edit === "elevation") {
+      applyElevationField(t.dataset.field, t.value, t.dataset.region);
     }
   });
 
@@ -1068,6 +1315,14 @@ export function mountMapStudio(host) {
     if (t.dataset.edit === "outcome") {
       const feature = liveFeature();
       if (feature) applyOutcomeField(feature, Number(t.dataset.index), t.dataset.field, t.value);
+      return;
+    }
+    if (t.dataset.edit === "fog") {
+      applyFogField(t.dataset.field, t.value, t.checked);
+      return;
+    }
+    if (t.dataset.edit === "elevation") {
+      applyElevationField(t.dataset.field, t.value, t.dataset.region);
       return;
     }
     if (t.name === "module") {
@@ -1095,7 +1350,7 @@ export function mountMapStudio(host) {
     if (!button) return;
     if (button.dataset.tool) {
       tool = button.dataset.tool;
-      if (tool === "walls") {
+      if (tool === "walls" || tool === "fog") {
         const editor = ensureWallEditor();
         if (!editor.active) editor.setMode("draw");
       } else if (wallEditor?.active) {
@@ -1103,6 +1358,7 @@ export function mountMapStudio(host) {
       }
       paintPanels();
       boardPaint();
+      syncWallEditorHost();
       return;
     }
     if (button.dataset.pickMap) {
@@ -1132,18 +1388,32 @@ export function mountMapStudio(host) {
       return;
     }
     if (button.dataset.wallEditor) {
-      ensureWallEditor().action(button.dataset.wallEditor);
+      void ensureWallEditor().action(button.dataset.wallEditor);
+      syncWallEditorHost();
       return;
     }
     const action = button.dataset.studioAction;
     if (!action) return;
     try {
+      if (action === "ceiling-preset") {
+        applyElevationField("ceilingFt", button.dataset.value ?? "");
+        setStatus(battle.ceilingFt == null ? "Map ceiling unlimited." : `Map ceiling set to ${battle.ceilingFt} ft.`);
+        paintPanels();
+        return;
+      }
       if (action === "save") {
         const template = captureTemplateFromBattle(battle, { notes, artworkId });
         const result = await saveMapTemplate(map.module, map.key, template);
+        let stairSync = 0;
+        if (map.module === "YPHub") {
+          stairSync = await syncYpStairsToSiblingTemplates(map.key, battle).catch(() => 0);
+        }
         rememberClean();
         await refreshCatalog();
-        setStatus(result.source === "remote" ? "Template published." : "Template saved locally.");
+        const base = result.source === "remote" ? "Template published." : "Template saved locally.";
+        setStatus(stairSync > 0
+          ? `${base} Synced stair landings to ${stairSync} other floor${stairSync === 1 ? "" : "s"}.`
+          : base);
         paintPanels();
       } else if (action === "discard") {
         await selectMap(map);
@@ -1182,19 +1452,12 @@ export function mountMapStudio(host) {
         refreshSelectedRefs();
         markDirty();
         paintPanels();
-      } else if (action === "apply-fog") {
-        const enabled = host.querySelector('[name="fog-enabled"]')?.checked;
-        battle.fogEnabled = Boolean(enabled);
-        battle.fogSettings = {
-          sharedVision: Boolean(host.querySelector('[name="fog-shared"]')?.checked),
-          remember: Boolean(host.querySelector('[name="fog-remember"]')?.checked),
-          blockMovement: Boolean(host.querySelector('[name="fog-block"]')?.checked),
-          opacity: Number(host.querySelector('[name="fog-opacity"]')?.value ?? 100) / 100,
-          exploredOpacity: Number(host.querySelector('[name="fog-explored"]')?.value ?? 65) / 100,
-          softness: Number(host.querySelector('[name="fog-softness"]')?.value ?? 2),
-        };
-        markDirty();
-        setStatus("Fog defaults updated.");
+      } else if (action === "clear-fog") {
+        clearFogDefaults();
+        paintPanels();
+        boardPaint();
+      } else if (action === "clear-walls") {
+        clearWalls();
         paintPanels();
         boardPaint();
       } else if (action === "apply-grid") {
