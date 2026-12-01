@@ -143,7 +143,9 @@ const simpleLabels = {
   species: ["species", "race", "ancestry", "lineage"], level: ["level", "character level"],
   background: ["background"], player: ["player", "player name"], alignment: ["alignment"],
   xp: ["xp", "experience points"], ac: ["armor class", "ac"], initiative: ["initiative"],
-  speed: ["speed", "movement speed"], hp: ["current hp", "hit points", "hp", "current hit points"],
+  speed: ["speed", "movement speed", "walking speed"],
+  swimSpeed: ["swim speed", "swimming speed"], flySpeed: ["fly speed", "flying speed"],
+  hp: ["current hp", "hit points", "hp", "current hit points"],
   maxHp: ["max hp", "maximum hp", "max hit points", "hit point maximum", "maximum hit points"],
   tempHp: ["temporary hp", "temp hp", "temporary hit points"],
   proficiency: ["proficiency", "proficiency bonus"], passivePerception: ["passive perception"],
@@ -199,7 +201,7 @@ function simpleCharacter(sheet, sheetName, utils) {
     rulesEdition:asText(source.rulesEdition), startingClass:asText(source.startingClass),
     spellcastingAbility:numeric(source.spellcastingAbility) ?? asText(source.spellcastingAbility),
     ...Object.fromEntries(["languages","resistances","feats","skillProficiencies"].map((key) => [key,list(source[key])])),
-    ...Object.fromEntries(["xp","ac","initiative","hp","maxHp","tempHp","proficiency","passivePerception","spellDC","spellAttack"]
+    ...Object.fromEntries(["xp","ac","initiative","hp","maxHp","tempHp","proficiency","passivePerception","spellDC","spellAttack","swimSpeed","flySpeed"]
       .map((key) => [key, numeric(source[key])])),
     abilities: abilities.map(([abbr, label]) => {
       const score = numeric(read(abilityLabels(abbr,label)));

@@ -257,9 +257,29 @@ export function createGameChat(id, senderId) {
     renderTimeline();
   }
 
+  let liveChannel = null;
+
+  function applyLiveChat(messages, { toast = true } = {}) {
+    if (stopped || !Array.isArray(messages) || !messages.length) return;
+    empty.textContent = "No messages yet.";
+    cursor = messages.at(-1)?.id ?? cursor ?? 0;
+    appendMessages(messages, { toast: chatPrimed && toast });
+    chatPrimed = true;
+  }
+
+  function attachLive(live) {
+    liveChannel = live || null;
+    if (liveChannel?.connected) clearTimeout(timer);
+  }
+
   async function refresh() {
     if (isLocal || stopped || reading) return;
     clearTimeout(timer);
+    // Live socket pushes chat; poll only as fallback while disconnected.
+    if (liveChannel?.connected) {
+      if (!stopped) timer = setTimeout(refresh, document.hidden ? 20000 : 12000);
+      return;
+    }
     reading = true;
     let retryDelay = 0;
     try {
@@ -278,6 +298,15 @@ export function createGameChat(id, senderId) {
       reading = false;
       if (!stopped) timer = setTimeout(refresh,retryDelay || (document.hidden ? 10000 : 2200));
     }
+  }
+
+  async function deliverChat(draftMsg) {
+    if (liveChannel?.connected && liveChannel.sendChat({
+      messageId: draftMsg.messageId,
+      body: draftMsg.body,
+      alias: draftMsg.alias,
+    })) return;
+    await sendChat(id, draftMsg);
   }
 
   function updateSend() {
@@ -354,8 +383,8 @@ export function createGameChat(id, senderId) {
         submitting = true;
         try {
           const draftMsg = { messageId: crypto.randomUUID(), sender: controllerId, body: formatted };
-          await sendChat(id, draftMsg);
-          refresh();
+          await deliverChat(draftMsg);
+          if (!liveChannel?.connected) refresh();
         } catch (error) {
           status.textContent = error?.message || "Roll could not be sent to party. Try again.";
         } finally {
@@ -379,11 +408,11 @@ export function createGameChat(id, senderId) {
     updateSend();
     status.textContent = "";
     try {
-      await sendChat(id,draft);
+      await deliverChat(draft);
       if (stopped) return;
       if (body.value.trim() === text) body.value = "";
       draft = null;
-      refresh();
+      if (!liveChannel?.connected) refresh();
     } catch (error) {
       status.textContent = error?.message || "Message could not be sent. Try again.";
     } finally {
@@ -421,8 +450,11 @@ export function createGameChat(id, senderId) {
     rememberScroll,
     restoreScroll,
     refresh,
+    attachLive,
+    applyLiveChat,
     destroy() {
       stopped = true;
+      liveChannel = null;
       activityObserver.disconnect();
       clearTimeout(timer);
       clearToasts();

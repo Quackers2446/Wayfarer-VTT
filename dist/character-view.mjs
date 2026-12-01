@@ -65,12 +65,19 @@ function health(character) {
   </div>`;
 }
 
+function feetStat(value) {
+  if (value == null || value === "") return "—";
+  if (typeof value === "number" && Number.isFinite(value)) return text(value) + " ft";
+  return /^\d+(\.\d+)?$/.test(String(value)) ? text(value) + " ft" : text(value);
+}
+
 function vitals(character) {
-  const speed = /^\d+(\.\d+)?$/.test(character.speed) ? text(character.speed) + " ft" : text(character.speed);
   const stats = [
     ["Armor class", text(character.ac), "shield"],
     ["Initiative", signed(character.initiative), "dice"],
-    ["Speed", speed, "footprints"],
+    ["Speed", feetStat(character.speed), "footprints"],
+    ["Swim speed", feetStat(character.swimSpeed), "footprints"],
+    ["Fly speed", feetStat(character.flySpeed), "footprints"],
     ["Proficiency", signed(character.proficiency), "award"],
     ["Passive perception", text(character.passivePerception), "eye"],
   ];
@@ -353,7 +360,7 @@ export function characterPage(character, requestedSection, {embedded = false, to
     rules: () => rulesContent(character,embedded),
     edit: () => sheetEditor(character,sheetSkills),
   };
-  const portrait = `<div class="sheet-avatar" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession)}</div>`;
+  const portrait = `<div class="sheet-avatar${character.tokenImage ? " has-photo" : ""}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession)}</div>`;
   const tokenControls = tokenEditable ? `<div class="sheet-token-controls">
     <button type="button" class="game-button" data-action="pick-token">${character.tokenImage ? "Replace token" : "Upload token"}</button>
     ${character.tokenImage ? '<button type="button" class="game-button" data-action="edit-token">Edit token</button>' : ""}

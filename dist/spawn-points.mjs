@@ -9,6 +9,22 @@ export function findSpawn(battle, id) {
   return spawnMarkers(battle).find((marker) => marker.id === id) ?? null;
 }
 
+/** Prefer an authored "Party arrival" marker; otherwise the sole spawn. */
+export function defaultSpawn(battle) {
+  const spawns = spawnMarkers(battle);
+  if (!spawns.length) return null;
+  const arrival = spawns.find((marker) => /^party\s*arrival$/i.test(String(marker.name || "").trim()));
+  if (arrival) return arrival;
+  if (spawns.length === 1) return spawns[0];
+  return null;
+}
+
+/** Resolve an explicit spawn id, falling back to {@link defaultSpawn}. */
+export function resolveSpawn(battle, spawnId = null) {
+  if (spawnId) return findSpawn(battle, spawnId) ?? defaultSpawn(battle);
+  return defaultSpawn(battle);
+}
+
 export function createSpawnMarker(battle, {x, y, name, origin = null}) {
   const label = String(name ?? "").normalize("NFKC").trim().slice(0, 40);
   if (!label) throw new Error("Name this spawn point before placing it.");

@@ -44,6 +44,8 @@ export const conditionTable = {
   Slowed: {summary: 'Speed halved, -2 AC and DEX saves, no reactions.',
     mods: {speedMultiplier: .5, acBonus: -2, saveBonus: {dex: -2}, noReactions: true}},
   Hidden: {summary: 'Not seen by enemies.', mods: {}},
+  Surprised: {summary: 'Can’t move or take an action on your first turn of combat, and can’t take a reaction until that turn ends.',
+    mods: {incapacitated: true, noReactions: true}},
 };
 // Names a spell rule may put in `condition` (the player-visible table).  '' means no condition.
 export const ruleConditionNames = ['Blinded', 'Charmed', 'Deafened', 'Frightened', 'Grappled', 'Incapacitated', 'Invisible', 'Paralyzed', 'Petrified', 'Poisoned', 'Prone', 'Restrained', 'Stunned', 'Unconscious', 'Hasted', 'Slowed'];
@@ -63,6 +65,7 @@ const merge = (target, mods) => {
   if (mods.extraAction) target.extraAction = true;
   if (mods.blockMagicMissile) target.blockMagicMissile = true;
   if (Number.isFinite(mods.speedBonus)) target.speedBonus += mods.speedBonus;
+  if (Number.isFinite(mods.flySpeed)) target.flySpeed = Math.max(target.flySpeed ?? 0, mods.flySpeed);
   if (Number.isFinite(mods.speedMultiplier)) target.speedMultiplier *= mods.speedMultiplier;
   if (Number.isFinite(mods.acBonus)) target.acBonus += mods.acBonus;
   if (Number.isFinite(mods.maxHpBonus)) target.maxHpBonus += mods.maxHpBonus;
@@ -85,7 +88,7 @@ const merge = (target, mods) => {
 };
 
 export const emptyMods = () => ({
-  incapacitated: false, noReactions: false, speedZero: false, speedBonus: 0, speedMultiplier: 1, acBonus: 0, acBases: [], acBase: 0,
+  incapacitated: false, noReactions: false, speedZero: false, speedBonus: 0, flySpeed: 0, speedMultiplier: 1, acBonus: 0, acBases: [], acBase: 0,
   autoFail: new Set(), autoCritNear: false, resistAll: false, negateFall: false, extraAction: false, blockMagicMissile: false, maxHpBonus: 0,
   attackAdv: false, attackDis: false, attackedAdv: false, attackedDis: false, checkAdv: false, checkDis: false,
   attackedNearAdv: false, attackedNearDis: false, attackedFarAdv: false, attackedFarDis: false,

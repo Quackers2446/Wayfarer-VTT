@@ -133,8 +133,6 @@ export function setDoorState(wallData, doorId, state) {
   return door;
 }
 
-<<<<<<< Updated upstream
-=======
 /** Windows always block movement; open doors do not. */
 export function doorBlocksMovement(door) {
   if (!door || door.blocksMovement === false) return false;
@@ -249,23 +247,116 @@ export function dropEdgesBetween(wallData, from, to) {
     linesIntersect(from.x + .5, from.y + .5, to.x + .5, to.y + .5, wall.x1, wall.y1, wall.x2, wall.y2));
 }
 
->>>>>>> Stashed changes
 export function toggleDoor(wallData, doorId, allowLocked = true) {
   const door = wallData?.doors?.find(d => d.id === doorId);
   if (!door) return null;
+  if (door.state === "window") return door; // windows are not toggled
   if (door.state === "locked" && !allowLocked) return door;
   door.state = door.state === "open" ? "closed" : "open";
   return door;
 }
 
-export function doorAt(wallData, px, py, radius = 0.5) {
-  if (!wallData?.doors) return null;
+export function addWindow(wallData, x1, y1, x2, y2, label = "Window") {
+  return addDoor(wallData, x1, y1, x2, y2, "window", label);
+}
+
+/** Distance from a point to a wall/door segment in grid units. */
+export function pointToSegmentDistance(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  if (len2 < 1e-12) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+/** Nearest door within `radius` grid units of the click (along the whole leaf, not just the midpoint). */
+export function doorAt(wallData, px, py, radius = 0.55) {
+  if (!wallData?.doors?.length) return null;
+  let best = null, bestDist = radius;
   for (const door of wallData.doors) {
-    const midX = (door.x1 + door.x2) / 2;
-    const midY = (door.y1 + door.y2) / 2;
-    if (Math.hypot(px - midX, py - midY) <= radius) return door;
+    const dist = pointToSegmentDistance(px, py, door.x1, door.y1, door.x2, door.y2);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = door;
+    }
   }
-  return null;
+  return best;
+}
+
+/** True when a door/window should be drawn as FOW editor chrome (never in play). */
+export function isFogPlacementChrome(door) {
+  return door?.state === "window" || door?.state === "secret";
+}
+
+/** Grid cells that touch a door segment (both sides of the edge). */
+export function doorAdjacentCells(door) {
+  if (!door) return [];
+  const {x1,y1,x2,y2} = door;
+  const dx = x2-x1, dy = y2-y1;
+  const length = Math.hypot(dx,dy);
+  if (!length) return [];
+  const nx = -dy/length*.5, ny = dx/length*.5;
+  const samples = Math.max(1,Math.ceil(length*5));
+  const cells = new Map();
+  // Studio doors have free-form coordinates. Sample both faces along the whole leaf,
+  // including nearly horizontal/vertical edges that are a few pixels off the grid.
+  for(let i=0;i<samples;i++) {
+    const t=(i+.5)/samples, x=x1+dx*t, y=y1+dy*t;
+    for (const side of [-1,1]) {
+      const col=Math.floor(x+side*nx), row=Math.floor(y+side*ny);
+      cells.set(col+":"+row,{x:col,y:row});
+    }
+  }
+  return [...cells.values()];
+}
+
+/** True when fog is off, or at least one cell touching the door is currently visible. */
+export function doorInVision(door, sight, fogOn = true) {
+  if (!door) return false;
+  if (!fogOn || !sight) return true;
+  const keyAt = (x, y) => x + ":" + y;
+  return doorAdjacentCells(door).some((cell) => sight.has(keyAt(cell.x, cell.y)));
+}
+
+/**
+ * Distance in feet from an actor’s cell center to the door leaf.
+ * Reach of 5 ft ≈ one square (adjacent / standing on the doorway).
+ */
+export function doorDistanceFt(actor, door, feetPerSquare = 5) {
+  if (!actor || actor.x == null || actor.y == null || !door) return Infinity;
+  const dist = pointToSegmentDistance(actor.x + 0.5, actor.y + 0.5, door.x1, door.y1, door.x2, door.y2);
+  return dist * (Number.isFinite(feetPerSquare) && feetPerSquare > 0 ? feetPerSquare : 5);
+}
+
+export function doorWithinReach(actor, door, feet = 5, feetPerSquare = 5) {
+  return doorDistanceFt(actor, door, feetPerSquare) <= feet + 1e-6;
+}
+
+/**
+ * Play-mode interactable door under the pointer (skips windows; secret doors stay hidden under fog for players).
+ * Pass `sight` + `fogOn` so doors behind fog cannot be targeted.
+ */
+export function interactableDoorAt(wallData, px, py, radius = 0.24, {
+  fog = false, revealSecret = false, sight = null, fogOn = fog,
+} = {}) {
+  let near = null, distance = radius;
+  for (const door of wallData?.doors ?? []) {
+    if (door.state === "window" || door.state === "secret" && fogOn && !revealSecret) continue;
+    const gap = pointToSegmentDistance(px,py,door.x1,door.y1,door.x2,door.y2);
+    if (gap > distance || fogOn && sight && !doorInVision(door,sight,true)) continue;
+    near = door;
+    distance = gap;
+  }
+  return near;
+}
+
+/** Hover / Use-style prompt for toggling a door. Combat toggles are free (no action). */
+export function doorInteractPrompt(door, { combat = false, inReach = true } = {}) {
+  if (!door || door.state === "window") return "";
+  const verb = door.state === "open" ? "Close" : door.state === "locked" ? "Unlock" : "Open";
+  const label = door.label || "Door";
+  if (!inReach) return `${label} — ${verb} · approaches`;
+  return combat ? `${label} — ${verb} · free (no action)` : `${label} — ${verb}`;
 }
 
 // Convert cell movement between (ax, ay) and (bx, by) into shared edge segment
@@ -283,18 +374,12 @@ function cellSharedEdge(a, b) {
   return null;
 }
 
-<<<<<<< Updated upstream
-function edgeBlocked(wallData,a,b) {
-  return [...(wallData.walls ?? []),...(wallData.doors ?? []).filter(d=>d.state!=='open')].some(w=>
-    w.blocksMovement!==false && linesIntersect(a.x+.5,a.y+.5,b.x+.5,b.y+.5,w.x1,w.y1,w.x2,w.y2));
-=======
 function edgeBlocked(wallData,a,b,{jump=false}={}) {
   return [...(wallData.walls ?? []),...(wallData.doors ?? []).filter(doorBlocksMovement)].some(w=>{
     if (w.blocksMovement===false) return false;
     if (jump && isDropEdge(w) && !dropBlocksJump(w)) return false;
     return linesIntersect(a.x+.5,a.y+.5,b.x+.5,b.y+.5,w.x1,w.y1,w.x2,w.y2);
   });
->>>>>>> Stashed changes
 }
 
 function crossesScreen(walls, from, to) {
@@ -375,9 +460,9 @@ export function mapLineClear(map, from, to, wallAt, vision, battle) {
   if (custom && (custom.manual || custom.walls?.length || custom.doors?.length)) {
     const rx1 = from.x + 0.5, ry1 = from.y + 0.5;
     const rx2 = to.x + 0.5, ry2 = to.y + 0.5;
-    // Check closed doors
+    // Check closed/locked/secret doors (windows and open doors do not block vision)
     for (const d of custom.doors ?? []) {
-      if (d.state !== "open" && d.blocksVision!==false && linesIntersect(rx1, ry1, rx2, ry2, d.x1, d.y1, d.x2, d.y2)) {
+      if (doorBlocksVision(d) && linesIntersect(rx1, ry1, rx2, ry2, d.x1, d.y1, d.x2, d.y2)) {
         return false;
       }
     }

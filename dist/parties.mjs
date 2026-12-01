@@ -17,7 +17,7 @@ export function sameParty(a, b) {
 }
 
 export function isPlayerCharacter(actor) {
-  return Boolean(actor && actor.side === 'party' && !actor.summoner);
+  return Boolean(actor && actor.side === 'party' && !actor.summoner && !actor.kennelAlly);
 }
 
 /** Another living PC that can be attacked (same or rival party). */
@@ -58,12 +58,8 @@ export function partyLabel(partyId) {
 
 export function partyMembers(battle, partyId) {
   const id = partyId || DEFAULT_PARTY_ID;
-<<<<<<< Updated upstream
-  return battle.actors.filter(actor => actor.side === 'party' && actorPartyId(actor) === id);
-=======
   // Kennel pack-bonds fight as party allies but do not fill adventurer slots.
   return battle.actors.filter(actor => isPlayerCharacter(actor) && !actor.replacedBy && actorPartyId(actor) === id);
->>>>>>> Stashed changes
 }
 
 export function partyRosterLimit(room) {

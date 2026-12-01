@@ -8,6 +8,19 @@ import { normalizeFeature } from "./room-features.mjs";
  */
 const LMoP_HIDEOUT = [
   {
+    id: "LMoP|1ab|021|chain-pole",
+    regionId: "021",
+    kind: "mechanism",
+    name: "Chain pole",
+    state: "revealed",
+    surfaceText: "A scarred iron pole anchors short chains. Three wolves strain against the rings.",
+    truthText: "The kennel pole holds the pack. Calm them with Animal Handling, free them, or leave them chained.",
+    visual: "pole",
+    outcomes: [
+      { on: "use", effect: "log", text: "The chains rattle on the iron pole." },
+    ],
+  },
+  {
     id: "LMoP|1ab|025|goblin-trail-snare",
     regionId: "025",
     kind: "trap",
@@ -29,12 +42,10 @@ const LMoP_HIDEOUT = [
     name: "Flood signal",
     state: "hinted",
     surfaceText: "The lookout has a clear view of the twin pools passage and fidgets near a marked rock.",
-    truthText: "The lookout can signal goblins at the twin pools to release a flood through the passage.",
+    truthText: "If the lookout spots intruders, he signals goblins at the twin pools to open the dam. The stream passage floods (Str DC 10 or be swept 40 ft and take 1d6 bludgeoning).",
     check: { skill: "insight", dc: 12 },
     outcomes: [
       { on: "success", effect: "reveal" },
-      { on: "use", effect: "log", text: "A signal goes out toward the twin pools. Water may soon roar through the passage." },
-      { on: "use", effect: "set_state", state: "triggered" },
     ],
   },
   {

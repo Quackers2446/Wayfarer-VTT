@@ -5,7 +5,7 @@ import {icon} from "./icons.mjs";
 const minZoom = .75;
 const maxZoom = 8;
 const step = 1.25;
-const dragThreshold = 5;
+const dragThreshold = 8;
 const panBuffer = 64;
 const mapCenter = {x:.5,y:.5};
 
@@ -30,11 +30,11 @@ export function mapControls(hasToken) {
 }
 
 export function mapHint() {
-  return `<span class="map-hint"><span class="map-hint-mouse">Drag or scroll to pan · Ctrl + scroll to zoom</span>
+  return `<span class="map-hint"><span class="map-hint-mouse">Drag or right-drag to pan · Scroll to zoom</span>
     <span class="map-hint-touch">One finger pans · Pinch zooms</span></span>`;
 }
 
-export function createCamera(frame, controls, map, saved, onView) {
+export function createCamera(frame, controls, map, saved, onView, onTap) {
   const content = frame.querySelector(".board-content");
   const surface = content.firstElementChild;
   const canvas = surface.firstElementChild;
@@ -147,14 +147,14 @@ export function createCamera(frame, controls, map, saved, onView) {
   const moveThreshold = (pointerType) => pointerType === "touch" ? 10 : dragThreshold;
   frame.addEventListener("wheel", (event) => {
     if (pointers.size) {event.preventDefault(); return;}
-    if (!event.ctrlKey && !event.metaKey) return;
+    // Plain scroll zooms (trackpads / mice). Pan with drag — never require Ctrl.
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewHeight : 1;
     const delta = Math.max(-180,Math.min(180,event.deltaY*unit));
     if (delta) scale(zoom*Math.exp(-delta*.005),local(event));
   },{passive:false,signal});
   function startDrag(pointer) {
-    drag = {x:pointer.clientX,y:pointer.clientY,left:frame.scrollLeft,top:frame.scrollTop,pointerType:pointer.pointerType};
+    drag = {x:pointer.clientX,y:pointer.clientY,left:frame.scrollLeft,top:frame.scrollTop,pointerType:pointer.pointerType,button:pointer.button};
   }
   function pinchGeometry() {
     const [a,b] = pointers.values();
@@ -182,7 +182,8 @@ export function createCamera(frame, controls, map, saved, onView) {
   }
   frame.addEventListener("pointerdown", (event) => {
     if(event.target.closest?.('.wall-editor-host'))return;
-    if (![0,1].includes(event.button) || pointers.size >= 2 || (pointers.size && event.pointerType !== "touch")) return;
+    // 0 left, 1 middle, 2 right — all can pan; touch uses button 0.
+    if (![0,1,2].includes(event.button) || pointers.size >= 2 || (pointers.size && event.pointerType !== "touch")) return;
     // Touch: claim the gesture immediately so the page / browser doesn't steal one-finger pans.
     if (event.pointerType === "touch") event.preventDefault();
     pointers.set(event.pointerId,event);
@@ -198,7 +199,14 @@ export function createCamera(frame, controls, map, saved, onView) {
       markDrag();
     }
   },{passive:false,signal});
-  frame.addEventListener("mousedown", (event) => {if (event.button === 1) event.preventDefault();},{signal});
+  frame.addEventListener("mousedown", (event) => {if (event.button === 1 || event.button === 2) event.preventDefault();},{signal});
+  // After a right-drag pan, suppress the browser context menu on release.
+  frame.addEventListener("contextmenu", (event) => {
+    if (blockClick || drag?.button === 2 || pointers.size) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  },{capture:true,signal});
   window.addEventListener("pointermove", (event) => {
     if (!pointers.has(event.pointerId)) return;
     if (event.cancelable) event.preventDefault();
@@ -239,9 +247,15 @@ export function createCamera(frame, controls, map, saved, onView) {
     window.addEventListener(type,release,{capture:true,signal});
   }
   frame.addEventListener("click", (event) => {
-    if (!blockClick) return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (blockClick) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    // Real tap (not a pan) — Map Studio and other hosts can select tokens here.
+    if (typeof onTap === "function" && !event.target.closest?.("[data-camera],.wall-editor-host,.map-controls")) {
+      onTap(event);
+    }
   },{capture:true,signal});
   // Swallow the synthetic mouse click some browsers fire after a touch pan.
   frame.addEventListener("pointerup", (event) => {
@@ -257,7 +271,7 @@ export function createCamera(frame, controls, map, saved, onView) {
 
   return {
     state:() => ({zoom,center:frame.isConnected ? position() : lastCenter}),
-    gesturing:() => pointers.size > 0,
+    gesturing:() => pointers.size > 0 || Boolean(blockClick),
     destroy() {
       listeners.abort();
       observer.disconnect();

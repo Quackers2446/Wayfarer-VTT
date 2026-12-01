@@ -119,16 +119,16 @@ const pilotRooms = {
   "01e":[["Goblin",2]],
   "021":[["Wolf",3,null,null,"MM","neutral"]],
   "025":[],
-  "029":[["Goblin",1]],
+  "029":[["Goblin",1,"Lookout"]],
   "02f":[["Goblin",5],["Goblin",1,"Yeemik",12],["Sildar Hallwinter",1,null,null,"LMoP","neutral",1,true]],
   "034":[["Goblin",3]],
   "037":[["Bugbear",1,"Klarg"],["Wolf",1,"Ripper"],["Goblin",2]],
 };
 
 export const roomNotes = {
-  "021":"The wolves start chained. Set them hostile when they can attack.",
-  "025":"The passage’s hazards are resolved manually.",
-  "029":"The lookout can raise the alarm. Flood triggers are resolved manually.",
+  "021":"Wolves start chained to the pole. Calm (Animal Handling), free, or befriend them. Failure alerts the eastern den.",
+  "025":"Stream passage. If the lookout spots the party, water rushes through here (Str DC 10 or be swept).",
+  "029":"Goblin lookout. If he sees the party, he signals the twin pools and floods the passage.",
   "02f":"Sildar starts bound, unarmed, and at 1 hit point.",
 };
 
@@ -322,7 +322,10 @@ export function partyActor(record) {
     id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name, ac:character.ac, tokenImage:character.tokenImage,
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
     initiative:character.initiative ?? scores.dex ?? 0, dex:character.abilities[1]?.score, ability:scores, saves,
-    speed, darkvision:character.rulesDetails.darkvision, attacks, potions:healingItems(character.items),resist:character.resistances,
+    speed,
+    ...(Number.isFinite(character.swimSpeed) && character.swimSpeed > 0 ? {swimSpeed: character.swimSpeed} : {}),
+    ...(Number.isFinite(character.flySpeed) && character.flySpeed > 0 ? {flySpeed: character.flySpeed} : {}),
+    darkvision:character.rulesDetails.darkvision, attacks, potions:healingItems(character.items),resist:character.resistances,
     classRules:character.classRules,resources,swings:character.classRules?.swings ?? 1,
     proficiency:character.proficiency,
     skillBonuses:Object.fromEntries(character.skills.map((skill) => [ruleKey(skill.name),skill.bonus ?? skill.base])),
@@ -374,6 +377,18 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
   const baseAC = data.ac[0];
   const maxHp = hp ?? data.hp.average;
   const speed = data.speed?.walk;
+  const modeSpeed = (mode) => {
+    const value = data.speed?.[mode];
+    if (Number.isFinite(value)) return value;
+    if (value && Number.isFinite(value.number)) return value.number;
+    if (value === true) {
+      const walk = typeof speed === "number" ? speed : speed?.number;
+      return Number.isFinite(walk) ? walk : null;
+    }
+    return null;
+  };
+  const swimSpeed = modeSpeed("swim");
+  const flySpeed = modeSpeed("fly");
   const tokenArt = data.tokenHref?.type === "internal" ? data.tokenHref.path :
     data.hasToken || data.token ? bestiaryTokenPath(data.token ?? data) : null;
   const attacks = disarmed ? [] : data.attacks ?? data.action?.flatMap(monsterAttack) ?? [];
@@ -385,6 +400,8 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     cr:data.cr,rewardXp:Math.floor(xpForCR(data.cr)*(data.restXpMultiplier??1)),loot:disarmed ? [] : (data.attachedItems ?? []).filter(item=>typeof item==='string').map(itemFromReference),lootInitialized:true,rewardsPrepared:true,
     statName:data.name, source:data.source, tokenArt,creatureSize:data.size?.[0],
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
+    ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),
+    ...(Number.isFinite(flySpeed) && flySpeed > 0 ? {flySpeed} : {}),
     strength:data.str,dex:data.dex, initiative:modifier(data.dex) ?? 0, level:null,
     ability:Object.fromEntries(abilities.map((key) => [key,modifier(data[key])])),
     saves:Object.fromEntries(Object.entries(data.save ?? {}).map(([key,value]) => [key,Number(value)])),
@@ -406,8 +423,6 @@ export const trainingMap = {
   ],
 };
 
-<<<<<<< Updated upstream
-=======
 /** Built-in modules that do not require a 5etools adventure ZIP. */
 export function isBuiltinModule(id) {
   return id === "training" || id === "YPHub";
@@ -611,7 +626,6 @@ export function moduleMapsOrBuiltin(id) {
   return null;
 }
 
->>>>>>> Stashed changes
 export function trainingActors() {
   return [
     makeActor({name:"Rowan", side:"party", creatureType:"humanoid", resolveDeath:true, hp:21, maxHp:21, ac:16, initiative:2, dex:14, x:3,y:4,

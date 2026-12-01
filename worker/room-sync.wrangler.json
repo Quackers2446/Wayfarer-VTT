@@ -1,0 +1,30 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "wayfarer-room-sync",
+  "main": "room-sync.mjs",
+  "compatibility_date": "2026-05-25",
+  "vars": {
+    "CF_ACCOUNT_ID": "1a15c3ffd6933ad42e67777406cb8a61"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "wayfarer-db",
+      "database_id": "af23b966-91b0-416b-87f5-89140e7ddbd2"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ROOM_SYNC",
+        "class_name": "RoomSync"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["RoomSync"]
+    }
+  ]
+}

@@ -1,4 +1,6 @@
+import { tavernGamesPanel } from "./tavern-games-view.mjs";
 import {canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft} from "./combat.mjs";
+import {canFly} from "./elevation.mjs";
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
 import {mapControls, mapHint, mapViewport} from "./map-camera.mjs";
@@ -20,21 +22,26 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
     const id = escape(character.id);
     const initials = character.name.split(/\s+/).slice(0,2).map((word) => word[0]).join("");
     const hp = Math.max(0, Math.min(character.hp,character.maxHp));
+    const allyNpc = Boolean(character.kennelAlly);
     const owner = controllers?.[character.id];
     const mine = owner === controller;
-    const selectable=(!owner||mine)&&actorIsUp(character)&&(!inCombat||movers.includes(character));
+    const selectable=!allyNpc&&(!owner||mine)&&actorIsUp(character)&&(!inCombat||movers.includes(character));
     const selectedHere=character.id===selected?.id;
-    const hint=selectable?'Click to select. Double-click to open sheet.':'Double-click to open sheet.';
-    return `<div class="game-character ${character.id === selected?.id ? "game-character-current" : ""}">
+    const hint=allyNpc?'Pack ally — acts automatically.':selectable?'Click to select. Double-click to open sheet.':'Double-click to open sheet.';
+    const claimable = !allyNpc && controllers && (!owner || mine);
+    const claimState = allyNpc ? "" : owner ? (mine ? "game-character-mine" : "game-character-claimed") : (controllers ? "game-character-unclaimed" : "");
+    return `<div class="game-character ${character.id === selected?.id ? "game-character-current" : ""} ${claimState}">
       <button type="button" class="game-portrait" id="game-portrait-${id}" data-play="party-portrait" data-id="${id}"
         aria-label="${selectable?'Select':'Inspect'} ${name}" aria-pressed="${selectedHere}" aria-keyshortcuts="Shift+Enter"
-        title="${escape(hint+' · '+character.hp+'/'+character.maxHp+' HP'+(owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : ''))}">
+        title="${escape(hint+' · '+character.hp+'/'+character.maxHp+' HP'+(allyNpc ? ' · Ally (AI)' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
         <span class="game-avatar palette-${index%4}" aria-hidden="true">
           <span data-token-initial>${escape(initials)}</span><canvas data-creature-portrait="${id}" hidden></canvas>
         </span>
         <span class="game-character-info"><strong>${name}</strong><small>${character.hp} / ${character.maxHp} HP${character.tempHp ? " · +" + character.tempHp : ""}</small>
           <progress max="${character.maxHp}" value="${hp}" aria-label="${name} hit points"></progress>
-          ${owner
+          ${allyNpc
+            ? `<small>Ally (AI)</small>`
+            : owner
             ? `<small>${mine ? "Your character" : escape(names.get(owner) ?? "Claimed")}</small>`
             : (controllers ? `<small>Unclaimed</small>` : "")}
           ${multi ? `<small class="game-party-tag">${escape(partyLabel(actorPartyId(character)))}</small>` : ""}
@@ -42,7 +49,7 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
       </button>
       ${selectable && !selectedHere
         ? button("Control","", "control-party", `data-id="${id}" aria-label="${inCombat ? "Control " + name : "Control"}"`) : ""}
-      ${controllers && (!owner || mine) ? button(mine ? "Release" : "Claim","","claim-party",`data-id="${id}" aria-label="${mine ? "Release" : "Claim"} ${name}"`) : ""}
+      ${claimable ? button(mine ? "Release" : "Claim","","claim-party",`data-id="${id}" aria-label="${mine ? "Release" : "Claim"} ${name}"`) : ""}
     </div>`;
   }).join("")}`).join("");
 }
@@ -61,14 +68,6 @@ function activityLog(history,mode) {
   </aside>`;
 }
 
-<<<<<<< Updated upstream
-export function gameScreen({
-  map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
-  logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, storyOpen, storyContent, rescueAvailable, canAct, controllers, controller,hotbar,resourceControls,
-  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,
-  defeated=false, pvpLeave=false, truceVoted=false,
-  compact=false, actionsSheetOpen=true, aiming=false, aimMessage="",
-=======
 function tavernConversationPanel(conversation, busy) {
   const {name,role,text,reply,choices,games} = conversation;
   return `<aside class="tavern-conversation${games ? " tavern-casino-panel" : ""}" aria-labelledby="tavern-contact-name">
@@ -117,13 +116,13 @@ function characterRecoveryPanel(recovery, stranded, status, busy, hub) {
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
-  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',hubExpeditionShortcut=false,restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,
+  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',hubExpeditionShortcut=false,restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
   defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null,
   yourTurn=false, yourReadyIds=[],
->>>>>>> Stashed changes
 }) {
   const active = battle.round > 0;
+  const storyActions = tavernConversation ? [] : hubActions;
   const turn = currentActor(battle);
   const movers = movementGroup(battle);
   const readyMine = new Set(yourReadyIds);
@@ -144,16 +143,12 @@ export function gameScreen({
   const total = selected && active ? movementBudget(battle,selected) : 0;
   const parties = ensureParties(battle);
   const multiParty = parties.length > 1;
-<<<<<<< Updated upstream
-  const menuOpen = tableOpen || partyOpen || restOpen || storyOpen || toolsOpen || chatOpen || logOpen;
-=======
   const toolsVisible = showTools && toolsOpen;
   // Keep the menu closed while chat/log is open so the sheet isn't buried under the dropdown.
   const menuOpen = tableOpen || partyOpen || restOpen || storyOpen || toolsVisible;
   const selectedOwner = selected && controllers ? controllers[selected.id] : undefined;
   const selectedMine = Boolean(selected && controller && selectedOwner === controller);
   const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && (!selectedOwner || selectedMine));
->>>>>>> Stashed changes
   const chromeButtons = [
     button(shared ? "Session" : "Multiplayer","users","game-table",`aria-pressed="${tableOpen}"${shared ?
       ` data-online="${online}" aria-label="Session" aria-description="${online} ${online === 1 ? "player" : "players"} online"` : ""}`),
@@ -162,9 +157,10 @@ export function gameScreen({
     button("Story","book","game-story",`aria-pressed="${storyOpen}"`),
     button(eventLogPlacement === "chat" ? "Chat & log" : "Chat","chat","game-chat",`aria-pressed="${chatOpen}"`),
     eventLogPlacement === "chat" ? "" : button("Log","book","game-log",`aria-pressed="${logOpen}"`),
-    button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`),
+    shared ? button("Voice","mic","game-voice",`aria-label="Proximity voice"`) : "",
+    showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
   ].filter(Boolean).join("");
-  return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}" aria-label="Wayfarer game">
+  return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen ? " game-social-open" : ""}" aria-label="Wayfarer game">
     <header class="game-top">
       <div class="game-location">
         <a href="#play" class="game-button game-exit" aria-label="${shared ? "Rooms" : "Setup"}">${icon("home",16)}<span>${shared ? "Rooms" : "Setup"}</span></a>
@@ -206,8 +202,9 @@ export function gameScreen({
           ${mapControls(hasToken)}
         </div>
         ${storyOpen ? `<aside class="game-flyout story-flyout" aria-label="Story journal">${storyContent}</aside>` : ""}
+        ${tavernConversation ? tavernConversationPanel(tavernConversation,busy) : ""}
         ${restOpen ? `<aside class="game-flyout rest-flyout" aria-label="Party rest">${restContent}</aside>` : ""}
-        ${toolsOpen ? `<aside class="game-flyout tools-flyout" aria-label="Table tools">${tacticalTools}</aside>` : ""}
+        ${toolsVisible ? `<aside class="game-flyout tools-flyout" aria-label="Table tools">${tacticalTools}</aside>` : ""}
         ${partyOpen ? `<aside class="game-flyout tools-flyout party-flyout" aria-label="Party management">${partyContent}</aside>` : ""}
         ${tableOpen ? `<aside class="game-flyout tools-flyout session-panel" aria-label="Multiplayer">${tableContent}</aside>` : ""}
       </div>
@@ -235,11 +232,18 @@ export function gameScreen({
             return `<span class="game-label">Concentrating · ${escape(conc.name)}${left}</span>`;
           })()}
         </div>
+        ${selectedClaimable ? `<button type="button" class="game-button game-claim-cta${selectedMine ? "" : " game-claim-cta-ready"}" data-play="claim-party" data-id="${escape(selected.id)}" aria-label="${selectedMine ? "Release" : "Claim"} ${escape(selected.name)}">${icon("users",16)}<span>${selectedMine ? "Release" : "Claim"}</span></button>` : ""}
+        ${compact && selected && canAct && canFly(selected) ? `<div class="game-altitude-quick" role="group" aria-label="Altitude">
+          <button type="button" class="game-button" data-play="altitude-up" aria-label="Ascend 5 feet">+5 ft</button>
+          <button type="button" class="game-button" data-play="altitude-down" aria-label="Descend 5 feet">−5 ft</button>
+          <button type="button" class="game-button" data-play="altitude-land" aria-label="Land">Land</button>
+        </div>` : ""}
         ${enemyTurn ? "" : `<div class="game-move" ${active ? 'aria-label="Movement budget"' : ""}>
           ${active ? `<span><strong>${remaining} ft</strong> left / ${total} ft</span>
           <progress value="${Math.min(Math.max(1,total), remaining)}" max="${Math.max(1,total)}" aria-label="Movement remaining"></progress>` :
             '<strong>Free movement</strong>'}
         </div>`}
+        ${nearbyActions && !hubActionsOpen ? `<button type="button" class="game-button game-nearby" data-play="hub-actions-open" aria-label="Show nearby actions">${icon("flag",16)}<span>Nearby${nearbyActions > 1 ? " · " + nearbyActions : ""}</span></button>` : ""}
         ${!enemyTurn && !movingEarly && (!compact || actionsSheetOpen) ? resourceControls : ''}
         ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen
           ? `<button type="button" class="game-button game-actions-toggle" data-play="actions-open" aria-expanded="false">${icon("plus",16)}<span>Actions</span></button>` : ""}
@@ -255,8 +259,13 @@ export function gameScreen({
             </header>` : ""}
             ${hotbar}
           </div>` : ""}
-        <div class="game-action-content"${actionPanelOpen && (rescueAvailable || actions?.trim?.()) ? ' role="region" aria-label="Selected action controls"' : ' hidden'}>
-          ${rescueAvailable ? button("Free Sildar","users","rescue-sildar") : ""}
+        <div class="game-action-content"${actionPanelOpen && (rescueAvailable || storyActions.length || actions?.trim?.()) ? ' role="region" aria-label="Selected action controls"' : ' hidden'}>
+          ${rescueAvailable || storyActions.length ? `<div class="hub-action-stack">
+            <div class="hub-action-heading"><span>Nearby</span><button type="button" class="hub-action-dismiss" data-play="hub-actions-hide" aria-label="Hide nearby actions" title="Hide nearby actions">${icon("close",14)}</button></div>
+          ${
+            (rescueAvailable ? button("Free Sildar","users","rescue-sildar") : "") +
+            storyActions.map((entry) => button(entry.label, "flag", "hub-action", `data-id="${escape(entry.id)}"`)).join("")
+          }</div>` : ""}
           ${actions}
         </div>
       </div>

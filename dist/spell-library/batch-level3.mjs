@@ -23,7 +23,7 @@ export const batch = [
   spell('Mass Healing Word', 3, {timing: 'bonus', range: 60, targets: {base: 6, side: 'ally'},
     effects: [healing(dmg('1d4', 'radiant', {upcast: '1d4', addAbility: true}), {excludeTypes: ['undead', 'construct']})]}),
   spell('Fly', 3, {range: 5, concentration: true, duration: 600, targets: {base: 1, perSlot: 1, side: 'ally'},
-    effects: [status({name: 'Fly', speedBonus: 60})]}),
+    effects: [status({name: 'Fly', speedBonus: 60, flySpeed: 60})]}),
   spell('Protection from Energy', 3, {range: 5, concentration: true, duration: 3600, targets: {base: 1, side: 'ally'},
     effects: [status({name: 'Protection from Energy', resist: ['fire']})]}), // type chosen at cast — fire default
   spell('Crusader\'s Mantle', 3, {range: 0, shape: 'aura', radius: 30, concentration: true, duration: 60, persistent: true,

@@ -6,7 +6,7 @@ import {newRoomOwner,ownerHash,ownsRoom} from './room-owner.mjs';
 import {newPlayerCredential,playerCredentialHash,matchesPlayerCredential} from './player-auth.mjs';
 const api = "/api/sessions";
 const sessionId = "[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}";
-const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/tokens/([\\da-f]{64}))?$`);
+const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/tokens/([\\da-f]{64}))?$`);
 const uuid = new RegExp(`^${sessionId}$`);
 const chatHistory = 200;
 const voiceSignalHistory = 240;
@@ -37,8 +37,6 @@ function reply(value, status = 200, extraHeaders = {}) {
 
 const fail = (status,message) => reply({message},status);
 
-<<<<<<< Updated upstream
-=======
 /** Fan out a live-room event through the RoomSync Durable Object (best-effort). */
 async function notifyRoomSync(env, session, kind, extra = {}) {
   try {
@@ -78,7 +76,6 @@ async function readVoiceInboxFromRoomSync(env, session, controller, after) {
   return stub.fetch(new Request(url));
 }
 
->>>>>>> Stashed changes
 /** Short-lived TURN credentials are reusable across joins in the same isolate. */
 let turnCache = {at: 0, value: null};
 let turnUsageCache = {at: 0, gb: null, ok: false};
@@ -223,19 +220,21 @@ function validMap(map) {
 function validRoom(room) {
   return room==null || record(room) && typeof room.name==='string' && room.name.trim().length>0 && room.name.length<=80 &&
     !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(room.name) &&
-    [room.adventure,room.adventureName].every(value=>value==null || typeof value==='string' && value.length<=160) &&
+    [room.adventure,room.adventureName,room.hubSession].every(value=>value==null || typeof value==='string' && value.length<=160) &&
+    (room.kind==null || room.kind==='hub' || room.kind==='campaign') &&
+    (room.hubSession==null || uuid.test(room.hubSession)) &&
+    (room.expeditionPartyIds==null || Array.isArray(room.expeditionPartyIds) && room.expeditionPartyIds.length>=1 &&
+      room.expeditionPartyIds.length<=2 && new Set(room.expeditionPartyIds).size===room.expeditionPartyIds.length &&
+      room.expeditionPartyIds.every(id=>typeof id==='string' && /^party-\d{1,8}$/.test(id))) &&
     [room.createdAt,room.updatedAt].every(value=>value==null || Number.isSafeInteger(value) && value>0);
 }
 
 const optionalRange=(o,k,min,max)=>o[k]==null || Number.isFinite(o[k]) && o[k]>=min && o[k]<=max;
 function validRest(rest){return rest==null||record(rest)&&(rest.shortUsed==null||Number.isInteger(rest.shortUsed)&&rest.shortUsed>=0&&rest.shortUsed<=2)&&(rest.encounterProgress==null||record(rest.encounterProgress)&&Object.keys(rest.encounterProgress).length<=200&&Object.values(rest.encounterProgress).every(n=>Number.isFinite(n)&&n>=0&&n<1e9))&&(rest.tableChoices==null||record(rest.tableChoices)&&Object.keys(rest.tableChoices).length<=200&&Object.values(rest.tableChoices).every(id=>typeof id==='string'&&id.length<=300));}
 function validVision(v){return v==null || record(v) && (v.enabled==null || typeof v.enabled==='boolean') && optionalRange(v,'range',0,300) && optionalRange(v,'angle',1,360) && optionalRange(v,'facing',0,360);}
-function validWalls(v){return v==null || record(v) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret'].includes(s.state))));}
+function validWalls(v){return v==null || record(v) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret','window'].includes(s.state))));}
 function validFogSettings(v){return v==null || record(v) && ['sharedVision','remember','blockMovement'].every(k=>v[k]==null || typeof v[k]==='boolean') && optionalRange(v,'opacity',0,1) && optionalRange(v,'exploredOpacity',0,1) && optionalRange(v,'softness',0,5);}
 
-<<<<<<< Updated upstream
-const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork']);
-=======
 // Keep in sync with room-state.mjs sceneFields (environment snapshots on map travel).
 const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision']);
 function validPartySizes(actors,room) {
@@ -248,7 +247,6 @@ function validPartySizes(actors,room) {
   }
   return true;
 }
->>>>>>> Stashed changes
 function validState(state) {
   const battle = state?.battle;
   const alignment = state?.alignment;
@@ -409,8 +407,6 @@ async function create(request, env) {
   if(input.state.room) input.state.room={...input.state.room,name:input.state.room.name.trim(),createdAt:Date.now(),updatedAt:Date.now()};
   // Public player identifiers are display/control metadata, never deletion credentials.
   if(input.state.room)delete input.state.room.ownerController;
-<<<<<<< Updated upstream
-=======
   const room = input.state.room;
   const account=await accounts.identity(request,env);
   let id = crypto.randomUUID(), departure;
@@ -464,7 +460,6 @@ async function create(request, env) {
       return reply({id,revision:saved.revision});
     }
   }
->>>>>>> Stashed changes
   const map = JSON.stringify(input.map), state = JSON.stringify(input.state);
   if (bytes(map) > maxMapBytes || bytes(state) > maxStateBytes) return fail(413,"The encounter is too large to share.");
   if (artwork && (!(artwork instanceof Blob) || !imageTypes.has(artwork.type) || artwork.size > maxImageBytes || !artwork.size)) {
@@ -480,9 +475,7 @@ async function create(request, env) {
     if (total > maxSessionTokenBytes) return fail(413,"The party’s token images are too large to share together.");
     tokens.set(hash,blob);
   }
-  const id = crypto.randomUUID();
   const owner=await newRoomOwner(request);
-  const account=await accounts.identity(request,env);
   const uploaded = [];
   try {
     if (artwork) {
@@ -494,19 +487,16 @@ async function create(request, env) {
       await imageStore(env).put(key,await blob.arrayBuffer(),{httpMetadata:{contentType:blob.type}});
       uploaded.push(key);
     }
-    await env.DB.prepare("INSERT INTO game_sessions (id,map,state,artwork_type,owner_key_hash) VALUES (?,?,?,?,?)")
+    const inserted = await env.DB.prepare("INSERT INTO game_sessions (id,map,state,artwork_type,owner_key_hash) VALUES (?,?,?,?,?) ON CONFLICT(id) DO NOTHING")
       .bind(id,map,state,artwork?.type ?? null,owner.hash).run();
-<<<<<<< Updated upstream
-=======
     if (inserted.meta?.changes === 0) {
       const saved = await env.DB.prepare("SELECT revision FROM game_sessions WHERE id=?").bind(id).first();
       if (departure) await announceExpeditionOpened(env,departure.hubId,departure.plan);
       return reply({id,revision:saved.revision});
     }
->>>>>>> Stashed changes
     if(account)await accounts.addRoom(env,account,id,true);
   } catch (error) {
-    await Promise.allSettled(uploaded.map((key) => imageStore(env).delete(key)));
+    if (!input.expeditionId) await Promise.allSettled(uploaded.map((key) => imageStore(env).delete(key)));
     throw error;
   }
   if (departure) await announceExpeditionOpened(env,departure.hubId,departure.plan);
@@ -565,7 +555,14 @@ async function update(request, env, id) {
   if (!Number.isSafeInteger(input?.revision) || input.revision < 0 || !validState(input.state)) {
     return fail(400,"The update was invalid.");
   }
-  const metadata=await env.DB.prepare("SELECT json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round FROM game_sessions WHERE id=?").bind(id).first();
+  const metadata=await env.DB.prepare("SELECT revision,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round FROM game_sessions WHERE id=?").bind(id).first();
+  // Reconcile a stale snapshot before semantic/auth checks: those checks compare
+  // against current controllers and would otherwise report a misleading 403.
+  if (metadata && metadata.revision !== input.revision) {
+    const current=await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
+    if (!current) return fail(404,"This session could not be found.");
+    return reply({state:JSON.parse(current.state),revision:current.revision},409);
+  }
   const incoming = input.state.battle;
   const candidateReplacements = incoming.actors.filter(actor=>actor.replacementFor && incoming.controllers?.[actor.id]);
   const candidateResurrections = incoming.actors.filter(actor=>Number.isSafeInteger(actor.resurrectedAt) && actor.hp>0 && !actor.dead);
@@ -617,20 +614,53 @@ async function update(request, env, id) {
   if(changedIds.length){const protectedIds=await env.DB.prepare('SELECT id FROM account_users WHERE id IN ('+changedIds.map(()=>'?').join(',')+')').bind(...changedIds).all();if(protectedIds.results.length){const account=await accounts.identity(request,env);for(const actorId of new Set([...Object.keys(beforeControllers),...Object.keys(afterControllers)])){if(beforeControllers[actorId]===afterControllers[actorId])continue;if(protectedIds.results.some(row=>(row.id===beforeControllers[actorId]||row.id===afterControllers[actorId])&&row.id!==account?.id))return fail(403,'Only that signed-in player can change their character claim.');}}}
   if(metadata?.worldVersion===1 && input.state.world?.version!==1){const current=await env.DB.prepare('SELECT state,revision FROM game_sessions WHERE id=?').bind(id).first();return reply({state:JSON.parse(current.state),revision:current.revision,message:'Reload this room to use its adventure-wide save.'},409);}
   if(metadata?.round>0 && input.state.currentMap && metadata.currentMapKey && input.state.currentMap.key!==metadata.currentMapKey)return fail(400,'Finish combat before changing maps.');
-  if(input.state.currentMap && metadata?.adventure && input.state.currentMap.module!==metadata.adventure)return fail(400,"Choose a map from this room’s adventure.");
+  const storedRoom = metadata?.room ? JSON.parse(metadata.room) : null;
+  const lockedAdventure = (typeof storedRoom?.adventure === "string" && storedRoom.adventure) || metadata?.adventure || null;
+  const requestedAdventure = typeof input.state.room?.adventure === "string" ? input.state.room.adventure : null;
+  if (input.state.currentMap && lockedAdventure && input.state.currentMap.module !== lockedAdventure) {
+    // Hub ↔ expedition travel updates room.adventure with the destination module in the same write.
+    if (!requestedAdventure || input.state.currentMap.module !== requestedAdventure) {
+      return fail(400, "Choose a map from this room’s adventure.");
+    }
+  }
   if(metadata?.room) {
     const original=JSON.parse(metadata.room);
-    input.state.room={...original,...input.state.room,createdAt:original.createdAt,ownerController:original.ownerController};
+    input.state.room={...original,...input.state.room,createdAt:original.createdAt,ownerController:original.ownerController,
+      hubSession:original.hubSession,expeditionPartyIds:original.expeditionPartyIds};
   }
   if(input.state.room) input.state.room={...input.state.room,name:input.state.room.name.trim(),updatedAt:Date.now()};
   const state = JSON.stringify(input.state);
   if (bytes(state) > maxStateBytes) return fail(413,"The encounter is too large to share.");
-  const result = await env.DB.prepare("UPDATE game_sessions SET state=?, revision=revision+1 WHERE id=? AND revision=?")
-    .bind(state,id,input.revision).run();
-  if (result.meta.changes) return reply({revision:input.revision + 1});
+  const mapPayload = input.state.currentMap ? JSON.stringify(input.state.currentMap) : null;
+  if (mapPayload && bytes(mapPayload) > maxMapBytes) return fail(413,"The encounter is too large to share.");
+  const result = mapPayload
+    ? await env.DB.prepare("UPDATE game_sessions SET state=?, map=?, revision=revision+1 WHERE id=? AND revision=?")
+      .bind(state, mapPayload, id, input.revision).run()
+    : await env.DB.prepare("UPDATE game_sessions SET state=?, revision=revision+1 WHERE id=? AND revision=?")
+      .bind(state, id, input.revision).run();
+  if (result.meta.changes) {
+    const revision = input.revision + 1;
+    await notifyRoomSync(env, id, "state", { revision });
+    return reply({revision});
+  }
   const current = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
   if (!current) return fail(404,"This session could not be found.");
   return reply({state:JSON.parse(current.state),revision:current.revision},409);
+}
+
+async function sessionLive(request, env, id, url) {
+  if (!env.ROOM_SYNC) return fail(503, "Live sync is unavailable on this deployment.");
+  const controller = url.searchParams.get("controller");
+  const seat = await authorizePlayerSeat(request, env, id, controller);
+  if (seat.error) return seat.error;
+  if (!await env.DB.prepare("SELECT id FROM game_sessions WHERE id=?").bind(id).first()) {
+    return fail(404, "This session could not be found.");
+  }
+  const stub = env.ROOM_SYNC.get(env.ROOM_SYNC.idFromName(id.toLowerCase()));
+  const forward = new URL(request.url);
+  forward.searchParams.set("session", id.toLowerCase());
+  forward.searchParams.set("controller", seat.controller);
+  return stub.fetch(new Request(forward, request));
 }
 
 async function sessionPlayers(request, env, id) {
@@ -707,6 +737,7 @@ async function sessionPlayers(request, env, id) {
     WHERE s.session_id=? ORDER BY s.joined_at, s.controller`).bind(id).all();
   if(account)await accounts.addRoom(env,account,id);
   const players = results.map(({id,username,last_seen,photo}) => ({id,username,online:now - last_seen < 60000,...(photo?{photo}:{})}));
+  await notifyRoomSync(env, id, "players");
   return reply({player:player.username,players}, 200, guestAuthCookie ? {"Set-Cookie": guestAuthCookie} : {});
 }
 
@@ -826,13 +857,6 @@ async function sessionVoice(request, env, id, url) {
   const now = Date.now();
   const action = input.action;
   if (action === "leave") {
-<<<<<<< Updated upstream
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM session_voice WHERE session_id=? AND controller=?").bind(id, controller),
-      env.DB.prepare("DELETE FROM session_voice_signals WHERE session_id=? AND (from_controller=? OR to_controller=?)")
-        .bind(id, controller, controller),
-    ]);
-=======
     const registrationId = typeof input.registrationId === "string" && uuid.test(input.registrationId)
       ? input.registrationId.toLowerCase() : "";
     // One batch transaction: clear signals only when presence still matches this registration,
@@ -881,7 +905,6 @@ async function sessionVoice(request, env, id, url) {
     } else {
       await notifyRoomSync(env, id, "voice", { signals: [], after: 0 });
     }
->>>>>>> Stashed changes
     return reply({members: await voiceMembers(env, id, now)});
   }
   if (action === "ice") {
@@ -903,19 +926,6 @@ async function sessionVoice(request, env, id, url) {
     }
     const payload = JSON.stringify(signal.payload);
     if (bytes(payload) > 48000) return fail(413, "The voice signal is too large.");
-<<<<<<< Updated upstream
-    await env.DB.batch([
-      env.DB.prepare(`INSERT INTO session_voice_signals (session_id,signal_id,from_controller,to_controller,kind,payload,sent_at)
-        VALUES (?,?,?,?,?,?,?) ON CONFLICT (session_id,signal_id) DO NOTHING`)
-        .bind(id, signalId, controller, to, kind, payload, now),
-      env.DB.prepare(`DELETE FROM session_voice_signals WHERE session_id=? AND sequence <= (
-        SELECT sequence FROM session_voice_signals WHERE session_id=? ORDER BY sequence DESC LIMIT 1 OFFSET ?
-      )`).bind(id, id, voiceSignalHistory),
-      env.DB.prepare("DELETE FROM session_voice_signals WHERE session_id=? AND sent_at < ?").bind(id, now - 60000),
-    ]);
-  }
-  await env.DB.prepare("DELETE FROM session_voice WHERE session_id=? AND last_seen < ?").bind(id, now - 45000).run();
-=======
 
     if (env.ROOM_SYNC) {
       try {
@@ -1004,7 +1014,6 @@ async function sessionVoice(request, env, id, url) {
     await notifyRoomSync(env, id, "voice", { signals: [], after: 0 });
   }
 
->>>>>>> Stashed changes
   const members = await voiceMembers(env, id, now);
   if (action === "join") {
     const ice = await turnIceServers(env);
@@ -1050,13 +1059,18 @@ async function sessionChat(request, env, id, after) {
   const player = await env.DB.prepare("SELECT username FROM session_players WHERE session_id=? AND controller=?")
     .bind(id,input.sender).first();
   const author = character?.name.slice(0,80) || player?.username || alias || "Guest " + input.sender.slice(0,4).toUpperCase();
+  const sentAt = Date.now();
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO session_chat (session_id,message_id,author,body,sent_at,profile_id)
-      VALUES (?,?,?,?,?,?) ON CONFLICT (session_id,message_id) DO NOTHING`).bind(id,input.messageId,author,message,Date.now(),character?null:account?.id??null),
+      VALUES (?,?,?,?,?,?) ON CONFLICT (session_id,message_id) DO NOTHING`).bind(id,input.messageId,author,message,sentAt,character?null:account?.id??null),
     env.DB.prepare(`DELETE FROM session_chat WHERE session_id=? AND sequence <= (
       SELECT sequence FROM session_chat WHERE session_id=? ORDER BY sequence DESC LIMIT 1 OFFSET ?
     )`).bind(id,id,chatHistory),
   ]);
+  const inserted = await env.DB.prepare(
+    "SELECT sequence AS id, author, body, sent_at AS time, profile_id AS profileId FROM session_chat WHERE session_id=? AND message_id=?",
+  ).bind(id, input.messageId).first();
+  if (inserted) await notifyRoomSync(env, id, "chat", { messages: [inserted] });
   return new Response(null,{status:204,headers});
 }
 
@@ -1125,22 +1139,16 @@ async function listRooms(request,env,url) {
     .bind(controller,controller,account?.id??'').all();
   return reply({rooms:results.map(row=>{
     const room=row.room ? JSON.parse(row.room) : {};
+    const kind=room.kind==='hub'?'hub':'campaign';
     return {id:row.id,canDelete:row.accountOwner?row.accountOwner===account?.id:ownsRoom(row.ownerKeyHash,presented),name:room.name || row.mapName,adventure:room.adventure || row.adventure,
-      adventureName:room.adventureName || row.adventure,mapName:row.mapName,mapKey:row.mapKey,
+      adventureName:room.adventureName || row.adventure,mapName:row.mapName,mapKey:row.mapKey,kind,
+      hubSession:typeof room.hubSession==='string'?room.hubSession:null,
       party:JSON.parse(row.party || '[]'),round:row.round,createdAt:room.createdAt || row.joinedAt,
       updatedAt:room.updatedAt || row.lastVisited,lastVisited:row.lastVisited};
   })});
 }
 
 export async function sessionRequest(request, env) {
-<<<<<<< Updated upstream
-  const url = new URL(request.url);
-  if(url.pathname.startsWith("/api/auth/")||url.pathname.startsWith("/api/account"))return accounts.route(request,env,{ownerHash,ownsRoom,validToken,boundedBody});
-  const match = sessionPath.exec(url.pathname);
-  if (url.pathname !== api && url.pathname !== "/api/rooms" && url.pathname !== "/api/ai/forecast" && !match) return fail(404,"Session endpoint not found.");
-  if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) return fail(403,"Open Wayfarer to update this session.");
-=======
->>>>>>> Stashed changes
   try {
     const url = new URL(request.url);
     if(url.pathname.startsWith("/api/auth/")||url.pathname.startsWith("/api/account"))return await accounts.route(request,env,{ownerHash,ownsRoom,validToken,boundedBody});
@@ -1153,39 +1161,14 @@ export async function sessionRequest(request, env) {
       if (gate.error) return gate.error;
     }
     if(url.pathname==="/api/rooms") return await listRooms(request,env,url);
-<<<<<<< Updated upstream
-    if(url.pathname==="/api/ai/forecast") {
-      if (request.method !== 'POST') return fail(405, 'This action is unavailable.');
-      const apiKey = request.headers.get('x-gemini-key')?.trim();
-      if (!apiKey) return fail(400, 'A Gemini API key is required.');
-      const model = request.headers.get('x-gemini-model') || 'gemini-3.8-flash';
-      const targetUrl = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent';
-      const body = await request.text();
-      const geminiRes = await fetch(targetUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key':apiKey },
-        body
-      });
-      const data = await geminiRes.text();
-      return new Response(data, {
-        status: geminiRes.status,
-        headers: {
-          ...headers,
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-store',
-          ...(geminiRes.headers.get('Retry-After')?{'Retry-After':geminiRes.headers.get('Retry-After')}:{})
-        }
-      });
-    }
-=======
     if(url.pathname==="/api/game-settings") return await gameSettingsRequest(request,env);
     if(url.pathname==="/api/character-level-limit") return await characterLevelLimit(request,env,url);
->>>>>>> Stashed changes
     if (!match && request.method === "POST") {
       return await create(request,env);
     }
     // The unlisted, randomly generated session ID is the guest's invitation and access credential.
     if (match?.[3]) return await sessionToken(request,env,match[1],match[3]);
+    if (match?.[2] === "/live") return await sessionLive(request, env, match[1], url);
     if (match?.[2] === "/players") return await sessionPlayers(request,env,match[1]);
     if (match?.[2] === "/voice") return await sessionVoice(request,env,match[1],url);
     if (match?.[2] === "/chat") return await sessionChat(request,env,match[1],url.searchParams.get("after"));

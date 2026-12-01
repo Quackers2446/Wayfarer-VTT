@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {resetSceneBoard,restorePartyForRetry} from '../dist/board-reset.mjs';
+import {triboarAmbushMap} from '../dist/goblin-ambush.mjs';
 import {newBattle,makeActor} from '../dist/combat.mjs';
 import {partyDefeated} from '../dist/exploration.mjs';
 import {commitRoomState,roomBattle} from '../dist/room-state.mjs';
@@ -20,3 +21,15 @@ assert.equal(downed.hp,20);assert.equal(downed.dead,false);assert.deepEqual(down
 const retried=await resetSceneBoard({...original,actors:[makeActor({id:'hero',side:'party',resolveDeath:true,hp:0,maxHp:20,dead:true,x:1,y:1}),makeActor({id:'foe',hp:0,dead:true})]},map,{reviveParty:true,populate:async(m,b)=>{b.actors.push(makeActor({id:'fresh',hp:20}));b.sceneReady=true;}});
 assert.equal(retried.actors.find(a=>a.id==='hero').hp,20);assert.equal(retried.actors.find(a=>a.id==='hero').dead,false);
 console.log('Board reset preserves party progress, sheets, walls, rests and other maps; blocks pending reactions and leaves original intact on failure; defeat retry restores party vitality.');
+
+const templateRetry = await resetSceneBoard({...original, _fromTemplate:{actors:true}}, map, {populate:async (m,b) => {
+  assert.equal(b._fromTemplate, undefined);
+  b.wallData = {walls:[]};
+  b.actors.push(makeActor({id:'from-template',hp:7}));
+}});
+assert.deepEqual(templateRetry.wallData, original.wallData);
+assert.ok(templateRetry.actors.some(actor => actor.id === 'from-template'));
+
+const ambushRetry = await resetSceneBoard({...original, story:{ambush:{cleared:true}}}, triboarAmbushMap);
+assert.equal(ambushRetry.actors.filter(actor => actor.ambushGoblin && actor.hp > 0).length, 4);
+assert.equal(ambushRetry.story.ambush.cleared, false);

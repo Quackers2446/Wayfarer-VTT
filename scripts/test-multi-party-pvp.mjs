@@ -130,3 +130,15 @@ function hero(name, partyId, x, y, initiative = 10) {
 }
 
 console.log('Multi-party membership, shared turns, PvP engage, mutual truce, and party-scoped defeat verified.');
+
+{
+  const party = hero('Adventurer', 'party-1', 1, 2);
+  const guard = makeActor({name:'Gate guard', side:'hostile', origin:'gate', hp:7, x:2, y:2});
+  const packmate = makeActor({name:'Second gate guard', side:'hostile', origin:'gate', hp:7, x:2, y:3});
+  const distant = makeActor({name:'Den guard', side:'hostile', origin:'den', hp:7, x:5, y:2});
+  const battle = {...newBattle(), actors:[party,guard,packmate,distant],
+    wallData:{manual:true,walls:[{x1:4,y1:0,x2:4,y2:8}],doors:[]}};
+  engageEnemy(battle, {...map,module:'LMoP'}, party, guard, true, () => .5);
+  assert.ok(battle.order.includes(packmate.id));
+  assert.ok(!battle.order.includes(distant.id), 'A guard behind a wall does not join solely because it is nearby');
+}

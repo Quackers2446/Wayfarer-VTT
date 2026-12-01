@@ -15,8 +15,6 @@ import {modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, endStatus
 import {fireReactions} from "./reactions.mjs";
 import {dismissSummons, pruneDismissed} from "./summons.mjs";
 import {scaledTargets} from "./spell-scaling.mjs";
-<<<<<<< Updated upstream
-=======
 import {
   absoluteAltitude,
   actorOnDeck,
@@ -33,8 +31,8 @@ import {
   walkSurfaceAt,
   WALK_STEP_FT,
 } from "./elevation.mjs";
->>>>>>> Stashed changes
 export {modsOf, canReact, autoFailsSave, conditionTable};
+export {canFly, clampAltitude, syncAbsoluteAltitude} from "./elevation.mjs";
 
 const storedDamageTypes = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 const error = (message) => {throw new Error(message);};
@@ -102,14 +100,9 @@ export function sharedTurnGroup(battle) {
   const leadParty=lead?.partyId || 'party-1';
   const partyAt=index=>{
     const actor=battle.actors.find(a=>a.id===battle.order[index]);
-    return actor?.side==='party' && (actor.partyId || 'party-1')===leadParty;
+    // Kennel pack allies are AI-controlled and keep their own initiative slots.
+    return actor?.side==='party' && !actor.kennelAlly && (actor.partyId || 'party-1')===leadParty;
   };
-<<<<<<< Updated upstream
-  // Older saves already finished characters before the cursor; do not reopen those turns.
-  while(battle.sharedEnded && start>0 && partyAt(start-1)) start--;
-  while(end+1<battle.order.length && partyAt(end+1)) end++;
-  return battle.order.slice(start,end+1).map(id=>battle.actors.find(a=>a.id===id)).filter(a=>a && !a.dead);
-=======
   const partyMembers=[];
   const partyIds=new Set();
   for(let index=0;index<battle.order.length;index++) {
@@ -130,7 +123,6 @@ export function sharedTurnGroup(battle) {
   // Older mid-block saves without sharedEnded must not reopen earlier finished slots.
   if(!battle.sharedEnded) return partyMembers.filter(({index})=>index>=battle.turn).map(({actor})=>actor);
   return partyMembers.map(({actor})=>actor);
->>>>>>> Stashed changes
 }
 export const canTakeTurn=(battle,actor)=>Boolean(actor && battle.round && !battle.sharedEnded?.[actor.id] &&
   (actor.side==='party' ? sharedTurnGroup(battle).includes(actor) : initiativeActor(battle)?.id===actor.id));
@@ -506,6 +498,8 @@ export function requestTruce(battle, actor) {
 
 export function speedOf(actor) {
   const mods = modsOf(actor);
+  // Kennel wolves stay fixed while tethered to the rock.
+  if (actor?.chained) return 0;
   if (mods.incapacitated || mods.speedZero || actor.steadyAim) return 0;
   let speed = Math.max(0, actor.speed+(actor.bladesong ? 10 : 0)-(actor.slowedBy ? 10 : 0)+mods.speedBonus);
   if (mods.speedMultiplier !== 1) speed = Math.floor(speed*mods.speedMultiplier/5)*5;
@@ -524,6 +518,8 @@ export function placeToken(battle, actor, x, y, board) {
   if(!canStand(battle,actor,x,y,board)) error("The token's full space must fit inside the grid without walls or other creatures.");
   actor.x = x;
   actor.y = y;
+  syncAbsoluteAltitude(battle, actor);
+  clampAltitude(battle, board, actor);
 }
 
 function footprintClear(battle,actor,x,y,board) {
@@ -532,8 +528,14 @@ function footprintClear(battle,actor,x,y,board) {
     !battle.spellZones?.some(zone=>zone.blocksMovement&&zone.cells?.includes(keyAt(c.x,c.y))) &&
     (c.x===x || !crossesMapWall(board,{x:c.x-1,y:c.y},c,battle)) && (c.y===y || !crossesMapWall(board,{x:c.x,y:c.y-1},c,battle)));
 }
+/** Tokens on another hub floor (different sceneKey) do not block this board. */
+function onBoardFloor(actor,board){
+  if(!board?.key)return true;
+  return (actor.sceneKey ?? board.key)===board.key;
+}
+
 export function canStand(battle,actor,x,y,board) {
-  return footprintClear(battle,actor,x,y,board) && !battle.actors.some(other=>other.id!==actor.id && occupies(other) && overlaps({...actor,x,y},other));
+  return footprintClear(battle,actor,x,y,board) && !battle.actors.some(other=>other.id!==actor.id && onBoardFloor(other,board) && occupies(other) && overlaps({...actor,x,y},other));
 }
 
 /** Long-jump reach in feet (Strength score, minimum 5). */
@@ -547,22 +549,19 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   const origin = keyAt(actor.x, actor.y);
   const destination = keyAt(x, y);
   const blockers = new Map();
-  const others=battle.actors.filter(entry=>entry.id!==actor.id && occupies(entry));
+  const others=battle.actors.filter(entry=>entry.id!==actor.id && onBoardFloor(entry,board) && occupies(entry));
   for(const entry of others) for(const cell of actorCells(entry)) blockers.set(keyAt(cell.x,cell.y),entry);
   const occupied=(col,row)=>others.some(other=>overlaps({...actor,x:col,y:row},other));
   if(x!=null && y!=null && !canStand(battle,actor,x,y,board)) error('That space is blocked or occupied.');
   if (blockers.has(destination)) error("Another token occupies that square.");
   // Spend the fewest feet first. At equal cost, favor cardinal steps and fewer bends.
   const compare=(a,b)=>a.cost-b.cost||a.diagonals-b.diagonals||a.bends-b.bends;
-<<<<<<< Updated upstream
-  const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null};
-=======
   const startAbs=absoluteAltitude(battle,actor);
   const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs,onDeck:actorOnDeck(actor)};
->>>>>>> Stashed changes
   const known = new Map([[origin,start]]);
   const pending = [start];
   let best = pending[0];
+  const flyingAbs=(cell)=>Number.isFinite(cell.absolute)?cell.absolute:startAbs;
   const trace = (cell) => {
     const path = [];
     for (let step = cell; step.previous; step = step.previous) {
@@ -587,11 +586,6 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         if (dx && dy && (!footprintClear(battle,actor,cell.x+dx,cell.y,board) || !footprintClear(battle,actor,cell.x,cell.y+dy,board))) continue;
         const crossed=others.filter(other=>overlaps({...actor,x:col,y:row},other));
         if (crossed.some(other=>other.side!==actor.side && Math.abs(sizeRank(other)-sizeRank(actor))<2)) continue;
-<<<<<<< Updated upstream
-        const difficult = actorCells({...actor,x:col,y:row}).some(c=>battle.terrain[keyAt(c.x,c.y)]==='difficult'||battle.spellZones?.some(zone=>zone.difficult&&zone.cells.includes(keyAt(c.x,c.y)))) || crossed.length>0;
-        const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0));
-        const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell};
-=======
         // Elevation: stay on current surface (lower vs pass-under deck). Jumps/fly transfer freely.
         const fromAbs = Number.isFinite(cell.absolute)
           ? cell.absolute
@@ -613,7 +607,6 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         const nextOnDeck = nextDeck != null && Math.abs(nextAbsolute - nextDeck) <= WALK_STEP_FT
           && (jump || onDeck || nextAbsolute > nextLower + WALK_STEP_FT || Math.abs(fromAbs - nextDeck) <= WALK_STEP_FT);
         const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell,absolute:nextAbsolute,onDeck:nextOnDeck};
->>>>>>> Stashed changes
         if (cost > budget || known.has(next)&&compare(step,known.get(next))>=0) continue;
         known.set(next,step);
         pending.push(step);
@@ -626,9 +619,6 @@ export function approachPath(battle, actor, board, goal) {
   return findPath(battle,actor,null,null,board,false,{goal,budget:Math.max(90,moveLeft(battle,actor)+speedOf(actor))});
 }
 
-<<<<<<< Updated upstream
-export function previewMovement(battle, actor, x, y, board) {
-=======
 /** Preferred attack range (melee reach or normal ranged). */
 export function preferredStrikeRange(weapon) {
   return weapon?.normalRange || weapon?.reach || 5;
@@ -717,7 +707,6 @@ export function approachForInteract(battle, actor, map, inReach) {
 }
 
 export function previewMovement(battle, actor, x, y, board, {jump = false} = {}) {
->>>>>>> Stashed changes
   battle=turnView(battle,actor);
   if (!actorIsUp(actor) || !occupies(actor) || incapacitated(actor) || battle.movement || x < 0 || y < 0 || x >= board.cols || y >= board.rows) return null;
   if (battle.round && !movementGroup(battle).includes(actor)) return null;
@@ -735,9 +724,6 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
   let distance = 0;
   for (const step of result.path) {
     advanceTime(battle,30/Math.max(5,speedOf(actor)));
-<<<<<<< Updated upstream
-    const previousSquare={x:actor.x,y:actor.y};actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor);
-=======
     const previousSquare={x:actor.x,y:actor.y};
     const prevAbsolute=absoluteAltitude(battle,actor);
     actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor,previousSquare);
@@ -747,13 +733,12 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
       preferDeck: Boolean(step.onDeck),
       fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
     });
->>>>>>> Stashed changes
     travelled.push({x:step.x,y:step.y});
     distance = step.cost;
     customZoneTriggers(battle,actor,'enter',previousSquare);refreshFollowZones(battle,actor,board);if(!actorIsUp(actor))break;
     // A route can cross friendly squares. The token must stop in a free square.
     if (battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor,...step},other))) continue;
-    if (stopAt(actor)) break;
+    if (stopAt(actor, previousSquare)) break;
   }
   if (distance) {
     // Keep move events for token motion; only spam the activity log in combat.
@@ -801,10 +786,6 @@ function walkRemaining(battle, actor, board) {
       recordMovement();
       return;
     }
-<<<<<<< Updated upstream
-    const previousSquare={x:actor.x,y:actor.y};actor.x = next.x;
-    actor.y = next.y;customZoneTriggers(battle,actor,'enter',previousSquare);syncCarriedBody(battle,actor);refreshFollowZones(battle,actor,board);
-=======
     const previousSquare={x:actor.x,y:actor.y};
     const prevAbsolute=absoluteAltitude(battle,actor);
     actor.x = next.x;
@@ -817,7 +798,6 @@ function walkRemaining(battle, actor, board) {
       fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
     });
     customZoneTriggers(battle,actor,'enter',previousSquare);syncCarriedBody(battle,actor,previousSquare);refreshFollowZones(battle,actor,board);
->>>>>>> Stashed changes
     walk.index += 1;
     walk.passed = [];
     checkSpellTethers(battle,board);
@@ -1087,6 +1067,10 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   const outcome={damage,absorbed,defeated:actor.dead,unconscious:!actor.dead && actor.hp===0 && before>0};
   captureImpact(battle,actor,{amount:damage,type,critical,defeated:outcome.defeated,absorbed});
   if (damage > 0 && actor.reactions?.length && source && !properties.noReaction) fireReactions(battle,'damaged',{reactor:actor,source,damageType:type,amount:damage,properties,map:properties.map},random);
+  // Party harm to a befriended kennel wolf — play layer resolves the pack betrayal.
+  if (damage > 0 && actor.kennelAlly && source?.side === "party" && !source.kennelAlly) {
+    battle.kennelBetrayal = { attackerId: source.id, victimId: actor.id };
+  }
   return outcome;
 }
 
@@ -1119,6 +1103,33 @@ export function fallingDamage(battle,actor,height,{slowFall=true}={},random=Math
     if(outcome.damage>0) actor.prone=true;
     return outcome;
   });
+}
+
+/** Raise/lower altitude in 5 ft steps (flight). Spends remaining movement in combat. */
+export function changeAltitude(battle, actor, nextAltitudeFt, board, {force = false} = {}) {
+  if (!actorIsUp(actor)) error("Choose a conscious creature.");
+  if (battle.movement || battle.classReaction) error("Resolve the pending reaction first.");
+  syncAbsoluteAltitude(battle, actor);
+  const result = setAltitudeFt(battle, board, actor, nextAltitudeFt, {
+    force,
+    spend: (feet) => {
+      if (!battle.round) return;
+      if (feet > moveLeft(battle, actor)) error("Not enough movement left to change altitude.");
+      if (currentActor(battle)?.id === actor.id) {
+        const view = turnView(battle, actor);
+        view.spent += feet;
+      } else {
+        const movement = battle.earlyMovement ??= {};
+        movement[actor.id] = (movement[actor.id] ?? 0) + feet;
+      }
+    },
+    fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
+  });
+  if (result.cost) {
+    log(battle, actor.name + (result.to > result.from ? " climbs " : " descends ") + result.cost + " ft · now " + result.to + " ft up");
+    recordAction(battle, actor, { action: "Altitude " + result.to + " ft", kind: "move", distance: result.cost });
+  }
+  return result;
 }
 
 export function resolveDeflection(battle,actor,target,{map,fits=false}={},random=Math.random) {
@@ -2076,11 +2087,14 @@ export function spendObjectAction(battle,actor,name){
   if(battle.round){assertTurn(battle,actor);if(battle.action)error("This token has used its action.");battle.action=name;}
   else if(!actorIsUp(actor)||incapacitated(actor))error("Choose a conscious character.");
 }
-function syncCarriedBody(battle,actor){
+function syncCarriedBody(battle,actor,previousSquare){
   const carried=actor.carrying && battle.actors.find(body=>body.id===actor.carrying);
   if(carried){carried.x=actor.x;carried.y=actor.y;}
   const dragged=actor.dragging && battle.actors.find(body=>body.id===actor.dragging);
-  if(dragged){dragged.x=actor.x;dragged.y=actor.y;}
+  // Dragged bodies stay on the ground one square behind the mover.
+  if(dragged && previousSquare && (previousSquare.x!==actor.x || previousSquare.y!==actor.y)){
+    dragged.x=previousSquare.x;dragged.y=previousSquare.y;
+  }
 }
 
 function consumePotionInventory(actor,item){const stored=actor.items?.find(entry=>entry.name.toLowerCase()===item.name.toLowerCase());if(stored)stored.quantity=Math.max(0,(stored.quantity??0)-1);}

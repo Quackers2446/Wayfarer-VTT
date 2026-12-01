@@ -4,7 +4,8 @@ import {featureChoiceEditor} from "./class-feature-view.mjs";
 const identity = [["characterClass","Class and subclass"],["species","Species"],["background","Background"],["startingClass","Starting class for multiclassing"]];
 const combat = [
   ["ac","Armor Class",0,60],["maxHp","Maximum HP",1,2000],["hp","Starting HP",0,2000],
-  ["speed","Walking speed (ft)",0,500],["initiative","Initiative",-50,50],["proficiency","Proficiency bonus",0,20],
+  ["speed","Walking speed (ft)",0,500],["swimSpeed","Swim speed (ft)",0,500],["flySpeed","Fly speed (ft)",0,500],
+  ["initiative","Initiative",-50,50],["proficiency","Proficiency bonus",0,20],
   ["passivePerception","Passive Perception",0,100],
 ];
 const casting = [["spellDC","Spell save DC",0,60],["spellAttack","Spell attack bonus",-50,50]];
@@ -192,6 +193,10 @@ function selectOption(value,label,selected) {
 export function sheetEditor(character, skills) {
   const edits = character.sheetEdits ?? {};
   const walking = Number.parseInt(character.speed,10);
+  const combatValue = (key) => {
+    if (key === "speed") return Number.isFinite(walking) ? walking : character.speed;
+    return character[key];
+  };
   const currentSkill = new Map(character.skills.map((skill) => [skill.name.toLowerCase(),skill]));
   const hasCasting = character.spells.length || Object.keys(character.spellSlots ?? {}).length;
   const castingAbility = edits.spellcastingAbility ?? (typeof character.spellcastingAbility === "string"
@@ -206,7 +211,7 @@ export function sheetEditor(character, skills) {
       ${numberField(numbers[0],character.level,edits)}
     </div></fieldset>
     <fieldset><legend>Combat stats</legend><div class="sheet-editor-grid">
-      ${combat.map((field) => numberField(field,field[0] === "speed" ? Number.isFinite(walking) ? walking : character.speed : character[field[0]],edits)).join("")}
+      ${combat.map((field) => numberField(field,combatValue(field[0]),edits)).join("")}
       <label>Worn armor<select name="armor" aria-label="Worn armor">${selectOption("","Use sheet AC",edits.armor)}
         ${Object.entries(armor).map(([key,[label]]) => selectOption(key,label,edits.armor)).join("")}</select></label>
       <label class="sheet-editor-check"><input type="checkbox" name="shield"${edits.shield ? " checked" : ""}> Wear a shield</label>

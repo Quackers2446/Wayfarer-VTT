@@ -5,17 +5,14 @@ import {formatEntries} from "./rules-library.mjs";
 
 const hideout = (map) => map.module === "LMoP" && map.id === "1ab";
 const practice = (map) => map.module === "training";
+const tavern = (map) => map.module === "YPHub";
 const intro = (map) => hideout(map)
   ? "The goblin trail ends at a cave. Sildar and Gundren never reached Phandalin. Search the hideout for them and find out where the goblins took Gundren."
   : practice(map)
     ? "Cross the yard to challenge the guard. When combat starts, choose your actions on the bottom bar. The guard acts automatically on its initiative."
-<<<<<<< Updated upstream
-    : "Explore the map with your party. New places announce themselves as you enter; this journal keeps the record.";
-=======
     : tavern(map)
       ? "The street noticeboard has work on the Triboar Trail. For Undermountain leads, ask Durnan about the well and speak to the guests upstairs. The kitchen stairs lead to the cellar."
       : "Explore the map with your party. New places announce themselves as you enter; this journal keeps the record.";
->>>>>>> Stashed changes
 
 const rescuedPassage = {
   key: "rescued:sildar",
@@ -68,7 +65,15 @@ export function rescueSildar(battle, map, actor) {
   battle.story.rescued = true;
 }
 
-export function storyPanel(battle, map) {
+function tavernJournalPanel(entries) {
+  if (!entries) return "";
+  if (!entries.length) return `<section class="tavern-journal"><h3>Tavern leads</h3>
+    <p>Ask Cass about the missing supplies or speak with Lirael about the well. Mira sells supplies, Torvin runs the dice table, and upstairs Sister Bran tends to wounds.</p></section>`;
+  return `<section class="tavern-journal"><h3>Tavern leads</h3>
+    ${entries.map(({title,text}) => `<h4>${escape(title)}</h4><p>${escape(text)}</p>`).join("")}</section>`;
+}
+
+export function storyPanel(battle, map, tavernEntries = null) {
   const story = battle.story;
   const findKeys = new Set(story?.featureFinds ?? []);
   const allDiscoveries = story?.discoveries?.slice().reverse() ?? (story?.visited ?? []).slice().reverse().map(id=>map.regions.find(region=>region.id===id)).filter(Boolean).map(region=>({name:region.entry?.name,entries:region.entry?.entries?.find(entry=>entry?.type==='insetReadaloud')?.entries}));
@@ -77,6 +82,7 @@ export function storyPanel(battle, map) {
   return `<div class="story-heading"><h2>Story journal</h2>
     <button type="button" class="game-button" data-play="game-story">Close</button></div>
     <p class="story-journal-note">A record of what the party has already uncovered. New places still announce themselves as you explore.</p>
+  ${tavernJournalPanel(tavernEntries)}
     ${story?.rescued ? "<section><h3>Sildar is free</h3><p>Between breaths, Sildar tells you he believes the goblins took Gundren and his map to Cragmaw Castle. He asks you to see him safely to Phandalin, where someone might know the way to the castle.</p></section>" : ""}
     ${featureDiscoveries.length ? `<section><h3>Secrets &amp; finds</h3>${featureDiscoveries.map((entry) =>
       `<article class="story-find"><strong>${escape(entry.name ?? "Discovery")}</strong>${
@@ -86,29 +92,34 @@ export function storyPanel(battle, map) {
       ${Array.isArray(region.entries) && typeof region.entries[0] === "string" && !region.entries[0]?.type
         ? region.entries.map((line) => `<p>${escape(line)}</p>`).join("")
         : formatEntries(region.entries)}</section>`).join("")}
-    <section><h3>${hideout(map) ? "Follow the goblin trail" : practice(map) ? "Challenge the guard" : "Explore the area"}</h3><p>${intro(map)}${findKeys.size ? " Search, Investigate, and Use uncover traps, secrets, and mechanisms recorded above." : ""}</p></section>`;
+    <section><h3>${hideout(map) ? "Follow the goblin trail" : practice(map) ? "Challenge the guard" : tavern(map) ? "The Yawning Portal" : "Explore the area"}</h3><p>${intro(map)}${findKeys.size ? " Search, Investigate, and Use uncover traps, secrets, and mechanisms recorded above." : ""}</p></section>`;
 }
 
 /** Floating read-aloud toasts for newly entered areas / finds (journal stays a record). */
 export function createStoryToasts() {
   const host = document.createElement("div");
   host.className = "story-toast-hud";
+  host.hidden = true;
   host.setAttribute("aria-live", "polite");
   host.setAttribute("aria-label", "Story");
   const seen = new Set();
   const timers = new Map();
 
-  function dismiss(card) {
+  function dismiss(card, { immediate = false } = {}) {
     const timer = timers.get(card);
     if (timer) clearTimeout(timer);
     timers.delete(card);
     if (!card.isConnected) return;
+    if (immediate) {
+      card.remove();
+      return;
+    }
     card.classList.add("is-leaving");
     setTimeout(() => card.remove(), 240);
   }
 
-  function clear() {
-    for (const card of [...host.children]) dismiss(card);
+  function clear({ immediate = false } = {}) {
+    for (const card of [...host.children]) dismiss(card, { immediate });
   }
 
   function remember(battle) {
@@ -118,11 +129,14 @@ export function createStoryToasts() {
     if (battle?.story?.rescued) seen.add(rescuedPassage.key);
   }
 
-  function show(entry, { duration = 9000 } = {}) {
-    if (!entry?.key || seen.has(entry.key)) return false;
+  function show(entry, { duration = 9000, force = false } = {}) {
+    if (!entry?.key) return false;
+    if (seen.has(entry.key) && !force) return false;
     seen.add(entry.key);
     const text = storyEntryText(entry.entries);
     if (!entry.name && !text) return false;
+    // One story card at a time — new discovery replaces the previous toast.
+    clear({ immediate: true });
     const card = document.createElement("article");
     card.className = "story-toast-card";
     card.dataset.story = entry.key;
@@ -130,8 +144,12 @@ export function createStoryToasts() {
       <button type="button" class="story-toast-dismiss" aria-label="Dismiss story">×</button></header>
       ${text ? `<p>${escape(text)}</p>` : ""}`;
     card.querySelector(".story-toast-dismiss")?.addEventListener("click", () => dismiss(card));
-    host.prepend(card);
-    while (host.childElementCount > 2) dismiss(host.lastElementChild);
+    // Stay on body so map redraws do not remount/re-animate the card.
+    if (!host.isConnected) document.body.append(host);
+    host.hidden = false;
+    host.append(card);
+    const settle = () => card.classList.add("is-settled");
+    card.addEventListener("animationend", settle, { once: true });
     timers.set(card, setTimeout(() => dismiss(card), duration));
     return true;
   }
@@ -144,7 +162,10 @@ export function createStoryToasts() {
 
   return {
     mount(stage) {
-      if (stage && host.parentElement !== stage) stage.append(host);
+      // Keep the HUD outside #play-mount so movement redraws do not detach it.
+      if (!host.isConnected) document.body.append(host);
+      host.hidden = !stage;
+      if (!stage) clear({ immediate: true });
     },
     remember,
     reveal,

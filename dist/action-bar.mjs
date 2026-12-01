@@ -228,10 +228,10 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
       return {name: entry.data.name, source};
     });
   if (toPrime.length) void primeSpells(toPrime);
-  entries.push({id:'common:interact',actionId:'interact',name:actor.carrying?'Carrying body':actor.dragging?'Dragging body':'Interact',mode:'common',tab:'common',timing:'free',instant:false,symbol:'fist',description:'Select a body or treasure. Loot, carry, drag, place, drop, throw, or help from one contextual menu.'});
-  entries.push({id:'common:search',actionId:'search',name:'Search',mode:'common',tab:'common',timing:'action',instant:true,symbol:'eye',description:'Search the room for traps, secrets, hidden creatures, and concealed loot. Always reports what you find — or that nothing stands out.'});
-  entries.push({id:'common:investigate',actionId:'investigate',name:'Investigate',mode:'common',tab:'common',timing:'action',instant:false,symbol:'eye',description:'Choose a hinted or suspicious feature for a closer look. May require a skill check.'});
-  entries.push({id:'common:use-feature',actionId:'use-feature',name:'Use',mode:'common',tab:'common',timing:'action',instant:false,symbol:'fist',description:'Use a revealed mechanism, lever, keyhole, or interactive object. Some uses need a matching item.'});
+  entries.push({id:'common:interact',actionId:'interact',name:actor.carrying?'Carrying body':actor.dragging?'Dragging body':'Interact',mode:'common',tab:'common',timing:'free',instant:false,symbol:'hand',description:'Select a body or treasure. Loot, carry, drag, place, drop, throw, or help from one contextual menu.'});
+  entries.push({id:'common:search',actionId:'search',name:'Search',mode:'common',tab:'common',timing:'action',instant:true,symbol:'search',description:'Search the room for traps, secrets, hidden creatures, and concealed loot. Always reports what you find — or that nothing stands out.'});
+  entries.push({id:'common:investigate',actionId:'investigate',name:'Investigate',mode:'common',tab:'common',timing:'action',instant:false,symbol:'search',description:'Choose a hinted or suspicious feature for a closer look. May require a skill check.'});
+  entries.push({id:'common:use-feature',actionId:'use-feature',name:'Use',mode:'common',tab:'common',timing:'action',instant:false,symbol:'hand',description:'Use a revealed mechanism, lever, keyhole, or interactive object. Some uses need a matching item.'});
   for(const zone of battle.spellZones??[])if(zone.custom&&zone.caster===actor.id&&['sphere','movable'].includes(zone.rule.shape)){
     const spell=entries.find(entry=>entry.mode==='spell'&&entry.data.reference===zone.rule.reference);
     if(spell){spell.controlZone=zone.id;spell.stats=[...(spell.stats??[]),'Active sphere · control with a bonus action'];}

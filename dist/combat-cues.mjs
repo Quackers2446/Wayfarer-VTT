@@ -1,6 +1,7 @@
 import {createDamageEffects} from './damage-effects.mjs';
 import {keyAt} from "./combat.mjs";
 import {escape} from "./format.mjs";
+import {tokenRadius} from "./actor-space.mjs";
 import {cellCenter} from "./map-grid.mjs";
 import {createDiceTheatre} from "./dice-theatre.mjs";
 import {fogOfWarEnabled} from "./game-settings.mjs";
@@ -208,8 +209,9 @@ export function createCombatCues({skipDice = false} = {}) {
         const [x, y] = cellCenter(view.map, impact);
         // Vertical lane above the token — no sideways scatter into neighboring cues.
         const stack = index * 26;
+        const aboveToken = tokenRadius(view.map, impact) * grid.height / view.map.height + 8;
         element.style.left = (grid.left - origin.left + x / view.map.width * grid.width) + "px";
-        element.style.top = (grid.top - origin.top + y / view.map.height * grid.height - 28 - stack) + "px";
+        element.style.top = (grid.top - origin.top + y / view.map.height * grid.height - aboveToken - stack) + "px";
         element.style.zIndex = String(5 + index);
         if (element.parentElement !== view.layer) {
           element.style.animationDelay = (revealedAt - performance.now()) + "ms";
@@ -217,11 +219,12 @@ export function createCombatCues({skipDice = false} = {}) {
         }
       });
       // Death banners sit in a reserved band above the number stack so they never cover floats.
-      const numberBand = numbers.length ? 28 + (numbers.length - 1) * 26 + 36 : 20;
+      const numberBand = numbers.length ? (numbers.length - 1) * 26 + 36 : 0;
       deaths.forEach(({element, impact, revealedAt}, index) => {
         const [x, y] = cellCenter(view.map, impact);
+        const aboveToken = tokenRadius(view.map, impact) * grid.height / view.map.height + 8;
         element.style.left = (grid.left - origin.left + x / view.map.width * grid.width) + "px";
-        element.style.top = (grid.top - origin.top + y / view.map.height * grid.height - numberBand - index * 52) + "px";
+        element.style.top = (grid.top - origin.top + y / view.map.height * grid.height - aboveToken - numberBand - index * 52) + "px";
         element.style.zIndex = String(8 + index);
         if (element.parentElement !== view.layer) {
           element.style.animationDelay = (revealedAt - performance.now()) + "ms";

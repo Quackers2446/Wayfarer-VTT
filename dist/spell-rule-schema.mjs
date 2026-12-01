@@ -88,7 +88,7 @@ const ruleInt=(value,min,max)=>Number.isInteger(value)&&value>=min&&value<=max;
 const ruleModes=['adv','dis'];
 const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','weaponAttack','effects','visual','importNotes','nativeKey','notes','revision','updatedAt'];
 const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','always','damage','condition','conditionDuration','repeatSave','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated'];
-const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile'];
+const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile'];
 
 function ruleDamageProblems(rule,list,label){
  const problems=[];
@@ -114,6 +114,7 @@ function ruleStatusProblems(status,label){
  if(status.acBase!=null&&(!ruleObject(status.acBase)||!ruleKeysOnly(status.acBase,['base','dex'])||!ruleInt(status.acBase.base,5,30)||status.acBase.dex!=null&&typeof status.acBase.dex!=='boolean'))problems.push(label+': AC base needs a number 5–30 and optional dex flag.');
  if(status.speedBonus!=null&&!ruleInt(status.speedBonus,-60,60))problems.push(label+': speed bonus must be -60 to 60 ft.');
  if(status.speedMultiplier!=null&&!(Number.isFinite(status.speedMultiplier)&&status.speedMultiplier>=0&&status.speedMultiplier<=3))problems.push(label+': speed multiplier must be 0–3.');
+ if(status.flySpeed!=null&&!ruleInt(status.flySpeed,0,120))problems.push(label+': fly speed must be 0–120 ft.');
  for(const key of ['attack','attackedBy','attackedNear','attackedFar','check'])if(status[key]!=null&&!ruleModes.includes(status[key]))problems.push(label+': '+key+' must be adv or dis.');
  if(status.save!=null&&(!ruleObject(status.save)||Object.entries(status.save).some(([key,mode])=>!([...abilityKeys,'all'].includes(key))||!ruleModes.includes(mode))))problems.push(label+': save modes use an ability (or all) with adv or dis.');
  if(status.saveBonus!=null&&(!ruleObject(status.saveBonus)||Object.entries(status.saveBonus).some(([key,value])=>!abilityKeys.includes(key)||!ruleInt(value,-10,10))))problems.push(label+': save bonuses use an ability and -10 to 10.');

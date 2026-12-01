@@ -38,7 +38,7 @@ function componentFormula(component,rule,slot,level,ability){
 // ───────────── statuses ─────────────
 function compileStatus(spec,ctx){
  const {rule,slot,reaction}=ctx,extra=extraSlots(rule,slot),mods={};
- for(const field of ['acBonus','acBase','speedBonus','speedMultiplier','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','immune','vulnerable','resistAll','autoFail','noReactions','incapacitated','speedZero','negateFall','extraAction','images','exhale','retaliation','blockMagicMissile'])if(spec[field]!=null)mods[field]=structuredClone(spec[field]);
+ for(const field of ['acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','immune','vulnerable','resistAll','autoFail','noReactions','incapacitated','speedZero','negateFall','extraAction','images','exhale','retaliation','blockMagicMissile'])if(spec[field]!=null)mods[field]=structuredClone(spec[field]);
  if(spec.maxHpBonus!=null||spec.maxHpBonusPerSlot!=null)mods.maxHpBonus=(spec.maxHpBonus??0)+extra*(spec.maxHpBonusPerSlot??0);
  if(spec.resist)mods.resist=spec.resist.map(type=>type==='triggering'?reaction?.damageType:type).filter(Boolean);
  for(const field of ['riders','markRiders'])if(spec[field]?.length)mods[field]=spec[field].map(rider=>({formula:stepFormula(rider.formula,rider.upcast,Math.floor(extra/(rider.upcastStep??1))),type:rider.type,when:rider.when??'weapon',consume:Boolean(rider.consume)}));

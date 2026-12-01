@@ -1,10 +1,11 @@
 import {profilePortrait} from "./profile-photo.mjs";
-import {spawnMarkers} from "./spawn-points.mjs";
+import {defaultSpawn, spawnMarkers} from "./spawn-points.mjs";
 import {escape} from "./format.mjs";
 import {DEFAULT_PARTY_ID, actorPartyId, ensureParties, partyFull, partyLabel, partyMembers, partyRosterLimit} from "./parties.mjs";
 
 const api = "/api/sessions";
 const recentKey = "wayfarer-last-session-v1";
+const hubKey = "wayfarer-hub-session-v1";
 const usernameKey = "wayfarer-username-v1";
 const sessionPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
@@ -24,8 +25,6 @@ export function recentSession(id) {
   } catch {return "";}
 }
 
-<<<<<<< Updated upstream
-=======
 /** Last Yawning Portal hub session for this browser (separate from campaign rooms). */
 export function rememberedHubSession(id) {
   try {
@@ -35,7 +34,6 @@ export function rememberedHubSession(id) {
   } catch { return ""; }
 }
 
->>>>>>> Stashed changes
 export function rememberedUsername(username) {
   try {
     if (username) localStorage.setItem(usernameKey,username);
@@ -44,7 +42,20 @@ export function rememberedUsername(username) {
 }
 
 async function request(path, init, acceptConflict = false) {
-  const response = await fetch(path,{...init,cache:"no-store",signal:AbortSignal.timeout(12000)});
+  // FormData session creates (tokens/art) need more headroom than JSON polls.
+  const ms = init?.body instanceof FormData ? 25000 : 15000;
+  let response;
+  try {
+    response = await fetch(path, { ...init, cache: "no-store", signal: AbortSignal.timeout(ms) });
+  } catch (error) {
+    const timedOut = error?.name === "TimeoutError" || /signal timed out|aborted|timeout/i.test(error?.message || "");
+    const next = new Error(timedOut
+      ? "The shared session timed out. Check your connection and try again."
+      : (error?.message || "The shared session could not be reached."));
+    next.status = 0;
+    next.cause = error;
+    throw next;
+  }
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
   if ((!response.ok && !(acceptConflict && response.status === 409)) || !data) {
@@ -56,10 +67,6 @@ async function request(path, init, acceptConflict = false) {
   return data;
 }
 
-<<<<<<< Updated upstream
-export function createSession(map, state, artwork, tokens, controller) {
-  const payload = JSON.stringify({map,state,controller});
-=======
 export function createSession(map, state, artwork, tokens, controller, expeditionId, hubOptions = false) {
   const options = hubOptions && typeof hubOptions === "object" ? hubOptions : { testHub: Boolean(hubOptions) };
   const payload = JSON.stringify({
@@ -70,7 +77,6 @@ export function createSession(map, state, artwork, tokens, controller, expeditio
     testHub: Boolean(options.testHub),
     freshHub: Boolean(options.freshHub),
   });
->>>>>>> Stashed changes
   if (!artwork && !tokens.size) return request(api,{method:"POST",body:payload,headers:{"Content-Type":"application/json"}});
   const body = new FormData();
   body.set("session",payload);
@@ -181,17 +187,23 @@ export function tablePanel(table, characters, battle, message, needsSignIn, cont
     <label class="play-field" for="session-link">Invite link</label>
     <div class="session-inline"><input id="session-link" type="url" readonly value="${escape(inviteURL(table.id))}">
       <button type="button" class="game-button" data-play="copy-session">Copy link</button></div>
-    <p class="session-voice-hint">Proximity voice uses each claimed token’s position on the map. Join from the top bar when you are ready to talk.</p>
+    <p class="session-voice-hint">Proximity voice uses each claimed token’s position on the map. Join from Menu → Voice (or the mic control) when you are ready to talk.</p>
     ${sessionPlayers(table.players,battle,controller,table.voice?.members ?? [])}
-    <p>Progress saves automatically. Share the invite link and use Claim on a party portrait to choose a character.</p>
+    <p>Progress saves automatically. Share the invite link, then tap Claim under a party portrait (or in Menu → Party) to play as that character.</p>
     <div class="session-parties">${battle.parties.map(party =>
       `<p><strong>${escape(party.name)}</strong> · ${partyMembers(battle, party.id).map(actor => escape(actor.name)).join(", ") || "empty"}</p>`).join("")}</div>
     ${allFull ? "<p>Every party is full. Claim an available portrait to play.</p>" : `<form id="session-party-form" class="session-inline">
       ${options.length ? `<label class="play-field">Your character<select id="session-character">${options.map(({id,name}) =>
         `<option value="${escape(id)}">${escape(name)}</option>`).join("")}</select></label>
       <label class="play-field">Party<select id="session-party">${partyOptions}</select></label>
-      ${spawnMarkers(battle).length ? `<label class="play-field">Spawn point<select id="session-spawn"><option value="">Default entrance</option>${spawnMarkers(battle).map((marker) =>
-        `<option value="${escape(marker.id)}">${escape(marker.name)}</option>`).join("")}</select></label>` : ""}
+      ${(() => {
+        const spawns = spawnMarkers(battle);
+        if (!spawns.length) return "";
+        const arrival = defaultSpawn(battle);
+        const label = arrival ? `${arrival.name} (default)` : "Default entrance";
+        return `<label class="play-field">Spawn point<select id="session-spawn"><option value="">${escape(label)}</option>${spawns.map((marker) =>
+          `<option value="${escape(marker.id)}">${escape(marker.name)}</option>`).join("")}</select></label>`;
+      })()}
       <button class="game-button" type="submit">Add to party</button>` : '<a href="#characters" class="game-link">Import a character</a>'}
     </form>
     ${options.length && battle.round ? "<p>New characters roll initiative and join this encounter.</p>" : ""}`}`;

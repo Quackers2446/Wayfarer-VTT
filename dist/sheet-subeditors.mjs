@@ -269,6 +269,8 @@ export function openItemEditor({character, itemIndex = -1, onSave}) {
 export function openVitalsEditor({character, onSave}) {
   const walking = Number.parseInt(character.speed, 10);
   const speedVal = Number.isFinite(walking) ? walking : character.speed || "";
+  const swimVal = Number.isFinite(character.swimSpeed) ? character.swimSpeed : "";
+  const flyVal = Number.isFinite(character.flySpeed) ? character.flySpeed : "";
 
   const formHtml = `
     <div class="subeditor-grid">
@@ -297,6 +299,14 @@ export function openVitalsEditor({character, onSave}) {
         <input type="text" name="speed" value="${escape(speedVal)}" placeholder="30">
       </label>
       <label>
+        Swim speed (ft)
+        <input type="number" name="swimSpeed" value="${escape(swimVal)}" min="0" max="500" step="1" placeholder="0">
+      </label>
+      <label>
+        Fly speed (ft)
+        <input type="number" name="flySpeed" value="${escape(flyVal)}" min="0" max="500" step="1" placeholder="0">
+      </label>
+      <label>
         Proficiency Bonus
         <input type="number" name="proficiency" value="${character.proficiency != null ? character.proficiency : ""}" min="0" max="20" placeholder="2">
       </label>
@@ -323,15 +333,22 @@ export function openVitalsEditor({character, onSave}) {
       const ac = readNum("ac");
       const initiative = readNum("initiative");
       const speed = data.get("speed")?.trim() || "30";
+      const swimSpeed = readNum("swimSpeed");
+      const flySpeed = readNum("flySpeed");
       const proficiency = readNum("proficiency");
       const passivePerception = readNum("passivePerception");
 
       if (hp != null && maxHp != null && hp > maxHp) {
         throw new Error("Current HP cannot exceed maximum HP.");
       }
+      for (const [label, value] of [["Swim speed", swimSpeed], ["Fly speed", flySpeed]]) {
+        if (value != null && (!Number.isInteger(value) || value < 0 || value > 500)) {
+          throw new Error(label + " must be a whole number from 0 to 500.");
+        }
+      }
 
       return onSave({
-        hp, maxHp, tempHp, ac, initiative, speed, proficiency, passivePerception
+        hp, maxHp, tempHp, ac, initiative, speed, swimSpeed, flySpeed, proficiency, passivePerception
       });
     }
   });

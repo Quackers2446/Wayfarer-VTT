@@ -4,7 +4,11 @@ import {readFile, readdir} from 'node:fs/promises';
 import {sessionRequest} from '../worker/session.mjs';
 import {newBattle} from '../dist/combat.mjs';
 import {trainingMap, trainingActors} from '../dist/encounters.mjs';
-import {proximityGain} from '../dist/spatial-voice-math.mjs';
+import {
+  proximityGain, proximityGainWithWalls, WALL_MUFFLE, voiceBlockedByWalls,
+  enclosureFactor, voiceEnclosure, echoWetGain, MAX_VOICE_ECHO,
+} from '../dist/spatial-voice-math.mjs';
+import {mapLineClear, addWall, addDoor, addWindow} from '../dist/map-walls.mjs';
 
 const db = new DatabaseSync(':memory:');
 db.exec('PRAGMA foreign_keys=ON');
@@ -227,14 +231,13 @@ delete env.CLOUDFLARE_API_TOKEN;
 delete env.TURN_DISABLED;
 
 assert.equal(proximityGain(0), 1);
-assert.equal(proximityGain(35), 1);
-assert.ok(proximityGain(40) > 0 && proximityGain(40) < 1);
-assert.equal(proximityGain(45), 0);
-assert.equal(proximityGain(50), 0);
+assert.equal(proximityGain(25), 1, "full volume nearby");
+assert.ok(proximityGain(40) < 1 && proximityGain(40) > 0.7, "a little quieter by 40 ft");
+assert.ok(proximityGain(70) > 0.15 && proximityGain(70) < 0.55, "noticeably quieter mid-far");
+assert.ok(proximityGain(90) > 0 && proximityGain(90) < 0.2, "soft near cutoff");
+assert.equal(proximityGain(100), 0, "silent at 100 ft");
+assert.equal(proximityGain(120), 0);
 
-<<<<<<< Updated upstream
-console.log('Spatial voice auth, ICE/TURN, signaling, and proximity math passed.');
-=======
 // Walls / closed doors mute proximity voice; windows and open doors do not.
 const voiceMap = {cols: 10, rows: 10};
 const voiceBattle = {wallData: {manual: true, walls: [], doors: []}, terrain: {}};
@@ -314,4 +317,3 @@ assert.deepEqual(replayed.map(({signalId})=>signalId),[earlyOffer.signalId,early
 await socketVoice(sockets[1],'join');
 assert.equal(sockets[1].messages.flatMap(message=>message.signals??[]).length,2,'Repeated join does not replay the same inbox again');
 console.log('RoomSync replays unexpired offer and ICE once when a voice socket joins.');
->>>>>>> Stashed changes

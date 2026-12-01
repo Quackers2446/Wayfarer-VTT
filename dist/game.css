@@ -9,17 +9,13 @@ body:has(.game-main) {
   width: 100%
 }
 
-/* Dice theatre mounts on document.body, outside .game-screen — share the palette. */
+/* Dice theatre / story toasts / victory mount on document.body, outside .game-screen — share the palette. */
 .game-screen,
-<<<<<<< Updated upstream
-.dice-theatre {
-=======
 .dice-theatre,
 .story-toast-hud,
 .combat-victory-hud,
 .combat-turn-hud,
 .speech-bubble-layer {
->>>>>>> Stashed changes
   --game-ground: var(--theme-ground, #19271f);
   --game-panel: var(--theme-panel, #24352a);
   --game-line: var(--theme-line, #4b5b48);
@@ -63,7 +59,9 @@ body:has(.game-main) {
 
 .game-screen {
   min-height: 100vh;
+  min-height: 100svh;
   height: 100dvh;
+  height: 100svh;
   width: 100%;
   min-width: 0;
   display: grid;
@@ -72,6 +70,19 @@ body:has(.game-main) {
   color: var(--game-text);
   background: var(--game-ground);
   overflow: hidden;
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  box-sizing: border-box;
+}
+
+/* Android Chrome: pin to the visible viewport so the HUD isn't under the browser chrome. */
+.game-compact.game-screen {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: auto;
+  max-height: none;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .game-top,
@@ -87,6 +98,7 @@ body:has(.game-main) {
   justify-content: space-between;
   gap: 8px;
   padding: 5px 10px;
+  padding-top: max(5px, env(safe-area-inset-top, 0px));
   min-height: 42px;
   border-bottom: 1px solid var(--game-line);
   background: var(--game-top)
@@ -226,7 +238,8 @@ body:has(.game-main) {
   left: 8px;
   top: 8px;
   width: 66px;
-  max-height: calc(100% - 64px);
+  /* Leave room for the bottom-left move preview / status text. */
+  max-height: calc(100% - 122px);
   overflow: auto;
   padding: 0;
   border: 0;
@@ -400,7 +413,8 @@ body:has(.game-main) {
   height: 100%;
   display: grid;
   grid-template-rows: minmax(0, 1fr);
-  background: var(--game-shade)
+  background: var(--game-shade);
+  overflow: hidden
 }
 
 .game-board.board-frame {
@@ -1491,17 +1505,23 @@ body:has(.game-main) {
   color: var(--game-muted)
 }
 
-/* Read-aloud story cards when entering a new area (journal stays closed). */
+/* Read-aloud story cards when entering a new area (journal stays closed).
+   Fixed to the viewport (not .game-stage) so map redraws during movement do not remount/flicker. */
 .story-toast-hud {
-  position: absolute;
+  position: fixed;
   left: 50%;
-  bottom: 72px;
-  z-index: 29;
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 48px);
+  bottom: auto;
+  z-index: 40;
   display: grid;
   gap: 8px;
   width: min(420px, calc(100% - 24px));
   transform: translateX(-50%);
   pointer-events: none
+}
+
+.story-toast-hud[hidden] {
+  display: none !important
 }
 
 .story-toast-card {
@@ -1514,6 +1534,10 @@ body:has(.game-main) {
   box-shadow: 0 10px 28px #0007;
   backdrop-filter: blur(8px);
   animation: story-toast-in .2s ease-out
+}
+
+.story-toast-card.is-settled {
+  animation: none
 }
 
 .story-toast-card.is-leaving {
@@ -1575,13 +1599,13 @@ body:has(.game-main) {
 }
 
 @keyframes story-toast-in {
-  from { opacity: 0; transform: translateY(10px) scale(.98) }
+  from { opacity: 0; transform: translateY(-10px) scale(.98) }
   to { opacity: 1; transform: none }
 }
 
 @keyframes story-toast-out {
   from { opacity: 1; transform: none }
-  to { opacity: 0; transform: translateY(8px) }
+  to { opacity: 0; transform: translateY(-8px) }
 }
 
 .game-chat-slot {
@@ -3008,7 +3032,61 @@ body:has(.game-main) {
   border-radius: 8px;
   background: var(--game-panel) !important;
   color: var(--game-text);
-  box-shadow: 0 5px 24px #0008
+  box-shadow: 0 5px 24px #0008;
+  display: flex;
+  flex-direction: column;
+  gap: 10px
+}
+
+.hub-action-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px
+}
+
+.hub-action-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: -2px 0 0;
+  color: var(--game-gold-soft);
+  font: 700 .68rem/1.2 var(--body);
+  letter-spacing: .08em;
+  text-transform: uppercase
+}
+
+.hub-action-dismiss {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--game-muted);
+  cursor: pointer
+}
+
+.hub-action-dismiss:hover {
+  background: #ffffff14;
+  color: var(--game-text)
+}
+
+.game-nearby {
+  min-height: 27px;
+  font-size: .76rem;
+  padding: 4px 8px
+}
+
+.hub-action-stack > .game-button {
+  width: 100%;
+  justify-content: flex-start;
+  white-space: normal;
+  text-align: left;
+  min-height: 36px;
+  padding: 8px 10px
 }
 
 .game-hud-body .game-action-content[hidden],
@@ -3119,7 +3197,9 @@ body:has(.game-main) {
     max-width: none
   }
 
-  .game-top-right .game-button,
+  .game-top-right > .game-button,
+  .game-top-right .game-top-chrome .game-button,
+  .game-top-menu > summary.game-button,
   .game-exit {
     min-width: 28px;
     min-height: 28px;
@@ -3127,7 +3207,9 @@ body:has(.game-main) {
     gap: 0
   }
 
-  .game-top-right .game-button-label,
+  .game-top-right > .game-button .game-button-label,
+  .game-top-right .game-top-chrome .game-button-label,
+  .game-top-menu > summary .game-button-label,
   .game-exit>span {
     display: none
   }
@@ -3142,6 +3224,7 @@ body:has(.game-main) {
     left: 5px;
     top: 6px;
     width: 56px;
+    max-height: calc(100% - 104px);
     padding: 0
   }
 
@@ -4405,6 +4488,18 @@ body:has(.game-main) {
   color: var(--game-muted)
 }
 
+.altitude-controls {
+  margin: 0 0 .65rem;
+  padding: .55rem .65rem;
+  border: 1px solid color-mix(in srgb, var(--game-panel-border, #3a3a42) 80%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--game-panel, #1a1a20) 88%, #1a3040 12%);
+}
+
+.altitude-controls .party-help {
+  margin: 0 0 .4rem;
+}
+
 @media(max-width:600px) {
   .game-social-dock {
     inset: 6px 6px 43px 6px;
@@ -4832,7 +4927,32 @@ body:has(.game-main) {
 
 .game-top-menu-panel .game-button {
   width: 100%;
-  justify-content: flex-start
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 40px;
+  padding: 8px 10px
+}
+
+.party-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0
+}
+
+.party-member-row strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap
+}
+
+.party-claim-btn {
+  flex: none;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: .78rem
 }
 
 .game-top-chrome {
@@ -4875,9 +4995,97 @@ body:has(.game-main) {
     padding: 3px 6px
   }
 
-  .game-compact .game-save-status,
-  .game-compact .game-voice-slot {
+  .game-compact .game-save-status {
     display: none
+  }
+
+  /* Keep a compact Join / mute mic in the top bar so voice is reachable. */
+  .game-compact .game-voice-slot {
+    display: block;
+    max-width: none
+  }
+
+  .game-compact .game-voice-bar {
+    gap: 2px
+  }
+
+  .game-compact .game-voice-bar .game-button {
+    min-height: 36px;
+    min-width: 36px;
+    padding: 6px
+  }
+
+  .game-compact .game-voice-bar .game-button-label,
+  .game-compact .game-voice-live-label {
+    display: none
+  }
+
+  .game-compact .game-voice-channel {
+    top: 8px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-width: none;
+    z-index: 28
+  }
+
+  /* Chat & log: fixed sheet above the HUD (not clipped by the map middle). */
+  .game-compact .game-social-dock {
+    display: none
+  }
+
+  .game-compact.game-social-open .game-social-dock {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    z-index: 45;
+    left: 8px;
+    right: 8px;
+    top: max(52px, calc(env(safe-area-inset-top, 0px) + 48px));
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    max-width: none;
+    height: auto;
+    padding: 0;
+    pointer-events: auto;
+    overflow: hidden;
+    border: 1px solid var(--game-line);
+    border-radius: 12px;
+    background: var(--game-panel);
+    box-shadow: 0 12px 36px var(--game-shadow-deep)
+  }
+
+  .game-compact.game-social-open .game-social-dock .game-activity-home,
+  .game-compact.game-social-open .game-social-dock .game-chat-slot.chat-open {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: 100%;
+    width: 100%;
+    max-height: none
+  }
+
+  .game-compact.game-social-open .game-social-dock [data-floating-panel] {
+    position: relative !important;
+    inset: auto !important;
+    left: auto !important;
+    top: auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-height: none !important;
+    flex: 1 1 auto;
+    min-height: 0
+  }
+
+  .game-compact.game-social-open .game-social-dock .game-chat,
+  .game-compact.game-social-open .game-social-dock .chat-content {
+    height: 100%;
+    max-height: none
+  }
+
+  .game-compact.game-actions-open.game-social-open .game-social-dock,
+  .game-compact.game-aiming.game-social-open .game-social-dock {
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    top: max(48px, calc(env(safe-area-inset-top, 0px) + 44px))
   }
 
   .game-compact .game-button-label {
@@ -4889,15 +5097,25 @@ body:has(.game-main) {
   .game-compact .game-actions-sheet-head .game-button-label,
   .game-compact .game-actions-toggle .game-button-label,
   .game-compact .game-end-turn .game-button-label,
-  .game-compact .game-leave-combat .game-button-label {
+  .game-compact .game-leave-combat .game-button-label,
+  .game-compact .hub-action-stack .game-button-label {
     display: inline
   }
 
-  .game-compact .game-end-turn kbd {
-    display: none
+  .game-compact .hub-action-stack > .game-button {
+    min-height: 40px;
+    padding: 8px 12px;
+    gap: 8px;
+    font-size: .88rem;
+    line-height: 1.25
   }
 
-  .game-compact .game-social-dock {
+  .game-compact .game-hud-body .game-action-content:has(.hub-action-stack) {
+    max-height: min(36dvh, 280px);
+    padding: 10px
+  }
+
+  .game-compact .game-end-turn kbd {
     display: none
   }
 
@@ -4907,8 +5125,9 @@ body:has(.game-main) {
     max-width: min(260px, 68vw)
   }
 
-  .game-compact .story-toast-hud {
-    bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  body:has(.game-compact) .story-toast-hud {
+    top: calc(max(8px, env(safe-area-inset-top, 0px)) + 44px);
+    bottom: auto;
     width: min(100% - 16px, 420px)
   }
 
@@ -4917,29 +5136,30 @@ body:has(.game-main) {
     bottom: calc(96px + env(safe-area-inset-bottom, 0px))
   }
 
-  .game-compact.game-aiming .story-toast-hud,
-  .game-compact.game-actions-open .story-toast-hud {
-    bottom: calc(108px + env(safe-area-inset-bottom, 0px))
-  }
-
   .game-compact .game-party {
-    left: 4px;
-    top: 4px;
-    width: 48px;
-    max-height: calc(100% - 48px)
+    left: max(6px, env(safe-area-inset-left, 0px));
+    top: 6px;
+    width: 64px;
+    max-height: calc(100% - 104px);
+    padding: 4px 3px;
+    z-index: 5;
+    box-sizing: border-box;
+    overflow-x: visible;
+    overflow-y: auto
   }
 
   .game-compact .game-party h2,
   .game-compact .game-party-add,
-  .game-compact .game-character .game-button,
-  .game-compact .game-character-info {
+  .game-compact .game-character-info,
+  .game-compact .game-character .game-button[data-play="control-party"] {
     display: none
   }
 
   .game-compact .game-character {
-    padding: 0;
+    padding: 2px;
     background: transparent;
-    border: 0
+    border: 0;
+    box-shadow: none
   }
 
   .game-compact .game-portrait {
@@ -4949,8 +5169,8 @@ body:has(.game-main) {
   }
 
   .game-compact .game-avatar {
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-gold) 55%, transparent)
   }
 
@@ -4958,22 +5178,80 @@ body:has(.game-main) {
     box-shadow: 0 0 0 2px var(--game-gold), 0 0 12px color-mix(in srgb, var(--game-gold) 45%, transparent)
   }
 
+  .game-compact .game-character-unclaimed .game-avatar {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-ok) 70%, var(--game-gold) 30%)
+  }
+
+  /* Portrait-row Claim is easy to miss; HUD CTA is primary on compact. */
+  .game-compact .game-character .game-button[data-play="claim-party"] {
+    display: none
+  }
+
+  .game-compact .game-claim-cta {
+    flex: none;
+    min-height: 40px;
+    padding: 8px 12px;
+    gap: 8px;
+    font-weight: 700;
+    touch-action: manipulation
+  }
+
+  .game-compact .game-claim-cta .game-button-label {
+    display: inline
+  }
+
+  .game-compact .game-claim-cta-ready {
+    background: color-mix(in srgb, var(--game-ok) 38%, var(--game-button-bg));
+    border-color: color-mix(in srgb, var(--game-ok) 60%, var(--game-button-border));
+    color: var(--game-text)
+  }
+
+  .game-compact .game-altitude-quick {
+    display: flex;
+    flex: none;
+    gap: 4px;
+    align-items: center
+  }
+
+  .game-compact .game-altitude-quick .game-button {
+    min-height: 40px;
+    padding: 8px 10px;
+    font-weight: 700;
+    touch-action: manipulation
+  }
+
+  .game-compact .game-altitude-quick .game-button-label {
+    display: inline
+  }
+
+  .game-compact .game-hud {
+    padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
+    z-index: 30
+  }
+
+  .game-compact .game-board-meta {
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px))
+  }
+
   .game-compact .game-initiative {
-    max-width: calc(100% - 56px);
+    max-width: calc(100% - 70px);
     margin-left: auto;
     overflow-x: auto;
     scrollbar-width: none
   }
 
-  .game-compact .game-hud {
-    border-top: 1px solid var(--game-line)
+  .game-compact .game-top-menu-panel .game-button {
+    gap: 12px;
+    min-height: 44px;
+    padding: 10px 12px
   }
 
   .game-compact .game-hud-top {
-    padding: 6px 8px;
-    gap: 6px;
-    min-height: 44px;
-    flex-wrap: wrap
+    padding: 8px 10px;
+    gap: 8px;
+    min-height: 48px;
+    flex-wrap: wrap;
+    align-items: center
   }
 
   .game-compact .game-hud-top .game-active>.game-label {
@@ -5003,11 +5281,11 @@ body:has(.game-main) {
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: 20;
-    max-height: min(58dvh, 520px);
+    z-index: 40;
+    max-height: min(52svh, 480px);
     overflow: auto;
     -webkit-overflow-scrolling: touch;
-    padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 10px 10px calc(14px + env(safe-area-inset-bottom, 0px));
     border-top: 2px solid var(--game-gold-dim);
     border-radius: 16px 16px 0 0;
     background: linear-gradient(180deg, var(--game-panel), var(--game-deep));
@@ -5096,8 +5374,6 @@ body:has(.game-main) {
     display: none
   }
 }
-<<<<<<< Updated upstream
-=======
 
 /* Local player turn start — brief center cue over the board. */
 .combat-turn-hud {
@@ -5489,4 +5765,3 @@ body:has(.game-main) {
 .party-expedition .play-action-row { flex-wrap: wrap; }
 
 .game-top-right > [data-expedition-shortcut] .game-button-label { display: inline; }
->>>>>>> Stashed changes

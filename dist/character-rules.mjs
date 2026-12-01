@@ -174,6 +174,16 @@ export function enrichCharacter(record) {
   const pb = character.proficiency;
   const walk = typeof species?.speed === "number" ? species.speed : species?.speed?.walk;
   if (Number.isFinite(walk)) fill("speed",String(walk),"Walking speed");
+  const walkFeet = Number.isFinite(walk) ? walk : Number.parseInt(character.speed, 10);
+  const modeSpeed = (mode) => {
+    const value = typeof species?.speed === "object" ? species.speed?.[mode] : null;
+    if (value === true) return Number.isFinite(walkFeet) ? walkFeet : null;
+    if (Number.isFinite(value)) return value;
+    if (value && Number.isFinite(value.number)) return value.number;
+    return null;
+  };
+  fill("flySpeed", modeSpeed("fly"), "Flying speed");
+  fill("swimSpeed", modeSpeed("swim"), "Swimming speed");
 
   const featRefs = fixed(background,"feats");
   const feats = unique([...featRefs.map(displayName),...(raw.feats ?? []),...selectedFeatNames(raw)]);
