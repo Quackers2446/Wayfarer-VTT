@@ -55,3 +55,184 @@ export function splitWall(data,selection) {
   const s=data[selection.type]?.[selection.index],p=selection.point;if(!s || segmentEnds(s).some(end=>samePoint(end,p)))return;
   data[selection.type].splice(selection.index,1,{...s,x2:p.x,y2:p.y},{...s,id:s.id ? crypto.randomUUID() : undefined,x1:p.x,y1:p.y});
 }
+
+const vertexKey=p=>`${p.x},${p.y}`;
+const segmentRefKey=(type,index)=>`${type}:${index}`;
+
+/** All wall/door segments that share vertices with the seed selection(s). */
+export function connectedSegments(data,seeds) {
+  const list=[];
+  for(const [type,segments] of [['walls',data?.walls ?? []],['doors',data?.doors ?? []]]) {
+    for(const [index,segment] of segments.entries()) list.push({type,index,segment});
+  }
+  if(!list.length || !seeds?.length) return [];
+  const byVertex=new Map();
+  for(const entry of list) {
+    for(const end of segmentEnds(entry.segment)) {
+      const key=vertexKey(end);
+      const bucket=byVertex.get(key) ?? [];
+      bucket.push(entry);
+      byVertex.set(key,bucket);
+    }
+  }
+  const selected=new Map();
+  const queue=[];
+  for(const seed of seeds) {
+    const live=list.find((entry)=>entry.type===seed.type && entry.index===seed.index);
+    if(!live || selected.has(segmentRefKey(live.type,live.index))) continue;
+    selected.set(segmentRefKey(live.type,live.index),live);
+    queue.push(live);
+  }
+  while(queue.length) {
+    const current=queue.shift();
+    for(const end of segmentEnds(current.segment)) {
+      for(const neighbor of byVertex.get(vertexKey(end)) ?? []) {
+        const key=segmentRefKey(neighbor.type,neighbor.index);
+        if(selected.has(key)) continue;
+        selected.set(key,neighbor);
+        queue.push(neighbor);
+      }
+    }
+  }
+  return [...selected.values()];
+}
+
+/** Order connected collinear-ish segments into a polyline of points. */
+export function chainPolyline(segments) {
+  if (!segments?.length) return [];
+  const unused = segments.map((segment, index) => ({ segment, index }));
+  const ends = (s) => segmentEnds(s);
+  let current = unused.shift();
+  const points = ends(current.segment);
+  let guard = segments.length + 2;
+  while (unused.length && guard--) {
+    const head = points[0], tail = points[points.length - 1];
+    const atTail = unused.findIndex((entry) => ends(entry.segment).some((p) => samePoint(p, tail)));
+    if (atTail >= 0) {
+      const [next] = unused.splice(atTail, 1);
+      const [a, b] = ends(next.segment);
+      points.push(samePoint(a, tail) ? b : a);
+      continue;
+    }
+    const atHead = unused.findIndex((entry) => ends(entry.segment).some((p) => samePoint(p, head)));
+    if (atHead >= 0) {
+      const [next] = unused.splice(atHead, 1);
+      const [a, b] = ends(next.segment);
+      points.unshift(samePoint(a, head) ? b : a);
+      continue;
+    }
+    break;
+  }
+  return points;
+}
+
+function pointInRing(point, ring) {
+  if (!ring || ring.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i].x, yi = ring[i].y, xj = ring[j].x, yj = ring[j].y;
+    const intersect = ((yi > point.y) !== (yj > point.y))
+      && (point.x < ((xj - xi) * (point.y - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function closeRing(points) {
+  if (!points?.length) return [];
+  const ring = points.map((p) => ({ x: p.x, y: p.y }));
+  if (!samePoint(ring[0], ring[ring.length - 1])) ring.push({ ...ring[0] });
+  return ring;
+}
+
+function ringRadius(points) {
+  if (!points?.length) return 0;
+  let sx = 0, sy = 0;
+  for (const p of points) { sx += p.x; sy += p.y; }
+  const cx = sx / points.length, cy = sy / points.length;
+  let sum = 0;
+  for (const p of points) sum += Math.hypot(p.x - cx, p.y - cy);
+  return sum / points.length;
+}
+
+/**
+ * Cell keys between two (or more) selected drop-edge chains.
+ * Uses outer/inner rings when two closed-ish chains exist; otherwise flood-fills
+ * from midpoints between the two largest chains, bounded by those segments.
+ */
+export function cellsBetweenDropChains(map, selectedSegments) {
+  const drops = (selectedSegments ?? []).filter((entry) => entry?.segment);
+  if (drops.length < 2 || !map?.cols || !map?.rows) return [];
+  // Split selection into connected components among the selected drops only.
+  const local = { walls: drops.map((entry) => entry.segment), doors: [] };
+  const remaining = new Set(drops.map((_, index) => index));
+  const chains = [];
+  while (remaining.size) {
+    const seed = remaining.values().next().value;
+    remaining.delete(seed);
+    const component = connectedSegments(
+      { walls: drops.map((d) => d.segment), doors: [] },
+      [{ type: "walls", index: seed }],
+    );
+    for (const entry of component) remaining.delete(entry.index);
+    chains.push(component.map((entry) => entry.segment));
+  }
+  if (chains.length < 2) {
+    // One connected blob of drops — treat as a single ring if closable.
+    const ring = closeRing(chainPolyline(drops.map((d) => d.segment)));
+    if (ring.length < 4) return [];
+    const cells = [];
+    for (let y = 0; y < map.rows; y++) for (let x = 0; x < map.cols; x++) {
+      if (pointInRing({ x: x + 0.5, y: y + 0.5 }, ring)) cells.push(`${x}:${y}`);
+    }
+    return cells;
+  }
+  const polylines = chains.map((segments) => chainPolyline(segments)).filter((pts) => pts.length >= 2);
+  polylines.sort((a, b) => ringRadius(b) - ringRadius(a));
+  const outer = closeRing(polylines[0]);
+  const inner = closeRing(polylines[1]);
+  const outerClosed = samePoint(outer[0], outer[outer.length - 1]) && outer.length >= 4;
+  const innerClosed = samePoint(inner[0], inner[inner.length - 1]) && inner.length >= 4;
+  if (outerClosed && innerClosed) {
+    const cells = [];
+    for (let y = 0; y < map.rows; y++) for (let x = 0; x < map.cols; x++) {
+      const p = { x: x + 0.5, y: y + 0.5 };
+      if (pointInRing(p, outer) && !pointInRing(p, inner)) cells.push(`${x}:${y}`);
+    }
+    return cells;
+  }
+  // Fallback: flood from midpoints of nearest segment pairs, staying off the drop lines.
+  const blockers = new Set();
+  for (const segment of drops.map((d) => d.segment)) {
+    const steps = Math.max(1, Math.ceil(Math.hypot(segment.x2 - segment.x1, segment.y2 - segment.y1) * 4));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = Math.floor(segment.x1 + (segment.x2 - segment.x1) * t);
+      const y = Math.floor(segment.y1 + (segment.y2 - segment.y1) * t);
+      blockers.add(`${x}:${y}`);
+    }
+  }
+  const seeds = [];
+  for (const a of polylines[0]) for (const b of polylines[1]) {
+    seeds.push({ x: Math.floor((a.x + b.x) / 2), y: Math.floor((a.y + b.y) / 2) });
+  }
+  const seen = new Set();
+  const queue = [];
+  for (const seed of seeds) {
+    const key = `${seed.x}:${seed.y}`;
+    if (seed.x < 0 || seed.y < 0 || seed.x >= map.cols || seed.y >= map.rows) continue;
+    if (blockers.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    queue.push(seed);
+  }
+  while (queue.length) {
+    const cell = queue.shift();
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const x = cell.x + dx, y = cell.y + dy, key = `${x}:${y}`;
+      if (x < 0 || y < 0 || x >= map.cols || y >= map.rows || blockers.has(key) || seen.has(key)) continue;
+      seen.add(key);
+      queue.push({ x, y });
+    }
+  }
+  return [...seen].filter((key) => !blockers.has(key));
+}

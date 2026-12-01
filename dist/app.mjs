@@ -1,5 +1,11 @@
+<<<<<<< Updated upstream
 import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountState} from './account-client.mjs';
 import {accountBadge,mountAccountProfile} from './account-view.mjs';
+=======
+import {characterLevelLimit} from "./multiplayer.mjs";
+import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountState,captureBetaInvite} from './account-client.mjs';
+import {accountBadge,mountAccountProfile,mountClosedBetaGate} from './account-view.mjs';
+>>>>>>> Stashed changes
 import {applyTheme} from './theme.mjs';
 applyTheme();
 import {dismissOnBackdrop} from './modal-dismiss.mjs';
@@ -276,8 +282,16 @@ function overview() {
   </section>`;
 }
 
+function replacementReturn() {
+  if (location.hash !== "#characters/create-replacement") return null;
+  try {
+    const pending=JSON.parse(sessionStorage.getItem("wayfarer-replacement-return"));
+    return pending?.route?.startsWith("#game/") ? pending : null;
+  } catch { return null; }
+}
+
 function charactersPage() {
-  if(builderOpen)return '<div id="character-builder"></div>';
+  if(builderOpen || replacementReturn())return '<div id="character-builder"></div>';
   return `<header class="page-heading"><div><h1>Character sheets</h1>
     <p>${state.characters.length ? plural(state.characters.length, "character") + " in your party." : "Create a character step by step, or import an existing sheet."}</p></div>
     <div class="character-create-actions">${button("Create character", "build-character", "plus")}${button("Import character", "upload", "upload", "outline")}${localSamples.length ? button("Import supplied sheets", "samples", "sheet", "outline") : ""}</div>
@@ -382,10 +396,48 @@ function render() {
   if (page === "library") renderResults();
   if(page==='spell-library')void mountSpellRuleEditor(document.querySelector('#spell-library-mount'));
   if(page==='homebrew')mountHomebrewDesk(document.querySelector('#homebrew-mount'));
+<<<<<<< Updated upstream
   if(page==='characters' && !character && builderOpen){
     mountCharacterBuilder(document.querySelector('#character-builder'),{close:()=>{builderOpen=false;render();},create:record=>{
       const previous=state.characters;state.characters=[...previous,record];if(!save()){state.characters=previous;return false;}builderOpen=false;location.hash=sheetPath(record);notice('Character created. Use Party → Add in an adventure room.');return true;
     }});
+=======
+  const replacement = replacementReturn();
+  if(page==='characters' && !character && (builderOpen || replacement)){
+    const cap = async () => {
+      const identity = accountState().user?.id ?? localStorage.getItem("wayfarer-player-v1");
+      if (!identity) return 1;
+      try { return (await characterLevelLimit(identity,replacement?.campaign)).maxLevel; }
+      catch(error) { if (error.status===404) return 1; throw error; }
+    };
+    mountCharacterBuilder(document.querySelector('#character-builder'),{
+      replacement:Boolean(replacement),levelLimit:cap,
+      close:()=>{builderOpen=false;if(replacement)location.hash=replacement.route;else render();},
+      create:async record=>{
+        const maximum=await cap();
+        if(record.level>maximum)throw new Error("New characters can start at level "+maximum+" or lower.");
+        const previous=state.characters;
+        touchCharacter(record);state.characters=[...previous,record];
+        if(!state.preferredCharacter)state.preferredCharacter=record.id;
+        arrangeCharacters();
+        if(!save()){
+          state.characters=previous;
+          state.preferredCharacter=previous.some(entry=>entry.id===state.preferredCharacter)?state.preferredCharacter:null;
+          return false;
+        }
+        builderOpen=false;
+        if (replacement) {
+          sessionStorage.setItem("wayfarer-replacement-return",JSON.stringify({...replacement,character:record.id}));
+          location.hash=replacement.route;
+          notice("Character created. Rejoin your party when you’re ready.");
+        } else {
+          location.hash=sheetPath(record);
+          notice('Character created. Use Party → Add in an adventure room.');
+        }
+        return true;
+      },
+    });
+>>>>>>> Stashed changes
   }
   if (page === "play") showPlay({characters:state.characters, adventures:catalog.adventures,
     activeAdventure:state.active, localArchive, newRoom, roomAdventure});

@@ -311,6 +311,7 @@ export function investigateFeature(battle, actor, feature, map, random = Math.ra
   }
   return withActionEvent(battle, actor, { action: "Investigate " + feature.name, kind: "check", target: feature.name }, () => {
     spendObjectAction(battle, actor, "investigate");
+    log(battle, actor.name + " investigates " + feature.name + ".");
     if (feature.state === "revealed") {
       log(battle, feature.truthText || feature.surfaceText);
       return { success: true, feature };
@@ -346,6 +347,7 @@ export function useFeature(battle, actor, feature, map, random = Math.random) {
   }
   return withActionEvent(battle, actor, { action: "Use " + feature.name, kind: "ability", target: feature.name }, () => {
     spendObjectAction(battle, actor, "use-feature");
+    log(battle, actor.name + " uses " + feature.name + ".");
     void applyFeatureOutcomes(battle, actor, feature, map, "use", random);
     if (feature.kind === "treasure" && feature.state === "revealed") {
       // Treasure use reveals loot; actual take still goes through takeLoot.

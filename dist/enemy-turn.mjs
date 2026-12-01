@@ -109,12 +109,23 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       log(battle,message);
       return message;
     }
-    if (!battle.actors.some((actor) => actor.side === "hostile" && battle.order.includes(actor.id) && canAct(actor))) break;
     const actor = currentActor(battle);
     if (actor?.dead) {
       endTurn(battle, random, actor);
       continue;
     }
+<<<<<<< Updated upstream
+=======
+    if (!battle.actors.some((actor) => actor.side === "hostile" && battle.order.includes(actor.id) && canAct(actor))) break;
+    if (actor?.kennelAlly && actor.side === "party") {
+      const foes = battle.actors.filter((entry) => entry.side === "hostile" && canAct(entry));
+      enemyTurn(battle, map, actor, foes, random);
+      lastEnemy = actor.name;
+      if (battle.movement || battle.classReaction) break;
+      endTurn(battle, random);
+      continue;
+    }
+>>>>>>> Stashed changes
     if (unclaimedParty(battle, actor)) {
       log(battle, actor.name + "’s turn was skipped (unclaimed).");
       endTurn(battle, random, actor);

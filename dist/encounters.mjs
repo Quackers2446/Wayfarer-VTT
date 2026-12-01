@@ -406,6 +406,212 @@ export const trainingMap = {
   ],
 };
 
+<<<<<<< Updated upstream
+=======
+/** Built-in modules that do not require a 5etools adventure ZIP. */
+export function isBuiltinModule(id) {
+  return id === "training" || id === "YPHub";
+}
+
+const YP_W = 4480, YP_H = 3584, YP_SIZE = 128;
+const ypCell = (cx, cy, w = 1, h = 1) => rect(cx * YP_SIZE, cy * YP_SIZE, w * YP_SIZE, h * YP_SIZE);
+function ypLocation(id,name,area,description) {
+  return {id,entry:{name,entries:[{type:"insetReadaloud",entries:[description]}]},points:ypCell(...area)};
+}
+const ypGeo = {
+  width: YP_W, height: YP_H, size: YP_SIZE,
+  cols: 35, rows: 28, offsetX: 0, offsetY: 0, cellWidth: YP_SIZE, cellHeight: YP_SIZE,
+  sourceGrid: { width: YP_SIZE, height: YP_SIZE, x: 0, y: 0, divisions: 1 },
+};
+
+/** Roof art shown when standing on 1st-floor outdoor/street cells. */
+export const YP_ROOF_KEY = "/assets/yawning-portal/roof.webp";
+
+function ypFloor({ key, sceneId, title, asset, regions, id, buildingRoofKey }) {
+  return {
+    module: "YPHub", key, sceneId, id: id ?? sceneId, title, asset, caption: "Yawning Portal",
+    artist: "Yawning Portal map pack", regions, ...ypGeo,
+    ...(buildingRoofKey ? { buildingRoofKey } : {}),
+  };
+}
+
+/** Five-floor private hub. Guest floors stack 1st ↔ 2nd ↔ 3rd via shared stair XY. */
+export const ypHubMaps = [
+  ypFloor({
+    key: "/assets/yawning-portal/1st-floor.webp",
+    sceneId: "hub:yawning-portal:first",
+    id: "yp-first",
+    title: "Yawning Portal — First floor",
+    asset: "/assets/yawning-portal/1st-floor.webp",
+    buildingRoofKey: YP_ROOF_KEY,
+    regions: [
+      { id: "entry", entry: { name: "Front entrance", entries: [
+        { type: "insetReadaloud", entries: ["A crooked noticeboard leans toward the street. Someone has pinned a missing-person notice over a warning about the well. From inside the inn comes the scrape of a winch and the smell of onions."] },
+      ] }, points: ypCell(2, 21, 5, 5) },
+      ypLocation("kitchen","The Kitchen",[4,6,5,4],"Onions hiss in the fat. Nella tastes the stew with a clean spoon, frowns, and sends a runner looking for the cellar keeper."),
+      ypLocation("gilded-wheel","The Gilded Wheel",[3,14,6,6],"The carpet muffles the taproom. You can hear the wheel’s little ball tick past the pockets. Rook’s ledger is shut, but the chair across from him is free."),
+      ypLocation("hearth","The Hearth",[19,20,3,3],"Someone has left their boots beside the hearth to dry. One has a note tucked under the tongue: Back before the candle burns out."),
+      ypLocation("east-taproom","The Long Tables",[27,8,5,12],"A server squeezes past with six mugs. Here the bets are usually about who comes back up the well, and what they leave behind."),
+      { id: "common", entry: { name: "Common room", entries: [
+        { type: "insetReadaloud", entries: ["Tables ring the famous well. Durnan keeps an eye on newcomers from the bar."] },
+      ] }, points: ypCell(8, 8, 19, 12) },
+      { id: "well", entry: { name: "The well", entries: [
+        { type: "insetReadaloud", entries: ["A black shaft drops into Undermountain. Rope and rumor cling to the rim; descent waits for another day."] },
+      ] }, points: ypCell(15, 11, 5, 5) },
+      { id: "stairs-spiral-se", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["A spiral stair climbs toward the guest floors."] },
+      ] }, points: ypCell(27, 18, 3, 3) },
+      { id: "stairs-spiral-ne", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["A spiral stair climbs toward the guest floors."] },
+      ] }, points: ypCell(27, 5, 3, 3) },
+      { id: "stairs-service", entry: { name: "Cellar stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stone steps by the kitchen drop into the cellar."] },
+      ] }, points: ypCell(2, 5, 3, 3) },
+      { id: "stairs-kitchen", entry: { name: "Kitchen stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs by the kitchen climb to the rooms above."] },
+      ] }, points: ypCell(9, 5, 3, 3) },
+      { id: "stairs-west-mid", entry: { name: "West stairs", entries: [
+        { type: "insetReadaloud", entries: ["A west stairwell climbs toward the guest floors."] },
+      ] }, points: ypCell(8, 11, 3, 3) },
+      { id: "stairs-balcony-n", entry: { name: "Balcony stairs", entries: [
+        { type: "insetReadaloud", entries: ["Wooden stairs on the north wall climb to a balcony above the street."] },
+      ] }, points: ypCell(14, 3, 3, 3) },
+      { id: "board", entry: { name: "Quest board", entries: [
+        { type: "insetReadaloud", entries: ["A battered board near the door holds notices and leads for hire."] },
+      ] }, points: ypCell(3, 20, 4, 4) },
+    ],
+  }),
+  ypFloor({
+    key: "/assets/yawning-portal/2nd-floor.webp",
+    sceneId: "hub:yawning-portal:second",
+    id: "yp-second",
+    title: "Yawning Portal — Second floor",
+    asset: "/assets/yawning-portal/2nd-floor.webp",
+    regions: [
+      ypLocation("guest-parlor","Guest Parlor",[3,11,5,5],"You hear spoons on porcelain and a very quiet argument about which floor a map depicts. Someone has wiped the blackboard clean except for the word SKULLPORT."),
+      ypLocation("map-landing","The Cartographer’s Landing",[15,9,4,4],"Osric’s drying sketches are pegged to a line by the landing. He marks unreliable stairs with two cross strokes that look like rungs."),
+      ypLocation("chandlers-table","The Candle Table",[18,17,6,3],"At the candle table, Bran keeps the clean linen apart from the bandages she’s already used. The small tapers still burning are for people who haven’t come back."),
+      ypLocation("obaya-alcove","The Appraiser’s Alcove",[26,15,5,4],"A jeweler’s balance and several oilskin wrappers sit on a table. Obaya holds a wet folio over a lamp and watches the ink creep."),
+      { id: "stairs-spiral-se", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral down to the common room and up to the top floor."] },
+      ] }, points: ypCell(27, 18, 3, 3) },
+      { id: "stairs-spiral-ne", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral between the guest floors."] },
+      ] }, points: ypCell(27, 5, 3, 3) },
+      { id: "stairs-kitchen", entry: { name: "Kitchen stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs by the kitchen return to the common room."] },
+      ] }, points: ypCell(9, 5, 3, 3) },
+      { id: "stairs-west-mid", entry: { name: "West stairs", entries: [
+        { type: "insetReadaloud", entries: ["A stairwell climbs toward the top floor."] },
+      ] }, points: ypCell(8, 11, 3, 3) },
+      { id: "stairs-balcony-n", entry: { name: "Balcony stairs", entries: [
+        { type: "insetReadaloud", entries: ["Balcony stairs drop to the street below."] },
+      ] }, points: ypCell(14, 3, 3, 3) },
+      { id: "lodging", entry: { name: "Guest rooms", entries: [
+        { type: "insetReadaloud", entries: ["A place to plan in private before the next departure."] },
+      ] }, points: ypCell(8, 8, 18, 12) },
+    ],
+  }),
+  ypFloor({
+    key: "/assets/yawning-portal/3rd-floor.webp",
+    sceneId: "hub:yawning-portal:third",
+    id: "yp-third",
+    title: "Yawning Portal — Third floor",
+    asset: "/assets/yawning-portal/3rd-floor.webp",
+    regions: [
+      ypLocation("quiet-gallery","The Quiet Gallery",[17,15,4,5],"The well is loudest when the room goes quiet. Esvele watches the stairs from a table with two cups and only one chair pulled out."),
+      ypLocation("volos-table","Volo’s Table",[23,5,5,3],"Someone has weighted a sheaf of travel notes with an empty mug. The page at the top sketches an alabaster throne with a chipped arm."),
+      ypLocation("upper-rail","The Upper Rail",[28,9,4,7],"From here you can see the outline of the hoist and hear conversations travel up the shaft. A copper coin spins to a stop on the rail."),
+      ypLocation("linen-passage","The Linen Passage",[7,15,5,5],"Warmth bleeds out of the walls as you turn away from the well. The housekeeper has wedged a folded rag under a door that won’t stop rattling."),
+      { id: "stairs-spiral-se", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral back down through the guest floors."] },
+      ] }, points: ypCell(27, 18, 3, 3) },
+      { id: "stairs-spiral-ne", entry: { name: "Spiral stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs spiral back down through the guest floors."] },
+      ] }, points: ypCell(27, 5, 3, 3) },
+      { id: "stairs-west-mid", entry: { name: "West stairs", entries: [
+        { type: "insetReadaloud", entries: ["Stairs return to the second floor."] },
+      ] }, points: ypCell(8, 11, 3, 3) },
+      { id: "lodging", entry: { name: "Upper lodging", entries: [
+        { type: "insetReadaloud", entries: ["More lodging above the bustle of the common room."] },
+      ] }, points: ypCell(8, 8, 18, 12) },
+    ],
+  }),
+  ypFloor({
+    key: "/assets/yawning-portal/roof.webp",
+    sceneId: "hub:yawning-portal:roof",
+    id: "yp-roof",
+    title: "Yawning Portal — Roof",
+    asset: "/assets/yawning-portal/roof.webp",
+    regions: [
+      { id: "entry", entry: { name: "Rooftop", entries: ["Wind off the city. The street sprawls far below."] }, points: ypCell(12, 12, 10, 8) },
+    ],
+  }),
+  ypFloor({
+    key: "/assets/yawning-portal/cellar.webp",
+    sceneId: "hub:yawning-portal:cellar",
+    id: "yp-cellar",
+    title: "Yawning Portal — Cellar",
+    asset: "/assets/yawning-portal/cellar.webp",
+    regions: [
+      { id: "stairs-service", entry: { name: "Cellar stairs", entries: [
+        { type: "insetReadaloud", entries: ["The kitchen goes quiet behind you. Cool air and the smell of damp oak rise from the stairs."] },
+      ] }, points: ypCell(7, 4, 2, 2) },
+      ypLocation("entry","The Cellar",[3,6,7,5],"Bram has set a lantern on a cask hoop. Chalk slashes on the barrels tell him which are full, which have been tapped, and which must not be opened."),
+      ypLocation("cask-aisle","The Cask Aisle",[4,11,5,6],"Something drips among the barrels. One cask has two fresh chalk stripes and a wet line running beneath it."),
+      ypLocation("cold-stone","The Cold Wall",[4,17,5,3],"A draft comes through an older seam in the south wall. The air smells of wet stone. There’s no doorway here."),
+    ],
+  }),
+];
+
+/** Hardcoded Cragmaw Hideout stub for hub depart when the archive is not attached yet. */
+const cragmawSource = { width: 165, height: 165, x: -7, y: -13, divisions: 1 };
+export const cragmawHideoutMap = {
+  module: "LMoP",
+  key: "adventure/LMoP/Cragmaw Hideout.webp",
+  id: "1ab",
+  title: "Cragmaw Hideout",
+  caption: "Goblin Arrows",
+  asset: "adventure/LMoP/Cragmaw Hideout.webp",
+  artist: "Mike Schley",
+  width: 4937,
+  height: 3439,
+  sourceGrid: cragmawSource,
+  legacyGrid: legacyGeometry({ size: 165, offsetX: -7, offsetY: -13 }, 4937, 3439),
+  ...gridGeometry({ width: 4937, height: 3439, sourceGrid: cragmawSource }),
+  regions: [
+    { id: "entry", entry: { name: "Cave mouth", entries: [
+      { type: "insetReadaloud", entries: ["The goblin trail ends at a damp cave mouth. Somewhere inside, a captive waits."] },
+    ] }, points: rect(995, 2620, 600, 640) },
+  ],
+};
+
+/**
+ * Prefer the full archive Cragmaw map (regions + roster hooks). The stub alone cannot
+ * populate goblins/Sildar because authored rooms use 5etools area ids (021, 02f, …).
+ */
+export async function resolveExpeditionMap(destination) {
+  const stub = destination ?? cragmawHideoutMap;
+  // Ambush (and other non-hideout LMoP stubs) keep their authored geometry.
+  if (stub.module !== "LMoP" || stub.id !== "1ab") return structuredClone(stub);
+  try {
+    const maps = await moduleMaps("LMoP");
+    const full = maps.find((entry) => entry.id === "1ab" && !/\(player\)/i.test(entry.title ?? ""))
+      ?? maps.find((entry) => /cragmaw\s*hideout/i.test(entry.title ?? "") && !/player/i.test(entry.title ?? ""));
+    if (full?.regions?.length > 1) return structuredClone(full);
+  } catch {
+    // Archive missing or unreadable — keep the stub.
+  }
+  return structuredClone(stub);
+}
+
+export function moduleMapsOrBuiltin(id) {
+  if (id === "training") return [trainingMap];
+  if (id === "YPHub") return ypHubMaps.map((entry) => structuredClone(entry));
+  return null;
+}
+
+>>>>>>> Stashed changes
 export function trainingActors() {
   return [
     makeActor({name:"Rowan", side:"party", creatureType:"humanoid", resolveDeath:true, hp:21, maxHp:21, ac:16, initiative:2, dex:14, x:3,y:4,

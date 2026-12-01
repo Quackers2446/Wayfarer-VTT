@@ -7,7 +7,7 @@ import {castCustomSpell,customZoneTriggers,expireCustomZones,refreshFollowZones,
 import {defaultSpellAnimation,resolveSpellAnimation,breathAnimation,spellVisualEvent,formRule} from './spell-animation-library.mjs';
 import {needsEndpoint,isCenterlineVisionZone,visionSegmentsForZone} from './spell-shapes.mjs';
 import {awardDefeatXP} from "./encounter-rewards.mjs";
-import {crossesMapWall, mapFloor, mapLineClear, mapWalls} from "./map-walls.mjs";
+import {crossesMapWall, jumpFallHeight, jumpLandAltitude, mapFloor, mapLineClear, mapWalls} from "./map-walls.mjs";
 import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {tokenSize,sizeRank,actorCells,containsCell,overlaps,spaceDistance,touchesArea,creatureSize} from './actor-space.mjs';
 import {captureImpact, captureMessage, captureRoll, recordAction, withActionEvent} from "./action-events.mjs";
@@ -15,6 +15,25 @@ import {modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, endStatus
 import {fireReactions} from "./reactions.mjs";
 import {dismissSummons, pruneDismissed} from "./summons.mjs";
 import {scaledTargets} from "./spell-scaling.mjs";
+<<<<<<< Updated upstream
+=======
+import {
+  absoluteAltitude,
+  actorOnDeck,
+  bindStandingSurface,
+  canFly,
+  canStepUp,
+  clampAltitude,
+  deckAt,
+  groundUnder,
+  lowerGroundAt,
+  resolveElevationAfterMove,
+  setAltitude as setAltitudeFt,
+  syncAbsoluteAltitude,
+  walkSurfaceAt,
+  WALK_STEP_FT,
+} from "./elevation.mjs";
+>>>>>>> Stashed changes
 export {modsOf, canReact, autoFailsSave, conditionTable};
 
 const storedDamageTypes = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
@@ -81,15 +100,37 @@ export function sharedTurnGroup(battle) {
   if(!battle.round || initiativeActor(battle)?.side!=='party') return [];
   const lead=initiativeActor(battle);
   const leadParty=lead?.partyId || 'party-1';
-  let start=battle.turn,end=battle.turn;
   const partyAt=index=>{
     const actor=battle.actors.find(a=>a.id===battle.order[index]);
     return actor?.side==='party' && (actor.partyId || 'party-1')===leadParty;
   };
+<<<<<<< Updated upstream
   // Older saves already finished characters before the cursor; do not reopen those turns.
   while(battle.sharedEnded && start>0 && partyAt(start-1)) start--;
   while(end+1<battle.order.length && partyAt(end+1)) end++;
   return battle.order.slice(start,end+1).map(id=>battle.actors.find(a=>a.id===id)).filter(a=>a && !a.dead);
+=======
+  const partyMembers=[];
+  const partyIds=new Set();
+  for(let index=0;index<battle.order.length;index++) {
+    const actor=battle.actors.find(a=>a.id===battle.order[index]);
+    if(actor?.side!=='party' || actor.kennelAlly) continue;
+    partyIds.add(actor.partyId || 'party-1');
+    if(partyAt(index) && !actor.dead) partyMembers.push({actor,index});
+  }
+  // Rival parties keep contiguous blocks so one side cannot act through the other.
+  if(partyIds.size>1) {
+    let start=battle.turn,end=battle.turn;
+    // Older saves already finished characters before the cursor; do not reopen those turns.
+    while(battle.sharedEnded && start>0 && partyAt(start-1)) start--;
+    while(end+1<battle.order.length && partyAt(end+1)) end++;
+    return battle.order.slice(start,end+1).map(id=>battle.actors.find(a=>a.id===id)).filter(a=>a && !a.dead && !a.kennelAlly);
+  }
+  // Single party vs monsters: the whole party shares whichever PC slot is active.
+  // Older mid-block saves without sharedEnded must not reopen earlier finished slots.
+  if(!battle.sharedEnded) return partyMembers.filter(({index})=>index>=battle.turn).map(({actor})=>actor);
+  return partyMembers.map(({actor})=>actor);
+>>>>>>> Stashed changes
 }
 export const canTakeTurn=(battle,actor)=>Boolean(actor && battle.round && !battle.sharedEnded?.[actor.id] &&
   (actor.side==='party' ? sharedTurnGroup(battle).includes(actor) : initiativeActor(battle)?.id===actor.id));
@@ -271,11 +312,18 @@ function resetActorTurn(battle,actor,random = Math.random) {
 function resetTurn(battle,random = Math.random) {
   const actor=initiativeActor(battle);if(!actor) return;
   Object.assign(battle,freshTurn(battle.earlyMovement?.[actor.id] ?? 0));
-  battle.sharedTurns={};battle.sharedEnded={};
-  resetActorTurn(battle,actor,random);
-  for(const member of sharedTurnGroup(battle)) if(member.id!==actor.id) {
-    resetActorTurn(battle,member,random);
-    battle.sharedTurns[member.id]=freshTurn(battle.earlyMovement?.[member.id] ?? 0);
+  if (actor.side === 'party') {
+    battle.sharedTurns={};battle.sharedEnded={};
+    resetActorTurn(battle,actor,random);
+    for(const member of sharedTurnGroup(battle)) if(member.id!==actor.id) {
+      resetActorTurn(battle,member,random);
+      battle.sharedTurns[member.id]=freshTurn(battle.earlyMovement?.[member.id] ?? 0);
+    }
+  } else {
+    // Monster turns must not wipe finished PC marks — interleaved initiative would
+    // otherwise reopen the whole party after the first goblin acted.
+    battle.sharedTurns={};
+    resetActorTurn(battle,actor,random);
   }
   delete battle.earlyMovement;
   if(actor.hp===0 && actor.resolveDeath && !actor.stable) log(battle,actor.name+' must make a death saving throw.');
@@ -366,13 +414,30 @@ export function endTurn(battle, random = Math.random, selected = currentActor(ba
     const pending=sharedTurnGroup(battle).filter(member=>!battle.sharedEnded[member.id]);
     if(pending.length) {
       if (battle.sharedEnded[initiativeActor(battle)?.id] || initiativeActor(battle)?.dead) {
-        const next=pending[0],nextBudget=Object.fromEntries(turnFields.map(key=>[key,turnView(battle,next)[key]]));
-        battle.sharedTurns ??= {};
         const leadNow = initiativeActor(battle);
-        if (leadNow) battle.sharedTurns[leadNow.id]=Object.fromEntries(turnFields.map(key=>[key,battle[key]]));
-        battle.turn=battle.order.indexOf(next.id);Object.assign(battle,nextBudget);
-        delete battle.sharedTurns[next.id];
-        if(battle.earlyMovement) delete battle.earlyMovement[next.id];
+        const leadIndex = battle.turn;
+        const leadParty = leadNow?.partyId || 'party-1';
+        // Only hop the cursor within a contiguous party block. Jumping past hostiles
+        // would skip their turns once the shared party wave finishes.
+        const next = pending.find((member) => {
+          const index = battle.order.indexOf(member.id);
+          if (index <= leadIndex) return false;
+          for (let i = leadIndex + 1; i < index; i++) {
+            const between = battle.actors.find((entry) => entry.id === battle.order[i]);
+            if (!between || between.side !== 'party' || between.kennelAlly || (between.partyId || 'party-1') !== leadParty) {
+              return false;
+            }
+          }
+          return true;
+        });
+        if (next) {
+          const nextBudget=Object.fromEntries(turnFields.map(key=>[key,turnView(battle,next)[key]]));
+          battle.sharedTurns ??= {};
+          if (leadNow) battle.sharedTurns[leadNow.id]=Object.fromEntries(turnFields.map(key=>[key,battle[key]]));
+          battle.turn=battle.order.indexOf(next.id);Object.assign(battle,nextBudget);
+          delete battle.sharedTurns[next.id];
+          if(battle.earlyMovement) delete battle.earlyMovement[next.id];
+        }
       }
       return initiativeActor(battle);
     }
@@ -471,7 +536,14 @@ export function canStand(battle,actor,x,y,board) {
   return footprintClear(battle,actor,x,y,board) && !battle.actors.some(other=>other.id!==actor.id && occupies(other) && overlaps({...actor,x,y},other));
 }
 
-function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor)} = {}) {
+/** Long-jump reach in feet (Strength score, minimum 5). */
+export function jumpReachFt(actor) {
+  const strength = Number(actor?.ability?.str);
+  const score = Number.isFinite(strength) ? Math.max(1, Math.floor(strength)) : 10;
+  return Math.max(5, Math.floor(score / 5) * 5 || score);
+}
+
+function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor), jump = false} = {}) {
   const origin = keyAt(actor.x, actor.y);
   const destination = keyAt(x, y);
   const blockers = new Map();
@@ -482,13 +554,20 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   if (blockers.has(destination)) error("Another token occupies that square.");
   // Spend the fewest feet first. At equal cost, favor cardinal steps and fewer bends.
   const compare=(a,b)=>a.cost-b.cost||a.diagonals-b.diagonals||a.bends-b.bends;
+<<<<<<< Updated upstream
   const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null};
+=======
+  const startAbs=absoluteAltitude(battle,actor);
+  const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs,onDeck:actorOnDeck(actor)};
+>>>>>>> Stashed changes
   const known = new Map([[origin,start]]);
   const pending = [start];
   let best = pending[0];
   const trace = (cell) => {
     const path = [];
-    for (let step = cell; step.previous; step = step.previous) path.push({x:step.x,y:step.y,cost:step.cost});
+    for (let step = cell; step.previous; step = step.previous) {
+      path.push({x:step.x,y:step.y,cost:step.cost,onDeck:Boolean(step.onDeck),absolute:step.absolute});
+    }
     return {cost:cell.cost,path:path.reverse()};
   };
   let nextUnvisited = 0;
@@ -504,13 +583,37 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         const row = cell.y + dy;
         const next = keyAt(col,row);
         if ((!dx && !dy) || !footprintClear(battle,actor,col,row,board)) continue;
-        if (actorCells({...actor,...cell}).some(c=>crossesMapWall(board,c,{x:c.x+dx,y:c.y+dy},battle))) continue;
+        if (actorCells({...actor,...cell}).some(c=>crossesMapWall(board,c,{x:c.x+dx,y:c.y+dy},battle,{jump}))) continue;
         if (dx && dy && (!footprintClear(battle,actor,cell.x+dx,cell.y,board) || !footprintClear(battle,actor,cell.x,cell.y+dy,board))) continue;
         const crossed=others.filter(other=>overlaps({...actor,x:col,y:row},other));
         if (crossed.some(other=>other.side!==actor.side && Math.abs(sizeRank(other)-sizeRank(actor))<2)) continue;
+<<<<<<< Updated upstream
         const difficult = actorCells({...actor,x:col,y:row}).some(c=>battle.terrain[keyAt(c.x,c.y)]==='difficult'||battle.spellZones?.some(zone=>zone.difficult&&zone.cells.includes(keyAt(c.x,c.y)))) || crossed.length>0;
         const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0));
         const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell};
+=======
+        // Elevation: stay on current surface (lower vs pass-under deck). Jumps/fly transfer freely.
+        const fromAbs = Number.isFinite(cell.absolute)
+          ? cell.absolute
+          : (absoluteAltitude(battle, {...actor, x: cell.x, y: cell.y}));
+        const onDeck = Boolean(cell.onDeck) || (actorOnDeck(actor) && !cell.previous);
+        const toSurface = walkSurfaceAt(battle, col, row, fromAbs, { onDeck, jump });
+        if (toSurface == null) continue;
+        if (!jump && !canFly(actor) && !canStepUp(actor, fromAbs, toSurface)) continue;
+        const difficult = actorCells({...actor,x:col,y:row}).some(c=>{
+          const terrain=battle.terrain[keyAt(c.x,c.y)];
+          return terrain==='difficult'||terrain==='water'||battle.spellZones?.some(zone=>zone.difficult&&zone.cells.includes(keyAt(c.x,c.y)));
+        }) || crossed.length>0;
+        const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0));
+        const nextDeck = deckAt(battle, col, row);
+        const nextLower = lowerGroundAt(battle, col, row);
+        const nextAbsolute = canFly(actor) && flyingAbs(cell) > toSurface
+          ? flyingAbs(cell)
+          : toSurface;
+        const nextOnDeck = nextDeck != null && Math.abs(nextAbsolute - nextDeck) <= WALK_STEP_FT
+          && (jump || onDeck || nextAbsolute > nextLower + WALK_STEP_FT || Math.abs(fromAbs - nextDeck) <= WALK_STEP_FT);
+        const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell,absolute:nextAbsolute,onDeck:nextOnDeck};
+>>>>>>> Stashed changes
         if (cost > budget || known.has(next)&&compare(step,known.get(next))>=0) continue;
         known.set(next,step);
         pending.push(step);
@@ -523,11 +626,105 @@ export function approachPath(battle, actor, board, goal) {
   return findPath(battle,actor,null,null,board,false,{goal,budget:Math.max(90,moveLeft(battle,actor)+speedOf(actor))});
 }
 
+<<<<<<< Updated upstream
 export function previewMovement(battle, actor, x, y, board) {
+=======
+/** Preferred attack range (melee reach or normal ranged). */
+export function preferredStrikeRange(weapon) {
+  return weapon?.normalRange || weapon?.reach || 5;
+}
+
+/** Maximum attack range (melee reach or long ranged). */
+export function strikeRange(weapon) {
+  return weapon?.normalRange ? (weapon.longRange || weapon.normalRange) : (weapon?.reach || 5);
+}
+
+/**
+ * If the target is beyond strike range, move into the nearest square in range.
+ * Returns true when a move was started/completed. Opportunity attacks may leave
+ * battle.movement set — callers should queue the strike until movement clears.
+ */
+export function approachForStrike(battle, attacker, target, weapon, map) {
+  battle = turnView(battle, attacker);
+  assertTurn(battle, attacker);
+  if (!occupies(attacker) || !occupies(target)) error("Choose a target on the board.");
+  if (attacker.id === target.id) error("Choose a different target.");
+  const max = strikeRange(weapon);
+  const inRange = (from, range) => distanceFt(from, target) <= range && lineClear(battle, from, target, map);
+  if (inRange(attacker, max)) return false;
+  if (!moveLeft(battle, attacker)) error("The target is out of range.");
+  const preferred = preferredStrikeRange(weapon);
+  let path = approachPath(battle, attacker, map, (cell) => inRange(cell, preferred));
+  if ((!path || !path.cost) && preferred < max) {
+    path = approachPath(battle, attacker, map, (cell) => inRange(cell, max));
+  }
+  if (!path?.cost) error("No path into attack range.");
+  const budget = moveLeft(battle, attacker);
+  if (path.cost > budget) error("Not enough movement to get into attack range.");
+  const step = path.path.slice().reverse().find((cell) =>
+    cell.cost <= budget &&
+    !battle.actors.some((other) => other.id !== attacker.id && occupies(other) && overlaps({ ...attacker, ...cell }, other)));
+  if (!step) error("Not enough movement to get into attack range.");
+  moveToken(battle, attacker, step.x, step.y, map);
+  return true;
+}
+
+/**
+ * Move into interaction reach (doors, loot, features). `inReach(actorLike)` is true when
+ * close enough to act. Returns false if already in reach, true after moving.
+ * Combat may leave battle.movement set (OA) — queue the follow-up until it clears.
+ * Exploration walks with exploreToken (full path budget).
+ */
+export function approachForInteract(battle, actor, map, inReach) {
+  if (!occupies(actor)) error("Choose a character on the board.");
+  if (typeof inReach !== "function") error("Missing reach check.");
+  if (inReach(actor)) return false;
+
+  const exploration = !battle.round;
+  if (exploration) {
+    if (!actorIsUp(actor)) error("This character cannot move.");
+    if (incapacitated(actor)) error("This character is incapacitated.");
+  } else {
+    battle = turnView(battle, actor);
+    assertTurn(battle, actor);
+    if (!moveLeft(battle, actor)) error("Not enough movement to get within reach.");
+  }
+
+  const goal = (cell) => inReach({ ...actor, x: cell.x, y: cell.y });
+  const path = exploration
+    ? findPath(battle, actor, null, null, map, true, { goal, budget: Infinity })
+    : approachPath(battle, actor, map, goal);
+  if (!path?.cost) error("No path within reach.");
+
+  const freeStand = (cell) => !battle.actors.some((other) =>
+    other.id !== actor.id && occupies(other) && overlaps({ ...actor, ...cell }, other));
+
+  if (exploration) {
+    const dest = path.path.slice().reverse().find((cell) => goal(cell) && freeStand(cell));
+    if (!dest) error("No path within reach.");
+    exploreToken(battle, actor, dest.x, dest.y, map, (moving) => inReach(moving));
+    if (!inReach(actor)) error("Could not get within reach.");
+    return true;
+  }
+
+  const budget = moveLeft(battle, actor);
+  if (path.cost > budget) error("Not enough movement to get within reach.");
+  const step = path.path.slice().reverse().find((cell) =>
+    cell.cost <= budget && goal(cell) && freeStand(cell));
+  if (!step) error("Not enough movement to get within reach.");
+  moveToken(battle, actor, step.x, step.y, map);
+  return true;
+}
+
+export function previewMovement(battle, actor, x, y, board, {jump = false} = {}) {
+>>>>>>> Stashed changes
   battle=turnView(battle,actor);
   if (!actorIsUp(actor) || !occupies(actor) || incapacitated(actor) || battle.movement || x < 0 || y < 0 || x >= board.cols || y >= board.rows) return null;
   if (battle.round && !movementGroup(battle).includes(actor)) return null;
-  try {return findPath(battle, actor, x, y, board, battle.round === 0);} catch {return null;}
+  const budget = jump
+    ? Math.min(jumpReachFt(actor), battle.round ? moveLeft(battle, actor) : jumpReachFt(actor))
+    : (battle.round === 0 ? Infinity : moveLeft(battle, actor));
+  try {return findPath(battle, actor, x, y, board, !jump && battle.round === 0, {budget, jump});} catch {return null;}
 }
 
 export function exploreToken(battle, actor, x, y, board, stopAt) {
@@ -538,7 +735,19 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
   let distance = 0;
   for (const step of result.path) {
     advanceTime(battle,30/Math.max(5,speedOf(actor)));
+<<<<<<< Updated upstream
     const previousSquare={x:actor.x,y:actor.y};actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor);
+=======
+    const previousSquare={x:actor.x,y:actor.y};
+    const prevAbsolute=absoluteAltitude(battle,actor);
+    actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor,previousSquare);
+    resolveElevationAfterMove(battle, board, actor, {
+      prevAbsolute,
+      falling: true,
+      preferDeck: Boolean(step.onDeck),
+      fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
+    });
+>>>>>>> Stashed changes
     travelled.push({x:step.x,y:step.y});
     distance = step.cost;
     customZoneTriggers(battle,actor,'enter',previousSquare);refreshFollowZones(battle,actor,board);if(!actorIsUp(actor))break;
@@ -547,7 +756,8 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
     if (stopAt(actor)) break;
   }
   if (distance) {
-    log(battle,actor.name+" moves "+distance+" ft.");
+    // Keep move events for token motion; only spam the activity log in combat.
+    if (battle.round) log(battle,actor.name+" moves "+distance+" ft.");
     recordAction(battle,actor,{action:"Moved "+distance+" ft",kind:"move",distance,from,path:travelled});
   }
 }
@@ -591,8 +801,23 @@ function walkRemaining(battle, actor, board) {
       recordMovement();
       return;
     }
+<<<<<<< Updated upstream
     const previousSquare={x:actor.x,y:actor.y};actor.x = next.x;
     actor.y = next.y;customZoneTriggers(battle,actor,'enter',previousSquare);syncCarriedBody(battle,actor);refreshFollowZones(battle,actor,board);
+=======
+    const previousSquare={x:actor.x,y:actor.y};
+    const prevAbsolute=absoluteAltitude(battle,actor);
+    actor.x = next.x;
+    actor.y = next.y;
+    resolveElevationAfterMove(battle, board, actor, {
+      prevAbsolute,
+      // Jump applies authored drop-edge fall after the path; don't double-dip elevation falls mid-leap.
+      falling: walk.jump ? false : true,
+      preferDeck: Boolean(next.onDeck) || (walk.jump && deckAt(battle, next.x, next.y) != null),
+      fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
+    });
+    customZoneTriggers(battle,actor,'enter',previousSquare);syncCarriedBody(battle,actor,previousSquare);refreshFollowZones(battle,actor,board);
+>>>>>>> Stashed changes
     walk.index += 1;
     walk.passed = [];
     checkSpellTethers(battle,board);
@@ -605,7 +830,7 @@ function walkRemaining(battle, actor, board) {
       const movement = battle.earlyMovement ??= {};
       movement[actor.id] = (movement[actor.id] ?? 0)+distance;
     }
-    log(battle, actor.name + " moves " + distance + " ft.");
+    if (battle.round) log(battle, actor.name + " moves " + distance + " ft.");
     recordMovement();
   }
   battle.movement = null;
@@ -623,6 +848,77 @@ export function moveToken(battle, actor, x, y, board) {
   if (!result.cost) return;
   battle.movement = {actor:actor.id,path:result.path,index:0,passed:[]};
   walkRemaining(battle,actor,board);
+}
+
+function applyJumpLanding(battle, actor, landAbs) {
+  if (!Number.isFinite(landAbs)) return;
+  bindStandingSurface(battle, actor, landAbs, { preferDeck: true });
+  actor.absoluteAltitudeFt = landAbs;
+  const ground = groundUnder(battle, actor);
+  actor.altitudeFt = Math.max(0, landAbs - ground);
+  if (actor.altitudeFt === 0) delete actor.altitudeFt;
+  syncAbsoluteAltitude(battle, actor);
+  actor.absoluteAltitudeFt = landAbs;
+}
+
+function applyJumpFall(battle, actor, board, from, path) {
+  const height = jumpFallHeight(board, from, path, battle);
+  const land = jumpLandAltitude(board, from, path, battle);
+  let outcome = null;
+  if (height > 0) {
+    log(battle, actor.name + " leaps past a drop edge and falls " + height + " ft.");
+    outcome = fallingDamage(battle, actor, height, { slowFall: true });
+  }
+  if (Number.isFinite(land) && !actor.dead) {
+    applyJumpLanding(battle, actor, land);
+    log(battle, actor.name + " lands at " + land + " ft.");
+  } else if (!actor.dead && deckAt(battle, actor.x, actor.y) != null) {
+    // Jump onto a pass-under deck with no authored land altitude still mounts the bridge.
+    const deck = deckAt(battle, actor.x, actor.y);
+    bindStandingSurface(battle, actor, deck, { preferDeck: true });
+    log(battle, actor.name + " lands on the deck at " + deck + " ft.");
+  }
+  return outcome;
+}
+
+/** Jump toward a square — can cross drop edges; applies authored onJump outcomes. */
+export function jumpToken(battle, actor, x, y, board) {
+  battle = turnView(battle, actor);
+  if (battle.movement) error("Resolve the opportunity attack before continuing.");
+  if (battle.classReaction) error("Resolve Deflect Missiles before jumping.");
+  if (battle.round && !movementGroup(battle).includes(actor)) error("This character cannot jump at the current initiative.");
+  if (!actorIsUp(actor) || !occupies(actor)) error("This character cannot jump.");
+  if (incapacitated(actor)) error("This character is incapacitated.");
+  const reach = jumpReachFt(actor);
+  const budget = battle.round ? Math.min(reach, moveLeft(battle, actor)) : reach;
+  if (budget < 5) error("Not enough movement left to jump.");
+  const from = { x: actor.x, y: actor.y };
+  const result = findPath(battle, actor, x, y, board, false, { budget, jump: true });
+  if (!result) error("That square is beyond jump reach, blocked, or the drop edge forbids jumping.");
+  if (!result.cost) return;
+  if (battle.round) {
+    battle.movement = { actor: actor.id, path: result.path, index: 0, passed: [], jump: true };
+    walkRemaining(battle, actor, board);
+  } else {
+    const travelled = [];
+    for (const step of result.path) {
+      const previousSquare = { x: actor.x, y: actor.y };
+      const prevAbsolute = absoluteAltitude(battle, actor);
+      actor.x = step.x; actor.y = step.y; syncCarriedBody(battle, actor, previousSquare);
+      resolveElevationAfterMove(battle, board, actor, {
+        prevAbsolute,
+        falling: false,
+        preferDeck: Boolean(step.onDeck) || deckAt(battle, step.x, step.y) != null,
+        fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
+      });
+      travelled.push({ x: step.x, y: step.y });
+      customZoneTriggers(battle, actor, "enter", previousSquare); refreshFollowZones(battle, actor, board);
+      if (!actorIsUp(actor)) break;
+    }
+    log(battle, actor.name + " jumps " + result.cost + " ft.");
+    recordAction(battle, actor, { action: "Jumped " + result.cost + " ft", kind: "jump", distance: result.cost, from, path: travelled });
+  }
+  if (actorIsUp(actor)) applyJumpFall(battle, actor, board, from, result.path);
 }
 
 export function opportunity(battle) {
@@ -723,6 +1019,7 @@ function damageTrait(records,type,properties) {
 }
 
 export function applyDamage(battle, actor, rawDamage, type, critical = false, random = Math.random, source, properties = {}) {
+  const wasDead = actor.dead;
   let damage = Math.max(0, rawDamage);
   // A reaction such as Absorb Elements may change the creature's resistances before the damage lands.
   if (damage > 0 && actor.reactions?.length && !properties.noReaction) fireReactions(battle,'damage',{reactor:actor,source,damageType:type,amount:damage,properties,map:properties.map},random);
@@ -778,7 +1075,13 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
     }
   }
   if (damage && actorIsUp(actor)) repeatConditionSaves(battle,actor,'damaged',random);
-  if(actor.dead && before>0){actor.defeatedAt=Date.now();actor.finalBlow=source?.id;awardDefeatXP(battle,actor,source,log);}
+  if (actor.dead && !wasDead && remaining > 0) {
+    actor.defeatedAt = Math.max(Date.now(),(actor.resurrectedAt ?? 0) + 1);
+    if (before > 0) {
+      actor.finalBlow = source?.id;
+      awardDefeatXP(battle,actor,source,log);
+    }
+  }
   if((actor.dead || actor.hp===0) && actor.carrying){const body=battle.actors.find(body=>body.id===actor.carrying);if(body){body.carriedBy=null;body.x=actor.x;body.y=actor.y;}actor.carrying=null;}
   if((actor.dead || actor.hp===0) && actor.dragging){const body=battle.actors.find(body=>body.id===actor.dragging);if(body){body.draggedBy=null;body.x=actor.x;body.y=actor.y;}actor.dragging=null;}
   const outcome={damage,absorbed,defeated:actor.dead,unconscious:!actor.dead && actor.hp===0 && before>0};
@@ -849,16 +1152,31 @@ export function deathSave(battle, actor, random = Math.random) {
   return withActionEvent(battle,actor,{action:"Death saving throw",kind:"save"},() => resolveDeathSave(battle,actor,random));
 }
 
-function resolveDeathSave(battle, actor, random) {
-  if (!battle.round || currentActor(battle)?.id !== actor.id || !actor.resolveDeath ||
-      actor.hp !== 0 || actor.dead || actor.stable || !canTakeTurn(battle,actor) || battle.deathRolled) error("This character cannot make a death save right now.");
+export function recoverDownedCharacter(battle, actor, {assisted = false, random = Math.random} = {}) {
+  if (battle.round || actor.dead || actor.hp!==0 || !actor.resolveDeath) error("This character cannot recover right now.");
+  if (!actor.stable && !assisted) return withActionEvent(battle,actor,{action:"Death saving throw",kind:"save"},
+    () => resolveDeathSave(battle,actor,random,true));
+  advanceTime(battle,3600*rollDice("1d4",{random}).total);
+  heal(actor,1);
+  log(battle,actor.name + " wakes with 1 HP.");
+}
+
+function resolveDeathSave(battle, actor, random, outsideCombat = false) {
+  if (!actor.resolveDeath || actor.hp !== 0 || actor.dead || actor.stable ||
+      !outsideCombat && (!battle.round || currentActor(battle)?.id !== actor.id || !canTakeTurn(battle,actor) || battle.deathRolled)) {
+    error("This character cannot make a death save right now.");
+  }
   const result = savingThrow(actor,null,{random});
-  battle.deathRolled = true;
+  if (!outsideCombat) battle.deathRolled = true;
   if (result.kept === 20) heal(actor, 1);
   else if (result.kept === 1) actor.failures += 2;
   else if (result.total >= 10) actor.successes += 1;
   else actor.failures += 1;
-  if (actor.failures >= 3) actor.dead = true;
+  if (actor.failures >= 3) {
+    actor.dead = true;
+    actor.defeatedAt = Math.max(Date.now(),(actor.resurrectedAt ?? 0) + 1);
+    captureImpact(battle,actor,{amount:0,defeated:true});
+  }
   if (actor.successes >= 3) {
     actor.stable = true;
     actor.successes = 0;

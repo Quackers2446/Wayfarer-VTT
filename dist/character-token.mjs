@@ -105,8 +105,26 @@ export async function localTokenBlob(id) {
   return blob;
 }
 
-export async function uploadSessionToken(session,id) {
-  const blob = await localTokenBlob(id);
+/** Find the exact image bytes on this device, in the source room, or in the player's account. */
+export async function sharedTokenBlob(session,id) {
+  if (!tokenIdPattern.test(id) || !sessionIdPattern.test(session)) return null;
+  const local = await verifiedImage(id);
+  if (local) return local;
+  const response = await fetch(tokenURL(session,id),{signal:AbortSignal.timeout(12000)});
+  if (response.ok) {
+    const blob = await response.blob();
+    if (imageTypes.has(blob.type) && await matchesId(id,blob)) {
+      await storedImage(id,blob).catch(() => null);
+      return blob;
+    }
+  }
+  const account = await accountTokenImage(id,AbortSignal.timeout(12000)).catch(() => null);
+  if (!account && response.status >= 500) throw new Error("The room token image could not be loaded. Try opening the room again.");
+  return account;
+}
+
+export async function uploadSessionToken(session,id,blob) {
+  blob ??= await localTokenBlob(id);
   const response = await fetch(tokenURL(session,id),{method:"PUT",body:blob,signal:AbortSignal.timeout(12000)});
   if (!response.ok) {
     const error = await response.json().catch(() => null);

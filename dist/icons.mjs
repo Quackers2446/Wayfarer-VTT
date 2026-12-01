@@ -24,6 +24,8 @@ const paths = {
   fit: '<path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/><rect x="7" y="8" width="10" height="8" rx="1"/>',
   target: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
   mountain: '<path d="m2 19 8-12 4 6 2-3 6 9H2zm6-9 2 2 2-2"/>',
+  // Arc leap for Jump — reads distinctly from footprints Move.
+  jump: '<path d="M4 18c4-9 12-9 16 0"/><path d="M5 18h2M17 18h2"/><path d="m14 7 3-3 3 3"/>',
   search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
   check: '<path d="m5 12 4 4L19 6"/>',

@@ -1,5 +1,5 @@
 import {escape} from './format.mjs';
-import {sessionCode,sessionHash} from './multiplayer.mjs';
+import {sessionCode,sessionHash,rememberedHubSession} from './multiplayer.mjs';
 const key='wayfarer-rooms-v1';
 let cached=[];
 try {const value=JSON.parse(localStorage.getItem(key));if(Array.isArray(value))cached=value.filter(room=>sessionCode(room.id));}catch{}
@@ -17,8 +17,20 @@ export function rememberRooms(rooms,{authoritative=false}={}) {
 }
 export function forgetRoom(id){
   cached=cached.filter(room=>room.id!==id);
-  try{localStorage.setItem(key,JSON.stringify(cached));if(localStorage.getItem('wayfarer-last-session-v1')===id)localStorage.removeItem('wayfarer-last-session-v1');}catch{}
+  try{
+    localStorage.setItem(key,JSON.stringify(cached));
+    if(localStorage.getItem('wayfarer-last-session-v1')===id)localStorage.removeItem('wayfarer-last-session-v1');
+    if(localStorage.getItem('wayfarer-hub-session-v1')===id)rememberedHubSession(null);
+  }catch{}
   return knownRooms();
+}
+
+/** Format a room activity timestamp for lists. */
+export function roomActivityLabel(room){
+  const value=Math.max(room?.updatedAt||0,room?.lastVisited||0);
+  if(!value)return 'recently';
+  try{return new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(value);}
+  catch{return 'recently';}
 }
 export function rememberRoom(id,map,state) {
   const room=state.room ?? {};

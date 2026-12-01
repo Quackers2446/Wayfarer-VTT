@@ -1,10 +1,19 @@
+<<<<<<< Updated upstream
 import {gridGeometry} from './map-grid.mjs';
 import {newBattle,canStand} from './combat.mjs';
+=======
+import {cellAt, gridGeometry} from './map-grid.mjs';
+import {canStand, placeToken} from './combat.mjs';
+>>>>>>> Stashed changes
 import {startingRegion,regionCells} from './encounters.mjs';
 
 // One canonical battle/character ledger belongs to a room. Scenes contain only
 // physical map data; they never contain another battle, party, XP or inventory.
+<<<<<<< Updated upstream
 export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork'];
+=======
+export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision'];
+>>>>>>> Stashed changes
 const clone=value=>structuredClone(value);
 const savedMap=map=>({...map,regions:map.regions.map(region=>({...region,entry:region.entry?{name:region.entry.name,entries:(region.entry.entries??[]).filter(entry=>entry?.type==='insetReadaloud')}:undefined}))});
 export function roomMapChoices(state,available=[]){
@@ -52,8 +61,22 @@ export function travelRoom(state,nextMap){
  for(const body of next.battle.actors)if(attached.has(body.id)){body.sceneKey=nextMap.key;if(!active.actors.some(actor=>actor.id===body.id))active.actors.push(body);}
  for(const actor of party){actor.x=null;actor.y=null;}
  const entrance=startingRegion(nextMap),candidates=entrance?regionCells(nextMap,entrance):Array.from({length:nextMap.cols*nextMap.rows},(_,i)=>({x:i%nextMap.cols,y:Math.floor(i/nextMap.cols)}));
+<<<<<<< Updated upstream
  for(const actor of party){
   const remembered=scene?.partyPositions?.[actor.id],cell=[...(remembered?.x!=null?[remembered]:[]),...candidates].find(cell=>canStand(active,actor,cell.x,cell.y,nextMap));
+=======
+ const arrival=defaultSpawn(active);
+ const entranceCenter=entrance && cellAt(nextMap,
+  entrance.points.reduce((sum,[x])=>sum+x,0)/entrance.points.length,
+  entrance.points.reduce((sum,[,y])=>sum+y,0)/entrance.points.length);
+ for(const actor of party){
+  const remembered=scene?.partyPositions?.[actor.id];
+  const stand=({x,y})=>canStand(active,actor,x,y,nextMap);
+  const cell=(remembered?.x!=null && remembered.y!=null && stand(remembered) ? remembered : null)
+   ?? cellsNearSpawn(arrival,nextMap,stand)
+   ?? candidates.find(stand)
+   ?? cellsNearSpawn(entranceCenter,nextMap,stand);
+>>>>>>> Stashed changes
   if(!cell)throw Error('There is no open arrival space for the party on this map.');
   actor.x=cell.x;actor.y=cell.y;
   const body=active.actors.find(body=>body.id===actor.carrying||body.id===actor.dragging);if(body){body.x=actor.x;body.y=actor.y;}

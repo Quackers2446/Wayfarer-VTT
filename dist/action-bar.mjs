@@ -154,7 +154,7 @@ export function entryReason(actor,battle,entry,canAct=true) {
   if(entry.mode==="move") return battle.round && moveLeft(battle,actor)<=0 ? "No movement remains." : "";
   if(entry.mode==="passive") return entry.resource && !entry.toggled && !(actor.resources?.[entry.resource]?.current>=entry.cost) ? "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining." : "";
   if(!battle.round) {
-    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
+    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
     if(entry.mode==="feature") return "Use this class ability during combat.";
   }
   if(entry.mode==="weapon" && battle.round) {
@@ -190,6 +190,7 @@ export function entryReason(actor,battle,entry,canAct=true) {
   if(entry.mode==="potion" && handsOccupied(actor)) return "Dragging occupies your hands. Drop the creature first.";
   if(entry.mode==="potion" && !entry.usable) return "This item has no uses left.";
   if(entry.mode==="common" && entry.actionId==="stand" && moveLeft(battle,actor)<speedOf(actor)/2) return "Standing requires half your movement speed.";
+  if(entry.actionId==="jump" && battle.round && moveLeft(battle,actor)<5) return "Not enough movement left to jump.";
   if(entry.mode==="weapon" && handsOccupied(actor)) return "Dragging occupies your hands. Drop the creature first.";
   if(entry.mode==="weapon" && !entry.usable) return "Complete this weapon’s attack bonus and damage in your sheet.";
   return "";
@@ -199,7 +200,10 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   battle=turnView(battle,actor);
   if(!actor) return [];
   const entries=[{id:"common:move",name:"Move",mode:"move",tab:"common",timing:"move",symbol:"footprints",
-    description:"Select a square on the map. Movement is free outside combat; in combat, your path shows the distance and movement remaining."}];
+    description:"Select a square on the map. Movement is free outside combat; in combat, your path shows the distance and movement remaining."},
+    // mode "move" so explore/combat movement gates match Move; actionId still selects jump aiming.
+    {id:"common:jump",actionId:"jump",name:"Jump",mode:"move",tab:"common",timing:"move",instant:false,symbol:"jump",
+    description:"Leap up to your Strength score in feet (spends movement). Can cross drop edges; authored edges may make you fall, block the jump, or let you cross safely."}];
   for(const [index,entry] of list.entries()) {
     if(entry.mode==="custom") continue;
     const data=entry.data;

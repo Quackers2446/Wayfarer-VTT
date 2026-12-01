@@ -17,3 +17,33 @@ assert.equal(states.get(ids[0]).state.battle.actors[0].tokenImage,undefined);
 assert.equal(states.get(ids[1]).state.battle.sheets['party:hero'].tokenImage,undefined);
 assert.equal(states.get(ids[2]).state.battle.actors[0].tokenImage,'old');assert(!writes.includes(ids[2]));
 console.log('Cross-room token removal, sheet syncing, current-room exclusion and revision-conflict preservation verified.');
+
+const {sharedTokenBlob,uploadSessionToken}=await import('../dist/character-token.mjs');
+const image=new Blob(['shared token bytes'],{type:'image/png'});
+const hash=Buffer.from(await crypto.subtle.digest('SHA-256',await image.arrayBuffer())).toString('hex');
+const sourcePath=`/api/sessions/${ids[0]}/tokens/${hash}`;
+const targetPath=`/api/sessions/${ids[1]}/tokens/${hash}`;
+const accountPath=`/api/account/tokens/${hash}`;
+const requests=[];
+let roomImage=image,accountImage=null;
+globalThis.fetch=async (url,init={})=>{
+ requests.push(url);
+ if(url===targetPath){
+  assert.equal(init.method,'PUT');
+  assert.deepEqual(await init.body.arrayBuffer(),await image.arrayBuffer());
+  return new Response(null,{status:204});
+ }
+ assert.ok(url===sourcePath || url===accountPath);
+ const blob=url===sourcePath ? roomImage : accountImage;
+ return blob ? new Response(blob) : new Response(null,{status:404});
+};
+const shared=await sharedTokenBlob(ids[0],hash);
+assert.deepEqual(await shared.arrayBuffer(),await image.arrayBuffer());
+assert.deepEqual(requests,[sourcePath]);
+await uploadSessionToken(ids[1],hash,shared);
+assert.deepEqual(requests,[sourcePath,targetPath]);
+roomImage=new Blob(['different'],{type:'image/png'});
+assert.equal(await sharedTokenBlob(ids[0],hash),null);
+accountImage=image;
+assert.deepEqual(await (await sharedTokenBlob(ids[0],hash)).arrayBuffer(),await image.arrayBuffer());
+console.log('Source-room tokens can be copied without a local original, with hash verification and account fallback.');

@@ -17,7 +17,23 @@ const GAIN_TIME_CONSTANT = 0.08;
 const SPEAK_THRESHOLD = 0.018;
 const SPEAK_HOLD_MS = 450;
 const LINK_RETRY_MS = 4500;
-const LINK_RETRY_COOLDOWN_MS = 5000;
+const LINK_RETRY_COOLDOWN_MS = 12000;
+const RECOVER_BASE_MS = 8000;
+const RECOVER_MAX_MS = 60000;
+
+/** UUID for Chromium + Firefox (randomUUID or getRandomValues fallback). */
+function newRegistrationId() {
+  try {
+    if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
+  } catch { /* fall through */ }
+  const bytes = new Uint8Array(16);
+  if (globalThis.crypto?.getRandomValues) crypto.getRandomValues(bytes);
+  else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 
 function gridPos(actor, motion) {
   if (!actor || actor.x == null || actor.y == null) return null;
@@ -180,6 +196,7 @@ export function createSpatialVoice(sessionId, controller) {
   let turnReady = null;
   let turnReason = "";
   let cursor = 0;
+  let liveCursor = 0;
   let timer;
   let pollBusy = false;
   let stopped = false;
@@ -191,6 +208,9 @@ export function createSpatialVoice(sessionId, controller) {
   let masterGain;
   let iceServers = FALLBACK_ICE;
   let iceFetchedAt = 0;
+  let iceRefreshPromise = null;
+  const seenSignalIds = [];
+  const seenSignalSet = new Set();
   let battleRef = null;
   let motionRef = null;
   let playersRef = [];
@@ -437,20 +457,127 @@ export function createSpatialVoice(sessionId, controller) {
     paintSpeaking();
   }
 
+<<<<<<< Updated upstream
   async function signal(to, kind, payload) {
     await postVoice(sessionId, {
       controller,
       action: "signal",
       signal: {to, kind, payload, signalId: crypto.randomUUID()},
     });
+=======
+  function openVoicePanel() {
+    setChannelHidden(false);
+    render();
+    void poll();
+    try {
+      channel.scrollIntoView?.({block: "nearest", inline: "nearest"});
+    } catch {}
+  }
+
+  let liveChannel = null;
+  let livePollPaused = false;
+  let activeRegistrationId = "";
+
+  async function rejoinHttpVoice(epoch) {
+    const registrationId = newRegistrationId();
+    const result = await postVoice(sessionId, {
+      controller, action: "join", muted, deafened, registrationId,
+    });
+    // Leave (or a newer join) may have completed while this request was in flight.
+    if (epoch !== joinEpoch || !joined || stopped) {
+      // Scoped leave: only removes this registrationId, never a newer join's seat.
+      try {await postVoice(sessionId, {controller, action: "leave", registrationId});} catch {}
+      return null;
+    }
+    activeRegistrationId = registrationId;
+    liveChannel?.setVoiceState?.({ muted, deafened, join: true, registrationId });
+    liveChannel?.sendVoice?.("join", { muted, deafened, registrationId });
+    return result;
+  }
+
+  async function withVoiceRegistration(action) {
+    const epoch = joinEpoch;
+    try {
+      return await action();
+    } catch (error) {
+      // RoomSync may have aged out presence after the live socket dropped.
+      if (epoch !== joinEpoch || !joined || stopped || error.status !== 409) throw error;
+      const restored = await rejoinHttpVoice(epoch);
+      if (restored == null || epoch !== joinEpoch || !joined || stopped) {
+        const stale = new Error("Voice registration cancelled.");
+        stale.status = 409;
+        throw stale;
+      }
+      return action();
+    }
+  }
+
+  async function signal(to, kind, payload) {
+    const signal = {to, kind, payload, signalId: crypto.randomUUID()};
+    if (liveChannel?.connected && liveChannel.sendVoice("signal", { signal, muted, deafened })) return;
+    await withVoiceRegistration(() =>
+      postVoice(sessionId, { controller, action: "signal", signal }));
+>>>>>>> Stashed changes
   }
 
   async function publishState() {
     if (!joined) return;
+<<<<<<< Updated upstream
     await postVoice(sessionId, {controller, action: "state", muted, deafened});
   }
 
   function closePeer(id) {
+=======
+    liveChannel?.setVoiceState?.({
+      muted, deafened, join: true,
+      ...(activeRegistrationId ? { registrationId: activeRegistrationId } : {}),
+    });
+    if (liveChannel?.connected && liveChannel.sendVoice("state", { muted, deafened })) return;
+    await withVoiceRegistration(() =>
+      postVoice(sessionId, {controller, action: "state", muted, deafened}));
+  }
+
+  function rememberSignalId(signalId) {
+    if (typeof signalId !== "string" || !signalId) return false;
+    if (seenSignalSet.has(signalId)) return true;
+    seenSignalSet.add(signalId);
+    seenSignalIds.push(signalId);
+    while (seenSignalIds.length > 400) {
+      const old = seenSignalIds.shift();
+      seenSignalSet.delete(old);
+    }
+    return false;
+  }
+
+  function clearSignalMemory() {
+    seenSignalIds.length = 0;
+    seenSignalSet.clear();
+  }
+
+  function applyLiveVoice(msg) {
+    if (!msg || stopped) return;
+    // Roster frames must not move the HTTP replay cursor — only ordered inbox polls do.
+    if (Array.isArray(msg.members)) syncMembers(msg.members);
+    if (joined && Array.isArray(msg.signals) && msg.signals.length) {
+      for (const message of msg.signals) void handleSignal(message);
+    }
+    ensureFrame();
+  }
+
+  function attachLive(live) {
+    liveChannel = live || null;
+    livePollPaused = Boolean(live?.connected);
+    // Only voice-joined tabs publish voice on the game hello/heartbeat.
+    if (joined) {
+      live?.setVoiceState?.({
+        muted, deafened, join: true,
+        ...(activeRegistrationId ? { registrationId: activeRegistrationId } : {}),
+      });
+    } else live?.setVoiceState?.(null);
+  }
+
+  function closePeer(id, {preserveRetry = false} = {}) {
+>>>>>>> Stashed changes
     const peer = peers.get(id);
     if (!peer) return;
     peer.closed = true;
@@ -463,6 +590,10 @@ export function createSpatialVoice(sessionId, controller) {
     peers.delete(id);
     speakingUntil.delete(id);
     signalQueues.delete(id);
+    if (!preserveRetry) {
+      recoverCooldown.delete(id);
+      recoverAttempts.delete(id);
+    }
   }
 
   function setPeerGain(peer, target) {
@@ -531,15 +662,48 @@ export function createSpatialVoice(sessionId, controller) {
 
   const signalQueues = new Map();
   const recoverCooldown = new Map();
+  const recoverAttempts = new Map();
 
-  async function flushIce(peer) {
+  function bufferIce(peer, negotiationId, candidate) {
+    const key = negotiationId || "";
+    let list = peer.iceByNeg.get(key);
+    if (!list) {
+      list = [];
+      peer.iceByNeg.set(key, list);
+    }
+    list.push(candidate);
+  }
+
+  async function flushIce(peer, negotiationId = peer.negotiationId) {
     if (!peer?.remoteSet || !peer.pc.remoteDescription) return;
-    const pending = peer.iceBuffer.splice(0);
+    const key = negotiationId || "";
+    const pending = peer.iceByNeg.get(key) || [];
+    peer.iceByNeg.delete(key);
     for (const candidate of pending) {
       try {await peer.pc.addIceCandidate(candidate);} catch (error) {
         if (!peer.ignoreOffer) console.warn("ICE candidate rejected", error);
       }
     }
+  }
+
+  function beginNegotiation(peer) {
+    peer.negotiationId = crypto.randomUUID();
+    peer.remoteSet = false;
+    peer.iceByNeg.clear();
+    return peer.negotiationId;
+  }
+
+  function descriptionWithNeg(desc, negotiationId) {
+    return {type: desc.type, sdp: desc.sdp, negotiationId};
+  }
+
+  function parseDescription(payload) {
+    if (!payload || typeof payload !== "object") return {desc: payload, negotiationId: null};
+    const {negotiationId = null, negotiation: _legacy, ...desc} = payload;
+    return {
+      desc,
+      negotiationId: typeof negotiationId === "string" && negotiationId ? negotiationId : null,
+    };
   }
 
   function makePeer(id) {
@@ -552,7 +716,8 @@ export function createSpatialVoice(sessionId, controller) {
       makingOffer: false,
       ignoreOffer: false,
       remoteSet: false,
-      iceBuffer: [],
+      iceByNeg: new Map(),
+      negotiationId: null,
       reconnecting: false,
       closed: false,
       born: Date.now(),
@@ -563,13 +728,17 @@ export function createSpatialVoice(sessionId, controller) {
     pc.onnegotiationneeded = () => {
       if (peer.closed || peers.get(id) !== peer || !joined || stopped) return;
       // Impolite peer drives offers; polite waits and answers (perfect negotiation).
-      if (peer.polite) return;
+      if (peer.polite || peer.negotiationId || peer.makingOffer || peer.reconnecting) return;
       void renegotiate(id).catch(() => {});
     };
     pc.onicecandidate = (event) => {
-      if (peer.closed) return;
+      if (peer.closed || !peer.negotiationId) return;
+      const negotiationId = peer.negotiationId;
       // null candidate marks end-of-candidates; still forward so the remote can complete checks
-      void signal(id, "ice", event.candidate ? event.candidate.toJSON() : null).catch(() => {});
+      const payload = event.candidate
+        ? {...event.candidate.toJSON(), negotiationId}
+        : {candidate: null, negotiationId};
+      void signal(id, "ice", payload).catch(() => {});
     };
     pc.ontrack = (event) => {
       attachRemote(id, event.streams[0] ?? new MediaStream([event.track]));
@@ -580,6 +749,8 @@ export function createSpatialVoice(sessionId, controller) {
       const state = pc.connectionState;
       if (state === "failed") void recoverPeer(id).catch(() => {});
       else if (state === "connected" || state === "completed") {
+        recoverAttempts.delete(id);
+        recoverCooldown.delete(id);
         if (status === "Voice reconnecting…" || status === "Connecting audio…") {
           status = "";
         }
@@ -626,25 +797,31 @@ export function createSpatialVoice(sessionId, controller) {
 
   async function recoverPeer(id) {
     const peer = peers.get(id);
-    if (!peer || peer.reconnecting || peer.closed || !joined || stopped) return;
+    if (!peer || peer.reconnecting || peer.makingOffer || peer.closed || !joined || stopped) return;
+    const attempt = recoverAttempts.get(id) || 0;
+    const wait = Math.min(RECOVER_MAX_MS, RECOVER_BASE_MS * (2 ** Math.min(attempt, 3)));
+    const jittered = Math.floor(wait * (0.75 + Math.random() * 0.5));
     const last = recoverCooldown.get(id) ?? 0;
-    if (Date.now() - last < 2500) return;
+    if (Date.now() - last < jittered) return;
     recoverCooldown.set(id, Date.now());
+    recoverAttempts.set(id, attempt + 1);
     peer.reconnecting = true;
     status = "Voice reconnecting…";
     render();
     try {
-      await refreshIce(true);
+      // Reuse cached TURN unless credentials are stale — forced refresh on every fail burns quota.
+      await refreshIce(false);
       if (!joined || stopped || peers.get(id) !== peer || peer.closed) return;
       // Prefer ICE restart in-place; tear down only if restart isn't possible.
       const canRestart = peer.pc.remoteDescription && peer.pc.signalingState === "stable";
       if (canRestart && !peer.polite) {
         try {
           peer.makingOffer = true;
+          const negotiationId = beginNegotiation(peer);
           const offer = await peer.pc.createOffer({iceRestart: true});
           if (peers.get(id) !== peer || peer.closed) return;
           await peer.pc.setLocalDescription(offer);
-          await signal(id, "offer", peer.pc.localDescription);
+          await signal(id, "offer", descriptionWithNeg(peer.pc.localDescription, negotiationId));
           return;
         } catch {
           // fall through to full rebuild
@@ -655,7 +832,8 @@ export function createSpatialVoice(sessionId, controller) {
         // Impolite peer drives the restart; wait for their offer.
         return;
       }
-      closePeer(id);
+      // Keep retry backoff across rebuild so a flaky peer cannot storm offers.
+      closePeer(id, {preserveRetry: true});
       if (!joined || stopped) return;
       if (controller > id) await renegotiate(id);
       else makePeer(id);
@@ -667,25 +845,54 @@ export function createSpatialVoice(sessionId, controller) {
 
   async function refreshIce(force = false) {
     if (!force && iceFetchedAt && Date.now() - iceFetchedAt < ICE_REFRESH_MS) return;
-    try {
-      const result = await postVoice(sessionId, {controller, action: "ice"});
-      if (Array.isArray(result.iceServers) && result.iceServers.length) {
-        iceServers = result.iceServers;
-        iceFetchedAt = Date.now();
-        if (result.turn != null) {
-          turnReady = result.turn !== false;
-          turnReason = result.turnReason || "";
+    if (iceRefreshPromise) return iceRefreshPromise;
+    iceRefreshPromise = (async () => {
+      try {
+        const result = await postVoice(sessionId, {controller, action: "ice"});
+        if (Array.isArray(result.iceServers) && result.iceServers.length) {
+          iceServers = result.iceServers;
+          iceFetchedAt = Date.now();
+          if (result.turn != null) {
+            turnReady = result.turn !== false;
+            turnReason = result.turnReason || "";
+          }
+          for (const peer of peers.values()) {
+            try {peer.pc.setConfiguration({iceServers});} catch {}
+          }
         }
-        for (const peer of peers.values()) {
-          try {peer.pc.setConfiguration({iceServers});} catch {}
-        }
+      } catch {
+        /* keep prior ICE */
+      } finally {
+        iceRefreshPromise = null;
       }
-    } catch {}
+    })();
+    return iceRefreshPromise;
+  }
+
+  function iceCandidateFromPayload(payload) {
+    if (payload == null) return null;
+    if (typeof payload === "object" && ("negotiationId" in payload || "negotiation" in payload)) {
+      if (payload.candidate === null && Object.keys(payload).every((key) =>
+        key === "candidate" || key === "negotiationId" || key === "negotiation")) return null;
+      const {negotiationId: _id, negotiation: _neg, ...candidate} = payload;
+      if (candidate.candidate == null && candidate.sdpMid == null && candidate.sdpMLineIndex == null) {
+        return null;
+      }
+      return candidate;
+    }
+    return payload;
+  }
+
+  function iceNegotiationIdFromPayload(payload) {
+    if (payload && typeof payload === "object" && typeof payload.negotiationId === "string" && payload.negotiationId) {
+      return payload.negotiationId;
+    }
+    return null;
   }
 
   async function renegotiate(id, {iceRestart = false} = {}) {
     let peer = makePeer(id);
-    if (!peer || peer.polite || peer.closed) return;
+    if (!peer || peer.polite || peer.closed || peer.makingOffer) return;
     try {
       peer.makingOffer = true;
       peer.lastOfferAt = Date.now();
@@ -694,9 +901,9 @@ export function createSpatialVoice(sessionId, controller) {
         try {
           await peer.pc.setLocalDescription({type: "rollback"});
           peer.remoteSet = false;
-          peer.iceBuffer.length = 0;
+          peer.iceByNeg.clear();
         } catch {
-          closePeer(id);
+          closePeer(id, {preserveRetry: true});
           if (!joined || stopped) return;
           peer = makePeer(id);
           if (!peer || peer.polite || peer.closed) return;
@@ -704,11 +911,12 @@ export function createSpatialVoice(sessionId, controller) {
           peer.lastOfferAt = Date.now();
         }
       }
+      const negotiationId = beginNegotiation(peer);
       const offer = await peer.pc.createOffer(iceRestart ? {iceRestart: true} : undefined);
       if (peer.closed || peers.get(id) !== peer) return;
       if (peer.pc.signalingState !== "stable" && peer.pc.signalingState !== "have-local-offer") return;
       await peer.pc.setLocalDescription(offer);
-      await signal(id, "offer", peer.pc.localDescription);
+      await signal(id, "offer", descriptionWithNeg(peer.pc.localDescription, negotiationId));
     } finally {
       if (peer) peer.makingOffer = false;
     }
@@ -725,26 +933,52 @@ export function createSpatialVoice(sessionId, controller) {
         const offerCollision = peer.makingOffer || peer.pc.signalingState !== "stable";
         peer.ignoreOffer = !peer.polite && offerCollision;
         if (peer.ignoreOffer) return;
-        // Drop candidates collected against a previous remote description / glare loser.
-        peer.iceBuffer.length = 0;
-        await peer.pc.setRemoteDescription(payload);
+        const {desc, negotiationId} = parseDescription(payload);
+        // Adopt the offerer's ID so rebuilds on either side stay aligned.
+        peer.negotiationId = negotiationId || peer.negotiationId || crypto.randomUUID();
+        for (const key of [...peer.iceByNeg.keys()]) {
+          if (key && key !== peer.negotiationId) peer.iceByNeg.delete(key);
+        }
+        await peer.pc.setRemoteDescription(desc);
         peer.remoteSet = true;
-        await flushIce(peer);
+        await flushIce(peer, peer.negotiationId);
+        await flushIce(peer, ""); // legacy candidates that arrived before negotiation IDs
         const answer = await peer.pc.createAnswer();
         await peer.pc.setLocalDescription(answer);
-        await signal(from, "answer", peer.pc.localDescription);
+        await signal(from, "answer", descriptionWithNeg(peer.pc.localDescription, peer.negotiationId));
       } else if (kind === "answer") {
         if (peer.pc.signalingState !== "have-local-offer") return;
-        await peer.pc.setRemoteDescription(payload);
+        const {desc, negotiationId} = parseDescription(payload);
+        if (negotiationId && peer.negotiationId && negotiationId !== peer.negotiationId) return;
+        await peer.pc.setRemoteDescription(desc);
         peer.remoteSet = true;
-        await flushIce(peer);
+        await flushIce(peer, peer.negotiationId);
+        await flushIce(peer, "");
       } else if (kind === "ice") {
         if (peer.ignoreOffer) return;
-        if (!peer.remoteSet || !peer.pc.remoteDescription) peer.iceBuffer.push(payload ?? null);
-        else {
-          try {await peer.pc.addIceCandidate(payload ?? null);} catch (error) {
-            if (!peer.ignoreOffer) throw error;
+        const negotiationId = iceNegotiationIdFromPayload(payload);
+        const candidate = iceCandidateFromPayload(payload);
+        // Legacy peers omit negotiationId — apply against the active remote description.
+        if (!negotiationId) {
+          if (peer.remoteSet && peer.pc.remoteDescription) {
+            try {await peer.pc.addIceCandidate(candidate);} catch (error) {
+              if (!peer.ignoreOffer) throw error;
+            }
+          } else {
+            bufferIce(peer, "", candidate);
           }
+          return;
+        }
+        // Buffer early / unmatched IDs; never drop candidates that arrive before their offer.
+        if (negotiationId !== peer.negotiationId || !peer.remoteSet || !peer.pc.remoteDescription) {
+          bufferIce(peer, negotiationId, candidate);
+          if (negotiationId === peer.negotiationId && peer.remoteSet) {
+            await flushIce(peer, negotiationId);
+          }
+          return;
+        }
+        try {await peer.pc.addIceCandidate(candidate);} catch (error) {
+          if (!peer.ignoreOffer) throw error;
         }
       } else if (kind === "bye") {
         closePeer(from);
@@ -758,6 +992,7 @@ export function createSpatialVoice(sessionId, controller) {
   async function handleSignal(message) {
     const from = message.from;
     if (!from || from === controller) return;
+    if (rememberSignalId(message.signalId)) return;
     const prev = signalQueues.get(from) ?? Promise.resolve();
     const next = prev.then(() => handleSignalBody(message), () => handleSignalBody(message));
     signalQueues.set(from, next.catch(() => {}));
@@ -843,25 +1078,60 @@ export function createSpatialVoice(sessionId, controller) {
 
   async function poll() {
     if (stopped || pollBusy) return;
+<<<<<<< Updated upstream
     pollBusy = true;
     clearTimeout(timer);
+=======
+    clearTimeout(timer);
+    // Prefer the room live socket for members/signals/heartbeat while it is up.
+    if (liveChannel?.connected) {
+      livePollPaused = true;
+      if (joined) {
+        liveChannel.setVoiceState?.({
+          muted, deafened, join: true,
+          ...(activeRegistrationId ? { registrationId: activeRegistrationId } : {}),
+        });
+        liveChannel.sendVoice("heartbeat", { muted, deafened });
+        if (Date.now() - iceFetchedAt > ICE_REFRESH_MS) void refreshIce(true);
+      }
+      ensureFrame();
+      if (!stopped) timer = setTimeout(poll, document.hidden ? HIDDEN_POLL_MS : 8000);
+      return;
+    }
+    livePollPaused = false;
+    if (!joined && channelHidden) return;
+    pollBusy = true;
+    let retryDelay = 0;
+>>>>>>> Stashed changes
     try {
-      const snapshot = await readVoice(sessionId, controller, joined ? cursor : undefined);
+      const snapshot = await readVoice(
+        sessionId,
+        controller,
+        joined ? cursor : undefined,
+        joined ? liveCursor : undefined,
+      );
       if (stopped) return;
       syncMembers(snapshot.members);
       if (joined) {
         for (const message of snapshot.signals ?? []) await handleSignal(message);
         if (snapshot.after != null) cursor = snapshot.after;
-        await postVoice(sessionId, {controller, action: "heartbeat", muted, deafened}).catch(() => {});
+        if (snapshot.afterLive != null) liveCursor = snapshot.afterLive;
+        try {
+          await withVoiceRegistration(() =>
+            postVoice(sessionId, {controller, action: "heartbeat", muted, deafened}));
+        } catch {
+          /* next poll retries */
+        }
         if (Date.now() - iceFetchedAt > ICE_REFRESH_MS) void refreshIce(true);
       }
       ensureFrame();
     } catch (error) {
+      if (error.code === "database-quota") retryDelay = 60000;
       if (joined) status = error.message || "Voice reconnecting…";
       render();
     } finally {
       pollBusy = false;
-      if (!stopped) timer = setTimeout(poll, document.hidden ? HIDDEN_POLL_MS : (joined ? POLL_MS : 2500));
+      if (!stopped) timer = setTimeout(poll, retryDelay || (document.hidden ? HIDDEN_POLL_MS : (joined ? POLL_MS : 2500)));
     }
   }
 
@@ -886,12 +1156,26 @@ export function createSpatialVoice(sessionId, controller) {
         stopStream(stream);
         return;
       }
+<<<<<<< Updated upstream
       const result = await postVoice(sessionId, {controller, action: "join", muted: false, deafened: false});
+=======
+      // HTTP join still fetches TURN/ICE; live channel takes over signaling after that.
+      const registrationId = newRegistrationId();
+      const result = await postVoice(sessionId, {
+        controller, action: "join", muted: false, deafened: false, registrationId,
+      });
+>>>>>>> Stashed changes
       if (stopped || epoch !== joinEpoch) {
         stopStream(stream);
-        try {await postVoice(sessionId, {controller, action: "leave"});} catch {}
+        try {await postVoice(sessionId, {controller, action: "leave", registrationId});} catch {}
         return;
       }
+<<<<<<< Updated upstream
+=======
+      activeRegistrationId = registrationId;
+      liveChannel?.setVoiceState?.({ muted: false, deafened: false, join: true, registrationId });
+      liveChannel?.sendVoice?.("join", { muted: false, deafened: false, registrationId });
+>>>>>>> Stashed changes
       localStream = stream;
       stream = null;
       disposeMeter(localMeter);
@@ -902,6 +1186,10 @@ export function createSpatialVoice(sessionId, controller) {
       }
       // Always start a fresh signal cursor so a prior leave/rejoin cannot skip offers.
       cursor = 0;
+      liveCursor = 0;
+      clearSignalMemory();
+      recoverAttempts.clear();
+      recoverCooldown.clear();
       joined = true;
       muted = false;
       deafened = false;
@@ -938,8 +1226,14 @@ export function createSpatialVoice(sessionId, controller) {
     joinEpoch += 1;
     joining = false;
     const wasJoined = joined;
+    const registrationId = activeRegistrationId;
     joined = false;
+    activeRegistrationId = "";
     cursor = 0;
+    liveCursor = 0;
+    clearSignalMemory();
+    recoverAttempts.clear();
+    recoverCooldown.clear();
     for (const id of [...peers.keys()]) {
       void signal(id, "bye", {}).catch(() => {});
       closePeer(id);
@@ -950,7 +1244,25 @@ export function createSpatialVoice(sessionId, controller) {
     localStream = null;
     speakingUntil.clear();
     if (wasJoined) {
+<<<<<<< Updated upstream
       try {await postVoice(sessionId, {controller, action: "leave"});} catch {}
+=======
+      const leaveBody = {
+        controller,
+        action: "leave",
+        ...(registrationId ? { registrationId } : {}),
+      };
+      // Prefer the live socket leave so sibling voice tabs are not wiped by HTTP.
+      const viaLive = Boolean(liveChannel?.connected && liveChannel.sendVoice("leave", {
+        ...(registrationId ? { registrationId } : {}),
+      }));
+      if (!viaLive) {
+        try {await postVoice(sessionId, leaveBody);} catch {}
+      } else {
+        // Clear D1 fallback presence without asking RoomSync to drop other live voice tabs.
+        try {await postVoice(sessionId, {...leaveBody, keepLive: true});} catch {}
+      }
+>>>>>>> Stashed changes
     }
     status = "";
     speakKey = "";
@@ -969,8 +1281,7 @@ export function createSpatialVoice(sessionId, controller) {
       setChannelHidden(true);
       render();
     } else if (action === "show-channel") {
-      setChannelHidden(false);
-      render();
+      openVoicePanel();
     } else if (action === "mute") {
       muted = !(muted || deafened) ? true : false;
       if (!muted) deafened = false;

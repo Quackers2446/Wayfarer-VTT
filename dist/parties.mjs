@@ -1,7 +1,7 @@
 /** Multi-party membership on a shared dungeon map. Legacy actors without partyId belong to party-1. */
 
 export const DEFAULT_PARTY_ID = 'party-1';
-export const MAX_PARTY_SIZE = 4;
+export const MAX_PARTY_SIZE = 6;
 export const MAX_PARTIES = 2;
 
 const partyPattern = /^party-\d+$/;
@@ -58,11 +58,21 @@ export function partyLabel(partyId) {
 
 export function partyMembers(battle, partyId) {
   const id = partyId || DEFAULT_PARTY_ID;
+<<<<<<< Updated upstream
   return battle.actors.filter(actor => actor.side === 'party' && actorPartyId(actor) === id);
+=======
+  // Kennel pack-bonds fight as party allies but do not fill adventurer slots.
+  return battle.actors.filter(actor => isPlayerCharacter(actor) && !actor.replacedBy && actorPartyId(actor) === id);
+>>>>>>> Stashed changes
 }
 
-export function partyFull(battle, partyId) {
-  return partyMembers(battle, partyId).length >= MAX_PARTY_SIZE;
+export function partyRosterLimit(room) {
+  return room?.kind === "campaign" && room.hubSession && room.expeditionPartyIds?.length === MAX_PARTIES
+    ? MAX_PARTY_SIZE * MAX_PARTIES : MAX_PARTY_SIZE;
+}
+
+export function partyFull(battle, partyId, room) {
+  return partyMembers(battle, partyId).length >= partyRosterLimit(room);
 }
 
 export function canCreateParty(battle) {

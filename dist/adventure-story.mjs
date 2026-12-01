@@ -9,7 +9,13 @@ const intro = (map) => hideout(map)
   ? "The goblin trail ends at a cave. Sildar and Gundren never reached Phandalin. Search the hideout for them and find out where the goblins took Gundren."
   : practice(map)
     ? "Cross the yard to challenge the guard. When combat starts, choose your actions on the bottom bar. The guard acts automatically on its initiative."
+<<<<<<< Updated upstream
     : "Explore the map with your party. New places announce themselves as you enter; this journal keeps the record.";
+=======
+    : tavern(map)
+      ? "The street noticeboard has work on the Triboar Trail. For Undermountain leads, ask Durnan about the well and speak to the guests upstairs. The kitchen stairs lead to the cellar."
+      : "Explore the map with your party. New places announce themselves as you enter; this journal keeps the record.";
+>>>>>>> Stashed changes
 
 const rescuedPassage = {
   key: "rescued:sildar",

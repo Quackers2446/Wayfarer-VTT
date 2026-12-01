@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {makeActor, newBattle, startInitiative, endInitiative, sharedTurnGroup, canTakeTurn, requestTruce, currentActor} from '../dist/combat.mjs';
 import {engageEnemy, partyDefeated, partyEscaped} from '../dist/exploration.mjs';
-import {actorPartyId, createParty, ensureParties, isAttackablePc, isCombatFoe, isPvpCombat, partyFull, sameParty} from '../dist/parties.mjs';
+import {MAX_PARTY_SIZE, actorPartyId, createParty, ensureParties, isAttackablePc, isCombatFoe, isPvpCombat, partyFull, sameParty} from '../dist/parties.mjs';
 
 const map = {cols: 20, rows: 12, width: 1400, height: 840, size: 70, offsetX: 0, offsetY: 0, regions: []};
 
@@ -20,18 +20,18 @@ function hero(name, partyId, x, y, initiative = 10) {
   assert.equal(isCombatFoe(a, b), true);
 }
 
-// Two parties of four on one battle; createParty caps at two
+// Two full parties on one board; createParty caps the number of parties at two.
 {
   const battle = newBattle();
   ensureParties(battle);
   createParty(battle, 'Rivals');
   assert.equal(battle.parties.length, 2);
   assert.throws(() => createParty(battle), /two parties|party slots|already has/i);
-  for (let i = 0; i < 4; i++) battle.actors.push(hero('A' + i, 'party-1', i, 1));
-  for (let i = 0; i < 4; i++) battle.actors.push(hero('B' + i, 'party-2', i, 3));
+  for (let i = 0; i < MAX_PARTY_SIZE; i++) battle.actors.push(hero('A' + i, 'party-1', i, 1));
+  for (let i = 0; i < MAX_PARTY_SIZE; i++) battle.actors.push(hero('B' + i, 'party-2', i, 3));
   assert.equal(partyFull(battle, 'party-1'), true);
   assert.equal(partyFull(battle, 'party-2'), true);
-  assert.equal(battle.actors.filter(a => a.side === 'party').length, 8);
+  assert.equal(battle.actors.filter(a => a.side === 'party').length, 2 * MAX_PARTY_SIZE);
 }
 
 // Shared turns stay within one party when rivals are interleaved

@@ -18,7 +18,7 @@ export function createGameChat(id, senderId) {
     </header>
     <div id="game-chat-content" class="chat-content" hidden>
       <label class="chat-activity-control"><input type="checkbox" class="chat-activity-toggle" checked> Show combat &amp; roll activity</label>
-      <div class="chat-history" role="log" aria-label="Chat messages" tabindex="0">
+      <div id="game-chat-history" class="chat-history" role="log" aria-label="Chat messages" tabindex="0">
         <p class="chat-empty">No messages yet.</p>
       </div>
       <form class="chat-form" autocomplete="off">
@@ -47,7 +47,9 @@ export function createGameChat(id, senderId) {
   const controllerId = isLocal ? null : senderId;
   let displayName = isLocal ? (senderId || "Player") : "Player";
   let localSeq = 0;
+  // Message ids and roll-body fingerprints we already animated (avoids echo restarts).
   const playedRolls = new Set();
+  const rollFingerprint = (body) => "roll:" + String(body || "").slice(0, 240);
   const seenKey = "wayfarer-chat-seen:" + id;
   let seen = 0;
   let open = false;
@@ -60,6 +62,7 @@ export function createGameChat(id, senderId) {
   let slot;
   let scrollTop = 0;
   let following = true;
+  let scrollAnchor;
 
   const chatMessages=new Map(),activityMessages=new Map(),eventTimes=new Map();
   let includeActivity=Boolean(panel.querySelector('.chat-activity-toggle')?.checked),activitySource,lastActivity=0,timelineSignature='';
@@ -85,7 +88,7 @@ export function createGameChat(id, senderId) {
   function renderTimeline(){
     const rows=[...chatMessages.values(),...(includeActivity?activityMessages.values():[])].sort((a,b)=>a.time-b.time||Number(a.system)-Number(b.system)||a.sequence-b.sequence);
     const signature=JSON.stringify([includeActivity,rows.map(r=>[r.key,r.body,r.time])]);if(signature===timelineSignature)return;
-    rememberScroll();const anchor=[...history.children].find(e=>e.dataset.row&&e.getBoundingClientRect().bottom>history.getBoundingClientRect().top),anchorKey=anchor?.dataset.row,offset=anchor?anchor.getBoundingClientRect().top-history.getBoundingClientRect().top:0;
+    rememberScroll();
     timelineSignature=signature;const nodes=new Map([...history.children].map(e=>[e.dataset.row,e]));
     for(const row of rows){
       let item=nodes.get(row.key);if(!item){item=document.createElement('div');item.dataset.row=row.key;item.className='chat-line'+(row.system?' chat-system':'');if(row.system)item.dataset.activity=String(row.sequence);else item.dataset.message=String(row.sequence);const info=document.createElement('div'),speaker=document.createElement('strong'),time=document.createElement('time'),text=document.createElement('p');info.append(speaker,time);item.append(info,text);}
@@ -104,8 +107,7 @@ export function createGameChat(id, senderId) {
     }
     for(const node of nodes.values())node.remove();
     if(!rows.length){empty.textContent=includeActivity?'No messages or activity yet.':'No messages yet.';history.append(empty);}
-    if(open&&following)history.scrollTop=history.scrollHeight;
-    else if(open&&anchorKey){const retained=[...history.children].find(e=>e.dataset.row===anchorKey);if(retained)history.scrollTop+=retained.getBoundingClientRect().top-history.getBoundingClientRect().top-offset;else history.scrollTop=scrollTop;}
+    restoreScroll();
     rememberScroll();if(open)markSeen();updateBadge();
   }
 
@@ -116,10 +118,31 @@ export function createGameChat(id, senderId) {
     try {sessionStorage.setItem(seenKey,String(seen));} catch {}
   }
 
+  function scrollReady() {
+    return open && history.isConnected && history.clientHeight > 0;
+  }
+
   function rememberScroll() {
-    if (!open || !history.isConnected) return;
+    if (!scrollReady()) return;
     scrollTop = history.scrollTop;
     following = history.scrollHeight - scrollTop - history.clientHeight < 24;
+    scrollAnchor = undefined;
+    if (following) return;
+    const top = history.getBoundingClientRect().top;
+    const row = [...history.children].find(item=>item.dataset.row && item.getBoundingClientRect().bottom > top);
+    if (row) scrollAnchor = {key:row.dataset.row,offset:row.getBoundingClientRect().top-top};
+  }
+
+  function restoreScroll() {
+    if (!scrollReady()) return;
+    if (following) {
+      history.scrollTop = history.scrollHeight;
+      return;
+    }
+    const row = scrollAnchor && [...history.children].find(item=>item.dataset.row===scrollAnchor.key);
+    history.scrollTop = row
+      ? history.scrollTop + row.getBoundingClientRect().top - history.getBoundingClientRect().top - scrollAnchor.offset
+      : scrollTop;
   }
 
   function updateBadge() {
@@ -188,6 +211,7 @@ export function createGameChat(id, senderId) {
   }
 
   function setOpen(next) {
+    if (!next) rememberScroll();
     open = next;
     slot?.classList.toggle("chat-open",open);
     toggle.setAttribute("aria-expanded",String(open));
@@ -196,8 +220,7 @@ export function createGameChat(id, senderId) {
     content.hidden = !open;
     if (open) {
       clearToasts();
-      history.scrollTop = history.scrollHeight;
-      rememberScroll();
+      restoreScroll();
       markSeen();
     }
     updateBadge();
@@ -212,7 +235,11 @@ export function createGameChat(id, senderId) {
       if (message.body && !playedRolls.has(message.id)) {
         playedRolls.add(message.id);
         const parsed = parseRollMessage(message.body);
-        if (parsed && (!message.time || Date.now() - message.time < 15000)) {
+        const fingerprint = parsed ? rollFingerprint(message.body) : "";
+        // Skip theatre for rolls we already played locally (multiplayer echo).
+        if (parsed && fingerprint && !playedRolls.has(fingerprint)
+          && (!message.time || Date.now() - message.time < 15000)) {
+          playedRolls.add(fingerprint);
           document.dispatchEvent(new CustomEvent('wayfarer:chat-roll', { detail: {
             name: parsed.name || message.author,
             action: parsed.action,
@@ -220,6 +247,8 @@ export function createGameChat(id, senderId) {
             side: "party",
             rolls: parsed.rolls
           }}));
+        } else if (fingerprint) {
+          playedRolls.add(fingerprint);
         }
       }
       if (toast && isNew) showToast(message);
@@ -232,6 +261,7 @@ export function createGameChat(id, senderId) {
     if (isLocal || stopped || reading) return;
     clearTimeout(timer);
     reading = true;
+    let retryDelay = 0;
     try {
       const response = await readChat(id,cursor);
       if (stopped || !response) return;
@@ -241,11 +271,12 @@ export function createGameChat(id, senderId) {
       // First poll is history catch-up — don't flash a stack of old bubbles.
       appendMessages(messages, { toast: chatPrimed });
       chatPrimed = true;
-    } catch {
-      if (!stopped && cursor == null) empty.textContent = "Connecting to chat…";
+    } catch (error) {
+      if (error.code === "database-quota") retryDelay = 60000;
+      if (!stopped && cursor == null) empty.textContent = retryDelay ? error.message : "Connecting to chat…";
     } finally {
       reading = false;
-      if (!stopped) timer = setTimeout(refresh,document.hidden ? 10000 : 2200);
+      if (!stopped) timer = setTimeout(refresh,retryDelay || (document.hidden ? 10000 : 2200));
     }
   }
 
@@ -307,8 +338,9 @@ export function createGameChat(id, senderId) {
           return;
         }
         status.textContent = "";
-        document.dispatchEvent(new CustomEvent('wayfarer:chat-roll', { detail: rollResult.event }));
         const formatted = formatRollMessage(rollResult);
+        playedRolls.add(rollFingerprint(formatted));
+        document.dispatchEvent(new CustomEvent('wayfarer:chat-roll', { detail: rollResult.event }));
         body.value = "";
         updateSend();
 
@@ -364,14 +396,14 @@ export function createGameChat(id, senderId) {
   refresh();
 
   return {
-    mount(container, name) {
+    mount(container, name, activityEnabled = includeActivity) {
       slot = container;
       if (panel.parentElement !== slot) slot.append(panel);
       slot.classList.toggle("chat-open",open);
+      slot.classList.toggle("chat-with-activity",activityEnabled);
       displayName = name || displayName;
       author.textContent = "Sending as " + displayName;
       ensureToastHost();
-      if (open) history.scrollTop = following ? history.scrollHeight : scrollTop;
     },
     get isOpen(){return open;},
     toggle:()=>setOpen(!open),
@@ -387,6 +419,7 @@ export function createGameChat(id, senderId) {
       syncActivity();
     },
     rememberScroll,
+    restoreScroll,
     refresh,
     destroy() {
       stopped = true;

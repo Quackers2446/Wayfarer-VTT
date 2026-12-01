@@ -1,3 +1,4 @@
+import { fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "./party-recovery.mjs";
 import {upgradeOpenedRoom, upgradeRoomState} from './room-upgrades.mjs';
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {forecastTiles,scanForecastTiles,forecastImageData,refineForecastPixels} from './forecast-quality.mjs';
@@ -10,13 +11,36 @@ import { directional, needsEndpoint } from './spell-shapes.mjs';
 import { allowsWallRing, formRule } from './spell-animation-library.mjs';
 import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction } from './reactions.mjs';
 import { resetSceneBoard } from "./board-reset.mjs";
+<<<<<<< Updated upstream
 import { commitRoomState, normalizeRoomState, roomBattle, travelRoom, roomMapChoices } from "./room-state.mjs";
+=======
+import { clientFloorBattle, commitHubFloorState, commitRoomState, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
+import { runTavernGame, tavernGameState } from "./tavern-games.mjs";
+import { ROULETTE_DURATION } from "./tavern-games-view.mjs";
+import { applyReturnedTavernSupplies, hasTavernConversation, performTavernChoice, tavernContact, tavernConversation, tavernJournal, tavernSupplyFingerprint, tavernWallet } from "./tavern-life.mjs";
+import { ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubDepartureActions, hubPartyQuest, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
+import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
+import {
+  betrayKennelPack, checkKennelApproach, followKennelAllies, kennelActions, pullAlertedDen, runKennelAction, seedKennelWolves,
+} from "./kennel-wolves.mjs";
+import { checkLookoutFlood } from "./cragmaw-flood.mjs";
+import {
+  ambushActions,
+  ambushHoldingFire,
+  checkGoblinAmbush,
+  isGoblinAmbush,
+  refreshAmbushCleared,
+  runAmbushAction,
+  seedGoblinAmbush,
+} from "./goblin-ambush.mjs";
+>>>>>>> Stashed changes
 import { prepareMonsterRewards } from "./encounter-rewards.mjs";
 import { withinReach, takeLoot, lootContents, carryBody, dragBody, dropBody, placeBody, syncRewardSheets, bodyWeight, initializeTreasure, releaseRevivedBodies, searchRegion, investigateFeature, useFeature, featureCardModel, applyPassiveFeatureHints, triggerFeaturesAt, recordFeatureDiscovery } from "./world-interactions.mjs";
 import { featuresInRegion, visibleFeaturePips, setFeatureState, syncMarkerForFeature } from "./room-features.mjs";
 import { createFloatingPanels } from "./floating-panels.mjs";
 import { createWallEditor } from './wall-editor.mjs';
 import { applyBakedWalls } from './baked-walls.mjs';
+<<<<<<< Updated upstream
 import { getApiKey, setApiKey, clearApiKey, hasApiKey, isKeyRemembered, callGeminiVision, processForecastGeometry } from './ai-forecast.mjs';
 import { fogSettings, visionSettings, viewerVision, viewerMemory } from './dynamic-fog.mjs';
 import { knownRooms, forgetRoom, rememberRoom, rememberRooms, roomList } from './adventure-rooms.mjs';
@@ -24,18 +48,35 @@ import { turnView, canTakeTurn, sharedTurnGroup, turnBudgetStamp } from './comba
 import { creatureSize, tokenSize, actorCells, containsCell, touchesArea } from './actor-space.mjs';
 import { drawMonsterArtwork, monsterArtwork } from "./monster-art.mjs";
 import { characterTokenArtwork, localTokenBlob, uploadSessionToken } from "./character-token.mjs";
+=======
+import { clearApiKey } from './ai-forecast.mjs';
+import { createMovingFog, fogSettings, visionActors, visionSettings, viewerVision, viewerMemory } from './dynamic-fog.mjs';
+// Temporarily disable Gemini wall forecast — wipe any remembered browser key.
+try { clearApiKey(); } catch { /* ignore */ }
+import { knownRooms, forgetRoom, rememberRoom, rememberRooms, roomList, roomActivityLabel } from './adventure-rooms.mjs';
+import { turnView, canTakeTurn, sharedTurnGroup, turnBudgetStamp } from './combat.mjs';
+import { creatureSize, tokenSize, actorCells, containsCell, touchesArea } from './actor-space.mjs';
+import { drawMonsterArtwork, monsterArtwork } from "./monster-art.mjs";
+import { characterTokenArtwork, localTokenBlob, paintCharacterPortraits, sharedTokenBlob, tokenPortrait, uploadSessionToken } from "./character-token.mjs";
+>>>>>>> Stashed changes
 import { enrichCharacter } from "./character-rules.mjs";
 import { alignArtwork, artworkFitIsDefault, defaultSquareFeet, fitsCurrentGrid, gridGeometry, migrateGridState, normalizeArtworkFit } from "./map-grid.mjs";
 import { areaKey, populateScene, rosterTokens } from "./scene-populate.mjs";
 import { gameScreen } from "./game-screen.mjs";
 import { createHealthPresentation } from "./health-presentation.mjs";
 import { createCombatCues } from "./combat-cues.mjs";
+<<<<<<< Updated upstream
+=======
+import { playCombatVictory, shouldPlayCombatVictory } from "./combat-victory.mjs";
+import { announceCombatTurn, clearCombatTurnCue } from "./combat-turn-cue.mjs";
+import { createSpeechBubbles } from "./speech-bubbles.mjs";
+>>>>>>> Stashed changes
 import { createTokenHover } from "./token-hover.mjs";
 import { createTokenMotion } from './token-motion.mjs';
 import { createGameChat } from "./game-chat.mjs";
 import { createSpatialVoice } from "./spatial-voice.mjs";
 import { withActionEvent } from "./action-events.mjs";
-import { fogOfWarEnabled } from "./game-settings.mjs";
+import { fogOfWarEnabled, readGameSettings } from "./game-settings.mjs";
 import { buildActionBar, entryReason, hotbarDetailModel, renderActionBar, renderActionResources, toggleHotbarFilter, parseHotbarFilters } from "./action-bar.mjs";
 import { classActions, classSkillCheck, classWeapons, migratePactResources, shortRestsLeft, syncClassResources, useClassAction } from "./class-actions.mjs";
 import { canRescue, createStoryToasts, discoverStory, rescueSildar, storyPanel, storyVersion } from "./adventure-story.mjs";
@@ -44,7 +85,7 @@ import { DOMINATE_ORDERS, issueDominateCommand, seizeDominateControl } from "./d
 import { enemyInSight, engageEnemy, noticesEnemy, partyDefeated, partyEscaped, partyVision, rememberVision } from "./exploration.mjs";
 import {
   DEFAULT_PARTY_ID, MAX_PARTY_SIZE, actorPartyId, assignParty, canCreateParty, createParty, ensureParties,
-  isAttackablePc, isCombatFoe, isPvpCombat, partyFull, partyLabel, partyMembers, sameParty
+  isAttackablePc, isCombatFoe, isPlayerCharacter, isPvpCombat, partyFull, partyLabel, partyMembers, partyRosterLimit, sameParty
 } from "./parties.mjs";
 import { exploredCells, hasExplored, saveExplored, forgetExploration } from "./fog-memory.mjs";
 import { addDoor, addWall, doorAt, mapFloor, mapWalls, removeDoor, removeWall, segKey, toggleDoor } from "./map-walls.mjs";
@@ -62,9 +103,13 @@ import {
   syncSessionPlayers, tablePanel, writeSession
 } from "./multiplayer.mjs";
 import {
-  actorIsUp, applyDamage, armorClass, breathTypes, castSpell, checkSpellTethers, condition, currentActor, deathSave, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
+  actorIsUp, applyDamage, armorClass, breathTypes, castSpell, checkSpellTethers, condition, currentActor, deathSave, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
   endConcentration, endInitiative, endTurn, fallingDamage, hasFeature, incapacitated, joinInitiative, keyAt, moveLeft,
+<<<<<<< Updated upstream
   exploreToken, heal, lineClear, log, movementGroup, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
+=======
+  approachForInteract, approachForStrike, canSee, exploreToken, heal, jumpReachFt, jumpToken, lineClear, log, movementGroup, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
+>>>>>>> Stashed changes
   rollStrike, sneakAttackStatus, slotRank, spellCells, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
 } from "./combat.mjs";
 
@@ -111,7 +156,7 @@ let table;
 let tableOpen = false;
 let partyOpen = false;
 let restOpen=false;
-let defeatedDismissed = false;
+let defeatedDismissed = false, lastFallenSeat = null;
 let tableMessage = "";
 let needsHostSignIn = false;
 let showInvitation;
@@ -241,14 +286,19 @@ function openReactionPause(event, resume, showChoices) {
 document.addEventListener('wayfarer:chat-roll', event => {
   const rollEvent = event.detail;
   if (!rollEvent) return;
-  combatCues.triggerRoll?.(rollEvent);
   const currentBattle = table?.state?.battle ?? battle;
-  if (currentBattle) {
-    const events = currentBattle.actionEvents ??= [...(currentBattle.monsterEvents ?? [])];
-    const newId = (events.at(-1)?.id ?? 0) + 1;
-    events.push({ id: newId, time: Date.now(), ...rollEvent });
-    if (events.length > 48) events.splice(0, events.length - 48);
+  if (!currentBattle) {
+    combatCues.triggerRoll?.(rollEvent);
+    return;
   }
+  const events = currentBattle.actionEvents ??= [...(currentBattle.monsterEvents ?? [])];
+  const newId = (events.at(-1)?.id ?? 0) + 1;
+  const entry = { id: newId, time: Date.now(), ...rollEvent };
+  events.push(entry);
+  if (events.length > 48) events.splice(0, events.length - 48);
+  // Single play path: ingest advances the cue cursor so a later sync does not
+  // expedite/restart the theatre mid-roll.
+  combatCues.ingest?.(entry);
 });
 const floatingPanels = createFloatingPanels();
 const healthPresentation = createHealthPresentation();
@@ -298,6 +348,8 @@ async function refreshRooms() {
     const response = await listRooms(controller);
     if (request !== roomListRequest) return;
     rooms = rememberRooms(response.rooms, { authoritative: true });
+    if (context?.hubEntry && rememberedHubSession() &&
+        !rooms.some(entry=>entry.id===rememberedHubSession())) rememberedHubSession(null);
   } catch (error) {
     if (request === roomListRequest) roomsError = 'Saved rooms are temporarily unavailable. ' + (rooms.length ? 'You can still open a remembered room.' : 'Try again shortly.');
   } finally {
@@ -318,9 +370,30 @@ function roomCreationForm(moduleOptions, ready) {
     ${roomDraft.adventure!=="training"&&!hasArchive()?archivePanel():""}
     <div class="play-field-row">${input('Room name', 'new-room-name', roomDraft.name || roomNameDefault(), 'text', 'required maxlength="80"')}
       ${input('Your username', 'new-room-username', roomDraft.username || rememberedUsername(), 'text', 'required maxlength="24" autocomplete="nickname"')}</div>
+<<<<<<< Updated upstream
     <div class="room-party-guidance"><p>You can add more characters in the room.</p><button type="button" class="button outline small" data-action="upload">Import character sheets</button></div>
     ${context.characters.length ? `<fieldset class="room-party-picker"><legend>Starting party · choose up to four</legend>${context.characters.map(character =>
     `<label><input type="checkbox" name="room-character" value="${escape(character.id)}" ${selected.has(character.id) ? 'checked' : ''} ${roomDraft.prepared ? 'disabled' : ''}>${escape(character.name)}</label>`).join('')}</fieldset>` :
+=======
+    <div class="room-party-guidance"><p>You can add more characters in the room after you arrive.</p><button type="button" class="button outline small" data-action="upload">Import character sheets</button></div>
+    ${context.characters.length ? `<fieldset class="room-party-picker"${roomDraft.prepared?' disabled':''}>
+      <legend>Starting party <span class="room-party-count">${selected.size} selected</span><span class="room-party-limit">· up to ${MAX_PARTY_SIZE}</span></legend>
+      <div class="room-party-grid">${context.characters.map((record, index) => {
+        const character = enrichCharacter(record);
+        const checked = selected.has(character.id);
+        const isDefault = preferred === character.id;
+        const profile = characterProfile(character);
+        const level = character.level != null ? 'Level ' + text(character.level) : '';
+        const meta = [profile, level].filter(Boolean).join(' · ');
+        return `<label class="room-party-tile${checked?' is-selected':''}${isDefault?' is-default':''}">
+          <input type="checkbox" class="sr-only" name="room-character" value="${escape(character.id)}" ${checked?'checked':''} ${roomDraft.prepared?'disabled':''}>
+          <span class="avatar${character.tokenImage?' has-photo':` tone-${index%4}`}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage)}</span>
+          <span class="room-party-copy"><strong>${escape(character.name)}</strong>${meta?`<small>${meta}</small>`:''}${isDefault?'<small class="room-party-default">Default</small>':''}</span>
+          <span class="room-party-mark" aria-hidden="true">${icon('check',15)}</span>
+        </label>`;
+      }).join('')}</div>
+    </fieldset>` :
+>>>>>>> Stashed changes
       (roomDraft.adventure==='training'?'<p class="play-hint">The practice yard includes a ready-to-play character.</p>':'')}
     ${roomDraft.prepared?'<p class="play-hint">The room will use your prepared encounter and its party.</p>':''}
     <div class="play-action-row"><button type="submit" class="button primary small" ${pending || !ready || sceneJobs.has(battle) ? 'disabled' : ''}>${pending ? 'Preparing room…' : 'Create room'}</button>
@@ -332,8 +405,13 @@ async function createAdventureRoom() {
   if (pending || table || !context?.newRoom || map.module!==roomDraft.adventure || (map.module!=="training"&&!hasArchive())) return;
   const name = (roomDraft.name || roomNameDefault()).normalize('NFKC').trim(), username = (roomDraft.username || rememberedUsername()).normalize('NFKC').trim();
   if (!name || name.length > 80 || !username || username.length > 24) { status = 'Enter a room name and a username.'; redraw(); return; }
+<<<<<<< Updated upstream
   const characters = context.characters.filter(character => (roomDraft.party ?? new Set(context.characters.slice(0, 4).map(character => character.id))).has(character.id));
   if (!roomDraft.prepared && characters.length > 4) { status = 'Choose up to four starting characters.'; redraw(); return; }
+=======
+  const characters = charactersForParty(roomDraft.party ?? new Set(defaultPartyIds()));
+  if (!roomDraft.prepared && characters.length > MAX_PARTY_SIZE) { status = `Choose up to ${MAX_PARTY_SIZE} starting characters.`; redraw(); return; }
+>>>>>>> Stashed changes
   const previous = { battle, selectedId, room, tool, category,previewState }, route = location.hash;
   const fresh = roomDraft.prepared ? structuredClone(battle) : newBattle();
   if (!roomDraft.prepared && map.module === 'training') fresh.actors = trainingActors().filter(actor => !characters.length || actor.side !== 'party');
@@ -350,6 +428,337 @@ async function createAdventureRoom() {
   }
 }
 
+<<<<<<< Updated upstream
+=======
+/** null | "fresh" (extra real tavern) | "test" (admin throwaway). */
+let hubCreateMode = null;
+function hubPartyLine(entry) {
+  return Array.isArray(entry?.party) && entry.party.length ? entry.party.join(" · ") : "No characters yet";
+}
+function hubEntryPage() {
+  const selected = roomDraft.party ?? new Set(defaultPartyIds());
+  const savedHubs = rooms.filter(entry => entry.kind === "hub" || entry.adventure === "YPHub");
+  const remembered = rememberedHubSession();
+  const resume = savedHubs.find(entry => entry.id === remembered) ?? savedHubs[0] ?? null;
+  const resumeId = resume?.id ?? remembered;
+  const others = savedHubs.filter(entry => entry.id !== resumeId);
+  const admin = accountState().betaAdmin;
+  if (resumeId && !hubCreateMode) return `<section class="room-setup hub-entry">
+    <header class="play-header"><div><h1>Yawning Portal</h1><p>Meet your party at the tavern and pick up where you left off.</p></div></header>
+    <div class="hub-resume">
+      <p class="hub-resume-party">${escape(resume ? hubPartyLine(resume) : "Your tavern")}</p>
+      <p class="hub-resume-meta">${resume ? `Last visited ${escape(roomActivityLabel(resume))}` : "Continue your saved session"}</p>
+      <div class="play-action-row hub-resume-actions">
+        <a class="button primary" href="${sessionHash(resumeId)}">Re-enter the tavern</a>
+        <a class="button outline" href="#play">Adventure rooms</a>
+        ${admin ? '<button class="button outline" data-play="hub-fresh-setup">New tavern</button>' : ""}
+        ${admin ? '<button class="button outline" data-play="hub-test-setup">Create a test tavern</button>' : ""}
+      </div>
+    </div>
+    ${others.length ? `<details class="hub-other-taverns">
+      <summary>Other taverns <span>${others.length}</span></summary>
+      <div class="room-grid hub-tavern-grid">${others.map(entry => `<article class="adventure-room hub-tavern" data-room="${escape(entry.id)}">
+        <h2>${escape(hubPartyLine(entry))}</h2>
+        <div class="room-card-bottom"><small>Last visited ${escape(roomActivityLabel(entry))}</small>
+          <a class="button outline small" href="${sessionHash(entry.id)}" aria-label="Open tavern with ${escape(hubPartyLine(entry))}">Open</a></div>
+        ${entry.canDelete ? `<button type="button" class="room-delete" data-play="delete-room" data-id="${escape(entry.id)}" aria-label="Delete tavern" ${deletingRoom ? "disabled" : ""}>${deletingRoom === entry.id ? "Deleting…" : "Delete tavern"}</button>` : `<button type="button" class="room-delete" data-play="forget-hub" data-id="${escape(entry.id)}" aria-label="Forget tavern">Forget</button>`}
+      </article>`).join("")}</div>
+    </details>` : ""}
+    <p class="room-list-status" role="status">${escape(roomsError || (roomsLoading ? "Checking saved taverns…" : ""))}</p>
+  </section>`;
+  return `<section id="hub-entry" class="room-setup hub-entry">
+    <header class="play-header"><div><h1>Yawning Portal</h1>
+      <p>${hubCreateMode === "fresh"
+        ? "Start another tavern session with a fresh party. Your home tavern stays available to re-enter."
+        : hubCreateMode === "test"
+          ? "Spin up a throwaway test tavern. Your home tavern stays available to re-enter."
+          : "Central hub for meeting friends and choosing expeditions. Adventures themselves run in separate campaign rooms."}</p></div>
+      ${hubCreateMode ? '<button type="button" class="text-link" data-play="hub-cancel-setup">Back to resume</button>' : '<a class="text-link" href="#play">Adventure rooms</a>'}</header>
+    <form id="enter-hub-form" class="room-create-form">
+      ${adventureBriefing(selected)}
+      <div class="play-field-row">${input("Your username", "hub-username", roomDraft.username || rememberedUsername(), "text", 'required maxlength="24" autocomplete="nickname"')}</div>
+      <div class="room-party-guidance"><p>Bring up to ${MAX_PARTY_SIZE} characters into the tavern. Depart later opens a campaign room with this party.</p>
+        <button type="button" class="button outline small" data-action="upload">Import character sheets</button></div>
+      ${context.characters.length ? `<fieldset class="room-party-picker">
+        <legend>Party at the tavern <span class="room-party-count">${selected.size} selected</span><span class="room-party-limit">· up to ${MAX_PARTY_SIZE}</span></legend>
+        <div class="room-party-grid">${context.characters.map((record, index) => {
+          const character = enrichCharacter(record);
+          const checked = selected.has(character.id);
+          const isDefault = preferredCharacterId() === character.id;
+          const profile = characterProfile(character);
+          const level = character.level != null ? "Level " + text(character.level) : "";
+          const meta = [profile, level].filter(Boolean).join(" · ");
+          return `<label class="room-party-tile${checked ? " is-selected" : ""}${isDefault ? " is-default" : ""}">
+            <input type="checkbox" class="sr-only" name="room-character" value="${escape(character.id)}" ${checked ? "checked" : ""}>
+            <span class="avatar${character.tokenImage ? " has-photo" : ` tone-${index % 4}`}" aria-hidden="true">${tokenPortrait(initials(character.name), character.tokenImage)}</span>
+            <span class="room-party-copy"><strong>${escape(character.name)}</strong>${meta ? `<small>${meta}</small>` : ""}${isDefault ? '<small class="room-party-default">Default</small>' : ""}</span>
+            <span class="room-party-mark" aria-hidden="true">${icon("check", 15)}</span>
+          </label>`;
+        }).join("")}</div>
+      </fieldset>` : '<p class="play-hint">Import or create a character before entering the tavern.</p>'}
+      <div class="play-action-row">
+        <button type="submit" class="button primary small" ${pending || roomsLoading || roomsError || !context.characters.length ? "disabled" : ""}>${pending ? "Opening…" : hubCreateMode === "test" ? "Create test tavern" : hubCreateMode === "fresh" ? "Create tavern" : "Enter the tavern"}</button>
+        ${resumeId ? `<button type="button" class="button outline small" data-play="hub-cancel-setup">Back</button>` : ""}
+        ${resumeId && !hubCreateMode ? `<a class="button outline small" href="${sessionHash(resumeId)}">Resume last hub</a>` : ""}
+      </div>
+      <p class="room-create-status" role="status">${escape(status || roomsError || tableMessage)}</p>
+    </form>
+  </section>`;
+}
+
+async function enterHubSession() {
+  if (pending || table || roomsLoading || roomsError || !context?.hubEntry) return;
+  if (!hubCreateMode) {
+    const remembered = rememberedHubSession();
+    const existing = rooms.find(entry => entry.id === remembered && entry.kind === "hub") ??
+      rooms.find(entry=>entry.kind==="hub" || entry.adventure==="YPHub");
+    if (existing || remembered) { location.hash = sessionHash(existing?.id ?? remembered); return; }
+  }
+  const username = (roomDraft.username || rememberedUsername()).normalize("NFKC").trim();
+  if (!username || username.length > 24) { status = "Enter a username."; redraw(); return; }
+  const characters = charactersForParty(roomDraft.party ?? new Set(defaultPartyIds()));
+  if (!characters.length) { status = "Choose at least one character."; redraw(); return; }
+  if (characters.length > MAX_PARTY_SIZE) { status = `Choose up to ${MAX_PARTY_SIZE} characters.`; redraw(); return; }
+  const previous = { battle, selectedId, room, tool, category, previewState, map }, route = location.hash;
+  const hubMap = ypDefaultMap();
+  map = hubMap;
+  moduleId = "YPHub";
+  const fresh = newBattle();
+  delete fresh.controllers;
+  previewState = null;
+  battle = fresh;
+  selectedId = "";
+  pending = true;
+  status = "";
+  redraw();
+  try {
+    await launchGame({ roomName: "Yawning Portal", username, roomKind: "hub" }, characters);
+  } catch (error) {
+    if (location.hash === route) {
+      const timedOut = error?.name === "TimeoutError" || /signal timed out|aborted|timeout/i.test(error?.message || "");
+      status = timedOut
+        ? "Opening the tavern took too long. Check your connection and try again."
+        : (error.message || "Could not open the tavern.");
+    }
+  } finally {
+    if (battle === fresh) ({ battle, selectedId, room, tool, category, previewState, map } = previous);
+    pending = false;
+    if (context && !context.game && root()) redraw();
+  }
+}
+
+function clearMissingRoomToken(actor,sheet) {
+  const hash = actor.tokenImage;
+  delete actor.tokenImage;
+  if (sheet && sheet.tokenImage === hash) delete sheet.tokenImage;
+}
+
+async function copyRoomToken(fromRoom,toRoom,actor,sheet) {
+  if (!actor.tokenImage) return;
+  const blob = await sharedTokenBlob(fromRoom,actor.tokenImage);
+  if (blob) await uploadSessionToken(toRoom,actor.tokenImage,blob);
+  else clearMissingRoomToken(actor,sheet);
+}
+
+/** Copy party vitals/loot and hub quest flags from the campaign session into the hub session. */
+async function syncHubFromCampaign(hubId, campaignId, campaignState) {
+  if (!hubId || !campaignState?.battle) return;
+  const campaignHub = campaignState.battle.story?.hub;
+  const campaignParty = (campaignState.battle.actors ?? []).filter((actor) => actor.side === "party");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const snapshot = await readSession(hubId);
+    const hubState = structuredClone(snapshot.state);
+    hubState.battle ??= { actors: [] };
+    hubState.battle.story ??= {};
+    if (campaignHub) {
+      for (const partyId of campaignState.room?.expeditionPartyIds ?? [DEFAULT_PARTY_ID]) {
+        Object.assign(hubPartyQuest(hubState.battle, partyId), campaignHub);
+      }
+    }
+    if (expeditionParties(hubState.battle).length <= 1 && Array.isArray(campaignState.battle.story?.discoveries)) {
+      hubState.battle.story.discoveries ??= [];
+      for (const entry of campaignState.battle.story.discoveries) {
+        if (entry?.key && !hubState.battle.story.discoveries.some((item) => item.key === entry.key)) {
+          hubState.battle.story.discoveries.push(structuredClone(entry));
+        }
+      }
+    }
+    const hubMap = hubState.currentMap ?? snapshot.map;
+    for (const member of campaignParty) {
+      if (!member.replacementFor || campaignState.battle.controllers?.[member.id] !== controller ||
+          hubState.battle.actors.some(actor=>actor.id===member.id)) continue;
+      const fallen = hubState.battle.actors.find(actor=>actor.id===member.replacementFor);
+      const corpse = campaignParty.find(actor=>actor.id===member.replacementFor && actor.dead);
+      if (!fallen || !corpse || hubState.battle.controllers?.[fallen.id] !== controller) continue;
+      const replacement = {...structuredClone(member),hp:Math.max(1,member.hp),dead:false};
+      const sheet = structuredClone(campaignState.battle.sheets?.[member.id]);
+      await copyRoomToken(campaignId,hubId,replacement,sheet);
+      Object.assign(fallen,{dead:true,hp:0,x:null,y:null,fallenController:controller});
+      // A joint expedition uses a combined party internally. Keep the original tavern seat.
+      replacement.partyId = actorPartyId(fallen);
+      replaceFallenCharacter(hubState.battle,hubMap,fallen.id,replacement,{controller});
+      if (sheet) (hubState.battle.sheets ??= {})[member.id] = sheet;
+    }
+    for (const member of campaignParty) {
+      const hubMember = (hubState.battle.actors ?? []).find((actor) => actor.id === member.id && actor.side === "party");
+      if (!hubMember) continue;
+      if (member.dead && hubMember.resurrectedAt > (member.defeatedAt ?? 0)) continue;
+      if (member.dead && !hubMember.dead) {
+        hubMember.dead = true;
+        hubMember.hp = 0;
+        hubMember.x = hubMember.y = null;
+      }
+      if (hubMember.dead && !member.dead) {
+        if (!member.resurrectedAt || member.resurrectedAt <= (hubMember.defeatedAt ?? 0) ||
+            campaignState.battle.controllers?.[member.id] !== controller || hubState.battle.controllers?.[member.id] !== controller) continue;
+        resurrectFallenCharacter(hubState.battle,hubMap,hubMember.id,{controller});
+      }
+      // Keep purchases made by players already back at the tavern when others return later.
+      if (hubMember.tavernCheckpoint?.campaignId === campaignId &&
+          hubMember.tavernUpdate !== hubMember.tavernCheckpoint.update &&
+          hubMember.tavernUpdate !== member.tavernUpdate) continue;
+      hubMember.tavernCheckpoint = {
+        campaignId, update:member.tavernUpdate, fingerprint:await tavernSupplyFingerprint(member),
+      };
+      if (member.tavernUpdate) hubMember.tavernUpdate = member.tavernUpdate;
+      else delete hubMember.tavernUpdate;
+      for (const key of ["hp", "maxHp", "tempHp", "ac", "items", "potions", "currency", "xp", "earnedXp", "slots", "resources", "conditions", "dead", "stable", "successes", "failures", "defeatedAt", "resurrectedAt"]) {
+        if (member[key] !== undefined) hubMember[key] = structuredClone(member[key]);
+      }
+    }
+    hubState.room = { ...(hubState.room ?? {}), updatedAt: Date.now() };
+    const result = await writeSession(hubId, snapshot.revision, hubState, controller);
+    if (!result.state) return;
+  }
+  throw new Error("The tavern changed while saving. Try returning again.");
+}
+
+/** Apply supplies collected since a character returned to the tavern. */
+async function replenishExpedition(snapshot, hubBattle, hubId, campaignId) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const state = snapshot.state;
+    let changed = false;
+    for (const member of hubBattle.actors) {
+      if (!member.replacementFor || hubBattle.controllers?.[member.id] !== controller ||
+          !actorIsUp(member) || state.battle.actors.some(actor => actor.id === member.id)) continue;
+      const former = state.battle.actors.find(actor => actor.id === member.replacementFor && actor.dead);
+      if (!former || state.battle.controllers?.[former.id] !== controller) continue;
+      const replacement = structuredClone(member);
+      const sheet = structuredClone(hubBattle.sheets?.[member.id]);
+      await copyRoomToken(hubId,campaignId,replacement,sheet);
+      replaceFallenCharacter(state.battle,state.currentMap ?? snapshot.map,former.id,replacement,{controller});
+      if (sheet) (state.battle.sheets ??= {})[member.id] = sheet;
+      changed = true;
+    }
+    const controlled = state.battle.actors.filter(actor => state.battle.controllers?.[actor.id] === controller);
+    for (const actor of controlled) {
+      const hubActor = hubBattle.actors.find(member => member.id === actor.id && hubBattle.controllers?.[member.id] === controller);
+      if (actor.dead && !actor.replacedBy && actorIsUp(hubActor) &&
+          hubActor.resurrectedAt > (actor.defeatedAt ?? 0)) {
+        resurrectFallenCharacter(state.battle,state.currentMap ?? snapshot.map,actor.id,{controller});
+        actor.resurrectedAt = hubActor.resurrectedAt;
+        changed = true;
+      }
+      if (hubActor && await applyReturnedTavernSupplies(actor,hubActor,campaignId)) {
+        if (state.battle.round) throw new Error("Finish the current encounter before bringing supplies from the tavern.");
+        changed = true;
+      }
+    }
+    if (!changed) return;
+
+    syncRewardSheets(state.battle);
+    const result = await writeSession(campaignId,snapshot.revision,state,controller);
+    if (!result.state) return;
+    snapshot = result;
+  }
+  throw new Error("The expedition changed while loading supplies. Open it again.");
+}
+
+async function openCampaignFromHub({destinationMap, plan}) {
+  if (!table?.state) throw new Error("Depart from the Yawning Portal hub session.");
+  const hubId = table.id;
+  const username = rememberedUsername() || table.player || "Adventurer";
+  status = "Opening the expedition room…";
+  redraw();
+  let existing = false;
+  if (plan?.id) {
+    try {
+      const snapshot = await readSession(plan.id);
+      const room = snapshot.state?.room;
+      if (room?.hubSession !== hubId || JSON.stringify(room.expeditionPartyIds) !== JSON.stringify(plan.partyIds)) {
+        throw new Error("The expedition no longer matches this departure.");
+      }
+      existing = snapshot;
+    }
+    catch (error) { if (error.status !== 404) throw error; }
+  }
+  if (existing) {
+    await replenishExpedition(existing,battle,hubId,plan.id);
+    await syncSessionPlayers(plan.id, controller, username);
+    rememberedHubSession(hubId);
+    leaveTable();
+    location.hash = sessionHash(plan.id);
+    return;
+  }
+  const resolved = await resolveExpeditionMap(destinationMap);
+  if (resolved.module === "LMoP" && resolved.id === "1ab" && (resolved.regions?.length ?? 0) < 3) {
+    throw new Error("Attach your 5etools archive so Cragmaw Hideout can load its rooms, creatures, and map art.");
+  }
+  const previous = expeditionStateForParties(tableState(), plan);
+  const moved = travelExpedition(previous, resolved);
+  const destination = moved.currentMap;
+  const active = roomBattle(moved, destination);
+  await prepareExpeditionScene(destination, active);
+  if (isGoblinAmbush(destination)) seedGoblinAmbush(destination, active);
+  const hostiles = active.actors.filter((actor) => actor.side === "hostile" || actor.side === "neutral");
+  if (destination.module === "LMoP" && destination.id === "1ab" && !hostiles.length) {
+    throw new Error("Cragmaw Hideout did not load its creatures. Re-attach the 5etools archive and depart again.");
+  }
+  if (isGoblinAmbush(destination) && !hostiles.some((actor) => actor.ambushGoblin)) {
+    throw new Error("The Triboar Trail ambush failed to seed. Reload and depart again.");
+  }
+  for (const member of active.actors.filter((entry) => entry.side === "party")) discoverStory(active, destination, member);
+  rememberVision(active, destination);
+  if (isGoblinAmbush(destination)) {
+    const notice = checkGoblinAmbush(active, destination, active.actors.find((actor) => actor.side === "party"));
+    if (notice) {
+      try { sessionStorage.setItem("wayfarer-ambush-notice", JSON.stringify(notice.toast || null)); } catch { /* ignore */ }
+    }
+  }
+  const state = commitRoomState(moved, destination, active, moved.alignment);
+  const adventureName = context.adventures.find((entry) => entry.id === destination.module)?.name ?? destination.title;
+  state.room = {
+    name: destination.title + " · " + (plan.mode === "together" ? "Together" : partyLabel(plan.partyIds[0])),
+    adventure: destination.module,
+    adventureName,
+    kind: "campaign",
+    hubSession: hubId,
+    expeditionPartyIds: plan.partyIds,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+  const tokens = new Map(), missingTokens = new Set();
+  for (const actor of state.battle.actors) {
+    const hash = partyTokenImage(actor);
+    if (!hash) { delete actor.tokenImage; continue; }
+    if (!tokens.has(hash) && !missingTokens.has(hash)) {
+      const blob = await sharedTokenBlob(hubId,hash);
+      if (blob) tokens.set(hash,blob);
+      else missingTokens.add(hash);
+    }
+    if (missingTokens.has(hash)) clearMissingRoomToken(actor,state.battle.sheets?.[actor.id]);
+  }
+  const arrivalKeys = (state.battle.story?.discoveries ?? []).slice(-2).map((entry) => entry.key).filter(Boolean);
+  try { sessionStorage.setItem("wayfarer-arrival-story", JSON.stringify(arrivalKeys)); } catch { /* ignore */ }
+  const result = await createSession({ ...destination, detectedGrid: null }, state, null, tokens, controller, plan.id);
+  rememberedHubSession(hubId);
+  rooms = rememberRoom(result.id, destination, state);
+  await syncSessionPlayers(result.id, controller, username).catch(() => null);
+  leaveTable();
+  location.hash = sessionHash(result.id);
+}
+
+>>>>>>> Stashed changes
 let pathPreview;
 let previewMessage = "";
 let interactionPosition = null;
@@ -524,7 +933,7 @@ function wallAimRule() {
 
 function paintBoard() {
   const element = root();
-  if (!element || !camera) return;
+  if (!element || !camera || !context) return;
   prepareHealth();
   const actor = selectedActor();
   const choice = combatChoice === "" ? null : choices(actor)[Number(combatChoice)];
@@ -887,6 +1296,52 @@ function onlinePlayerIds(players) {
   // Never drop our own claims on a brief heartbeat glitch.
   online.add(controller);
   return online;
+}
+/** One shared-room client drives NPC/auto turns so dice and writes don't race. */
+function autoCombatDriver(connection = table, currentBattle = battle) {
+  if (!connection) return controller;
+  const online = onlinePlayerIds(connection.players);
+  const claimed = [...new Set(Object.values(currentBattle?.controllers || {}).filter((id) => id && online.has(id)))].sort();
+  if (claimed.length) return claimed[0];
+  return [...online].sort()[0] || controller;
+}
+function drivesAutoCombat(connection = table) {
+  if (!connection) return true;
+  if (!connection.online) return false;
+  return autoCombatDriver(connection) === controller;
+}
+function queueRemoteTableState(connection, snapshot) {
+  if (!connection || !(snapshot?.revision > connection.revision)) return;
+  if (!connection.pendingRemote || snapshot.revision > connection.pendingRemote.revision) {
+    connection.pendingRemote = snapshot;
+  }
+}
+function flushPendingTableState(connection) {
+  if (table !== connection || connection.writing || camera?.gesturing()) return false;
+  const pending = connection.pendingRemote;
+  if (!pending || !(pending.revision > connection.revision)) {
+    connection.pendingRemote = null;
+    return false;
+  }
+  connection.pendingRemote = null;
+  applyTableState(connection, pending);
+  status = "";
+  tableMessage = "";
+  connection.online = true;
+  redraw();
+  return true;
+}
+function schedulePendingTableFlush(connection) {
+  if (!connection || connection.pendingFlushTimer) return;
+  connection.pendingFlushTimer = setTimeout(() => {
+    connection.pendingFlushTimer = 0;
+    if (table !== connection || !connection.pendingRemote) return;
+    if (connection.writing || camera?.gesturing()) {
+      schedulePendingTableFlush(connection);
+      return;
+    }
+    flushPendingTableState(connection);
+  }, 40);
 }
 function hasOfflineClaims(players) {
   if (!table || !battle?.controllers) return false;
@@ -1481,6 +1936,117 @@ function playPage() {
     </div></details>`:""}</section>`;
 }
 
+<<<<<<< Updated upstream
+=======
+function openTavernTalk(place) {
+  const actor = selectedActor();
+  if (!canControl(actor) || !tavernContact(battle,map,actor,place)) return false;
+  if (tavernTalk?.place === place && tavernTalk.actorId === actor.id && tavernTalk.roomId === table?.id &&
+      tavernTalk.mapKey === map.key) return true;
+  const contact = tavernContact(battle,map,actor,place);
+  tavernTalk = {place,actorId:actor.id,mapKey:map.key,roomId:table?.id,tab:"blackjack",bet:"red",stake:1};
+  if (contact?.name) log(battle, actor.name + " talks with " + contact.name + ".");
+  redraw();
+  return true;
+}
+
+function approachTavernPatron(patron) {
+  const actor = selectedActor();
+  if (!hasTavernConversation(patron.hubId) || !canControl(actor)) return false;
+  if (openTavernTalk(patron.hubId)) return true;
+  const floor = map.key, connection = table;
+  void interact(() => {
+    requireControl(actor);
+    approachForInteract(battle,actor,map,candidate => Boolean(tavernContact(battle,map,candidate,patron.hubId)));
+  },{remaining:0}).then(saved => {
+    if (saved && map.key === floor && table === connection && selectedActor()?.id === actor.id) {
+      openTavernTalk(patron.hubId);
+    }
+  });
+  return true;
+}
+
+function roomStoryPanel() {
+  return storyPanel(battle,map,isYpHub(map) ? tavernJournal(battle,selectedActor()) : null);
+}
+
+function tavernTalkModel(actor) {
+  if (!tavernTalk || !canControl(actor) || actor?.id !== tavernTalk.actorId ||
+      map.key !== tavernTalk.mapKey || table?.id !== tavernTalk.roomId) {
+    tavernTalk = null;
+    return null;
+  }
+  const conversation = tavernConversation(battle,map,actor,tavernTalk.place);
+  if (!conversation) {
+    tavernTalk = null;
+    return null;
+  }
+  if (!conversation.casino) return {...conversation,reply:tavernTalk.reply};
+  const state = tavernGameState(battle,actor);
+  const elapsed = tavernTalk.spin?.id === state.roulette?.id && tavernTalk.spin
+    ? performance.now()-tavernTalk.spin.started : null;
+  return {...conversation,reply:tavernTalk.reply,games:{
+    tab:state.blackjack && !state.blackjack.outcome ? "blackjack" : tavernTalk.tab,
+    stake:tavernTalk.stake,bet:tavernTalk.bet,state,elapsed,balance:tavernWallet(actor),pending:tavernTalk.pendingSpin,
+  }};
+}
+
+function playTavernGame(play,id) {
+  const talk = tavernTalk;
+  const model = tavernTalkModel(selectedActor())?.games;
+  if (!model || model.pending || (model.elapsed != null && model.elapsed < ROULETTE_DURATION) || table?.writing) return;
+  if (play === "tavern-game-tab") talk.tab = id;
+  if (play === "tavern-stake") talk.stake = Number(id);
+  if (play === "tavern-bet") talk.bet = /^\d+$/.test(id) ? Number(id) : id;
+  if (play !== "tavern-game") { redraw(); return; }
+  talk.reply = "";
+  const wheel = id === "spin";
+  if (wheel) talk.pendingSpin = {balance:Math.max(0,model.balance-talk.stake*10)};
+  let result;
+  void interact(() => {
+    const actor = selectedActor();
+    requireControl(actor);
+    if (!tavernContact(battle,map,actor,talk.place)) throw new Error("Move closer to the table.");
+    result = runTavernGame(battle,actor,id,{stake:talk.stake,bet:talk.bet});
+  },{remaining:0}).then(saved => {
+    if (tavernTalk !== talk) return;
+    talk.pendingSpin = false;
+    if (!saved) talk.reply = status;
+    if (wheel && saved) {
+      const time = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ROULETTE_DURATION;
+      if (time) {
+        talk.spin = {id:result.id,started:performance.now()};
+        setTimeout(() => {
+          if (tavernTalk === talk && talk.spin?.id === result.id) redraw();
+        },time+50);
+      }
+    }
+    redraw();
+  });
+}
+
+let recoveryPolicySeat = null, recoveryPolicyTimer, recoveryPolicyGeneration = 0, freeResurrection = false;
+function syncRecoveryPolicy(seat) {
+  if (seat === recoveryPolicySeat) return;
+  recoveryPolicySeat=seat;
+  const generation=++recoveryPolicyGeneration;
+  clearTimeout(recoveryPolicyTimer);
+  freeResurrection=false;
+  if (!seat) return;
+  async function refresh() {
+    if (!context?.game || recoveryPolicyGeneration !== generation) return;
+    const enabled=await readGameSettings().then(result=>result.freeResurrection,()=>false);
+    if (!context?.game || recoveryPolicyGeneration !== generation) return;
+    if (freeResurrection !== enabled) {
+      freeResurrection=enabled;
+      redraw();
+    }
+    recoveryPolicyTimer=setTimeout(refresh,5000);
+  }
+  void refresh();
+}
+
+>>>>>>> Stashed changes
 function redraw() {
   const element = root();
   if (!element) return;
@@ -1509,8 +2075,19 @@ function redraw() {
   const hotbarScroll = previousActions && { view: previousHotbar.dataset.hotbarView, left: previousActions.scrollLeft, top: previousActions.scrollTop, tabs: previousHotbar.querySelector('.hotbar-tabs').scrollLeft };
   const logScope = table?.id ?? map.key;
   if (eventLogScope !== logScope) { eventLogScroll.clear(); eventLogScope = logScope; }
-  rememberEventLogScroll();
-  table?.chat?.rememberScroll();
+  else rememberEventLogScroll();
+  (table?.chat ?? localChat)?.rememberScroll();
+  const casinoScroll = element.querySelector('.tavern-casino-panel')?.scrollTop;
+  prepareHealth();
+  ensureParties(battle);
+  const myReady = context.game && battle.round
+    ? battle.actors.filter((actor) => canControl(actor) && canTakeTurn(battle, actor) && actorIsUp(actor) && occupies(actor))
+    : [];
+  const yourTurn = myReady.length > 0;
+  if (yourTurn) {
+    const preferred = myReady.find((actor) => actor.id === selectedId) ?? myReady[0];
+    if (preferred) selectedId = preferred.id;
+  }
   const hotbarActorNow = selectedActor();
   if (context.game && hotbarActor !== hotbarActorNow?.id) {
     hotbarActor = hotbarActorNow?.id ?? ''; hotbarTab = 'all'; hotbarFilter = ''; hotbarSearch = ''; hotbarSelection = ''; hotbarTools = false;
@@ -1521,21 +2098,52 @@ function redraw() {
   if (selectedEntry?.mode === 'feature') { featureChoice = selectedEntry.actionId; category = 'feature'; }
   if (selectedEntry?.mode === 'dominate') category = 'dominate';
   if (hotbarSelection && !selectedEntry) { hotbarSelection = ''; category = 'move'; resetActionSelection(); }
-  prepareHealth();
-  ensureParties(battle);
   const myPartyId = viewerParty();
   const partyWiped = Boolean(context.game && partyDefeated(battle, myPartyId));
-  if (!partyWiped) defeatedDismissed = false;
-  const selectedNow = selectedActor();
-  const pvpLeave = Boolean(context.game && isPvpCombat(battle) && selectedNow && canControl(selectedNow) && battle.order.includes(selectedNow.id) && !selectedNow.dead);
+  if (!partyWiped && map.module === "training") defeatedDismissed = false;
+  const availableFallen = context.game && map.module !== "training" ? fallenSeats(battle,controller,Boolean(table)) : [];
+  const fallen = availableFallen.find(actor=>actor.id===selectedId) ?? availableFallen[0];
+  const seat = fallen ? (table?.id ?? map.key) + ":" + fallen.id : null;
+  syncRecoveryPolicy(seat);
+  if (lastFallenSeat !== seat && map.module !== "training") {
+    lastFallenSeat = seat;
+    defeatedDismissed = false;
+  }
+  let draftedReplacement;
+  try {
+    const draft = JSON.parse(sessionStorage.getItem("wayfarer-replacement-return"));
+    if (draft?.route===location.hash && draft.fallen===fallen?.id) draftedReplacement = draft.character;
+  } catch {}
+  const recovery = fallen ? {
+    fallen, draftedReplacement, choices: context.characters.filter(record=>!battle.actors.some(actor=>actor.id==="party:"+record.id)),
+    wiped: !partyHasRecoveryTurn(battle,actorPartyId(fallen)),
+    hubId:table?.state?.room?.hubSession,
+    dismissed: defeatedDismissed, freeResurrection,
+  } : null;
+  const stranded = context.game && map.module !== "training" && !battle.round && !recovery
+    ? battle.actors.find(actor => actor.side==="party" && canControl(actor) &&
+      (!table || battle.controllers?.[actor.id] === controller) && !actor.dead && actor.resolveDeath && actor.hp===0 &&
+      !partyHasRecoveryTurn(battle,actorPartyId(actor))) : null;
+  const hudActor = selectedActor();
+  const pvpLeave = Boolean(context.game && isPvpCombat(battle) && hudActor && canControl(hudActor) && battle.order.includes(hudActor.id) && !hudActor.dead);
   const compact = compactPlayUi();
   if (!compact) actionsSheetOpen = false;
   const showActionsSheet = !compact || actionsSheetOpen;
-  const aiming = Boolean(hotbarTools || pendingSquare || (selectedEntry && selectedEntry.mode !== 'move') || ['investigate','use-feature','interact','spell-zone','spell-zone-choice','zone-beam'].includes(category));
+  const aiming = Boolean(hotbarTools || pendingSquare || (selectedEntry && selectedEntry.mode !== 'move') || ['investigate','use-feature','interact','jump','spell-zone','spell-zone-choice','zone-beam'].includes(category));
   const aimMessage = aiming ? aimBannerCopy(hotbarActorNow, selectedEntry || (pendingSquare ? { mode: 'move', name: 'Move' } : null)) : '';
+<<<<<<< Updated upstream
+=======
+  // Tavern hub: no table Tools (fog/walls/grid) — keep the Yawning Portal loop simple.
+  if (isYpHub(map) && toolsOpen) toolsOpen = false;
+  const showTools = !isYpHub(map);
+  const nearbyStoryActions = canControl(hudActor)
+    ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds()}), ...kennelActions(battle,map,hudActor), ...ambushActions(battle,map,hudActor)]
+    : [];
+>>>>>>> Stashed changes
   element.innerHTML = context.game ? gameScreen({
-    map, battle, roomName: table?.state?.room?.name, saveStatus: table?.writing ? 'Saving…' : table?.online ? 'Saved' : 'Offline', selected: displayedActor(selectedNow), party: battle.actors.filter((actor) => actor.side === "party").map(actor => displayedActor(actor)),
+    map, battle, roomName: table?.state?.room?.name, saveStatus: table?.writing ? 'Saving…' : table?.online ? 'Saved' : 'Offline', selected: displayedActor(hudActor), party: battle.actors.filter((actor) => actor.side === "party").map(actor => displayedActor(actor)),
     visibleInitiative: visibleTokens(),
+<<<<<<< Updated upstream
     category, actions: gameOptions(selectedNow), tacticalTools: tableTools(), status,
     hotbar: hotbarActorNow ? renderActionBar(barEntries, hotbarActorNow, { tab: hotbarTab, filter: hotbarFilter, query: hotbarSearch, selected: hotbarSelection, expanded: hotbarExpanded || (compact && showActionsSheet), utilitiesOpen: hotbarTools }) : '',
     actionPanelOpen: Boolean(hotbarTools || selectedEntry && selectedEntry.mode !== 'move' || pendingSquare || battle.classReaction || battle.movement || ['investigate','use-feature','interact'].includes(category) || hotbarActorNow && (!actorIsUp(hotbarActorNow) || incapacitated(hotbarActorNow)) || canControl(hotbarActorNow) && canRescue(battle, map, hotbarActorNow)),
@@ -1544,15 +2152,37 @@ function redraw() {
     storyOpen, storyContent: storyOpen ? storyPanel(battle, map) : "",
     rescueAvailable: canControl(selectedNow) && canRescue(battle, map, selectedNow),
     canAct: canControl(selectedNow), controllers: table ? battle.controllers ?? {} : null, controller,
+=======
+    tavernConversation: tavernTalkModel(hudActor),
+    category, actions: altitudeControls(hudActor) + gameOptions(hudActor), tacticalTools: showTools ? tableTools() : "", status,
+    hotbar: hotbarActorNow ? renderActionBar(barEntries, hotbarActorNow, { tab: hotbarTab, filter: hotbarFilter, query: hotbarSearch, selected: hotbarSelection, expanded: hotbarExpanded || (compact && showActionsSheet), utilitiesOpen: hotbarTools }) : '',
+    hubActions: nearbyStoryActions,
+    actionPanelOpen: Boolean(hotbarTools || selectedEntry && selectedEntry.mode !== 'move' || pendingSquare || battle.classReaction || battle.movement || ['investigate','use-feature','interact'].includes(category) || hotbarActorNow && (!actorIsUp(hotbarActorNow) || incapacitated(hotbarActorNow)) || altitudeControls(hudActor) || canControl(hudActor) && (canRescue(battle,map,hudActor) || nearbyStoryActions.length)),
+    resourceControls: renderActionResources(hotbarActorNow, battle, hotbarFilter),
+    logOpen: eventLogPlacement !== 'hidden' && eventLogMode !== 'collapsed' && (eventLogPlacement !== 'chat' || !table || Boolean(table?.chat?.isOpen)), logHistory: table?.state?.battle.log ?? battle.log, eventLogMode, eventLogPlacement, toolsOpen: showTools && toolsOpen, showTools, destination: previewMessage, cursor, hasToken: Boolean(cameraToken()),
+    storyOpen, storyContent: storyOpen ? roomStoryPanel() : "",
+    rescueAvailable: canControl(hudActor) && canRescue(battle, map, hudActor),
+    canAct: canControl(hudActor), yourTurn, yourReadyIds: myReady.map((actor) => actor.id),
+    controllers: table ? battle.controllers ?? {} : null, controller,
+>>>>>>> Stashed changes
     restOpen,restContent:restOpen?restPanel():'',
-    partyOpen, partyContent: partyManagement(), chatOpen: (table?.chat ?? localChat)?.isOpen ?? false,
+    partyOpen, partyContent: partyOpen ? partyManagement() : "",
+    hubExpeditionShortcut: isYpHub(map) && !battle.round && Boolean(hubDepartureActor()), chatOpen: (table?.chat ?? localChat)?.isOpen ?? false,
     tableOpen, tableContent: tableOpen ? tablePanel(table, context.characters, battle, tableMessage, needsHostSignIn, controller) : "",
     shared: Boolean(table), players: table?.players, busy: Boolean(table?.writing),
     adventureName: context.adventures.find(({ id }) => id === map.module)?.name,
-    defeated: partyWiped && !defeatedDismissed,
-    pvpLeave, truceVoted: Boolean(selectedNow && battle.truceVotes?.[selectedNow.id]),
+    defeated: map.module === "training" && partyWiped && !defeatedDismissed, recovery, stranded,
+    pvpLeave, truceVoted: Boolean(hudActor && battle.truceVotes?.[hudActor.id]),
     compact, actionsSheetOpen: showActionsSheet, aiming, aimMessage,
   }) : playPage();
+  if (context.game) {
+    announceCombatTurn(yourTurn, {
+      title: "Your turn",
+      detail: myReady.map((actor) => actor.name).join(" · "),
+    });
+  } else {
+    clearCombatTurnCue();
+  }
   const nextHotbar = element.querySelector('.game-hotbar');
   if (hotbarScroll && nextHotbar?.dataset.hotbarView === hotbarScroll.view) {
     const grid = nextHotbar.querySelector('.hotbar-grid');
@@ -1566,10 +2196,10 @@ function redraw() {
   }
   const chatSlot = element.querySelector(".game-chat-slot");
   const activeChat = table?.chat ?? (localChat ??= createGameChat("local", (selectedActor()?.name ?? "Player")));
+  const inlineActivity = eventLogPlacement === 'chat' && eventLogMode !== 'collapsed';
   if (chatSlot && activeChat) {
     const character = battle.actors.find((actor) => actor.side === "party" && (table ? battle.controllers?.[actor.id] === controller : true));
-    activeChat.mount(chatSlot, character?.name || table?.player || selectedActor()?.name || "Player");
-    activeChat.setActivity(eventLogPlacement === 'chat' && eventLogMode !== 'collapsed', element.querySelector('.game-live-log'), (table?.state?.battle ?? battle).actionEvents ?? (table?.state?.battle ?? battle).monsterEvents ?? []);
+    activeChat.mount(chatSlot, character?.name || table?.player || selectedActor()?.name || "Player", inlineActivity);
   }
   const voiceSlot = element.querySelector(".game-voice-slot");
   if (table?.voice && voiceSlot) {
@@ -1577,6 +2207,13 @@ function redraw() {
     table.voice.sync({battle, players: table.players ?? [], tokenPositions: tokenMotion.positions, selected: selectedId});
   }
   floatingPanels.mount(element.querySelector(".game-screen"));
+  if (chatSlot && activeChat) {
+    activeChat.restoreScroll();
+    const eventBattle = table?.state?.battle ?? battle;
+    activeChat.setActivity(inlineActivity,element.querySelector('.game-live-log'),eventBattle.actionEvents ?? eventBattle.monsterEvents ?? []);
+  }
+  const casinoPanel = element.querySelector('.tavern-casino-panel');
+  if (casinoPanel && casinoScroll != null) casinoPanel.scrollTop = casinoScroll;
   if (context.game) storyToasts.mount(element.querySelector(".game-stage"));
   if (context.game) void prepareMonsterRewards(battle).catch(() => { });
   if (advancedOpen) element.querySelector(".room-advanced")?.setAttribute("open", "");
@@ -1635,12 +2272,17 @@ function redraw() {
   camera = frame ? createCamera(frame, element.querySelector(".map-controls"), map, cameraState, () => { combatCues.place(); tokenHover.refresh(); }) : null;
   if(frame)paintBoard();
   if (active) element.querySelector("#" + CSS.escape(active))?.focus({ preventScroll: true });
+<<<<<<< Updated upstream
   if (enemyTurnPending(battle) && scheduledEnemyBattle !== battle && (!table || table.online && !table.writing)) {
+=======
+  if (!context.game) paintCharacterPortraits(element);
+  if (enemyTurnPending(battle) && scheduledEnemyBattle !== battle && (!table || table.online && !table.writing) && drivesAutoCombat()) {
+>>>>>>> Stashed changes
     const queued = battle;
     scheduledEnemyBattle = queued;
     setTimeout(() => {
       if (scheduledEnemyBattle === queued) scheduledEnemyBattle = null;
-      if (context && root() && battle === queued && enemyTurnPending(battle)) interact(() => { });
+      if (context && root() && battle === queued && enemyTurnPending(battle) && drivesAutoCombat()) interact(() => { });
     }, 0);
   }
 }
@@ -1679,15 +2321,63 @@ function tableTools() {
     toolsSection("encounter", "Encounter", encounter);
 }
 
+<<<<<<< Updated upstream
+=======
+function hubPartyIsOpen(partyId) {
+  return !isYpHub(map) || !battle.story?.hubExpeditions?.[partyId]?.id;
+}
+
+function switchableHubParty(actor) {
+  if (!table || !isYpHub(map) || battle.round || !actor || actor.kennelAlly ||
+      battle.controllers?.[actor.id] !== controller || !hubPartyIsOpen(actorPartyId(actor))) return null;
+  return battle.parties.find(party => party.id !== actorPartyId(actor) &&
+    hubPartyIsOpen(party.id) && !partyFull(battle, party.id));
+}
+
+function hubPartyIds() {
+  return table?.state && isYpHub(map) ? expeditionParties(table.state.battle) : undefined;
+}
+
+function hubDepartureActor(partyId) {
+  if (!table) return null;
+  const eligible = battle.actors.filter(actor=>isPlayerCharacter(actor) && (!partyId || actorPartyId(actor)===partyId) &&
+    actorIsUp(actor) && battle.controllers?.[actor.id]===controller);
+  return eligible.find(actor=>actor.id===selectedId) ?? eligible[0];
+}
+
+function hubDeparturePanel(partyId) {
+  if (!table || !isYpHub(map)) return "";
+  const actor = hubDepartureActor(partyId);
+  if (!actor) return '<p class="party-help">Claim a living character in this party to start or join its expedition.</p>';
+  if (battle.round) return '<p class="party-help">Finish combat before departing.</p>';
+  const actions = hubDepartureActions(battle,map,actor,{hubSessionId:table.id,partyPanel:true,parties:hubPartyIds()});
+  const plan = battle.story?.hubExpeditions?.[partyId];
+  return `<section class="party-expedition" aria-label="Party expedition">
+    <strong>Triboar Trail</strong>
+    <p class="party-help">${plan?.id ? "Open the expedition to rejoin this party." : "One player can depart for the party. Other online party members will follow."}</p>
+    <div class="play-action-row">${actions.map(({id,label},i)=>`<button type="button" class="${i===0 ? "button primary small" : "game-button"}" data-play="party-depart" data-id="${escape(id)}" data-party="${escape(partyId)}">${escape(label)}</button>`).join("")}</div>
+  </section>`;
+}
+
+>>>>>>> Stashed changes
 function partyManagement() {
   ensureParties(battle);
+  const room = table?.state?.room, limit = partyRosterLimit(room);
   const members = battle.actors.filter(a => a.side === 'party');
   const eligible = context.characters.filter(c => !members.some(a => a.id === 'party:' + c.id));
   const parties = battle.parties;
+<<<<<<< Updated upstream
   const openParty = parties.find(party => !partyFull(battle, party.id)) ?? parties[0];
   const partyOptions = parties.map(party => option(party.id, `${party.name} · ${partyMembers(battle, party.id).length}/${MAX_PARTY_SIZE}`, party.id === openParty?.id));
   return `<h2>Parties · ${members.length} characters</h2>
  <p>Up to ${MAX_PARTY_SIZE} characters per party, and up to two parties on the same dungeon map. Rival parties share the map and can fight each other.</p>
+=======
+  const availableParties = parties.filter(party => hubPartyIsOpen(party.id) && !partyFull(battle, party.id, room));
+  const openParty = availableParties[0];
+  const partyOptions = availableParties.map(party => option(party.id, `${party.name} · ${partyMembers(battle, party.id).length}/${limit}`, party.id === openParty?.id));
+  return `<h2>Parties · ${members.length} characters</h2>
+ <p>${limit > MAX_PARTY_SIZE ? "This joint expedition includes both tavern parties." : `Up to ${limit} characters per party. ${isYpHub(map) ? "Two parties can meet here and choose to depart separately or together." : "Parties on the same dungeon map can fight each other."}`}</p>
+>>>>>>> Stashed changes
  <button type="button" class="button primary small" data-action="upload">${icon('plus', 16)} Import character sheet</button>
  ${canCreateParty(battle) ? `<div class="play-action-row"><button type="button" class="button outline small" data-play="create-party">Create rival party</button></div>` : '<p class="party-help">Two parties are already racing this dungeon.</p>'}
  ${eligible.length ? `<form id="game-party-form" class="play-form">
@@ -1698,8 +2388,22 @@ function partyManagement() {
  ${battle.round ? '<p class="party-help">New characters roll initiative and join this encounter.</p>' : ''}
  ${parties.map(party => {
    const roster = partyMembers(battle, party.id);
+<<<<<<< Updated upstream
    return `<h3>${escape(party.name)} · ${roster.length}/${MAX_PARTY_SIZE}</h3>
  <ul class="party-members">${roster.map(a => `<li><strong>${escape(a.name)}</strong><span>${a.hp} / ${a.maxHp} HP${table ? (battle.controllers?.[a.id] ? ' · Claimed' : ' · Available to claim') : ''}</span></li>`).join('') || '<li>No characters yet.</li>'}</ul>`;
+=======
+   return `<h3>${escape(party.name)} · ${roster.length}/${limit}</h3>
+ ${hubDeparturePanel(party.id)}
+ <ul class="party-members">${roster.map(a => {
+   const owner = table ? battle.controllers?.[a.id] : null;
+   const mine = owner === controller;
+   const allyNpc = Boolean(a.kennelAlly);
+   const claimable = table && !allyNpc && (!owner || mine);
+   const destination = switchableHubParty(a);
+   const claimNote = !table || allyNpc ? '' : owner ? (mine ? ' · Your character' : ' · Claimed') : ' · Available to claim';
+   return `<li><div class="party-member-row"><strong>${escape(a.name)}</strong>${claimable ? `<button type="button" class="game-button party-claim-btn" data-play="claim-party" data-id="${escape(a.id)}" aria-label="${mine ? 'Release' : 'Claim'} ${escape(a.name)}">${mine ? 'Release' : 'Claim'}</button>` : ''}${destination ? `<button type="button" class="game-button party-claim-btn" data-play="switch-hub-party" data-id="${escape(a.id)}">Move to ${escape(destination.name)}</button>` : ''}</div><span>${a.hp} / ${a.maxHp} HP${claimNote}</span></li>`;
+ }).join('') || '<li>No characters yet.</li>'}</ul>`;
+>>>>>>> Stashed changes
  }).join('')}
  <p class="party-help">${table ? 'After adding a character, use Claim beneath their portrait on the left to choose who plays them.' : 'Select a portrait on the left to open their sheet, or Control to play as them.'}</p><p role="status">${escape(status)}</p>`;
 }
@@ -1943,11 +2647,22 @@ function checkGameCell(x, y, region, token) {
     }
     return;
   }
-  if (!["move", "interact"].includes(category)) {
+  if (!["move", "interact", "jump"].includes(category)) {
     status = "Choose a token as the target, or switch to Move.";
     return;
   }
   if (!actor) throw new Error("Choose a party member to move.");
+<<<<<<< Updated upstream
+=======
+  if (category === "jump") {
+    jumpToken(battle, actor, x, y, map);
+    status = battle.log.at(-1) ?? "";
+    resetActionSelection();
+    category = "move";
+    return;
+  }
+  let stairs;
+>>>>>>> Stashed changes
   if (battle.round) moveToken(battle, actor, x, y, map);
   else exploreToken(battle, actor, x, y, map, (moving) => {
     rememberVision(battle, map);
@@ -1976,7 +2691,7 @@ async function launchGame(hostOptions = null, characters = context.characters) {
   const entry = startingRegion(map);
   if (entry) room = entry;
   if (!battle.round && !battle.actors.some((actor) => actor.side === "party")) {
-    for (const character of characters.slice(0, 4)) {
+    for (const character of characters.slice(0, MAX_PARTY_SIZE)) {
       try { add(partyActor(character), entry); } catch (error) { log(battle, error.message); }
     }
   }
@@ -2107,7 +2822,7 @@ function add(actor, area = room, partyId = DEFAULT_PARTY_ID, spawnId = null) {
     ensureParties(battle);
     const id = partyId || DEFAULT_PARTY_ID;
     if (!battle.parties.some(party => party.id === id) && canCreateParty(battle)) createParty(battle, partyLabel(id));
-    if (partyFull(battle, id)) throw new Error((battle.parties.find(party => party.id === id)?.name || "This party") + " already has four characters.");
+    if (partyFull(battle, id, table?.state?.room)) throw new Error(`${battle.parties.find(party => party.id === id)?.name || "This party"} already has ${partyRosterLimit(table?.state?.room)} characters.`);
     assignParty(actor, id);
   }
   const spawn = findSpawn(battle, spawnId);
@@ -2268,7 +2983,10 @@ async function hostTable({ roomName, username } = {}) {
       if (!tokens.has(hash)) tokens.set(hash, await localTokenBlob(hash));
     }
     if (location.hash !== route) return;
-    const result = await createSession({ ...map, detectedGrid }, state, customArtwork, tokens, controller);
+    const result = await createSession({ ...map, detectedGrid }, state, customArtwork, tokens, controller, undefined, kind === "hub" ? {
+      freshHub: hubCreateMode === "fresh",
+      testHub: hubCreateMode === "test",
+    } : false);
     rooms = rememberRoom(result.id, map, state);
     if (username) {
       rememberedUsername(username);
@@ -2296,7 +3014,36 @@ function setTableMessage(message) {
   if (output) output.textContent = message;
 }
 
+function followOpenedHubExpedition(connection,previous,next) {
+  // A return or reload starts from a baseline. Only follow a newly opened plan.
+  if (table!==connection || !previous || connection.followingExpedition || connection.openingExpedition) return;
+  const owned = next.actors.filter(actor=>isPlayerCharacter(actor) && !actor.dead && next.controllers?.[actor.id]===controller);
+  owned.sort((a,b)=>Number(b.id===selectedId)-Number(a.id===selectedId));
+  const plan = owned.map(actor=>next.story?.hubExpeditions?.[actorPartyId(actor)]).find(entry=>
+    entry?.openedAt && !Object.values(previous.story?.hubExpeditions ?? {}).some(old=>old.id===entry.id && old.openedAt));
+  if (!plan) return;
+  connection.followingExpedition=true;
+  const username = rememberedUsername() || connection.player || "Adventurer";
+  void readSession(plan.id).then(async snapshot => {
+    if (table!==connection) return;
+    if (snapshot.state?.room?.hubSession!==connection.id ||
+        !owned.some(actor=>snapshot.state.battle?.controllers?.[actor.id]===controller)) {
+      throw new Error("The expedition does not match your party.");
+    }
+    await syncSessionPlayers(plan.id,controller,username);
+    if (table!==connection) return;
+    rememberedHubSession(connection.id);
+    leaveTable();
+    location.hash=sessionHash(plan.id);
+  }).catch(() => {
+    if (table!==connection) return;
+    tableMessage="Your expedition is ready. Use Party → Open your expedition to join.";
+    redraw();
+  }).finally(()=>{connection.followingExpedition=false;});
+}
+
 function applyTableState(connection, snapshot) {
+  const priorBattle = connection.state?.battle;
   const turn = selectedActor()?.id;
   const round = battle.round;
   const storyBefore = connection.state ? storyVersion(battle) : 0;
@@ -2339,6 +3086,26 @@ function applyTableState(connection, snapshot) {
     category = "move";
   }
   pathPreview = null; pendingSquare = null; previewMessage = "";
+<<<<<<< Updated upstream
+=======
+  if (context?.game && shouldPlayCombatVictory(round, battle, { partyWiped: partyDefeated(battle) })) {
+    playCombatVictory();
+  }
+  if (hub) followOpenedHubExpedition(connection,priorBattle,snapshot.state.battle);
+}
+
+function scheduleTablePoll(connection) {
+  clearTimeout(connection.timer);
+  // Live WebSocket owns updates while connected; HTTP poll is fallback only.
+  if (connection.live?.connected) return;
+  connection.timer = setTimeout(() => pollTable(connection), Math.max(document.hidden ? 15000 : 5000,(connection.storageRetryAt ?? 0)-Date.now()));
+}
+
+function schedulePlayerPoll(connection) {
+  clearTimeout(connection.playerTimer);
+  if (connection.live?.connected) return;
+  connection.playerTimer = setTimeout(() => pollPlayers(connection), Math.max(document.hidden ? 20000 : 12000,(connection.storageRetryAt ?? 0)-Date.now()));
+>>>>>>> Stashed changes
 }
 
 async function pollTable(connection) {
@@ -2346,9 +3113,19 @@ async function pollTable(connection) {
   clearTimeout(connection.timer);
   connection.reading = true;
   try {
-    if (connection.writing || camera?.gesturing()) return;
+    if (connection.writing || camera?.gesturing()) {
+      schedulePendingTableFlush(connection);
+      return;
+    }
     const snapshot = await readSession(connection.id, connection.revision);
-    if (table !== connection || connection.writing || camera?.gesturing()) return;
+    if (table !== connection) return;
+    if (connection.writing || camera?.gesturing()) {
+      if (snapshot && snapshot.revision > connection.revision) {
+        queueRemoteTableState(connection, snapshot);
+        schedulePendingTableFlush(connection);
+      }
+      return;
+    }
     if (snapshot && snapshot.revision > connection.revision) {
       applyTableState(connection, snapshot);
       status = "";
@@ -2363,7 +3140,10 @@ async function pollTable(connection) {
     if (error.status === 404 && table === connection) { rooms = forgetRoom(connection.id); roomsError = 'This adventure room was deleted.'; location.hash = '#play'; return; }
     if (table === connection) {
       connection.online = false;
-      setTableMessage("Connection lost. Reconnecting…");
+      if (error.code === "database-quota") {
+        connection.storageRetryAt = Date.now()+60000;
+        setTableMessage(error.message);
+      } else setTableMessage("Connection lost. Reconnecting…");
     }
   } finally {
     connection.reading = false;
@@ -2391,7 +3171,8 @@ async function pollPlayers(connection) {
         }
       });
     }
-  } catch {
+  } catch (error) {
+    if (error.code === "database-quota") connection.storageRetryAt = Date.now()+60000;
     // A failed heartbeat leaves the last visible roster in place until the next poll.
   } finally {
     connection.readingPlayers = false;
@@ -2399,6 +3180,74 @@ async function pollPlayers(connection) {
   }
 }
 
+<<<<<<< Updated upstream
+=======
+function startSessionLive(connection) {
+  connection.live?.close();
+  connection.live = connectSessionLive({
+    sessionId: connection.id,
+    controller,
+    onState(msg) {
+      if (table !== connection || !(msg.revision > connection.revision) || !msg.state) return;
+      const snapshot = {
+        revision: msg.revision,
+        state: msg.state,
+        map: msg.map || msg.state.currentMap,
+        hasArtwork: msg.hasArtwork,
+      };
+      if (connection.writing || camera?.gesturing()) {
+        if (isYpHub(map)) followOpenedHubExpedition(connection, connection.state?.battle, msg.state.battle);
+        queueRemoteTableState(connection, snapshot);
+        schedulePendingTableFlush(connection);
+        return;
+      }
+      connection.pendingRemote = null;
+      applyTableState(connection, snapshot);
+      status = "";
+      tableMessage = "";
+      connection.online = true;
+      redraw();
+    },
+    onPlayers(players) {
+      if (table !== connection || !Array.isArray(players)) return;
+      const playersChanged = JSON.stringify(players) !== JSON.stringify(connection.players);
+      connection.players = players;
+      if (playersChanged && !connection.writing && !camera?.gesturing()) redraw();
+      if (!connection.writing && !camera?.gesturing() && hasOfflineClaims(players)) {
+        void interact(() => {
+          const released = clearOfflineClaims(connection.players);
+          if (released.length) {
+            log(battle, released.join(", ") + (released.length === 1 ? " was" : " were") +
+              " released (player away). Claim them or wait for the turn to skip.");
+          }
+        });
+      }
+    },
+    onVoice(msg) {
+      connection.voice?.applyLiveVoice?.(msg);
+    },
+    onChat(messages) {
+      connection.chat?.applyLiveChat?.(messages);
+    },
+    onStatus(value) {
+      connection.liveStatus = value;
+      if (table !== connection) return;
+      if (value === "open") {
+        connection.online = true;
+        clearTimeout(connection.timer);
+        clearTimeout(connection.playerTimer);
+      } else if (value === "closed" || value === "error") {
+        // Resume slowed HTTP polls until the socket reconnects.
+        scheduleTablePoll(connection);
+        schedulePlayerPoll(connection);
+      }
+    },
+  });
+  connection.voice?.attachLive?.(connection.live);
+  connection.chat?.attachLive?.(connection.live);
+}
+
+>>>>>>> Stashed changes
 async function connectTable(connection, username) {
   if (connection.joining) return;
   connection.joining = true;
@@ -2453,10 +3302,27 @@ async function connectTable(connection, username) {
 
 function leaveTable() {
   if (!table) return;
+<<<<<<< Updated upstream
   clearTimeout(table.timer);
   clearTimeout(table.playerTimer);
   table.chat?.destroy();
   void table.voice?.destroy();
+=======
+  const connection = table;
+  clearTimeout(connection.timer);
+  clearTimeout(connection.playerTimer);
+  clearTimeout(connection.pendingFlushTimer);
+  connection.pendingFlushTimer = 0;
+  connection.pendingRemote = null;
+  clearCombatTurnCue();
+  // Drop the active table before closing the socket so onStatus("closed") cannot reschedule polls
+  // against a session we already left (those polls + redraws fight the desk after Rooms).
+  table = null;
+  connection.live?.close();
+  connection.live = null;
+  connection.chat?.destroy();
+  void connection.voice?.destroy();
+>>>>>>> Stashed changes
   artworkRequest?.abort();
   ({ map, battle, maps,moduleId,art, artworkNote, customArtwork, detectedGrid, room, selectedId, tool } = table.solo);
   table = null;
@@ -2471,13 +3337,32 @@ function leaveTable() {
 
 export function showPlay(data) {
   const previousContext=context;
+<<<<<<< Updated upstream
   context = data; document.title = defaultPageTitle;
   if (!data?.game) { tokenMotion.reset(); queuedMove = null; }
+=======
+  context = data;
+  if (!data?.game) syncRecoveryPolicy(null); document.title = defaultPageTitle;
+  if (!data?.game) { tokenMotion.reset(); queuedMove = null; wallEditor.setMode(""); }
+>>>>>>> Stashed changes
   if (!data?.game) focusedGameMap = null;
   if (!data?.sessionRoute) leaveTable();
   if (!data) {
     tokenHover.clear();
     combatCues.reset();
+<<<<<<< Updated upstream
+=======
+    speechBubbles.clear();
+    storyToasts.mount(null);
+    camera?.destroy();
+    camera = null;
+    // Body-mounted FX can outlive #play-mount and cover the desk until a hard refresh.
+    for (const node of document.querySelectorAll(
+      ".dice-theatre, .voice-speaking-hud, .chat-toast-hud, .story-toast-hud, .combat-victory-hud, .combat-turn-hud, .speech-bubble-layer, .token-name-tooltip"
+    )) {
+      try { node.remove(); } catch { /* ignore */ }
+    }
+>>>>>>> Stashed changes
     return;
   }
   if (!battle) useMap(previewState?.currentMap ?? trainingMap);
@@ -2495,6 +3380,20 @@ export function showPlay(data) {
     else { tableMessage = "Check the session link and try again."; redraw(); }
     return;
   }
+<<<<<<< Updated upstream
+=======
+  if (data.hubEntry) {
+    if (!previousContext?.hubEntry) {
+      hubCreateMode = null;
+      void refreshRooms();
+      Object.assign(roomDraft, { name: "", prepared: false, party: null, adventure: "YPHub" });
+      status = "";
+      tableMessage = "";
+    }
+    redraw();
+    return;
+  }
+>>>>>>> Stashed changes
   if(data.newRoom){
     if(!previousContext?.newRoom||previousContext.roomAdventure!==data.roomAdventure){
       Object.assign(roomDraft,{name:'',prepared:false,party:null,adventure:data.roomAdventure??data.activeAdventure??'training'});
@@ -2596,7 +3495,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
       queuedMove = null;
       applyTableState(connection, connection);
       connection.writing = false;
-      redraw();
+      if (!flushPendingTableState(connection)) redraw();
       return;
     }
   }
@@ -2606,10 +3505,11 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
     const next = tableState();
     try {
       if (JSON.stringify(next) !== JSON.stringify(connection.state)) {
-        const result = await writeSession(connection.id, connection.revision, next);
+        const result = await writeSession(connection.id, connection.revision, next, controller);
         if (connection !== table) return;
         if (result.state) {
           succeeded = false;
+          connection.pendingRemote = null;
           applyTableState(connection, result);
           if (remaining > 0 && (retryMove ? retryMove() : retrySharedAction())) {
             ({ category, tool, combatChoice, castSlot, targetId, spellSquare, featureChoice, hotbarSelection, hotbarTools, pendingSquare } = commandSelection);
@@ -2619,9 +3519,21 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
           }
           status = "Another player acted first. Review the board and try again.";
         } else {
+<<<<<<< Updated upstream
           connection.state = structuredClone(next);
           connection.revision = result.revision;
           connection.online = true;
+=======
+          if (floorTravel) applyTableState(connection,{state:next,revision:result.revision});
+          else {
+            connection.state = structuredClone(next);
+            connection.revision = result.revision;
+            connection.online = true;
+          }
+          if (connection.pendingRemote && !(connection.pendingRemote.revision > connection.revision)) {
+            connection.pendingRemote = null;
+          }
+>>>>>>> Stashed changes
         }
         tableMessage = "";
       }
@@ -2631,8 +3543,48 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6 } = {}
       applyTableState(connection, connection);
       connection.online = false;
       status = error.message;
-    } finally { connection.writing = false; }
+    } finally {
+      connection.writing = false;
+      flushPendingTableState(connection);
+    }
   }
+<<<<<<< Updated upstream
+=======
+  if (!succeeded) {
+    pendingHubDepart = null;
+    pendingHubReturn = false;
+    clearPendingStrike();
+  } else if (pendingHubDepart) {
+    const departure = pendingHubDepart;
+    pendingHubDepart = null;
+    pendingHubReturn = false;
+    if (connection) connection.openingExpedition=true;
+    try {
+      await openCampaignFromHub(departure);
+      return true;
+    } catch (error) {
+      status = error instanceof Error ? error.message : "The expedition room could not be opened.";
+      if (context) redraw();
+      return false;
+    } finally {
+      if (connection) connection.openingExpedition=false;
+    }
+  } else if (pendingHubReturn) {
+    pendingHubReturn = false;
+    const hubId = table?.state?.room?.hubSession || rememberedHubSession();
+    const campaignState = table ? tableState() : null;
+    try {
+      if (hubId && campaignState) await syncHubFromCampaign(hubId, table.id, campaignState);
+    } catch (error) {
+      status = error.message || "The expedition could not be saved to the tavern. Try returning again.";
+      if (context) redraw();
+      return false;
+    }
+    leaveTable();
+    location.hash = hubId ? sessionHash(hubId) : "#hub";
+    return true;
+  }
+>>>>>>> Stashed changes
   if (context) redraw();
   if (connection === table && queuedMove) {
     const move = queuedMove; queuedMove = null;
@@ -2726,7 +3678,20 @@ function aimBannerCopy(actor, entry) {
   if (category === "spell-zone" || category === "spell-zone-choice") return `${name}: choose a destination on the map.`;
   if (category === "zone-beam") return `${name}: tap a creature for the beam.`;
   if (category === "interact") return `${name}: select a body or treasure nearby.`;
+<<<<<<< Updated upstream
   if (category === "investigate" || category === "use-feature") return `${name}: choose what to examine.`;
+=======
+  if (category === "investigate") return `${name}: choose what to examine.`;
+  if (category === "jump") {
+    const reach = jumpReachFt(actor);
+    return `${name}: tap a landing square within ${reach} ft. Drop edges may fall, block, or allow a safe cross.`;
+  }
+  if (category === "use-feature") {
+    return battle.round
+      ? `${name}: choose a mechanism — doors open/close free (no action).`
+      : `${name}: choose a mechanism or door.`;
+  }
+>>>>>>> Stashed changes
   return `Using ${name}.`;
 }
 
@@ -2796,6 +3761,15 @@ document.addEventListener("click", (event) => {
         return;
       }
     }
+<<<<<<< Updated upstream
+=======
+    if (isYpHub(map) && !battle.round && tool === "move" && ["move","interact"].includes(category)) {
+      const patron = battle.actors.find(actor =>
+        (actor.hubPatron || actor.hubId === "durnan") && onViewerFloor(actor) && occupies(actor) && containsCell(actor,x,y));
+      const visible = visibleTokens();
+      if (patron && (!visible || visible.has(patron.id)) && approachTavernPatron(patron)) return;
+    }
+>>>>>>> Stashed changes
     if (context.game && battle.round && ["move", "interact"].includes(category) && tool === "move" && matchMedia("(pointer: coarse)").matches &&
       !battle.actors.some((actor) => occupies(actor) && containsCell(actor, x, y))) {
       pendingSquare = movePreview(x, y) ? { x, y, region } : null;
@@ -2807,7 +3781,60 @@ document.addEventListener("click", (event) => {
   }
   const button = event.target.closest("[data-play]");
   if (button?.dataset.play === 'new-room') { location.hash = '#play/new'; return; }
+  if (button?.dataset.play === "hub-fresh-setup" && accountState().betaAdmin) { hubCreateMode = "fresh"; status = ""; redraw(); return; }
+  if (button?.dataset.play === "hub-test-setup" && accountState().betaAdmin) { hubCreateMode = "test"; status = ""; redraw(); return; }
+  if (button?.dataset.play === "hub-cancel-setup") { hubCreateMode = null; status = ""; redraw(); return; }
+  if (button?.dataset.play === "forget-hub") {
+    const roomId = button.dataset.id;
+    if (!roomId || !confirm("Forget this tavern on this device?\n\nThe session stays online if it still exists — it just leaves your list.")) return;
+    rooms = forgetRoom(roomId);
+    roomsError = "Tavern forgotten.";
+    redraw();
+    return;
+  }
   if (button?.dataset.play === 'continue-defeated') { defeatedDismissed = true; redraw(); return; }
+  if (button?.dataset.play === "show-recovery") { defeatedDismissed = false; redraw(); return; }
+  if (button?.dataset.play === "recovery-create") {
+    if (!fallenSeats(battle,controller,Boolean(table)).some(actor=>actor.id===button.dataset.id)) return;
+    try { sessionStorage.setItem("wayfarer-replacement-return", JSON.stringify({
+      route: location.hash, campaign: table?.state?.room?.hubSession ?? table?.id, fallen:button.dataset.id,
+    })); } catch { /* the room remains reopenable */ }
+    location.hash = "#characters/create-replacement";
+    return;
+  }
+  if (button?.dataset.play === "recovery-resurrect") {
+    const connection = table, fallenId = button.dataset.id;
+    const retry = () => connection === table && fallenSeats(battle,controller,Boolean(table)).some(actor=>actor.id===fallenId);
+    if (!freeResurrection || !retry()) return;
+    void interact(async () => {
+      if (!(await readGameSettings()).freeResurrection) {
+        freeResurrection=false;
+        throw new Error("Free resurrection is turned off.");
+      }
+      if (!retry()) throw new Error("This recovery seat is no longer available.");
+      const revived = resurrectFallenCharacter(battle,map,fallenId,{controller,shared:Boolean(table)});
+      selectedId = revived.id;
+      resetActionSelection(); tool = category = "move";
+      status = revived.name + " returned to life for free.";
+    },{retryMove:retry});
+    return;
+  }
+  if (button?.dataset.play === "recovery-return") {
+    const actor=fallenSeats(battle,controller,Boolean(table)).find(entry=>entry.id===button.dataset.id);
+    if (!actor || !table?.state?.room?.hubSession || partyHasRecoveryTurn(battle,actorPartyId(actor))) return;
+    void interact(() => { pendingHubReturn = true; }, {cosmetic:true,remaining:0});
+    return;
+  }
+  if (button?.dataset.play === "recover-stranded") {
+    const actor=battle.actors.find(entry=>entry.id===button.dataset.id);
+    if (!actor || actor.dead || actor.hp!==0 || battle.round || !canControl(actor) ||
+      table && battle.controllers?.[actor.id]!==controller || partyHasRecoveryTurn(battle,actorPartyId(actor))) return;
+    void interact(() => {
+      recoverDownedCharacter(battle,actor,{assisted:isYpHub(map)});
+      status = battle.log.at(-1);
+    }, {cosmetic:true,remaining:0});
+    return;
+  }
   if (!button || pending) return;
   const { play, id } = button.dataset;
   if(play==="party-portrait"){
@@ -2839,9 +3866,13 @@ document.addEventListener("click", (event) => {
     const roomId = id; ++roomListRequest; roomsLoading = false; deletingRoom = roomId; roomsError = ''; redraw();
     void (async () => {
       try {
-        const snapshot = await readSession(roomId), name = snapshot.state.room?.name || snapshot.map.title;
-        if (!confirm(`Permanently delete “${name}”?\n\nThis removes the saved adventure, chat, and uploaded room images for everyone. This cannot be undone.`)) return;
-        await deleteRoom(roomId, snapshot.revision); rooms = forgetRoom(roomId); roomsError = 'Room deleted.';
+        const snapshot = await readSession(roomId);
+        const hub = snapshot.state.room?.kind === "hub" || snapshot.map?.module === "YPHub";
+        const name = snapshot.state.room?.name || snapshot.map.title;
+        if (!confirm(hub
+          ? `Permanently delete this tavern?\n\nThis removes the shared Yawning Portal session and chat for everyone. This cannot be undone.`
+          : `Permanently delete “${name}”?\n\nThis removes the saved adventure, chat, and uploaded room images for everyone. This cannot be undone.`)) return;
+        await deleteRoom(roomId, snapshot.revision); rooms = forgetRoom(roomId); roomsError = hub ? 'Tavern deleted.' : 'Room deleted.';
       } catch (error) { if (error.status === 404) { rooms = forgetRoom(roomId); roomsError = 'Room removed.'; } else roomsError = error.message; }
       finally { deletingRoom = ''; if (context && !context.game) redraw(); }
     })(); return;
@@ -2938,6 +3969,7 @@ document.addEventListener("click", (event) => {
       if (entry.actionId === 'interact') { category = 'interact'; objectTarget = null; bodyPlacement = ''; }
       if (entry.actionId === 'investigate') { category = 'investigate'; featureTargetId = ''; }
       if (entry.actionId === 'use-feature') { category = 'use-feature'; featureTargetId = ''; }
+      if (entry.actionId === 'jump') { category = 'jump'; }
       if (entry.mode === 'potion') potionUse = 'drink';
       if (entry.mode === 'spell') {
         const levelFilters = parseHotbarFilters(hotbarFilter).filter(part => /^(slot|pact):/.test(part));
@@ -2954,6 +3986,7 @@ document.addEventListener("click", (event) => {
   if (play === "dice-effects") { combatCues.toggleDice(); redraw(); return; }
   if(play==='game-rest'){restOpen=!restOpen;partyOpen=false;toolsOpen=false;tableOpen=false;storyOpen=false;if(restOpen&&map.module!=='training')void loadRestEncounters().then(()=>{if(root())redraw();}).catch(error=>{status=error.message;if(root())redraw();});redraw();return;}
   if (play === 'try-again') {
+    if (map.module !== "training") return;
     void interact(async () => {
       const leader = battle.actors.find((actor) => actor.side === 'party' && canControl(actor)) ?? selectedActor();
       requireControl(leader);
@@ -3069,6 +4102,67 @@ document.addEventListener("click", (event) => {
     launchGame().catch((error) => { status = error.message; }).finally(() => { pending = false; redraw(); });
     return;
   }
+<<<<<<< Updated upstream
+=======
+  if (["tavern-game","tavern-stake","tavern-bet","tavern-game-tab"].includes(play)) {
+    playTavernGame(play,id);
+    return;
+  }
+  if (play === "tavern-close") { tavernTalk = null; redraw(); return; }
+  if (play === "hub-action" && id.startsWith("talk-patron:") && openTavernTalk(id.slice(12))) return;
+  if (play === "hub-action" && id === "cellar-cask" && openTavernTalk("cellar-cask")) return;
+  if (play === "hub-action" && id === "talk-durnan") {
+    const actor = selectedActor(), floor = map.key, connection = table;
+    if (!canControl(actor) || !tavernContact(battle,map,actor,"durnan")) return;
+    if (hubPartyQuest(battle,actorPartyId(actor)).metDurnan) {
+      openTavernTalk("durnan");
+    } else {
+      void interact(() => runHubAction(id,battle,map,actor), {cosmetic:true,remaining:0}).then(saved => {
+        if (saved && map.key === floor && table === connection && selectedActor()?.id === actor.id) openTavernTalk("durnan");
+      });
+    }
+    return;
+  }
+  if (play === "tavern-choice") {
+    const talk = tavernTalk;
+    if (!talk || !tavernTalkModel(selectedActor())) return;
+    let reply;
+    void interact(() => {
+      const actor = selectedActor();
+      requireControl(actor);
+      reply = performTavernChoice(battle,map,actor,talk.place,id,button.dataset.label);
+      status = reply;
+    },{remaining:0}).then(saved => {
+      if (saved !== undefined && tavernTalk === talk) {
+        talk.reply = saved ? reply : status;
+        redraw();
+      }
+    });
+    return;
+  }
+  if (play === "party-depart" && table && isYpHub(map)) {
+    const hub = table, partyId = button.dataset.party;
+    const retry = () => table===hub && isYpHub(map) && !battle.round && Boolean(hubDepartureActor(partyId));
+    if (!retry()) return;
+    void interact(() => {
+      const actor = hubDepartureActor(partyId);
+      if (!actor) throw new Error("Claim a character in that party before departing.");
+      const result = runHubAction(id,battle,map,actor,{hubSessionId:hub.id,partyPanel:true,parties:hubPartyIds()});
+      if (result.discovery) storyToasts.show(result.discovery);
+      if (result.status) status=result.status;
+      if (result.travelExpedition) pendingHubDepart={destinationMap:result.travelExpedition,plan:result.plan};
+    },{cosmetic:true,retryMove:retry});
+    return;
+  }
+  const hubActor = play === "hub-action" && table && isYpHub(map) &&
+    ["ready-depart","depart-together","stairs-up","stairs-down","read-board"].includes(id) ? selectedActor() : null;
+  const hubTable = table, hubFloor = map.key;
+  const retryHubAction = hubActor ? () => {
+    const actor = selectedActor();
+    return table===hubTable && map.key===hubFloor && !battle.round && actor?.id===hubActor.id &&
+      actor.x===hubActor.x && actor.y===hubActor.y && canControl(actor);
+  } : undefined;
+>>>>>>> Stashed changes
   interact(async () => {
     switch (play) {
       case "reset-art-fit":
@@ -3122,7 +4216,14 @@ document.addEventListener("click", (event) => {
         selectPartyMember(battle.actors.find(entry=>entry.id===id));
         break;
       case "claim-party": {
+<<<<<<< Updated upstream
         if (!table || !battle.actors.some((actor) => actor.id === id && actor.side === "party")) break;
+=======
+        const claimTarget = battle.actors.find((actor) => actor.id === id && actor.side === "party");
+        if (!table || !claimTarget) break;
+        if (claimTarget.dead) throw new Error("Fallen characters keep their original party seat until replaced.");
+        if (claimTarget.kennelAlly) throw new Error("Befriended wolves act on their own — they cannot be claimed.");
+>>>>>>> Stashed changes
         const controllers = battle.controllers ??= {};
         if (controllers[id] && controllers[id] !== controller) throw new Error("Another player claimed this character.");
         if (controllers[id] === controller) delete controllers[id];
@@ -3138,6 +4239,74 @@ document.addEventListener("click", (event) => {
         requireControl(selectedActor());
         rescueSildar(battle, map, selectedActor());
         break;
+<<<<<<< Updated upstream
+=======
+      case "hub-action": {
+        requireControl(selectedActor());
+        if (id === "listen-winch") {
+          status = performTavernChoice(battle,map,selectedActor(),"well","bells-listen","Listen at the winch");
+          storyToasts.show(status,{force:true});
+          break;
+        }
+        const kennel = runKennelAction(id, battle, map, selectedActor());
+        if (kennel) {
+          presentKennelResult(kennel);
+          break;
+        }
+        const ambushAct = runAmbushAction(id, battle, map, selectedActor());
+        if (ambushAct?.withdraw) {
+          if (ambushAct.status) status = ambushAct.status;
+          pendingHubReturn = true;
+          break;
+        }
+        const hubSessionId = isYpHub(map) ? table?.id : undefined;
+        if (hubSessionId && ["ready-depart", "depart-together"].includes(id) &&
+            battle.controllers?.[selectedActor()?.id] !== controller) {
+          throw new Error("Claim a character in that party before departing.");
+        }
+        const result = ambushAct ?? runHubAction(id, battle, map, selectedActor(), {hubSessionId,parties:hubPartyIds()});
+        if (result.discovery) storyToasts.show(result.discovery);
+        if (result.speech?.actorId) speechBubbles.say(result.speech.actorId, result.speech.lines, { name: result.speech.name });
+        if (result.status) status = result.status;
+        const roomKind = table?.state?.room?.kind ?? (isYpHub(map) ? "hub" : "campaign");
+        // Hub ↔ campaign are separate sessions; stairs stay in-session.
+        if (result.travelExpedition && roomKind === "hub" && !isYpHub(result.travelExpedition)) {
+          pendingHubDepart = {destinationMap: structuredClone(result.travelExpedition), plan: structuredClone(result.plan)};
+          break;
+        }
+        if (result.travelExpedition && roomKind === "campaign" && isYpHub(result.travelExpedition)) {
+          pendingHubReturn = true;
+          break;
+        }
+        if (result.travelActor) return completeYpFloorTravel(selectedActor(), result);
+        if (result.travel || result.travelExpedition) {
+          const nextMap = await resolveExpeditionMap(result.travel ?? result.travelExpedition);
+          if (nextMap.module === "LMoP" && nextMap.id === "1ab" && (nextMap.regions?.length ?? 0) < 3) {
+            throw new Error("Attach your 5etools archive so Cragmaw Hideout can load its rooms, creatures, and map art.");
+          }
+          const previous = table ? tableState() : (previewState ?? commitRoomState({ battle }, map, battle));
+          const moved = result.travelExpedition ? travelExpedition(previous, nextMap) : travelRoom(previous, nextMap);
+          const destination = moved.currentMap;
+          const active = roomBattle(moved, destination);
+          await prepareExpeditionScene(destination, active);
+          if (isGoblinAmbush(destination)) seedGoblinAmbush(destination, active);
+          if (destination.module === "LMoP" && destination.id === "1ab") seedKennelWolves(destination, active);
+          if (destination.module === "LMoP" && destination.id === "1ab") {
+            const hostiles = active.actors.filter((actor) => actor.side === "hostile" || actor.side === "neutral");
+            if (!hostiles.length) {
+              throw new Error("Cragmaw Hideout did not load its creatures. Re-attach the 5etools archive and try again.");
+            }
+          }
+          for (const member of active.actors.filter((entry) => entry.side === "party")) discoverStory(active, destination, member);
+          rememberVision(active, destination);
+          const state = commitRoomState(moved, destination, active, moved.alignment);
+          adoptTravelMap(destination, active, state);
+          if (table) rooms = rememberRoom(table.id, destination, state);
+          if (!table) saveBattle(map, battle);
+        }
+        break;
+      }
+>>>>>>> Stashed changes
       case "archive-local": {
         pending = true;
         status = "Opening the supplied archive…";
@@ -3330,7 +4499,7 @@ document.addEventListener("keydown", (event) => {
     cursor.x = Math.max(0, Math.min(map.cols - 1, cursor.x + dx));
     cursor.y = Math.max(0, Math.min(map.rows - 1, cursor.y + dy));
     camera?.reveal(mapPoint(cursor));
-    if (context.game && ["move", "interact"].includes(category) && tool === "move") movePreview(cursor.x, cursor.y);
+    if (context.game && ["move", "interact", "jump"].includes(category) && tool === "move") movePreview(cursor.x, cursor.y);
     else paintBoard();
     event.target.setAttribute("aria-label", "Square " + (cursor.x + 1) + ", " + (cursor.y + 1));
   } else interactCell(cursor.x, cursor.y, regionAt(map, ...cellCenter(map, cursor)));
@@ -3358,15 +4527,17 @@ function movePreview(x,y,{pointer=false}={}){
   const sameSquare=actor.x===x&&actor.y===y;
   const size=creatureSize(actor), name=actor.name.trim().split(/\s+/)[0];
   const mode=Boolean(battle.round);
+  const jumping=category==='jump';
+  const verb=jumping?'Jump':'Move';
   const request={x,y,creatureSize:size,movement:true,known,blocked:false,pointer,label:''};
   cursor=request;
   pathPreview=null;
   const show=route=>{
     request.blocked=!route;
-    request.label=route?.cost?'Move '+name+' · '+route.cost+' ft':'Move '+name;
+    request.label=route?.cost?verb+' '+name+' · '+route.cost+' ft':verb+' '+name;
     pathPreview=route?.path.length?[actor,...route.path.map(cell=>({...cell,creatureSize:size}))]:null;
-    previewMessage=route?'Move '+actor.name+' · '+route.cost+' ft'+(mode?' · '+(moveLeft(battle,actor)-route.cost)+' ft remaining':''):
-      "Can't move "+actor.name+" here · "+(mode?'blocked or beyond remaining movement':'blocked or unreachable');
+    previewMessage=route?verb+' '+actor.name+' · '+route.cost+' ft'+(mode?' · '+(moveLeft(battle,actor)-route.cost)+' ft remaining':''):
+      "Can't "+verb.toLowerCase()+" "+actor.name+" here · "+(jumping?'beyond jump reach, blocked, or drop forbids jump':mode?'blocked or beyond remaining movement':'blocked or unreachable');
     updateMovementPreviewMessage();
     paintMovementPreview();
     return route;
@@ -3377,7 +4548,7 @@ function movePreview(x,y,{pointer=false}={}){
     paintMovementPreview();
     return null;
   }
-  if(mode||!pointer||!canStand(battle,actor,x,y,map))return show(previewMovement(battle,actor,x,y,map));
+  if(jumping||mode||!pointer||!canStand(battle,actor,x,y,map))return show(previewMovement(battle,actor,x,y,map,{jump:jumping}));
   // Exploration routes can span large maps. Wait for the pointer to settle.
   const board=map,state=battle,fromX=actor.x,fromY=actor.y;
   request.label="Checking route…";
@@ -3386,7 +4557,7 @@ function movePreview(x,y,{pointer=false}={}){
   paintMovementPreview();
   explorationPreview=setTimeout(()=>{
     if(cursor===request&&battle===state&&map===board&&selectedActor()===actor&&actor.x===fromX&&actor.y===fromY){
-      show(previewMovement(state,actor,x,y,board));
+      show(previewMovement(state,actor,x,y,board,{jump:category==='jump'}));
     }
   },90);
   return null;
@@ -3408,7 +4579,7 @@ document.addEventListener("pointermove", (event) => {
     }
     return;
   }
-  if (tool !== "move" || !["move","interact"].includes(category) || bodyPlacement ||
+  if (tool !== "move" || !["move","interact","jump"].includes(category) || bodyPlacement ||
       event.pointerType==="touch" || event.buttons) return;
   if (!cursor?.movement || cursor.x !== x || cursor.y !== y) movePreview(x,y,{pointer:true});
 });
@@ -3504,7 +4675,29 @@ document.addEventListener("input", (event) => {
   if (event.target.id === 'new-room-prepared') { roomDraft.prepared = event.target.checked; redraw(); return; }
   if (event.target.id === 'spawn-point-name') { spawnNameDraft = event.target.value; return; }
   if (event.target.id === 'play-spawn' || event.target.id === 'session-spawn') { selectedSpawnId = event.target.value; return; }
+<<<<<<< Updated upstream
   if (event.target.name === 'room-character') { roomDraft.party = new Set([...root().querySelectorAll('[name="room-character"]:checked')].map(input => input.value)); return; }
+=======
+  if (event.target.name === 'room-character') {
+    const checked = [...root().querySelectorAll('[name="room-character"]:checked')];
+    if (checked.length > MAX_PARTY_SIZE) {
+      event.target.checked = false;
+      status = `Choose up to ${MAX_PARTY_SIZE} starting characters.`;
+      const note = root().querySelector('.room-create-status');
+      if (note) note.textContent = status;
+    }
+    roomDraft.party = new Set([...root().querySelectorAll('[name="room-character"]:checked')].map(input => input.value));
+    for (const tile of root().querySelectorAll('.room-party-tile')) {
+      const on = tile.querySelector('input')?.checked;
+      tile.classList.toggle('is-selected', Boolean(on));
+    }
+    const count = root().querySelector('.room-party-count');
+    if (count) count.textContent = roomDraft.party.size + ' selected';
+    const brief = root().querySelector('.adventure-brief');
+    if (brief) brief.outerHTML = adventureBriefing(roomDraft.party);
+    return;
+  }
+>>>>>>> Stashed changes
   if (event.target.id === "session-username" && table?.needsUsername) {
     table.usernameDraft = event.target.value;
     return;
@@ -3707,6 +4900,27 @@ document.addEventListener("submit", (event) => {
     else root().querySelector("#session-join-error").textContent = "Enter a valid Wayfarer invite link or session code.";
     return;
   }
+  if (event.target.id === "character-recovery-form") {
+    const former = value("recovery-fallen"), record = context.characters.find(entry => entry.id === value("recovery-character"));
+    if (!record) return;
+    const connection = table;
+    const retry = () => Boolean(connection === table && fallenSeats(battle,controller,Boolean(table)).some(actor=>actor.id===former)
+      && !battle.actors.some(actor=>actor.id==="party:"+record.id));
+    void interact(async () => {
+      const replacement = partyActor(record);
+      if (!retry()) throw new Error("This seat is no longer available.");
+      if (connection && replacement.tokenImage) await uploadSessionToken(connection.id,replacement.tokenImage);
+      if (!retry()) throw new Error("This seat is no longer available.");
+      replaceFallenCharacter(battle,map,former,replacement,{controller,shared:Boolean(connection)});
+      (battle.sheets ??= {})[replacement.id] = sharedSheet(record);
+      selectedId = replacement.id;
+      resetActionSelection(); tool = category = "move";
+      status = replacement.name + " has rejoined the party.";
+      defeatedDismissed = false;
+      try { sessionStorage.removeItem("wayfarer-replacement-return"); } catch {}
+    },{retryMove:retry});
+    return;
+  }
   if (event.target.id === "session-username-form") {
     if (table?.needsUsername) connectTable(table, value("session-username"));
     return;
@@ -3880,6 +5094,18 @@ document.addEventListener('click', event => {
   }
   const button = event.target.closest?.('[data-wall-editor]'); if (button) { event.preventDefault(); event.stopImmediatePropagation(); void wallEditor.action(button.dataset.wallEditor); }
 }, true);
+document.addEventListener('change', event => {
+  const field = event.target?.closest?.('[data-wall-drop]');
+  if (!field || !wallEditor.active || !root()?.contains(field)) return;
+  event.stopImmediatePropagation();
+  const key = field.dataset.wallDrop;
+  if (key === 'onJump' && !field.value) return;
+  if (key === 'fallFt' && !Number.isFinite(Number(field.value))) return;
+  const patch = key === 'fallFt' ? { fallFt: Number(field.value) }
+    : key === 'landAltitudeFt' ? { landAltitudeFt: field.value === '' ? '' : Number(field.value) }
+    : { onJump: field.value };
+  void wallEditor.patchSelectedDrop(patch).then(() => paintBoard());
+}, true);
 document.addEventListener('submit', event => {
   const form = event.target;
   if (form.id === 'ai-forecast-form') {
@@ -3967,7 +5193,58 @@ function worldInteractionPanel(actor) {
  <div class="item-action-choices">${lootable && (!source.side || source.dead) && !actor.dragging ? actionButton('Take all', 'world-loot') : ''}${source.side && free ? actionButton('Pick up body', 'world-carry') + actionButton('Drag body', 'world-drag') : ''}${source.side && !source.dead && source.hp === 0 && source.side === actor.side && !actor.dragging ? actionButton('Help Up · 1 HP', 'world-help') : ''}${carrying?.id === source.id ? actionButton('Place body', 'world-place') + actionButton('Throw body', 'world-throw') : ''}${dragging?.id === source.id ? actionButton('Drop body', 'world-drop') : ''}</div>`;
 }
 
+<<<<<<< Updated upstream
 async function loadRoomMaps(connection){try{const available=map.module==='training'?[trainingMap]:await moduleMaps(map.module);if(table!==connection)return;const fresh=available.find(m=>m.key===map.key);if(fresh?.playerAsset&&!map.playerAsset){map.playerAsset=fresh.playerAsset;if(!customArtwork&&!battle.showDmArtwork)loadArtwork(map);}maps=roomMapChoices(connection.state,available);if(toolsOpen)redraw();}catch{if(table===connection)maps=roomMapChoices(connection.state);}}
 async function changeRoomMap(entry){const connection=table;if(!connection?.state||connection.writing)return;connection.writing=true;status='Changing map…';redraw();try{const previous=tableState(),next=travelRoom(previous,entry),destination=next.currentMap,active=roomBattle(next,destination);if(!active.sceneReady&&destination.module!=='training')await populateScene(destination,active);await applyBakedWalls(destination,active);for(const actor of active.actors.filter(actor=>actor.side==='party'))discoverStory(active,destination,actor);rememberVision(active,destination);for(const actor of active.actors.filter(actor=>actor.side==='party')){const enemy=enemyInSight(active,destination,actor);if(enemy){engageEnemy(active,destination,actor,enemy,true);break;}}const state=commitRoomState(next,destination,active,next.alignment),result=await writeSession(connection.id,connection.revision,state);if(table!==connection)return;if(result.state){applyTableState(connection,result);status='Another player acted first. Review the room before changing maps.';}else{applyTableState(connection,{state,revision:result.revision});rooms=rememberRoom(connection.id,map,state);status='Party arrived at '+map.title+'.';}}catch(error){status=error.message;}finally{connection.writing=false;if(table===connection)redraw();}}
+=======
+async function loadRoomMaps(connection){try{const available=moduleMapsOrBuiltin(map.module)??await moduleMaps(map.module);if(table!==connection)return;const fresh=available.find(m=>m.key===map.key);if(fresh?.playerAsset&&!map.playerAsset){map.playerAsset=fresh.playerAsset;if(!customArtwork&&!battle.showDmArtwork)loadArtwork(map);}maps=roomMapChoices(connection.state,available);if(toolsOpen)redraw();}catch{if(table===connection)maps=roomMapChoices(connection.state);}}
+async function changeRoomMap(entry) {
+  const connection = table;
+  if (!connection?.state || connection.writing) return;
+  connection.writing = true;
+  status = "Changing map…";
+  redraw();
+  try {
+    const previous = tableState();
+    const next = travelRoom(previous, entry);
+    const destination = next.currentMap;
+    const active = roomBattle(next, destination);
+    // Match ensureScene: Map Studio template first, then populate / hub seed.
+    if (!active.sceneReady && destination.module !== "training") {
+      if (!active._fromTemplate) {
+        try {
+          const template = await loadMapTemplate(destination.module, destination.key);
+          if (template) await applyMapTemplate(destination, active, template);
+        } catch { /* offline / unsigned-in */ }
+      }
+      await populateScene(destination, active);
+    }
+    await applyBakedWalls(destination, active);
+    if (destination.module === "YPHub") seedYpHubScene(destination, active);
+    for (const actor of active.actors.filter((a) => a.side === "party")) discoverStory(active, destination, actor);
+    rememberVision(active, destination);
+    for (const actor of active.actors.filter((a) => a.side === "party")) {
+      const enemy = enemyInSight(active, destination, actor);
+      if (enemy) { engageEnemy(active, destination, actor, enemy, true); break; }
+    }
+    const state = commitRoomState(next, destination, active, next.alignment);
+    const result = await writeSession(connection.id, connection.revision, state);
+    if (table !== connection) return;
+    if (result.state) {
+      applyTableState(connection, result);
+      status = "Another player acted first. Review the room before changing maps.";
+    } else {
+      applyTableState(connection, { state, revision: result.revision });
+      rooms = rememberRoom(connection.id, map, state);
+      status = "Party arrived at " + map.title + ".";
+    }
+  } catch (error) {
+    status = error.message;
+  } finally {
+    connection.writing = false;
+    if (table === connection && !flushPendingTableState(connection)) redraw();
+  }
+}
+>>>>>>> Stashed changes
 
 export function syncAccountCharacters(characters){if(context)context.characters=characters;}

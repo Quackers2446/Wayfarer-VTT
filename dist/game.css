@@ -11,7 +11,15 @@ body:has(.game-main) {
 
 /* Dice theatre mounts on document.body, outside .game-screen — share the palette. */
 .game-screen,
+<<<<<<< Updated upstream
 .dice-theatre {
+=======
+.dice-theatre,
+.story-toast-hud,
+.combat-victory-hud,
+.combat-turn-hud,
+.speech-bubble-layer {
+>>>>>>> Stashed changes
   --game-ground: var(--theme-ground, #19271f);
   --game-panel: var(--theme-panel, #24352a);
   --game-line: var(--theme-line, #4b5b48);
@@ -185,6 +193,24 @@ body:has(.game-main) {
 
 .game-combat .game-phase i {
   background: var(--game-danger-glow)
+}
+
+.game-combat .game-phase.is-your-turn {
+  background: color-mix(in srgb, var(--game-gold, #edcf90) 22%, var(--game-raised));
+  color: var(--game-text);
+  border-color: var(--game-gold-soft, #d4b56a);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--game-gold, #edcf90) 35%, transparent);
+  animation: your-turn-pulse 1.6s ease-in-out 2
+}
+
+.game-combat .game-phase.is-your-turn i {
+  background: var(--game-gold, #edcf90)
+}
+
+.game-label.is-your-turn {
+  color: var(--game-gold, #edcf90);
+  font-weight: 800;
+  letter-spacing: .02em
 }
 
 .game-middle {
@@ -500,6 +526,16 @@ body:has(.game-main) {
 
 .game-turn-shared {
   border-color: var(--game-gold-dim)
+}
+
+.game-turn-yours {
+  border-color: var(--game-gold-soft, #d4b56a);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-gold, #edcf90) 45%, transparent);
+  background: color-mix(in srgb, var(--game-gold, #edcf90) 16%, var(--game-raised))
+}
+
+.game-turn-yours.game-turn-current {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-gold, #edcf90) 65%, transparent)
 }
 
 .combat-cues {
@@ -3581,6 +3617,82 @@ body:has(.game-main) {
   font-size: 11px
 }
 
+.wall-drop-inspector {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--game-ok) 35%, transparent)
+}
+
+.wall-drop-inspector strong {
+  color: var(--game-text);
+  font-size: .85rem
+}
+
+.wall-drop-inspector label {
+  display: grid;
+  gap: 3px;
+  font-size: .78rem;
+  color: var(--game-muted)
+}
+
+.wall-drop-inspector select,
+.wall-drop-inspector input {
+  width: min(100%, 280px);
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--game-ok-soft);
+  background: var(--game-deep);
+  color: var(--game-text)
+}
+
+.wall-drop-inspector .map-studio-hint {
+  margin: 0;
+  font-size: 11px
+}
+
+.wall-floor-between,
+.wall-floor-paint {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--game-ok) 35%, transparent)
+}
+
+.wall-floor-paint strong {
+  color: var(--game-text);
+  font-size: .85rem
+}
+
+.wall-floor-paint label {
+  display: grid;
+  gap: 3px;
+  font-size: .78rem;
+  color: var(--game-muted)
+}
+
+.wall-floor-paint input[type=text],
+.wall-floor-paint input[type=number] {
+  width: min(100%, 280px);
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--game-ok-soft);
+  background: var(--game-deep);
+  color: var(--game-text)
+}
+
+.wall-floor-between button {
+  justify-self: start;
+  background: var(--game-info);
+  color: var(--game-muted);
+  border: 1px solid var(--game-ok-soft);
+  border-radius: 5px;
+  padding: 5px 9px;
+  cursor: pointer
+}
+
 .fog-controls {
   border-top: 1px solid #ffffff20;
   padding-top: 10px;
@@ -3933,15 +4045,12 @@ body:has(.game-main) {
   overflow: auto
 }
 
-/* One dock owns both panels; top+bottom give absolute children a real height. */
+/* Full play-area dock so chat/log can be dragged anywhere over the board. */
 .game-social-dock {
   position: absolute;
   z-index: 6;
-  top: 8px;
-  right: 10px;
-  bottom: 48px;
-  left: auto;
-  width: min(330px, calc(100% - 20px));
+  inset: 8px 10px 48px 8px;
+  width: auto;
   max-height: none;
   display: block;
   pointer-events: none;
@@ -3953,7 +4062,7 @@ body:has(.game-main) {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .game-activity-home[data-activity-placement=chat] .game-event-slot {
@@ -4026,13 +4135,10 @@ body:has(.game-main) {
   white-space: pre-wrap
 }
 
-/* Dock needs a real height so absolutely positioned chat/log are not clipped. */
+/* Dock spans the play area; panels stay absolute inside it. */
 .game-social-dock {
-  top: 8px;
-  right: 10px;
-  bottom: 48px;
-  left: auto;
-  width: min(330px, calc(100% - 20px));
+  inset: 8px 10px 48px 8px;
+  width: auto;
   max-height: none;
   height: auto;
   display: block;
@@ -4043,7 +4149,9 @@ body:has(.game-main) {
 .game-screen .game-social-dock [data-floating-panel] {
   position: absolute !important;
   inset: auto !important;
-  left: var(--panel-left, 0px) !important;
+  /* Prefer right until floating-panels writes --panel-left (avoids a left flash on open). */
+  left: var(--panel-left, auto) !important;
+  right: var(--panel-right, 0px);
   top: var(--panel-top, 0px) !important;
   width: var(--panel-width, 330px) !important;
   height: var(--panel-height, 240px) !important;
@@ -4164,7 +4272,7 @@ body:has(.game-main) {
 
 @media(max-width:600px) {
   .game-social-dock {
-    inset: 6px;
+    inset: 6px 6px 43px 6px;
     width: auto;
     max-height: none
   }
@@ -4299,9 +4407,9 @@ body:has(.game-main) {
 
 @media(max-width:600px) {
   .game-social-dock {
-    right: 8px;
-    bottom: 43px;
-    max-height: calc(100% - 52px)
+    inset: 6px 6px 43px 6px;
+    width: auto;
+    max-height: none
   }
 
   .game-social-dock .game-event-slot {
@@ -4346,7 +4454,7 @@ body:has(.game-main) {
 
 @media(max-width:600px) {
   .game-social-dock {
-    width: min(330px, calc(100% - 78px))
+    width: auto
   }
 }
 
@@ -4988,3 +5096,397 @@ body:has(.game-main) {
     display: none
   }
 }
+<<<<<<< Updated upstream
+=======
+
+/* Local player turn start — brief center cue over the board. */
+.combat-turn-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 11900;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--game-text, #f4efdf)
+}
+
+.combat-turn-hud[hidden] {
+  display: none
+}
+
+.combat-turn-cue {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: .2rem;
+  padding: clamp(1rem, 3vw, 1.6rem) clamp(1.4rem, 6vw, 3rem);
+  text-align: center;
+  isolation: isolate;
+  border-radius: 14px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--game-panel, #24352a) 78%, transparent), color-mix(in srgb, var(--game-ground, #19271f) 88%, transparent));
+  border: 1px solid color-mix(in srgb, var(--game-gold, #edcf90) 45%, transparent);
+  box-shadow:
+    0 12px 40px color-mix(in srgb, #000 45%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--game-gold, #edcf90) 18%, transparent);
+  animation: combat-turn-in .55s cubic-bezier(.16, 1, .3, 1) both
+}
+
+.combat-turn-cue.is-settled {
+  animation: none;
+  opacity: 1;
+  transform: none
+}
+
+.combat-turn-cue.is-leaving {
+  animation: combat-turn-out .28s ease-in forwards
+}
+
+.combat-turn-kicker {
+  margin: 0;
+  font-size: .72rem;
+  font-weight: 800;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--game-gold, #edcf90)
+}
+
+.combat-turn-title {
+  font: 700 clamp(1.55rem, 4vw, 2.15rem)/1.05 var(--display, Georgia, "Times New Roman", serif);
+  color: var(--game-text, #f4efdf);
+  text-shadow: 0 2px 18px color-mix(in srgb, #000 45%, transparent)
+}
+
+.combat-turn-detail {
+  margin: .15rem 0 0;
+  max-width: 22rem;
+  color: var(--game-muted, #b9c8b6);
+  font-size: .92rem;
+  line-height: 1.35
+}
+
+@keyframes combat-turn-in {
+  from { opacity: 0; transform: translateY(10px) scale(.96) }
+  to { opacity: 1; transform: none }
+}
+
+@keyframes combat-turn-out {
+  from { opacity: 1; transform: none }
+  to { opacity: 0; transform: translateY(-8px) scale(.98) }
+}
+
+@keyframes your-turn-pulse {
+  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--game-gold, #edcf90) 35%, transparent) }
+  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--game-gold, #edcf90) 55%, transparent) }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .combat-turn-cue,
+  .game-combat .game-phase.is-your-turn {
+    animation: none
+  }
+}
+
+/* Encounter victory — BG3-style brief fanfare over the board. */
+.combat-victory-hud {
+  position: fixed;
+  inset: 0;
+  z-index: 12000;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--game-text, #f4efdf)
+}
+
+.combat-victory-hud[hidden] {
+  display: none
+}
+
+.combat-victory {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: .35rem;
+  padding: clamp(1.4rem, 4vw, 2.4rem) clamp(1.8rem, 8vw, 4.5rem);
+  text-align: center;
+  isolation: isolate;
+  animation: combat-victory-in .7s cubic-bezier(.16, 1, .3, 1) both
+}
+
+.combat-victory.is-settled {
+  animation: none;
+  opacity: 1;
+  transform: none
+}
+
+.combat-victory.is-leaving {
+  animation: combat-victory-out .4s ease-in forwards
+}
+
+.combat-victory-flare {
+  position: absolute;
+  inset: -18% -28%;
+  z-index: -2;
+  background:
+    radial-gradient(ellipse 55% 42% at 50% 48%, color-mix(in srgb, var(--game-gold, #edcf90) 42%, transparent), transparent 70%),
+    radial-gradient(ellipse 80% 60% at 50% 50%, color-mix(in srgb, var(--game-ground, #19271f) 55%, transparent), transparent 75%);
+  filter: blur(2px);
+  animation: combat-victory-flare 2.8s ease-out both
+}
+
+.combat-victory-rays {
+  position: absolute;
+  inset: -40% -10%;
+  z-index: -1;
+  background: conic-gradient(
+    from 0deg at 50% 50%,
+    transparent 0deg,
+    color-mix(in srgb, var(--game-gold, #edcf90) 28%, transparent) 8deg,
+    transparent 18deg,
+    transparent 40deg,
+    color-mix(in srgb, var(--game-gold, #edcf90) 18%, transparent) 48deg,
+    transparent 58deg,
+    transparent 80deg,
+    color-mix(in srgb, var(--game-gold, #edcf90) 22%, transparent) 88deg,
+    transparent 98deg,
+    transparent 130deg,
+    color-mix(in srgb, var(--game-gold, #edcf90) 16%, transparent) 138deg,
+    transparent 150deg,
+    transparent 200deg,
+    color-mix(in srgb, var(--game-gold, #edcf90) 20%, transparent) 208deg,
+    transparent 220deg,
+    transparent 280deg,
+    color-mix(in srgb, var(--game-gold, #edcf90) 14%, transparent) 288deg,
+    transparent 300deg,
+    transparent 360deg
+  );
+  opacity: .55;
+  mask-image: radial-gradient(circle at 50% 50%, #000 12%, transparent 68%);
+  animation: combat-victory-spin 3.2s linear both
+}
+
+.combat-victory-kicker {
+  margin: 0;
+  font: 650 .78rem/1.2 var(--display, "DM Sans", system-ui, sans-serif);
+  letter-spacing: .34em;
+  text-transform: uppercase;
+  color: var(--game-gold-soft, #f0d9a4);
+  text-shadow: 0 1px 0 var(--game-ink, #0c1410), 0 0 18px color-mix(in srgb, var(--game-gold, #edcf90) 45%, transparent)
+}
+
+.combat-victory-title {
+  font: 800 clamp(2.6rem, 9vw, 5.2rem)/.95 var(--display, "DM Sans", system-ui, sans-serif);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--game-gold, #edcf90);
+  text-shadow:
+    0 2px 0 color-mix(in srgb, var(--game-ink, #0c1410) 80%, transparent),
+    0 0 28px color-mix(in srgb, var(--game-gold, #edcf90) 55%, transparent),
+    0 0 60px color-mix(in srgb, var(--game-gold, #edcf90) 30%, transparent);
+  animation: combat-victory-title .85s cubic-bezier(.16, 1, .3, 1) both
+}
+
+.combat-victory-detail {
+  margin: .15rem 0 0;
+  font: 500 clamp(.95rem, 2.2vw, 1.15rem)/1.35 var(--body, "DM Sans", system-ui, sans-serif);
+  color: var(--game-text, #f4efdf);
+  text-shadow: 0 1px 8px var(--game-ink, #0c1410)
+}
+
+@keyframes combat-victory-in {
+  0% { opacity: 0; transform: scale(.92) translateY(12px) }
+  100% { opacity: 1; transform: scale(1) translateY(0) }
+}
+
+@keyframes combat-victory-out {
+  0% { opacity: 1; transform: scale(1) }
+  100% { opacity: 0; transform: scale(1.04) translateY(-8px) }
+}
+
+@keyframes combat-victory-title {
+  0% { opacity: 0; letter-spacing: .28em; transform: scale(1.18); filter: brightness(1.8) }
+  45% { opacity: 1; filter: brightness(1.25) }
+  100% { opacity: 1; letter-spacing: .08em; transform: scale(1); filter: brightness(1) }
+}
+
+@keyframes combat-victory-flare {
+  0% { opacity: 0; transform: scale(.7) }
+  30% { opacity: 1 }
+  100% { opacity: .55; transform: scale(1.15) }
+}
+
+@keyframes combat-victory-spin {
+  0% { transform: scale(.6) rotate(0deg); opacity: 0 }
+  20% { opacity: .65 }
+  100% { transform: scale(1.2) rotate(28deg); opacity: 0 }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .combat-victory,
+  .combat-victory-title,
+  .combat-victory-flare,
+  .combat-victory-rays {
+    animation: none !important
+  }
+
+  .combat-victory-rays {
+    opacity: .25
+  }
+}
+
+.tavern-conversation {
+  position: absolute;
+  z-index: 4;
+  inset-inline-start: 12px;
+  bottom: 45px;
+  width: min(385px, calc(100% - 24px));
+  max-height: calc(100% - 58px);
+  overflow: auto;
+  padding: 14px 16px;
+  color: var(--game-text);
+  background: var(--game-panel);
+  border: 1px solid var(--game-line);
+  border-radius: 10px;
+  box-shadow: 0 9px 25px var(--game-shadow-deep);
+}
+.tavern-conversation header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.tavern-conversation header p { margin: 0 0 3px; color: var(--game-muted); }
+.tavern-conversation h2 { margin: 0; font: 600 1.45rem/1.15 var(--display); color: var(--game-gold); }
+.tavern-dialogue { margin: 12px 0; line-height: 1.45; }
+.tavern-reply { padding: 8px 10px; border-inline-start: 2px solid var(--game-gold); }
+.tavern-conversation ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.tavern-conversation li button {
+  display: grid;
+  gap: 3px;
+  width: 100%;
+  padding: 8px 10px;
+  text-align: start;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--game-line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tavern-conversation li button:hover, .tavern-conversation li button:focus-visible { border-color: var(--game-gold); }
+.tavern-conversation small { color: var(--game-muted); }
+.tavern-journal h4 { margin-bottom: 4px; }
+.tavern-journal p { margin-top: 0; }
+
+.game-compact .tavern-conversation {
+  top: 8px;
+  bottom: auto;
+  max-height: min(54dvh, calc(100% - 16px));
+}
+
+.tavern-casino-panel { width: min(680px, calc(100% - 24px)); }
+.game-screen .tavern-casino-panel[data-floating-panel] {
+  inset-inline-start: auto;
+  left: var(--casino-left, 12px);
+  top: var(--casino-top, auto);
+  bottom: auto;
+  max-height: min(var(--casino-max-height, 100%), var(--casino-height-limit, calc(100% - 58px)));
+}
+.game-compact .tavern-casino-panel { --casino-height-limit: min(54dvh, calc(100% - 16px)); }
+.tavern-casino-panel > header > div { flex: 1; min-width: 0; }
+.chat-history { overflow-anchor: none; }
+.tavern-casino { --wheel-red:#9b3139; --wheel-black:#272823; --wheel-green:#257d56; }
+.casino-menu,.casino-controls,.casino-chips {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px;
+}
+.casino-menu > div { display:flex; gap:6px; }
+.casino-menu > span { color:var(--game-gold); font-weight:700; }
+.tavern-casino button[aria-pressed=true] { outline:2px solid #ffe2a0; outline-offset:-2px; }
+.tavern-casino button:disabled { opacity:.6; cursor:default; }
+.casino-rule { color:var(--game-muted); margin:8px 0; }
+.casino-outcome { min-height:1.4em; margin:8px 0; color:#ffe2a0; font-weight:700; }
+.casino-chips { justify-content:flex-start; margin:8px 0; }
+.casino-chips button,.roulette-betting button {
+  min-height:32px; color:var(--game-text); background:#24382e; border:1px solid var(--game-line); border-radius:4px; cursor:pointer;
+}
+.casino-chips button { padding:3px 9px; border-radius:99px; }
+.casino-felt {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:12px;
+  padding:12px; border:1px solid #7c704e; border-radius:10px; background:#17392c;
+}
+.casino-hand p { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; margin:0 0 8px; }
+.casino-hand ul { display:flex; flex-wrap:wrap; gap:5px; margin:0; padding:0; list-style:none; }
+.casino-card {
+  width:38px; height:53px; padding:3px 5px; color:#292822; background:#fff3d8;
+  border:1px solid #d2b87c; border-radius:5px; font-weight:700; box-shadow:0 2px 4px #102219a8;
+}
+.casino-card strong { display:block; text-align:center; font-size:1.05rem; }
+.casino-card-red { color:#a12a31; }
+.casino-card-back { display:grid; place-items:center; background:#54344c; color:#f8d798; }
+.casino-roulette { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:center; gap:12px; }
+.roulette-visual { text-align:center; min-width:0; }
+.roulette-wheel {
+  position:relative; width:min(100%,285px); aspect-ratio:1; margin:0 auto;
+  border:4px solid #ac8351; border-radius:50%;
+  background:radial-gradient(circle,#201b18 58%,#7d5d3d 68%,#513629 78%);
+  box-shadow:inset 0 0 0 2px #d8b981,0 6px 14px #101612b3;
+}
+.roulette-rotor {
+  position:absolute; inset:8%; border:2px solid #d0a266; border-radius:50%;
+  transform:rotate(var(--wheel-stop));
+  background:repeating-conic-gradient(from -4.865deg,#ead1a6 0deg .32deg,transparent .34deg 9.72973deg),var(--wheel-fill);
+  box-shadow:inset 0 0 14px #1713109c;
+}
+.roulette-label {
+  position:absolute; top:5%; left:calc(50% - 7px); width:14px; height:45%;
+  transform-origin:50% 100%; transform:rotate(var(--pocket-angle));
+  color:#fff5dc; font-size:clamp(7px,1.2vw,11px); font-weight:700;
+}
+.roulette-hub {
+  position:absolute; inset:24%; border-radius:50%; border:2px solid #d1ad6b;
+  background:radial-gradient(circle,#efcc83 0 6%,#5c422b 7% 12%,#916637 13% 19%,#372b21 20% 53%,#805a36 55%);
+  box-shadow:0 0 0 5px #3f2b23,inset 0 0 8px #140c09;
+}
+.roulette-ball-orbit { position:absolute; inset:0; transform:rotate(0deg); pointer-events:none; }
+.roulette-ball {
+  position:absolute; left:50%; top:23%; width:clamp(7px,3.5%,11px); aspect-ratio:1;
+  border-radius:50%; transform:translate(-50%,-50%); background:radial-gradient(circle at 32% 26%,#fff,#eedcc2 52%,#8e7659);
+  box-shadow:1px 2px 4px #120f0e;
+}
+.roulette-pointer { position:absolute; top:-3px; left:50%; transform:translateX(-50%); border:7px solid transparent; border-top:12px solid #ffe29a; }
+.roulette-wheel.is-spinning .roulette-rotor { animation:wheel-turn var(--wheel-duration) cubic-bezier(.12,.63,.24,1) var(--wheel-delay) both; }
+.roulette-wheel.is-spinning .roulette-ball-orbit { animation:ball-turn var(--wheel-duration) cubic-bezier(.12,.58,.26,1) var(--wheel-delay) both; }
+.roulette-wheel.is-spinning .roulette-ball { animation:ball-drop var(--wheel-duration) linear var(--wheel-delay) both; }
+@keyframes wheel-turn { from {transform:rotate(0)} to {transform:rotate(var(--wheel-stop))} }
+@keyframes ball-turn { from {transform:rotate(26deg)} to {transform:rotate(-1440deg)} }
+@keyframes ball-drop { 0%,69% {top:5%} 84% {top:19%} 89% {top:16%} 95%,100% {top:23%} }
+.roulette-numbers,.roulette-outside { display:grid; gap:3px; margin-bottom:6px; }
+.roulette-numbers { grid-template-columns:repeat(6,minmax(0,1fr)); }
+.roulette-numbers button:first-child { grid-column:1/-1; }
+.roulette-outside { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.roulette-betting button.casino-bet-red { background:var(--wheel-red); }
+.roulette-betting button.casino-bet-black { background:var(--wheel-black); }
+.roulette-betting button.casino-bet-green { background:var(--wheel-green); }
+@media (max-width:650px) {
+  .game-compact .tavern-casino-panel { --casino-height-limit: min(68dvh, calc(100% - 12px)); }
+  .casino-roulette { grid-template-columns:1fr; gap:0; }
+  .roulette-wheel { width:min(54vw,205px); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .roulette-wheel.is-spinning .roulette-rotor,.roulette-wheel.is-spinning .roulette-ball-orbit,
+  .roulette-wheel.is-spinning .roulette-ball { animation:none; }
+}
+
+#character-recovery-form {
+  display: grid;
+  gap: .5rem;
+  text-align: left;
+  margin-block: 1rem;
+}
+#recovery-character { min-height: 2.5rem; width: 100%; }
+.game-recovery-reopen { position: absolute; z-index: 20; bottom: var(--game-bottom-inset, 8rem); left: 1rem; }
+
+.party-expedition {
+  margin-block: .4rem .8rem;
+  padding: .65rem .75rem;
+  border: 1px solid var(--game-line);
+  border-radius: .5rem;
+}
+.party-expedition .play-action-row { flex-wrap: wrap; }
+
+.game-top-right > [data-expedition-shortcut] .game-button-label { display: inline; }
+>>>>>>> Stashed changes

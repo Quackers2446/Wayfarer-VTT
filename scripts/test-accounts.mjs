@@ -42,3 +42,61 @@ assert.equal((await api(photoURL)).status,404);
 const stolen=structuredClone(shared.state);stolen.battle.controllers={};assert.equal((await api('/api/sessions/'+roomId,{method:'PUT',as:'bob',body:{revision:shared.revision,state:stolen}})).status,403);assert.equal((await api('/api/sessions/'+roomId,{method:'DELETE',as:'legacy',body:{revision:shared.revision}})).status,403);assert.equal((await api('/api/sessions/'+roomId,{method:'DELETE',as:'bob',body:{revision:shared.revision}})).status,403);assert.equal((await api('/api/sessions/'+roomId,{method:'DELETE',as:'alice-two',body:{revision:shared.revision}})).status,204);
 assert.equal((await api('/api/auth/logout',{method:'POST',as:'alice'})).status,200);assert.equal((await api('/api/account/workspace',{as:'alice'})).status,401);assert.equal((await api('/api/account/workspace',{as:'alice-two'})).status,200,'Other devices remain signed in');
 console.log('Real RSA-signed Google token verification, nonce binding/replay/CSRF, account isolation, sessions/logout, cross-device libraries/profile/tokens, CAS conflicts, private creator migration and account claim/chat impersonation protection verified.');
+
+await login('alice','google-alice');
+const {ypDefaultMap}=await import('../dist/hub-quests.mjs');
+const hubMap=ypDefaultMap(), hubState={room:{name:'Persistent tavern',kind:'hub',adventure:'YPHub'},battle:{...newBattle(),actors:trainingActors()}};
+const hubCreated=await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:hubState}});
+assert.equal(hubCreated.status,201);
+const homeId=(await hubCreated.json()).id;
+const reopened=await api('/api/sessions',{method:'POST',as:'alice-two',body:{controller:alice.id,map:hubMap,state:hubState}});
+assert.equal(reopened.status,200);
+assert.equal((await reopened.json()).id,homeId);
+assert.equal((await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:hubState,testHub:true}})).status,403);
+assert.equal((await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:hubState,freshHub:true}})).status,403);
+
+const desk=await(await api('/api/account/workspace',{as:'alice-two'})).json();
+const built={id:'creation-cap-check',name:'New adventurer',level:3,creation:{version:1}};
+const rosterWithBuilt={...desk.workspace,characters:[...desk.workspace.characters,built]};
+assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{revision:desk.revision,workspace:rosterWithBuilt}})).status,400);
+built.level=1;
+assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{revision:desk.revision,workspace:rosterWithBuilt}})).status,200);
+console.log('Cross-device tavern reuse, admin-only extra/test taverns, and the server-side character creation cap verified.');
+
+env.BETA_ADMIN_EMAILS=(await (await api('/api/auth/session',{as:'alice'})).json()).user.email;
+const freshCreated=await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:{...hubState,room:{...hubState.room,name:'Extra tavern'}},freshHub:true}});
+assert.equal(freshCreated.status,201);
+const freshId=(await freshCreated.json()).id;
+assert.notEqual(freshId,homeId);
+assert.equal((await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:hubState}})).status,200);
+assert.equal((await (await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:hubState}})).json()).id,homeId);
+console.log('Admin fresh tavern creation leaves the home tavern reusable.');
+
+
+const demoSettings='/api/game-settings';
+assert.deepEqual(await (await api(demoSettings)).json(),{freeResurrection:true});
+assert.equal((await api(demoSettings,{method:'PUT',as:'bob',body:{freeResurrection:false}})).status,403);
+const adminProfile=(await (await api('/api/auth/session',{as:'alice'})).json()).user;
+env.BETA_ADMIN_EMAILS=adminProfile.email;
+assert.equal((await api(demoSettings,{method:'PUT',as:'alice',body:{freeResurrection:false},originHeader:'https://other.test'})).status,403);
+assert.equal((await api(demoSettings,{method:'PUT',as:'alice',body:{freeResurrection:"false"}})).status,400);
+assert.deepEqual(await (await api(demoSettings,{method:'PUT',as:'alice',body:{freeResurrection:false}})).json(),{freeResurrection:false});
+assert.deepEqual(await (await api(demoSettings,{as:'alice-two'})).json(),{freeResurrection:false});
+assert.equal((await api(demoSettings,{method:'PUT',as:'bob',body:{freeResurrection:true}})).status,403);
+assert.deepEqual(await (await api(demoSettings,{method:'PUT',as:'alice',body:{freeResurrection:true}})).json(),{freeResurrection:true});
+console.log('Admin-only demo switch, cross-device persistence and input validation verified.');
+
+const quotaEnv={...env,CLOSED_BETA:'1',DB:{prepare(){
+ throw new Error('D1_ERROR', {cause:new Error("Your account has exceeded D1's free tier daily row read limit.")});
+}}};
+for(const pathname of ['/api/auth/session',roomPath]){
+ const blocked=await sessionRequest(new Request('https://wayfarer.test'+pathname,{headers:{
+  Cookie:'__Host-wayfarer-account='+'a'.repeat(64),
+ }}),quotaEnv);
+ assert.equal(blocked.status,503);
+ assert.equal(blocked.headers.get('Retry-After'),'60');
+ const outage=await blocked.json();
+ assert.equal(outage.code,'database-quota');
+ assert.equal(outage.closedBeta,true);
+ assert.match(outage.message,/daily limit/);
+}

@@ -1,4 +1,27 @@
+import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
+
+export function databaseQuotaExceeded(error) {
+  for (let cause = error; cause; cause = cause.cause) {
+    if (/daily row (?:read|write) limit/i.test(cause.message ?? String(cause))) return true;
+  }
+  return false;
+}
+
+export async function campaignEarnedXp(env, controller, scope = null) {
+  const result = await env.DB.prepare(`SELECT MAX(CAST(json_extract(hero.value,'$.earnedXp') AS INTEGER)) AS xp
+    FROM game_sessions s JOIN json_each(s.state,'$.battle.actors') hero
+    WHERE (? IS NULL OR s.id=? OR json_extract(s.state,'$.room.hubSession')=?)
+    AND COALESCE(json_extract(s.map,'$.module'),'')<>'training'
+    AND json_extract(hero.value,'$.side')='party'
+    AND (EXISTS(SELECT 1 FROM session_players p WHERE p.session_id=s.id AND p.controller=?)
+      OR EXISTS(SELECT 1 FROM account_rooms ar WHERE ar.room_id=s.id AND ar.user_id=?))
+    AND (json_extract(hero.value,'$.fallenController')=? OR EXISTS(
+      SELECT 1 FROM json_each(s.state,'$.battle.controllers') claim
+      WHERE claim.key=json_extract(hero.value,'$.id') AND claim.value=?))`)
+    .bind(scope,scope,scope,controller,controller,controller,controller).first();
+  return result?.xp ?? 0;
+}
 
 export const accounts=(()=>{
  const sessionCookie='__Host-wayfarer-account',nonceCookie='__Host-wayfarer-login',hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),random=()=>hex(crypto.getRandomValues(new Uint8Array(32))),sha=async value=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))),maxBytes=1536*1024;
@@ -6,6 +29,53 @@ export const accounts=(()=>{
  const cookie=(name,value,seconds)=>`${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Strict`;
  const credential=(request,name)=>{const values=(request.headers.get('Cookie')??'').split(';').map(v=>v.trim()).filter(v=>v.startsWith(name+'='));const value=values.length===1?values[0].slice(name.length+1):'';return /^[a-f0-9]{64}$/.test(value)?value:null;};
  const profile=row=>row?{id:row.id,email:row.email,displayName:row.display_name,bio:row.bio,createdAt:row.created_at,photo:row.photo_id??null}:null;
+<<<<<<< Updated upstream
+=======
+ const normalizeEmail=value=>String(value||'').trim().toLowerCase();
+ const emailOk=value=>{const email=normalizeEmail(value);return email.length>3&&email.length<=320&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);};
+ const closedBeta=env=>env?.CLOSED_BETA==='1'||env?.CLOSED_BETA===1||env?.CLOSED_BETA===true;
+ const adminEmails=env=>String(env?.BETA_ADMIN_EMAILS||'').split(/[,;\s]+/).map(normalizeEmail).filter(emailOk);
+ const isAdminEmail=(env,email)=>adminEmails(env).includes(normalizeEmail(email));
+ async function isApproved(env,email){
+  const normalized=normalizeEmail(email);if(!emailOk(normalized))return false;
+  if(isAdminEmail(env,normalized))return true;
+  if(!closedBeta(env))return true;
+  try{return Boolean(await env.DB.prepare('SELECT email FROM beta_allowlist WHERE email=?').bind(normalized).first());}
+  catch(error){if(databaseQuotaExceeded(error))throw error;return false;}
+ }
+ async function ensureAdminListed(env,email){
+  const normalized=normalizeEmail(email);if(!isAdminEmail(env,normalized))return;
+  try{await env.DB.prepare('INSERT INTO beta_allowlist(email,note,created_at,created_by) VALUES (?,?,?,?) ON CONFLICT(email) DO NOTHING').bind(normalized,'Beta admin',Date.now(),'system').run();}catch{/* table may be missing until migration */}
+ }
+ async function allowlistEmail(env,email,{note='',createdBy=null}={}){
+  const normalized=normalizeEmail(email);if(!emailOk(normalized))return false;
+  await env.DB.prepare('INSERT INTO beta_allowlist(email,note,created_at,created_by) VALUES (?,?,?,?) ON CONFLICT(email) DO UPDATE SET note=CASE WHEN excluded.note=? THEN beta_allowlist.note ELSE excluded.note END').bind(normalized,note,Date.now(),createdBy,note).run();
+  return true;
+ }
+ const inviteTokenOk=value=>typeof value==='string'&&/^[a-f0-9]{32,64}$/.test(value);
+ /** Redeem a shareable invite for any Google email — adds them to the allowlist. */
+ async function redeemInvite(env,rawToken,email){
+  if(!inviteTokenOk(rawToken)||!emailOk(email))return {ok:false,message:'This invite link is invalid.'};
+  const hash=await sha(rawToken);
+  const row=await env.DB.prepare('SELECT token_hash,label,expires_at,max_uses,use_count,revoked FROM beta_invites WHERE token_hash=?').bind(hash).first();
+  if(!row||row.revoked)return {ok:false,message:'This invite link is no longer valid.'};
+  if(row.expires_at!=null&&row.expires_at<=Date.now())return {ok:false,message:'This invite link has expired.'};
+  if(row.max_uses>0&&row.use_count>=row.max_uses)return {ok:false,message:'This invite link has already been used up.'};
+  const note=row.label?('Invite: '+row.label):'Joined via invite link';
+  await allowlistEmail(env,email,{note,createdBy:'invite:'+hash.slice(0,12)});
+  const updated=await env.DB.prepare('UPDATE beta_invites SET use_count=use_count+1 WHERE token_hash=? AND revoked=0 AND (expires_at IS NULL OR expires_at>?) AND (max_uses=0 OR use_count<max_uses) RETURNING use_count').bind(hash,Date.now()).first();
+  if(!updated)return {ok:false,message:'This invite link could not be redeemed. Try again or ask for a new invite.'};
+  return {ok:true,label:row.label||null};
+ }
+ async function peekInvite(env,rawToken){
+  if(!inviteTokenOk(rawToken))return {valid:false,message:'This invite link is invalid.'};
+  const row=await env.DB.prepare('SELECT label,expires_at,max_uses,use_count,revoked FROM beta_invites WHERE token_hash=?').bind(await sha(rawToken)).first();
+  if(!row||row.revoked)return {valid:false,message:'This invite link is no longer valid.'};
+  if(row.expires_at!=null&&row.expires_at<=Date.now())return {valid:false,message:'This invite link has expired.'};
+  if(row.max_uses>0&&row.use_count>=row.max_uses)return {valid:false,message:'This invite link has already been used up.'};
+  return {valid:true,label:row.label||null,remaining:row.max_uses>0?Math.max(0,row.max_uses-row.use_count):null};
+ }
+>>>>>>> Stashed changes
  async function identity(request,env){const token=credential(request,sessionCookie);if(!token)return null;return env.DB.prepare('SELECT u.*,p.image_id AS photo_id FROM account_users u LEFT JOIN account_photos p ON p.user_id=u.id JOIN account_sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?').bind(await sha(token),Date.now()).first();}
  async function roomOwner(env,id){return env.DB.prepare("SELECT user_id FROM account_rooms WHERE room_id=? AND role='owner'").bind(id).first();}
  async function addRoom(env,user,id,owner=false){if(!user)return;await env.DB.prepare("INSERT INTO account_rooms (user_id,room_id,role) SELECT ?,id,? FROM game_sessions WHERE id=? ON CONFLICT(user_id,room_id) DO UPDATE SET role=CASE WHEN excluded.role='owner' THEN 'owner' ELSE account_rooms.role END").bind(user.id,owner?'owner':'member',id).run();}
@@ -66,7 +136,18 @@ export const accounts=(()=>{
    }
    if(path==='/api/account/workspace'){
     if(request.method==='GET')return response(await workspace(env,user));
+<<<<<<< Updated upstream
     if(request.method==='PUT'){const input=await jsonBody(request);if(!Number.isSafeInteger(input.revision)||input.revision<0||!validWorkspace(input.workspace))return response({message:'The character library or spell rules are invalid or exceed the 1.5 MB account limit.'},400);const value={characters:input.workspace.characters,spellRules:input.workspace.spellRules??{},active:input.workspace.active??null};const refs=[...new Set(value.characters.map(c=>c.tokenImage).filter(Boolean))];const available=await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=?').bind(user.id).all();if(refs.some(hash=>!available.results.some(row=>row.token_id===hash)))return response({message:'Upload missing character token images before saving the library.'},400);await env.DB.prepare('INSERT INTO account_workspaces(user_id,data,revision,updated_at) VALUES (?,?,0,?) ON CONFLICT(user_id) DO NOTHING').bind(user.id,JSON.stringify(blank()),Date.now()).run();const result=await env.DB.prepare('UPDATE account_workspaces SET data=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? RETURNING revision').bind(JSON.stringify(value),Date.now(),user.id,input.revision).first();if(!result)return response({...await workspace(env,user),message:'This account changed on another device.'},409);return response({revision:result.revision});}
+=======
+    if(request.method==='PUT'){const input=await jsonBody(request);if(!Number.isSafeInteger(input.revision)||input.revision<0||!validWorkspace(input.workspace))return response({message:'The character library or spell rules are invalid or exceed the 1.5 MB account limit.'},400);const newBuilt=input.workspace.characters.filter(c=>c.creation?.version===1&&c.level>1);
+      if(newBuilt.length){
+        const stored=await env.DB.prepare('SELECT data FROM account_workspaces WHERE user_id=?').bind(user.id).first();
+        const cap=creationLevelCap(levelFromEarnedXp(await campaignEarnedXp(env,user.id)));
+        const previous=new Set((stored?JSON.parse(stored.data).characters:[]).map(c=>c.id));
+        if(newBuilt.some(c=>!previous.has(c.id)&&(!Number.isInteger(c.level)||c.level>cap)))return response({message:'New characters can start at level '+cap+' or lower.'},400);
+      }
+      const value={characters:input.workspace.characters,spellRules:input.workspace.spellRules??{},active:input.workspace.active??null,preferredCharacter:preferredId(input.workspace)};const refs=[...new Set(value.characters.map(c=>c.tokenImage).filter(Boolean))];const available=await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=?').bind(user.id).all();if(refs.some(hash=>!available.results.some(row=>row.token_id===hash)))return response({message:'Upload missing character token images before saving the library.'},400);await env.DB.prepare('INSERT INTO account_workspaces(user_id,data,revision,updated_at) VALUES (?,?,0,?) ON CONFLICT(user_id) DO NOTHING').bind(user.id,JSON.stringify(blank()),Date.now()).run();const result=await env.DB.prepare('UPDATE account_workspaces SET data=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? RETURNING revision').bind(JSON.stringify(value),Date.now(),user.id,input.revision).first();if(!result)return response({...await workspace(env,user),message:'This account changed on another device.'},409);return response({revision:result.revision});}
+>>>>>>> Stashed changes
    }
    const token=/^\/api\/account\/tokens\/([a-f0-9]{64})$/.exec(path);
    if(token){if(request.method==='GET'){const asset=await env.DB.prepare('SELECT content_type,body FROM account_tokens WHERE user_id=? AND token_id=?').bind(user.id,token[1]).first();return asset?new Response(new Uint8Array(asset.body),{headers:{'Content-Type':asset.content_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}):response({message:'This token is not in your account.'},404);}
@@ -81,7 +162,7 @@ export const accounts=(()=>{
     return response({linked});
    }
    return response({message:'This account action is unavailable.'},405);
-  }catch(error){return response({message:error instanceof SyntaxError?'The request could not be read.':error.message||'Account storage is temporarily unavailable.'},400);}
+  }catch(error){if(databaseQuotaExceeded(error))throw error;return response({message:error instanceof SyntaxError?'The request could not be read.':error.message||'Account storage is temporarily unavailable.'},400);}
  }
  return {route,identity,roomOwner,addRoom,profile,verify,validWorkspace};
 })();

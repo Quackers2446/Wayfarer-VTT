@@ -5,7 +5,11 @@
 [![Edge Multiplayer](https://img.shields.io/badge/Multiplayer-Cloudflare%20D1%20%2B%20R2-orange.svg)](#)
 [![Live on Cloudflare](https://img.shields.io/badge/Live-wayfarer--vtt.pages.dev-blue.svg)](https://wayfarer-vtt.pages.dev/)
 
+<<<<<<< Updated upstream
 **Wayfarer** is a client-first 5th Edition D&D campaign organizer and virtual tabletop (VTT). It imports character workbooks, derives official rules, indexes published adventures from 5etools archives, and provides a tactical 2D grid engine with line-of-sight fog of war, automated spell zones, and autonomous monster AI.
+=======
+**Wayfarer** is a browser-based D&D 5e campaign desk and virtual tabletop for **one to six players without a DM**. Import or build characters, pick a published adventure, open a shareable room, and play on a map-first board with fog, combat automation, spells, story read-alouds, chat, and optional spatial voice.
+>>>>>>> Stashed changes
 
 - **Live Production App**: [https://wayfarer-vtt.pages.dev/](https://wayfarer-vtt.pages.dev/)
 - For an in-depth breakdown of every subsystem, algorithm, and file, see [WAYFARER_EXPLAINED.md](WAYFARER_EXPLAINED.md).

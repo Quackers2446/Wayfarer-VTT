@@ -1,7 +1,7 @@
 import {profilePortrait} from "./profile-photo.mjs";
 import {spawnMarkers} from "./spawn-points.mjs";
 import {escape} from "./format.mjs";
-import {DEFAULT_PARTY_ID, MAX_PARTY_SIZE, actorPartyId, ensureParties, partyFull, partyLabel, partyMembers} from "./parties.mjs";
+import {DEFAULT_PARTY_ID, actorPartyId, ensureParties, partyFull, partyLabel, partyMembers, partyRosterLimit} from "./parties.mjs";
 
 const api = "/api/sessions";
 const recentKey = "wayfarer-last-session-v1";
@@ -24,6 +24,18 @@ export function recentSession(id) {
   } catch {return "";}
 }
 
+<<<<<<< Updated upstream
+=======
+/** Last Yawning Portal hub session for this browser (separate from campaign rooms). */
+export function rememberedHubSession(id) {
+  try {
+    if (id === null) localStorage.removeItem(hubKey);
+    else if (id) localStorage.setItem(hubKey, id);
+    return sessionCode(localStorage.getItem(hubKey));
+  } catch { return ""; }
+}
+
+>>>>>>> Stashed changes
 export function rememberedUsername(username) {
   try {
     if (username) localStorage.setItem(usernameKey,username);
@@ -38,13 +50,27 @@ async function request(path, init, acceptConflict = false) {
   if ((!response.ok && !(acceptConflict && response.status === 409)) || !data) {
     const error = new Error(data?.message ?? "The shared session could not be reached. Check the link and try again.");
     error.status = response.status;
+    error.code = data?.code;
     throw error;
   }
   return data;
 }
 
+<<<<<<< Updated upstream
 export function createSession(map, state, artwork, tokens, controller) {
   const payload = JSON.stringify({map,state,controller});
+=======
+export function createSession(map, state, artwork, tokens, controller, expeditionId, hubOptions = false) {
+  const options = hubOptions && typeof hubOptions === "object" ? hubOptions : { testHub: Boolean(hubOptions) };
+  const payload = JSON.stringify({
+    map,
+    state,
+    controller,
+    expeditionId,
+    testHub: Boolean(options.testHub),
+    freshHub: Boolean(options.freshHub),
+  });
+>>>>>>> Stashed changes
   if (!artwork && !tokens.size) return request(api,{method:"POST",body:payload,headers:{"Content-Type":"application/json"}});
   const body = new FormData();
   body.set("session",payload);
@@ -53,14 +79,20 @@ export function createSession(map, state, artwork, tokens, controller) {
   return request(api,{method:"POST",body});
 }
 
+export function characterLevelLimit(controller,campaign) {
+  const params = new URLSearchParams({controller});
+  if (campaign) params.set("campaign",campaign);
+  return request("/api/character-level-limit?"+params);
+}
+
 export const listRooms = controller => request("/api/rooms?controller="+encodeURIComponent(controller));
 
 export const deleteRoom=(id,revision)=>request(`${api}/${id}`,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})});
 
 export const readSession = (id, after) => request(`${api}/${id}${after == null ? "" : "?after=" + after}`);
 
-export function writeSession(id, revision, state) {
-  return request(`${api}/${id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision,state})},true);
+export function writeSession(id, revision, state, controller) {
+  return request(`${api}/${id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision,state,controller})},true);
 }
 
 export function syncSessionPlayers(id, controller, username) {
@@ -73,9 +105,10 @@ export function sendChat(id, message) {
   return request(`${api}/${id}/chat`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(message)});
 }
 
-export function readVoice(id, controller, after) {
+export function readVoice(id, controller, after, afterLive) {
   const query = new URLSearchParams({controller});
   if (after != null) query.set("after", String(after));
+  if (afterLive != null) query.set("afterLive", String(afterLive));
   return request(`${api}/${id}/voice?${query}`);
 }
 
@@ -137,11 +170,12 @@ export function tablePanel(table, characters, battle, message, needsSignIn, cont
   if (!table) return `<h2>Multiplayer</h2><p>Invite friends into the same dungeon. Claim a party member, or open Party to start a rival group on the shared map.</p>
     <button type="button" class="game-button" data-play="host-session">Start shared session</button><p role="status">${escape(message)}</p>`;
   ensureParties(battle);
+  const room = table.state?.room, limit = partyRosterLimit(room);
   const options = characters.filter((character) => !battle.actors.some(({id}) => id === "party:"+character.id));
-  const openParty = battle.parties.find(party => !partyFull(battle, party.id)) ?? battle.parties[0];
-  const allFull = battle.parties.every(party => partyFull(battle, party.id));
+  const openParty = battle.parties.find(party => !partyFull(battle, party.id, room)) ?? battle.parties[0];
+  const allFull = battle.parties.every(party => partyFull(battle, party.id, room));
   const partyOptions = battle.parties.map(party =>
-    `<option value="${escape(party.id)}" ${party.id === (openParty?.id || DEFAULT_PARTY_ID) ? "selected" : ""}>${escape(party.name)} · ${partyMembers(battle, party.id).length}/${MAX_PARTY_SIZE}</option>`).join("");
+    `<option value="${escape(party.id)}" ${party.id === (openParty?.id || DEFAULT_PARTY_ID) ? "selected" : ""}>${escape(party.name)} · ${partyMembers(battle, party.id).length}/${limit}</option>`).join("");
   return `<h2>${escape(table.state?.room?.name || "Adventure room")}</h2>
     <p class="session-connection" role="status">${escape(message || (table.online ? "Connected" : "Reconnecting…"))}</p>
     <label class="play-field" for="session-link">Invite link</label>
@@ -152,7 +186,7 @@ export function tablePanel(table, characters, battle, message, needsSignIn, cont
     <p>Progress saves automatically. Share the invite link and use Claim on a party portrait to choose a character.</p>
     <div class="session-parties">${battle.parties.map(party =>
       `<p><strong>${escape(party.name)}</strong> · ${partyMembers(battle, party.id).map(actor => escape(actor.name)).join(", ") || "empty"}</p>`).join("")}</div>
-    ${allFull ? "<p>Every party is full (four characters each). Claim an available portrait to play.</p>" : `<form id="session-party-form" class="session-inline">
+    ${allFull ? "<p>Every party is full. Claim an available portrait to play.</p>" : `<form id="session-party-form" class="session-inline">
       ${options.length ? `<label class="play-field">Your character<select id="session-character">${options.map(({id,name}) =>
         `<option value="${escape(id)}">${escape(name)}</option>`).join("")}</select></label>
       <label class="play-field">Party<select id="session-party">${partyOptions}</select></label>

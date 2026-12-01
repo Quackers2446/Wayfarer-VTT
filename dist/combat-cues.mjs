@@ -498,6 +498,33 @@ export function createCombatCues({skipDice = false} = {}) {
         place();
       }
     },
+    /**
+     * Queue a single authored roll (e.g. /roll from chat) through the normal cue
+     * pipeline exactly once. Prefer this over triggerRoll + pushing actionEvents,
+     * which sync would re-play and expedite mid-animation.
+     */
+    ingest(event) {
+      if (!event) return null;
+      const id = Number.isFinite(event.id) ? event.id : (cursor + 1);
+      const entry = { ...event, id };
+      if (id <= cursor) return entry;
+      if (!view) {
+        // Board cues not mounted yet — still show the theatre once.
+        if (!skipDice && dice.enabled) dice.play(entry, () => {});
+        else reveal(entry);
+        cursor = id;
+        return entry;
+      }
+      appendFeed([entry], true);
+      if (!movementEvent(entry)) {
+        queue.push(...groupActions([entry], view.sight, view.fogEnabled));
+      } else {
+        view.onReveal?.(entry);
+      }
+      cursor = id;
+      processQueue();
+      return entry;
+    },
     triggerRoll(event, done) {
       if (!event) return;
       if (!skipDice && dice.enabled) {

@@ -133,6 +133,123 @@ export function setDoorState(wallData, doorId, state) {
   return door;
 }
 
+<<<<<<< Updated upstream
+=======
+/** Windows always block movement; open doors do not. */
+export function doorBlocksMovement(door) {
+  if (!door || door.blocksMovement === false) return false;
+  return door.state !== "open";
+}
+
+/** Windows and open doors never block vision. */
+export function doorBlocksVision(door) {
+  if (!door || door.blocksVision === false) return false;
+  return door.state !== "open" && door.state !== "window";
+}
+
+export const DROP_JUMP_OUTCOMES = ["fall", "block", "cross"];
+
+/** Drop edges: see-through ledges that block normal walking. */
+export function isDropEdge(segment) {
+  if (!segment || segment.state != null) return false; // doors/windows live in the doors list
+  if (segment.kind === "drop") return true;
+  return segment.blocksVision === false && segment.blocksMovement !== false;
+}
+
+function clampAltitudeFt(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(10000, Math.max(-10000, Math.round(n / 5) * 5));
+}
+
+export function normalizeDropEdge(segment, patch = {}) {
+  const onJump = DROP_JUMP_OUTCOMES.includes(patch.onJump) ? patch.onJump
+    : DROP_JUMP_OUTCOMES.includes(segment?.onJump) ? segment.onJump : "fall";
+  const fallRaw = Number(patch.fallFt ?? segment?.fallFt);
+  const fallFt = Number.isFinite(fallRaw) ? Math.min(10000, Math.max(0, Math.round(fallRaw / 5) * 5 || fallRaw)) : 10;
+  const clearLand = Object.prototype.hasOwnProperty.call(patch, "landAltitudeFt")
+    && (patch.landAltitudeFt === "" || patch.landAltitudeFt == null);
+  const landSource = clearLand ? null
+    : Object.prototype.hasOwnProperty.call(patch, "landAltitudeFt") ? patch.landAltitudeFt
+    : segment?.landAltitudeFt;
+  const landAltitudeFt = clearLand ? null : clampAltitudeFt(landSource);
+  const next = {
+    ...segment,
+    ...patch,
+    kind: "drop",
+    blocksVision: false,
+    blocksMovement: true,
+    onJump,
+    fallFt: onJump === "fall" ? (fallFt || 10) : fallFt,
+  };
+  if (landAltitudeFt == null || onJump === "block") delete next.landAltitudeFt;
+  else next.landAltitudeFt = landAltitudeFt;
+  return next;
+}
+
+/** Normalize authored floor bands (solid ledges or pass-under decks). */
+export function normalizeFloorBands(bands) {
+  if (!Array.isArray(bands)) return [];
+  return bands.slice(0, 40).map((band, index) => {
+    const groundFt = clampAltitudeFt(band?.groundFt);
+    const cells = Array.isArray(band?.cells)
+      ? [...new Set(band.cells.map(String).filter((key) => /^\d+:\d+$/.test(key) || /^-?\d+:-?\d+$/.test(key)))].slice(0, 20000)
+      : [];
+    const next = {
+      id: typeof band?.id === "string" && band.id ? band.id.slice(0, 40) : `band-${index}`,
+      name: String(band?.name || "Floor").normalize("NFKC").trim().slice(0, 40) || "Floor",
+      groundFt: groundFt ?? 0,
+      cells,
+    };
+    // Pass-under: groundFt is the deck; the cell still has a lower walkable surface beneath.
+    if (band?.passUnder) next.passUnder = true;
+    return next;
+  }).filter((band) => band.cells.length);
+}
+
+/** Solid (non-pass-under) band top for a cell, or null. */
+export function floorBandGroundAt(wallData, x, y) {
+  const key = `${x}:${y}`;
+  let top = null;
+  for (const band of wallData?.floorBands ?? []) {
+    if (band?.passUnder) continue;
+    if (!band?.cells?.includes(key)) continue;
+    const ground = Number(band.groundFt);
+    if (!Number.isFinite(ground)) continue;
+    top = top == null ? ground : Math.max(top, ground);
+  }
+  return top;
+}
+
+/** Pass-under deck height for a cell, or null. */
+export function floorBandDeckAt(wallData, x, y) {
+  const key = `${x}:${y}`;
+  let top = null;
+  for (const band of wallData?.floorBands ?? []) {
+    if (!band?.passUnder) continue;
+    if (!band?.cells?.includes(key)) continue;
+    const ground = Number(band.groundFt);
+    if (!Number.isFinite(ground)) continue;
+    top = top == null ? ground : Math.max(top, ground);
+  }
+  return top;
+}
+
+/** True when a jump cannot cross this drop edge. */
+export function dropBlocksJump(segment) {
+  return isDropEdge(segment) && (segment.onJump ?? "fall") === "block";
+}
+
+/** Drop edges crossed by a cell-to-cell step (center-line intersection). */
+export function dropEdgesBetween(wallData, from, to) {
+  if (!wallData?.walls?.length) return [];
+  return wallData.walls.filter((wall) =>
+    isDropEdge(wall) &&
+    wall.blocksMovement !== false &&
+    linesIntersect(from.x + .5, from.y + .5, to.x + .5, to.y + .5, wall.x1, wall.y1, wall.x2, wall.y2));
+}
+
+>>>>>>> Stashed changes
 export function toggleDoor(wallData, doorId, allowLocked = true) {
   const door = wallData?.doors?.find(d => d.id === doorId);
   if (!door) return null;
@@ -166,9 +283,18 @@ function cellSharedEdge(a, b) {
   return null;
 }
 
+<<<<<<< Updated upstream
 function edgeBlocked(wallData,a,b) {
   return [...(wallData.walls ?? []),...(wallData.doors ?? []).filter(d=>d.state!=='open')].some(w=>
     w.blocksMovement!==false && linesIntersect(a.x+.5,a.y+.5,b.x+.5,b.y+.5,w.x1,w.y1,w.x2,w.y2));
+=======
+function edgeBlocked(wallData,a,b,{jump=false}={}) {
+  return [...(wallData.walls ?? []),...(wallData.doors ?? []).filter(doorBlocksMovement)].some(w=>{
+    if (w.blocksMovement===false) return false;
+    if (jump && isDropEdge(w) && !dropBlocksJump(w)) return false;
+    return linesIntersect(a.x+.5,a.y+.5,b.x+.5,b.y+.5,w.x1,w.y1,w.x2,w.y2);
+  });
+>>>>>>> Stashed changes
 }
 
 function crossesScreen(walls, from, to) {
@@ -186,19 +312,19 @@ export function mapFloor(map,x,y, battle) {
   return !walls || !walls.rows || Boolean(walls.rows[y]?.some(([first,last]) => x >= first && x <= last));
 }
 
-export function crossesMapWall(map, from, to, battle) {
+export function crossesMapWall(map, from, to, battle, {jump=false}={}) {
   const custom = getWallData(map, battle);
   if(battle?.fogSettings?.blockMovement===false) return false;
   if (custom && (custom.manual || custom.walls?.length || custom.doors?.length)) {
     if (to.x < 0 || to.y < 0 || to.x >= map.cols || to.y >= map.rows) return true;
     if (from.x === to.x || from.y === to.y) {
-      return edgeBlocked(custom, from, to);
+      return edgeBlocked(custom, from, to, {jump});
     }
     // Diagonal move: blocked if shared corner is pinched by walls
     const across = {x:to.x, y:from.y};
     const down = {x:from.x, y:to.y};
-    return edgeBlocked(custom,from,to) || edgeBlocked(custom, from, across) || edgeBlocked(custom, across, to) ||
-           edgeBlocked(custom, from, down) || edgeBlocked(custom, down, to);
+    return edgeBlocked(custom,from,to,{jump}) || edgeBlocked(custom, from, across,{jump}) || edgeBlocked(custom, across, to,{jump}) ||
+           edgeBlocked(custom, from, down,{jump}) || edgeBlocked(custom, down, to,{jump});
   }
   const walls = mapWalls(map, battle);
   if (!walls || !walls.rows) return false;
@@ -207,6 +333,41 @@ export function crossesMapWall(map, from, to, battle) {
   const across = {x:to.x,y:from.y};
   const down = {x:from.x,y:to.y};
   return [across,down].some((via) => !mapFloor(map,via.x,via.y, battle) || walls.edges.has(edgeKey(from,via)) || walls.edges.has(edgeKey(via,to)));
+}
+
+/** Falling height authored on drop edges crossed by a jump path (max of `fall` edges). */
+export function jumpFallHeight(map, from, path, battle) {
+  const custom = getWallData(map, battle);
+  if (!custom?.walls?.length || !from || !path?.length) return 0;
+  let height = 0;
+  let previous = from;
+  for (const step of path) {
+    for (const edge of dropEdgesBetween(custom, previous, step)) {
+      if ((edge.onJump ?? "fall") !== "fall") continue;
+      const ft = Number(edge.fallFt);
+      height = Math.max(height, Number.isFinite(ft) ? ft : 10);
+    }
+    previous = step;
+  }
+  return height;
+}
+
+/** Land altitude from the last crossed drop edge that authors one (fall or cross). */
+export function jumpLandAltitude(map, from, path, battle) {
+  const custom = getWallData(map, battle);
+  if (!custom?.walls?.length || !from || !path?.length) return null;
+  let land = null;
+  let previous = from;
+  for (const step of path) {
+    for (const edge of dropEdgesBetween(custom, previous, step)) {
+      const outcome = edge.onJump ?? "fall";
+      if (outcome === "block") continue;
+      const ft = Number(edge.landAltitudeFt);
+      if (Number.isFinite(ft)) land = ft;
+    }
+    previous = step;
+  }
+  return land;
 }
 
 export function mapLineClear(map, from, to, wallAt, vision, battle) {

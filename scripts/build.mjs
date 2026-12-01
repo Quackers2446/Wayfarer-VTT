@@ -63,8 +63,15 @@ const roomOwnerCode = await readFile(new URL("../worker/room-owner.mjs",import.m
 const playerAuthCode = await readFile(new URL("../worker/player-auth.mjs",import.meta.url),"utf8");
 const spellRuleSchemaCode = await readFile(new URL("../worker/spell-rule-schema.mjs",import.meta.url),"utf8");
 const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.url),"utf8");
+const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
+const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");
 const bundledWorker = sessionCode
-  .replace("import {accounts} from './accounts.mjs';",accountsCode.replace("import {validRuleSet} from './spell-rule-schema.mjs';",'').replace(/export /g,''))
+  .replace("import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';",partiesCode.replace(/export /g,''))
+  .replace("import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';",accountsCode
+    .replace("import {validRuleSet} from './spell-rule-schema.mjs';",'')
+    .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",'')
+    .replace(/export /g,''))
+  .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",progressionCode.replace(/export /g,''))
   .replace(
     "import {newRoomOwner,ownerHash,ownsRoom} from './room-owner.mjs';",
     roomOwnerCode
@@ -86,7 +93,7 @@ await writeFile(new URL("wrangler.json",server),JSON.stringify({
   d1_databases:[{binding:"DB",database_id:"af23b966-91b0-416b-87f5-89140e7ddbd2"}],
 },null,2));
 
-await cp(new URL("../worker/accounts.mjs",import.meta.url),new URL("accounts.mjs",server));
+await writeFile(new URL("accounts.mjs",server),accountsCode.replace("../dist/campaign-progression.mjs","../campaign-progression.mjs"));
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",server));
 
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",client));

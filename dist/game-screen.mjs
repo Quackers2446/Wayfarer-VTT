@@ -61,25 +61,99 @@ function activityLog(history,mode) {
   </aside>`;
 }
 
+<<<<<<< Updated upstream
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, storyOpen, storyContent, rescueAvailable, canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,
   defeated=false, pvpLeave=false, truceVoted=false,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="",
+=======
+function tavernConversationPanel(conversation, busy) {
+  const {name,role,text,reply,choices,games} = conversation;
+  return `<aside class="tavern-conversation${games ? " tavern-casino-panel" : ""}" aria-labelledby="tavern-contact-name">
+    <header><div><p>${escape(role)}</p><h2 id="tavern-contact-name">${escape(name)}</h2></div>
+      <button type="button" class="game-button" data-play="tavern-close" aria-label="End conversation">${icon("close",16)}</button>
+    </header>
+    <p class="tavern-dialogue">${escape(text)}</p>
+    ${reply ? `<p class="tavern-reply" role="status">${escape(reply)}</p>` : ""}
+    ${games ? tavernGamesPanel(games,busy) : ""}
+    ${choices.length ? `<ul>${choices.map(({id,label,detail}) => `<li>
+      <button type="button" data-play="tavern-choice" data-id="${escape(id)}" data-label="${escape(label)}" ${busy ? "disabled" : ""}>
+        <span>${escape(label)}</span>${detail ? `<small>${escape(detail)}</small>` : ""}
+      </button></li>`).join("")}</ul>` : ""}
+  </aside>`;
+}
+
+function characterRecoveryPanel(recovery, stranded, status, busy, hub) {
+  if (stranded) return `<aside class="game-defeated" aria-labelledby="downed-title"><div class="game-defeated-card">
+    <h2 id="downed-title">${escape(stranded.name)} is down</h2>
+    <p>${hub ? "Tavern staff can tend to your wounds." : stranded.stable ? "You’re stable. Take time to recover before moving." : "Roll a death save to find out whether you stabilize."}</p>
+    ${status ? `<p role="status">${escape(status)}</p>` : ""}
+    <button type="button" class="game-button" data-play="recover-stranded" data-id="${escape(stranded.id)}" ${busy ? "disabled" : ""}>${hub ? "Get help from the staff" : stranded.stable ? "Wait to recover" : "Roll death save"}</button>
+  </div></aside>`;
+  if (!recovery) return "";
+  if (recovery.dismissed) return `<button type="button" class="game-button game-recovery-reopen" data-play="show-recovery">Replace fallen character</button>`;
+  const {fallen,choices,wiped,hubId,draftedReplacement,freeResurrection}=recovery;
+  return `<aside class="game-defeated" aria-labelledby="fallen-title"><div class="game-defeated-card">
+    <h2 id="fallen-title">${escape(fallen.name)} died</h2>
+    <p>${wiped ? "Your party can regroup at the tavern or rally at the adventure entrance." : "Your party can keep playing while you choose another character."}</p>
+    ${status ? `<p role="status">${escape(status)}</p>` : ""}
+    ${choices.length ? `<form id="character-recovery-form">
+      <input id="recovery-fallen" type="hidden" value="${escape(fallen.id)}">
+      <label for="recovery-character">Choose a saved character</label>
+      <select id="recovery-character" required><option value="">Select a character</option>${choices.map(record=>`<option value="${escape(record.id)}" ${record.id===draftedReplacement ? "selected" : ""}>${escape(record.name)}</option>`).join("")}</select>
+      <button type="submit" class="game-button game-defeated-retry" ${busy ? "disabled" : ""}>Rejoin party</button>
+    </form>` : '<p>No available saved characters.</p>'}
+    <div class="game-defeated-actions">
+      ${freeResurrection ? `<button type="button" class="game-button game-defeated-retry" data-play="recovery-resurrect" data-id="${escape(fallen.id)}" ${busy ? "disabled" : ""}>Resurrect free</button>` : ""}
+      <button type="button" class="game-button" data-play="recovery-create" data-id="${escape(fallen.id)}" ${busy ? "disabled" : ""}>Create a character</button>
+      ${wiped && hubId ? `<button type="button" class="game-button" data-play="recovery-return" data-id="${escape(fallen.id)}" ${busy ? "disabled" : ""}>Return to the tavern</button>` : ""}
+      <button type="button" class="game-button" data-play="continue-defeated">View the board</button>
+    </div>
+  </div></aside>`;
+}
+
+export function gameScreen({
+  map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
+  logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
+  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',hubExpeditionShortcut=false,restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,
+  defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
+  compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null,
+  yourTurn=false, yourReadyIds=[],
+>>>>>>> Stashed changes
 }) {
   const active = battle.round > 0;
   const turn = currentActor(battle);
   const movers = movementGroup(battle);
+  const readyMine = new Set(yourReadyIds);
   const reacting=Boolean(battle.classReaction);
-  const movingEarly = active && selected && !canTakeTurn(battle,selected) && !reacting;
+  const movingEarly = active && selected && !canTakeTurn(battle,selected) && !reacting && !yourTurn;
   const enemyTurn = active && selected?.side === "hostile";
+  const phaseLabel = !active ? "Exploring"
+    : yourTurn ? `Your turn · Round ${battle.round}`
+    : (battle.combatKind === "pvp" ? "PvP · Round " : "Combat · Round ") + battle.round;
+  const turnLabel = reacting ? "Reaction · Deflect Missiles"
+    : enemyTurn ? "Enemy turn · game controlled"
+    : yourTurn ? (sharedTurnGroup(battle).length > 1 ? "Your turn · shared" : "Your turn")
+    : movingEarly ? "Waiting for next turn"
+    : active ? (sharedTurnGroup(battle).length > 1 ? "Shared turn" : "Current turn")
+    : "Selected character";
   const online = players.filter((player) => player.online).length;
   const remaining = selected && active ? moveLeft(battle,selected) : 0;
   const total = selected && active ? movementBudget(battle,selected) : 0;
   const parties = ensureParties(battle);
   const multiParty = parties.length > 1;
+<<<<<<< Updated upstream
   const menuOpen = tableOpen || partyOpen || restOpen || storyOpen || toolsOpen || chatOpen || logOpen;
+=======
+  const toolsVisible = showTools && toolsOpen;
+  // Keep the menu closed while chat/log is open so the sheet isn't buried under the dropdown.
+  const menuOpen = tableOpen || partyOpen || restOpen || storyOpen || toolsVisible;
+  const selectedOwner = selected && controllers ? controllers[selected.id] : undefined;
+  const selectedMine = Boolean(selected && controller && selectedOwner === controller);
+  const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && (!selectedOwner || selectedMine));
+>>>>>>> Stashed changes
   const chromeButtons = [
     button(shared ? "Session" : "Multiplayer","users","game-table",`aria-pressed="${tableOpen}"${shared ?
       ` data-online="${online}" aria-label="Session" aria-description="${online} ${online === 1 ? "player" : "players"} online"` : ""}`),
@@ -99,8 +173,9 @@ export function gameScreen({
       </div>
       <div class="game-top-right">
         ${shared ? `<span class="game-save-status" role="status">${escape(saveStatus || 'Saved')}</span>` : ''}
-        <span class="game-phase" aria-live="polite"><i></i>${active ? (battle.combatKind === 'pvp' ? "PvP · Round " : "Combat · Round ") + battle.round : "Exploring"}</span>
+        <span class="game-phase${yourTurn ? " is-your-turn" : ""}" aria-live="polite"><i></i>${escape(phaseLabel)}</span>
         ${shared ? `<div class="game-voice-slot"></div>` : ""}
+        ${hubExpeditionShortcut ? button("Expedition","flag","game-party",`data-expedition-shortcut aria-expanded="${partyOpen}"`) : ""}
         <div class="game-top-chrome">${chromeButtons}</div>
         <details class="game-top-menu"${menuOpen ? " open" : ""}>
           <summary class="game-button" aria-label="Menu">${icon("map",16)}<span class="game-button-label">Menu</span></summary>
@@ -117,8 +192,9 @@ export function gameScreen({
         ${shared ? `<div class="game-voice-channel-slot"></div>` : ""}
         ${active ? `<div class="game-initiative" aria-label="Initiative order">${battle.order.filter((id) => !visibleInitiative || visibleInitiative.has(id)).map((id) => {
           const actor = battle.actors.find((entry) => entry.id === id);
-          return actor ? `<span class="game-turn ${actor.id === turn?.id ? "game-turn-current" : movers.includes(actor) ? "game-turn-shared" : ""} ${actor.side === "hostile" ? "game-turn-hostile" : ""}"
-            title="${escape(actor.name)}"><span class="game-turn-portrait" aria-hidden="true">
+          const yours = readyMine.has(actor.id);
+          return actor ? `<span class="game-turn ${actor.id === turn?.id ? "game-turn-current" : movers.includes(actor) ? "game-turn-shared" : ""}${yours ? " game-turn-yours" : ""} ${actor.side === "hostile" ? "game-turn-hostile" : ""}"
+            title="${escape(actor.name)}${yours ? " · your turn" : ""}"><span class="game-turn-portrait" aria-hidden="true">
               <span data-token-initial>${escape(actor.marker ?? actor.name.charAt(0))}</span>
               <canvas data-creature-portrait="${escape(actor.id)}" hidden></canvas>
             </span><small>${actor.initiativeRoll}</small></span>` : "";
@@ -150,7 +226,7 @@ export function gameScreen({
     <footer class="game-hud" aria-busy="${busy}">
       <div class="game-hud-top">
         <div class="game-active">
-          <span class="game-label">${reacting ? "Reaction · Deflect Missiles" : enemyTurn ? "Enemy turn · game controlled" : movingEarly ? "Waiting for next turn" : active ? sharedTurnGroup(battle).length>1 ? "Shared turn" : "Current turn" : "Selected character"}</span>
+          <span class="game-label${yourTurn ? " is-your-turn" : ""}">${escape(turnLabel)}</span>
           <strong>${escape(selected?.name ?? "Choose a party member")}</strong>
           ${(() => {
             const conc = selected ? concentrationRemaining(battle, selected) : null;
@@ -185,6 +261,7 @@ export function gameScreen({
         </div>
       </div>
     </footer>
+    ${characterRecoveryPanel(recovery,stranded,status,busy,map.module==="YPHub")}
     ${defeated ? `<div class="game-defeated" role="dialog" aria-modal="true" aria-labelledby="game-defeated-title">
       <div class="game-defeated-card">
         <h2 id="game-defeated-title">Defeated</h2>
