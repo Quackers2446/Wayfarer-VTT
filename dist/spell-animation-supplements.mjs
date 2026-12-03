@@ -140,6 +140,19 @@ const blfxDedicated = [
       url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-h-200x200.webm'}),
 ];
 
+// Vernal Bloom (Suraya's homebrew longbow): original procedural clips, see scripts/make-vernalbloom-fx.mjs and credits.json.
+// True-alpha WebM — galleries composite them on a canvas, the board screen-blends them (zone-visuals spellClipBlend).
+const vernalbloom = [
+  clip('vernalbloom-flowers', 'Vernal Bloom · Bounding Step flowers',
+    ['bounding step'], {diameter: 2.4, duration: 1700, url: '/assets/animations/vernalbloom-flowers.webm'}),
+  clip('vernalbloom-vines', 'Vernal Bloom · Verdant Shot vines',
+    ['verdant shot'], {diameter: 3, duration: 1700, url: '/assets/animations/vernalbloom-vines.webm'}),
+  clip('vernalbloom-radiance', 'Vernal Bloom · Spring’s Momentum radiance',
+    ['springs momentum'], {diameter: 3, duration: 1300, url: '/assets/animations/vernalbloom-radiance.webm'}),
+  clip('vernalbloom-arrow-burst', 'Vernal Bloom · Arrow of Renewal',
+    ['arrow of renewal'], {diameter: 6, duration: 2400, url: '/assets/animations/vernalbloom-arrow-burst.webm'}),
+];
+
 // Existing spell-fx clips (already credited) — PHB / shared coverage only.
 const existingFx = [
   clip('spell-fx-psychic', 'Psychic pulse',
@@ -266,5 +279,5 @@ const downloads = [
     {source: gh('Library/Generic/Energy/EnergyStrand_01_Regular_Purple_30ft_1600x400.webm'), kind: 'ray', duration: 1800}),
 ];
 
-export const spellFxCatalog = [...blfxDedicated, ...existingFx, ...localReuse, ...downloads]
+export const spellFxCatalog = [...blfxDedicated, ...vernalbloom, ...existingFx, ...localReuse, ...downloads]
   .filter((entry) => entry.spells.length > 0);

@@ -130,6 +130,10 @@ export const zoneLoopReuse = [
     kind: 'line', length: 12,
     url: '/assets/animations/blfx-wall-light-ring.webm',
   }),
+  clip('zone-loop-arrow-of-renewal', ['arrow of renewal'], {
+    kind: 'burst', diameter: 6,
+    url: '/assets/animations/vernalbloom-meadow.webm',
+  }),
   clip('zone-loop-wall-of-ice', ['wall of ice'], {
     kind: 'line', length: 20,
     url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-h-200x200.webm',

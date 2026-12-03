@@ -1,8 +1,11 @@
 import {upgradeOpenedRoom,upgradeRoomState} from '../dist/room-upgrades.mjs';
 import {starterRule} from '../dist/spell-rule-schema.mjs';
-import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFile} from 'node:fs/promises';
+import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFile,readdir} from 'node:fs/promises';
 import {sessionRequest} from '../worker/session.mjs';import {trainingMap,trainingActors} from '../dist/encounters.mjs';import {newBattle} from '../dist/combat.mjs';import {normalizeRoomState,travelRoom,travelExpedition,roomBattle,commitRoomState} from '../dist/room-state.mjs';
-const sqlite=new DatabaseSync(':memory:');for(const file of ['0000_shared_tables.sql','0001_session_chat.sql','0002_session_players.sql','0003_session_images.sql','0004_room_creator_auth.sql','0005_accounts.sql','0006_profile_photos.sql','0007_session_voice.sql','0008_session_player_auth.sql'])sqlite.exec(await readFile(new URL('../drizzle/'+file,import.meta.url),'utf8'));
+const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');
+for(const file of (await readdir(new URL('../drizzle/',import.meta.url))).filter(file=>file.endsWith('.sql')).sort()) {
+  sqlite.exec(await readFile(new URL('../drizzle/'+file,import.meta.url),'utf8'));
+}
 const DB={prepare(sql){let values=[];return{bind(...args){values=args;return this;},async first(column){const row=sqlite.prepare(sql).get(...values);return column?row?.[column]??null:row??null;},async all(){return{results:sqlite.prepare(sql).all(...values)};},async run(){const result=sqlite.prepare(sql).run(...values);return{meta:{changes:Number(result.changes)}};}};},async batch(statements){return Promise.all(statements.map(s=>s.run()));}};
 const origin='https://test.example',controller=crypto.randomUUID();const jar=new Map();
 function cookieHeader(){return jar.size?[...jar].map(([k,v])=>k+'='+v).join('; '):'';}
@@ -56,6 +59,14 @@ assert.equal(upgradeRoomState(upgraded.state,a),upgraded.state,'Reopening a curr
 current=await(await api(path)).json();
 assert.equal(current.revision,upgraded.revision);
 assert.equal(current.state.roomDataVersion,upgraded.state.roomDataVersion);
+// The Cragmaw fog default records `fogDefaultApplied` on the scene. The worker's
+// scene whitelist must accept it or the whole save is rejected.
+const fogScene=structuredClone(current.state);
+fogScene.battle.fogDefaultApplied=true;
+fogScene.world.maps[a.key].environment={...(fogScene.world.maps[a.key].environment??{}),fogDefaultApplied:true};
+assert.equal((await api(path,'PUT',{revision:current.revision,state:fogScene})).status,200,'scene fog-default flags are accepted by the room validator');
+current=await(await api(path)).json();
+assert.equal(current.state.world.maps[a.key].environment.fogDefaultApplied,true,'the fog-default decision persists with the scene');
 assert.equal((await api(path,'DELETE',{revision:current.revision})).status,204);
 console.log('Room API persists one campaign across maps; reload and room cards use the active map; stale-map writes, cross-adventure maps and nested per-map battles are rejected; hub expeditions can rebind the room module; creator cleanup verified.');
 

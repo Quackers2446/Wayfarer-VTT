@@ -95,6 +95,13 @@ export const emptyMods = () => ({
   saveAdv: {}, saveDis: {}, saveBonus: {}, resist: [], immune: [], vulnerable: [], riders: [], markRiders: [],
 });
 
+export function afflictionKind(effect) {
+  const name = effect.name?.toLowerCase();
+  if (effect.disease === true || name === "disease" || name === "diseased") return "disease";
+  if (effect.poison === true || name === "poisoned") return "poison";
+  return null;
+}
+
 export const conditionEntry = (actor, name) => actor?.conditions?.find(entry => entry.name === name);
 export const entryMods = entry => {
   const preset = Object.hasOwn(conditionTable, entry.name) && !entry.statusOnly ? conditionTable[entry.name].mods : null;

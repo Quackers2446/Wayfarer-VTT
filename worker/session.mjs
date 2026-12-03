@@ -4,6 +4,12 @@ import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.m
 import {validRuleSet} from './spell-rule-schema.mjs';
 import {newRoomOwner,ownerHash,ownsRoom} from './room-owner.mjs';
 import {newPlayerCredential,playerCredentialHash,matchesPlayerCredential} from './player-auth.mjs';
+import {
+  commandExpiresAt,
+  compactAck,
+  fingerprintIntent,
+  validateCommandEnvelope,
+} from './session-commands.mjs';
 const api = "/api/sessions";
 const sessionId = "[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}";
 const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/tokens/([\\da-f]{64}))?$`);
@@ -236,7 +242,7 @@ function validWalls(v){return v==null || record(v) && ['walls','doors'].every(ty
 function validFogSettings(v){return v==null || record(v) && ['sharedVision','remember','blockMovement'].every(k=>v[k]==null || typeof v[k]==='boolean') && optionalRange(v,'opacity',0,1) && optionalRange(v,'exploredOpacity',0,1) && optionalRange(v,'softness',0,5);}
 
 // Keep in sync with room-state.mjs sceneFields (environment snapshots on map travel).
-const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision']);
+const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision']);
 function validPartySizes(actors,room) {
   const counts = new Map(), limit = partyRosterLimit(room);
   for (const actor of actors) {
@@ -247,6 +253,20 @@ function validPartySizes(actors,room) {
   }
   return true;
 }
+function validPlayerInspiration(offer,actors) {
+  if (offer == null) return true;
+  return record(offer) && uuid.test(offer.id) && uuid.test(offer.originSeat) &&
+    typeof offer.mapKey === "string" && offer.mapKey.length <= 200 &&
+    Number.isSafeInteger(offer.round) && offer.round >= 0 && Number.isSafeInteger(offer.deadline) &&
+    Number.isSafeInteger(offer.seed) && offer.seed >= 0 && offer.seed <= 0xffffffff &&
+    Array.isArray(offer.answers) && offer.answers.length <= 64 &&
+    record(offer.offer) && ["inspiration","empowered"].includes(offer.offer.kind) &&
+    actors.some(actor=>actor.id===offer.offer.actorId && actor.side==="party") &&
+    record(offer.recipe) && ["strike","spell","class"].includes(offer.recipe.kind) &&
+    actors.some(actor=>actor.id===offer.recipe.actorId && actor.side==="party") &&
+    bytes(JSON.stringify(offer)) <= 32768;
+}
+
 function validState(state) {
   const battle = state?.battle;
   const alignment = state?.alignment;
@@ -260,7 +280,7 @@ function validState(state) {
       (actor.initiativeRoll == null || Number.isFinite(actor.initiativeRoll)) &&
       [actor.x,actor.y].every((value) => value == null || Number.isInteger(value)) &&
       [actor.attacks,actor.spells].every(Array.isArray) && record(actor.slots)) &&
-    validPartySizes(battle.actors,state.room) &&
+    validPartySizes(battle.actors,state.room) && validPlayerInspiration(battle.playerInspiration,battle.actors) &&
     Array.isArray(battle.order) && battle.order.every((id) => typeof id === "string") &&
     (battle.parties==null || Array.isArray(battle.parties) && battle.parties.length<=4 && battle.parties.every(party=>record(party)&&typeof party.id==='string'&&/^party-\d+$/.test(party.id)&&typeof party.name==='string'&&party.name.length>0&&party.name.length<=40)) &&
     (battle.truceVotes==null || record(battle.truceVotes)&&Object.keys(battle.truceVotes).length<=16&&Object.entries(battle.truceVotes).every(([id,vote])=>battle.actors.some(actor=>actor.id===id&&actor.side==='party')&&vote===true)) &&
@@ -375,7 +395,7 @@ async function sessionToken(request, env, session, id) {
 
 async function announceExpeditionOpened(env,hubId,plan) {
   for (let attempt=0; attempt<5; attempt++) {
-    const hub = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(hubId).first();
+    const hub = await env.DB.prepare("SELECT state,revision,artwork_type FROM game_sessions WHERE id=?").bind(hubId).first();
     if (!hub) return;
     const state = JSON.parse(hub.state), plans = state.battle.story?.hubExpeditions;
     const assigned = plan.partyIds.map(partyId=>plans?.[partyId]);
@@ -385,7 +405,11 @@ async function announceExpeditionOpened(env,hubId,plan) {
     const saved = await env.DB.prepare("UPDATE game_sessions SET state=?,revision=revision+1 WHERE id=? AND revision=?")
       .bind(JSON.stringify(state),hubId,hub.revision).run();
     if (saved.meta?.changes) {
-      await notifyRoomSync(env,hubId,"state",{revision:hub.revision+1});
+      await notifyRoomSync(env, hubId, "state", {
+        revision: hub.revision + 1,
+        state,
+        hasArtwork: Boolean(hub.artwork_type),
+      });
       return;
     }
   }
@@ -555,10 +579,15 @@ async function update(request, env, id) {
   if (!Number.isSafeInteger(input?.revision) || input.revision < 0 || !validState(input.state)) {
     return fail(400,"The update was invalid.");
   }
-  const metadata=await env.DB.prepare("SELECT revision,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round FROM game_sessions WHERE id=?").bind(id).first();
+  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration FROM game_sessions WHERE id=?").bind(id).first();
   // Reconcile a stale snapshot before semantic/auth checks: those checks compare
   // against current controllers and would otherwise report a misleading 403.
+  // Command retries may keep an older observed revision; honor a matching receipt first.
   if (metadata && metadata.revision !== input.revision) {
+    if (input.command != null) {
+      const replay = await replayCommandReceipt(env, id, input);
+      if (replay) return replay;
+    }
     const current=await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
     if (!current) return fail(404,"This session could not be found.");
     return reply({state:JSON.parse(current.state),revision:current.revision},409);
@@ -610,6 +639,25 @@ async function update(request, env, id) {
     }
   }
   const beforeControllers=metadata?.controllers?JSON.parse(metadata.controllers):{},afterControllers=input.state.battle.controllers??{};
+  const previousRoll = metadata?.playerInspiration ? JSON.parse(metadata.playerInspiration) : null;
+  const nextRoll = incoming.playerInspiration ?? null;
+  if (JSON.stringify(previousRoll) !== JSON.stringify(nextRoll)) {
+    const seat = await authorizePlayerSeat(request,env,id,input.controller);
+    if (seat.error) return seat.error;
+    if (nextRoll && (nextRoll.deadline < Date.now()-60000 || nextRoll.deadline > Date.now()+60000 ||
+        (beforeControllers[nextRoll.recipe.actorId]!==nextRoll.originSeat))) {
+      return fail(400,"This roll does not match the room’s current seats.");
+    }
+    if (!previousRoll && nextRoll?.originSeat!==seat.controller) {
+      return fail(403,"Only the acting player can start that roll.");
+    }
+    if (previousRoll) {
+      if (nextRoll?.id===previousRoll.id) return fail(400,"A pending roll cannot be changed in place.");
+      if (previousRoll.deadline>Date.now() && beforeControllers[previousRoll.offer.actorId]!==seat.controller) {
+        return fail(403,"Only the player making the roll can answer it.");
+      }
+    }
+  }
   const changedIds=[...new Set([...Object.values(beforeControllers),...Object.values(afterControllers)])].filter(value=>typeof value==='string');
   if(changedIds.length){const protectedIds=await env.DB.prepare('SELECT id FROM account_users WHERE id IN ('+changedIds.map(()=>'?').join(',')+')').bind(...changedIds).all();if(protectedIds.results.length){const account=await accounts.identity(request,env);for(const actorId of new Set([...Object.keys(beforeControllers),...Object.keys(afterControllers)])){if(beforeControllers[actorId]===afterControllers[actorId])continue;if(protectedIds.results.some(row=>(row.id===beforeControllers[actorId]||row.id===afterControllers[actorId])&&row.id!==account?.id))return fail(403,'Only that signed-in player can change their character claim.');}}}
   if(metadata?.worldVersion===1 && input.state.world?.version!==1){const current=await env.DB.prepare('SELECT state,revision FROM game_sessions WHERE id=?').bind(id).first();return reply({state:JSON.parse(current.state),revision:current.revision,message:'Reload this room to use its adventure-wide save.'},409);}
@@ -633,6 +681,19 @@ async function update(request, env, id) {
   if (bytes(state) > maxStateBytes) return fail(413,"The encounter is too large to share.");
   const mapPayload = input.state.currentMap ? JSON.stringify(input.state.currentMap) : null;
   if (mapPayload && bytes(mapPayload) > maxMapBytes) return fail(413,"The encounter is too large to share.");
+
+  const command = input.command;
+  if (command != null) {
+    return commitSessionCommand(env, {
+      id,
+      input,
+      state,
+      mapPayload,
+      hasArtwork: Boolean(metadata?.artwork_type),
+      command,
+    });
+  }
+
   const result = mapPayload
     ? await env.DB.prepare("UPDATE game_sessions SET state=?, map=?, revision=revision+1 WHERE id=? AND revision=?")
       .bind(state, mapPayload, id, input.revision).run()
@@ -640,12 +701,110 @@ async function update(request, env, id) {
       .bind(state, id, input.revision).run();
   if (result.meta.changes) {
     const revision = input.revision + 1;
-    await notifyRoomSync(env, id, "state", { revision });
+    // Hand the committed snapshot to RoomSync so fanout skips a second D1 read.
+    await notifyRoomSync(env, id, "state", {
+      revision,
+      state: input.state,
+      hasArtwork: Boolean(metadata?.artwork_type),
+    });
     return reply({revision});
   }
   const current = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
   if (!current) return fail(404,"This session could not be found.");
   return reply({state:JSON.parse(current.state),revision:current.revision},409);
+}
+
+async function readCommandReceipt(env, id, controller, commandId) {
+  return env.DB.prepare(
+    "SELECT fingerprint, result_revision, ack, expires_at FROM session_commands WHERE session_id=? AND controller=? AND command_id=?",
+  ).bind(id, controller, commandId).first();
+}
+
+function parseReceiptAck(existing) {
+  try { return JSON.parse(existing.ack); } catch { return { revision: existing.result_revision }; }
+}
+
+async function replayCommandReceipt(env, id, input) {
+  const command = input.command;
+  if (!command || typeof command !== "object") return null;
+  const checked = validateCommandEnvelope(command);
+  if (checked.error) return null;
+  const controller = typeof input.controller === "string" ? input.controller.toLowerCase() : "";
+  if (!controller || !uuid.test(controller)) return null;
+  const existing = await readCommandReceipt(env, id, controller, command.id);
+  if (!existing) return null;
+  const fingerprint = await fingerprintIntent(command.intent);
+  if (existing.fingerprint !== fingerprint) {
+    return fail(400, "That command id was already used with different intent.");
+  }
+  return reply({ revision: existing.result_revision, ack: parseReceiptAck(existing) });
+}
+
+async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtwork, command }) {
+  const now = Date.now();
+  const checked = validateCommandEnvelope(command, now);
+  if (checked.error) return fail(400, checked.error);
+  const controller = typeof input.controller === "string" ? input.controller.toLowerCase() : "";
+  if (!controller || !uuid.test(controller)) return fail(400, "The player ID was invalid.");
+
+  const fingerprint = await fingerprintIntent(command.intent);
+  const expiresAt = commandExpiresAt(command.createdAt);
+  const token = crypto.randomUUID();
+  const nextRevision = input.revision + 1;
+  const ack = compactAck({ revision: nextRevision });
+
+  // Drop expired receipts opportunistically; does not advance the room revision.
+  await env.DB.prepare("DELETE FROM session_commands WHERE expires_at < ?").bind(now).run();
+
+  const update = mapPayload
+    ? env.DB.prepare(
+      "UPDATE game_sessions SET state=?, map=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?",
+    ).bind(state, mapPayload, token, id, input.revision)
+    : env.DB.prepare(
+      "UPDATE game_sessions SET state=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?",
+    ).bind(state, token, id, input.revision);
+  const insert = env.DB.prepare(
+    `INSERT INTO session_commands
+      (session_id, controller, command_id, fingerprint, result_revision, ack, expires_at)
+     SELECT id, ?, ?, ?, revision, ?, ?
+     FROM game_sessions
+     WHERE id = ? AND revision = ? AND command_commit_token = ?`,
+  ).bind(controller, command.id, fingerprint, ack, expiresAt, id, nextRevision, token);
+
+  let results;
+  try {
+    results = await env.DB.batch([update, insert]);
+  } catch {
+    const existing = await readCommandReceipt(env, id, controller, command.id);
+    if (existing && existing.fingerprint === fingerprint) {
+      return reply({ revision: existing.result_revision, ack: parseReceiptAck(existing) });
+    }
+    if (existing) return fail(400, "That command id was already used with different intent.");
+    const current = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
+    if (!current) return fail(404, "This session could not be found.");
+    return reply({ state: JSON.parse(current.state), revision: current.revision }, 409);
+  }
+
+  const updateChanges = Number(results[0]?.meta?.changes ?? 0);
+  const insertChanges = Number(results[1]?.meta?.changes ?? 0);
+  if (updateChanges === 1 && insertChanges === 1) {
+    await notifyRoomSync(env, id, "state", {
+      revision: nextRevision,
+      state: input.state,
+      hasArtwork,
+    });
+    return reply({ revision: nextRevision, ack: { revision: nextRevision } });
+  }
+  if (updateChanges === 0 && insertChanges === 0) {
+    const existing = await readCommandReceipt(env, id, controller, command.id);
+    if (existing && existing.fingerprint === fingerprint) {
+      return reply({ revision: existing.result_revision, ack: parseReceiptAck(existing) });
+    }
+    const current = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
+    if (!current) return fail(404, "This session could not be found.");
+    return reply({ state: JSON.parse(current.state), revision: current.revision }, 409);
+  }
+  return fail(500, "The command commit did not complete cleanly.");
 }
 
 async function sessionLive(request, env, id, url) {
@@ -1093,6 +1252,7 @@ async function removeRoom(request,env,id){
     env.DB.prepare(`DELETE FROM session_voice WHERE session_id=? AND ${live}`).bind(id,id,input.revision),
     env.DB.prepare(`DELETE FROM session_player_auth WHERE session_id=? AND ${live}`).bind(id,id,input.revision),
     env.DB.prepare(`DELETE FROM session_players WHERE session_id=? AND ${live}`).bind(id,id,input.revision),
+    env.DB.prepare(`DELETE FROM session_commands WHERE session_id=? AND ${live}`).bind(id,id,input.revision),
   ];
   if(!env.BUCKET)statements.push(
     env.DB.prepare(`DELETE FROM session_image_chunks WHERE asset_id IN (SELECT asset_id FROM session_images WHERE asset_key=? OR asset_key LIKE ?) AND ${live}`).bind(id,id+'/%',id,input.revision),

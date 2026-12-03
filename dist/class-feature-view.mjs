@@ -4,8 +4,11 @@ import {formatEntries} from "./rules-library.mjs";
 const option = (value,label,selected,disabled=false) => '<option value="'+escape(value)+'"'+(selected ? ' selected' : '')+(disabled && !selected ? ' disabled' : '')+'>'+escape(label)+'</option>';
 
 const activeFeatures=new Set(["Ki","Martial Arts","Flurry of Blows","Patient Defense","Step of the Wind","Stunning Strike","Focused Aim",
-  "Quickened Healing","Ki-Fueled Attack","Cunning Action","Second Wind","Action Surge","Bardic Inspiration","Master of Tactics","Steady Aim","Bladesong","Stillness of Mind"]);
-const automaticFeatures=new Set(["Unarmored Defense","Unarmored Movement","Extra Attack","Sneak Attack","Evasion","Ki-Empowered Strikes","Reliable Talent","Font of Inspiration","Jack of All Trades"]);
+  "Quickened Healing","Ki-Fueled Attack","Cunning Action","Second Wind","Action Surge","Bardic Inspiration","Master of Tactics","Steady Aim","Bladesong","Stillness of Mind",
+  "Rage","Reckless Attack","Lay on Hands","Divine Smite","Arcane Recovery","Natural Recovery","Wild Shape","Combat Wild Shape",
+  "Elemental Wild Shape","Homunculus Servant","Font of Magic","Channel Divinity: Turn Undead"]);
+const automaticFeatures=new Set(["Unarmored Defense","Unarmored Movement","Extra Attack","Sneak Attack","Evasion","Ki-Empowered Strikes","Reliable Talent","Font of Inspiration","Jack of All Trades",
+  "Danger Sense","Fast Movement","Feral Instinct","Brutal Critical","Relentless Rage","Persistent Rage","Indomitable Might","Improved Divine Smite","Destroy Undead","Song of Rest","Superior Inspiration","Divine Health","Aura of Protection","Sorcerous Restoration"]);
 function featureMode(feature) {
   const name=feature.name.replace(/ \(.*\)$/,'');
   if(activeFeatures.has(name)) return "Play controls";
@@ -64,8 +67,8 @@ export function featureRules(character) {
     <header class="sheet-box-heading"><h2>Class features</h2></header>
     <p class="sheet-rules-note">Features and choices below come from the local 5etools data. Play controls appear in Abilities, attacks, or spells. Features marked “Rules reference” are not fully automated yet.</p>
     ${Object.entries(character.resources ?? details.pools).length ? `<dl class="sheet-slot-summary">${Object.entries(character.resources ?? details.pools).map(([,pool]) =>
-      `<div><dt>${escape(pool.name)}</dt><dd>${pool.current != null ? escape(pool.current)+" / " : ""}${escape(pool.maximum)}</dd>
-      <small>${pool.rest === "short" ? "Short or long rest" : "Long rest"}</small></div>`).join("")}</dl>` : ""}
+      `<div><dt>${escape(pool.name)}</dt><dd>${pool.unlimited ? "Unlimited" : (pool.current != null ? escape(pool.current)+" / " : "")+escape(pool.maximum)}</dd>
+      <small>${pool.rest === "short" ? "Short or long rest" : pool.rest === "dawn" ? "Dawn · regains 1d3 per long rest" : "Long rest"}</small></div>`).join("")}</dl>` : ""}
     ${unchosen.map((cls) => `<p class="sheet-rules-note">Choose ${escape(cls.name)}’s ${escape(cls.subclassTitle.toLowerCase())} in Edit sheet.</p>`).join("")}
     ${details.classes.some(cls=>!cls.level) ? '<p class="sheet-rules-note">Record each class level in Edit sheet to unlock the correct features.</p>' : ""}
     ${details.needsStartingClass ? '<p class="sheet-rules-note">Choose the starting class in Edit sheet to populate starting and multiclass proficiencies.</p>' : ""}

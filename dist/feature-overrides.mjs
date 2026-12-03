@@ -42,7 +42,7 @@ const LMoP_HIDEOUT = [
     name: "Flood signal",
     state: "hinted",
     surfaceText: "The lookout has a clear view of the twin pools passage and fidgets near a marked rock.",
-    truthText: "If the lookout spots intruders, he signals goblins at the twin pools to open the dam. The stream passage floods (Str DC 10 or be swept 40 ft and take 1d6 bludgeoning).",
+    truthText: "If the lookout spots intruders, he signals goblins at the twin pools to open the dam. The whole tunnel floods from the pools down the stream to the cave mouth (near the passage or the kennel steps, DC 10 Dex to get clear; otherwise DC 15 Str to hold on, or be knocked prone and washed to the cave mouth, taking 1d6 bludgeoning).",
     check: { skill: "insight", dc: 12 },
     outcomes: [
       { on: "success", effect: "reveal" },

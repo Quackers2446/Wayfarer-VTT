@@ -21,7 +21,7 @@ function homebrewFeaturePanel(character) {
         <button type="button" class="icon-button-small delete-btn" data-action="remove-homebrew-feature" data-id="${escape(feature.id)}" aria-label="Remove ${escape(feature.name)}">${icon("trash", 14)}</button>
       </summary>
       <p>${escape(feature.description)}</p>
-      ${feature.resource ? `<p class="sheet-rules-note">${escape(feature.resource.name)} · ${feature.resource.current ?? feature.resource.maximum} / ${feature.resource.maximum} · ${feature.resource.rest === "short" ? "Short or long rest" : "Long rest"}</p>` : ""}
+      ${feature.resource ? `<p class="sheet-rules-note">${escape(feature.resource.name)} · ${feature.resource.unlimited ? "Unlimited" : (feature.resource.current ?? feature.resource.maximum)+" / "+feature.resource.maximum} · ${feature.resource.rest === "short" ? "Short or long rest" : "Long rest"}</p>` : ""}
     </details>`).join("")}</div>` : '<p class="sheet-empty">No homebrew features on this sheet yet.</p>'}
   </section>`;
 }
@@ -286,9 +286,9 @@ export function fillSheetResults(character, section) {
   if (section === "inventory") {
     const items = character.items.map((item, index) => ({...item, originalIndex: index}))
       .filter((item) => item.name.toLowerCase().includes(query));
-    target.innerHTML = `<dl class="sheet-slot-summary sheet-currency" aria-label="Coins">${["cp","sp","ep","gp","pp"].map(unit=>`<div><dt>${unit.toUpperCase()}</dt><dd>${text(character.currency?.[unit] ?? 0)}</dd></div>`).join("")}</dl><p class="sheet-result-count" role="status">${plural(items.length, "item")}</p>` +
+    target.innerHTML = `<dl class="sheet-slot-summary sheet-currency" aria-label="Coins">${["cp","sp","ep","gp","pp"].map(unit=>`<div><dt>${unit.toUpperCase()}</dt><dd>${text(character.currency?.[unit] ?? 0)}</dd></div>`).join("")}</dl>${character.gameActorId ? `<p><button type="button" class="button outline small" data-action="drop-coins">Drop coins</button></p>` : ""}<p class="sheet-result-count" role="status">${plural(items.length, "item")}</p>` +
       (items.length ? `<table class="inventory-table">
-        <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Weight</th><th scope="col" style="width:75px; text-align:center;">Actions</th></tr></thead>
+        <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Weight</th><th scope="col" style="min-width:75px; text-align:center;">Actions</th></tr></thead>
         <tbody>${items.map((item) => {
           const description = describe(item.name);
           return `<tr>
@@ -303,6 +303,7 @@ export function fillSheetResults(character, section) {
             <td>${text(item.weight)}</td>
             <td style="text-align:center;">
               <span class="inventory-actions">
+                ${character.gameActorId ? `<button type="button" class="button outline small" data-action="drop-item" data-index="${item.originalIndex}" aria-label="Drop ${escape(description.name)}" title="Drop on the ground">Drop</button>` : ""}
                 <button type="button" class="icon-button-small" data-action="edit-item" data-index="${item.originalIndex}" aria-label="Edit ${escape(description.name)}" title="Edit item">${icon("edit", 14)}</button>
                 <button type="button" class="icon-button-small delete-btn" data-action="delete-item" data-index="${item.originalIndex}" aria-label="Delete ${escape(description.name)}" title="Delete item">${icon("trash", 14)}</button>
               </span>
@@ -329,7 +330,7 @@ export function fillSheetResults(character, section) {
             aria-label="View 5e spell ${escape(reference.name)}">${text(description.name)}</button>` : text(description.name);
         const sourceLabel = reference ? reference.source : (homebrewSource ? "HB" : "");
         return `<li><div>${spellName}${sourceLabel ? `<small class="spell-source">${escape(sourceLabel)}${reference && spell.level !== reference.level ? " · Reference level " + reference.level : ""}</small>` : ""}
-          ${spell.castUsage?.itemOnly?`<small class="spell-source">${escape(spell.grantedBy)} · ${spell.castUsage.atWill?'At will':spell.castUsage.maximum+' per long rest'}</small>`:''}
+          ${spell.castUsage?.itemOnly?`<small class="spell-source">${escape(spell.grantedBy)} · ${spell.castUsage.atWill?'At will':spell.castUsage.maximum+(spell.castUsage.rest==='short'?' per short rest':' per long rest')}</small>`:''}
           ${notes(description)}</div>
           ${spell.castUsage?.itemOnly?'':`<div class="spell-row-actions">
             <button type="button" class="tag ${spell.prepared ? 'tag-prepared' : 'tag-unprepared'}" data-action="toggle-prepared" data-index="${spell.originalIndex}" aria-label="Toggle prepared status for ${escape(description.name)}">${spell.prepared ? "Prepared" : "Unprepared"}</button>

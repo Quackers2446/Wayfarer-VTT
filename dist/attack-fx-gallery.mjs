@@ -20,18 +20,19 @@ function clipBlend(url) {
   // Catalogue BLFX clips are alpha WebMs, but Chromium's hardware <video> layer
   // often drops alpha and paints the RGB plate (TV-static look). Prefer canvas
   // compositing in this gallery; screen-blend remains a board/game fallback.
-  if (/combat-arrow|combat-dagger|combat-greataxe|combat-greatsword|combat-greatclub|combat-glaive|combat-halberd|combat-spikes|combat-unarmed|combat-astral-arms|blfx-/i.test(url)) return 'alpha';
+  if (/combat-arrow|combat-dagger|combat-greataxe|combat-greatsword|combat-greatclub|combat-glaive|combat-halberd|combat-spikes|combat-unarmed|combat-astral-arms|blfx-|vernalbloom-/i.test(url)) return 'alpha';
   if (/flame|fire|tentacle/i.test(url)) return 'screen';
   return 'screen';
 }
 
 function cacheBust(url) {
   // credits sha changes whenever we re-key; keep previews from sticky-caching.
-  return url + (url.includes('?') ? '&' : '?') + 'v=blfx3';
+  return url + (url.includes('?') ? '&' : '?') + 'v=blfx4';
 }
 
 function sourceTag(entry) {
   if (entry.group === 'drawn') return 'Drawn';
+  if (/^vernalbloom-/.test(entry.id)) return 'Wayfarer';
   if (/combat-arrow|combat-dagger|combat-greataxe|combat-greatsword|combat-greatclub|combat-glaive|combat-halberd|combat-spikes|combat-unarmed|combat-astral-arms/i.test(entry.id)) return 'BLFX';
   return 'JB2A';
 }

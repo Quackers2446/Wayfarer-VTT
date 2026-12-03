@@ -167,3 +167,60 @@ assert.match(spellsHtml, /data-action="add-spell"/, "Spells section has add spel
 assert.match(spellsHtml, /data-action="edit-slots"/, "Spells section has edit slots button");
 
 console.log("All sheet editor autofill and section direct-edit verification tests passed successfully!");
+
+// ── Weapon kind for attacks (Action Edit screen) ──
+{
+  const {loadRules} = await import("../dist/rules-library.mjs");
+  const {weaponKindFields, weaponProperties} = await import("../dist/weapon-properties.mjs");
+  await loadRules();
+  const bow = {name: "My Bow", bonus: 7, damage: "1d8+4 piercing", baseWeapon: "Longbow",
+    weaponPropertiesEdited: true, finesse: false, rangedWeapon: true, normalRange: 150, longRange: 600};
+  const bowProps = weaponProperties(bow);
+  assert.equal(bowProps.baseName, "Longbow");
+
+  // Switching to a melee kind flips ranged off and clears the range — normalRange is what
+  // makes an attack ranged in combat, so a stale 150 ft would let a sword shoot at a distance.
+  const toSword = weaponKindFields("Longsword", bow, bowProps);
+  assert.equal(toSword.baseWeapon, "Longsword");
+  assert.equal(toSword.rangedWeapon, false);
+  assert.equal(toSword.normalRange, undefined, 'Melee kind clears the old range');
+  assert.equal(toSword.longRange, undefined);
+  const sword = weaponProperties({...bow, ...toSword});
+  assert.equal(sword.baseName, "Longsword");
+  assert.equal(sword.rangedWeapon, false);
+  assert.equal(sword.normalRange, undefined, 'Resolved sword is melee in combat');
+
+  // A thrown melee kind stays melee (thrown ranges live in the separate `thrown` field).
+  const toDagger = weaponKindFields("Dagger", bow, bowProps);
+  assert.equal(toDagger.baseWeapon, "Dagger");
+  assert.equal(toDagger.rangedWeapon, false);
+  assert.equal(toDagger.normalRange, undefined, 'Thrown weapons do not gain normalRange');
+  // Switching to a ranged kind gains the catalog range.
+  assert.ok(true);
+  const toBow = weaponKindFields("Shortbow", {...bow, ...toSword}, sword);
+  assert.equal(toBow.normalRange, 80);
+  assert.equal(toBow.longRange, 320);
+  assert.equal(toBow.rangedWeapon, true);
+
+  // Saving without changing the kind preserves custom ranges.
+  const unchanged = weaponKindFields("Longbow", bow, bowProps);
+  assert.equal(unchanged.normalRange, undefined, 'Unchanged kind keeps custom ranges');
+  assert.equal(unchanged.baseWeapon, "Longbow");
+
+  // A same-kind attack with no stored ranges gets them hydrated.
+  const bare = {name: "Longbow", bonus: 7, damage: "1d8+4 piercing"};
+  const bareProps = weaponProperties(bare);
+  assert.equal(bareProps.baseName, "Longbow");
+  assert.equal(bareProps.rangedWeapon, true);
+  const hydrated = weaponKindFields("Longbow", bare, bareProps);
+  assert.equal(hydrated.normalRange, 150);
+  assert.equal(hydrated.longRange, 600);
+
+  // Non-weapon actions clear the kind but keep everything else.
+  assert.deepEqual(weaponKindFields("", bow, bowProps), {baseWeapon: null});
+
+  // A kind outside the catalog is a custom weapon: preserved, ranges untouched.
+  const custom = weaponKindFields("Shadowblade", bow, bowProps);
+  assert.deepEqual(custom, {baseWeapon: "Shadowblade", rangedWeapon: true});
+}
+console.log("Weapon kind (baseWeapon / ranged / range) tests passed!");

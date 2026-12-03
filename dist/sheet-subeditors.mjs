@@ -1,6 +1,7 @@
 import {dismissOnBackdrop} from './modal-dismiss.mjs';
 import {initSheetSuggestions} from './sheet-suggestions.mjs';
-import {weaponProperties} from './weapon-properties.mjs';
+import {loadRules, matchWeapon} from './rules-library.mjs';
+import {weaponKindFields, weaponProperties} from './weapon-properties.mjs';
 import {escape, signed, text} from "./format.mjs";
 import {icon} from "./icons.mjs";
 
@@ -22,7 +23,7 @@ function getSubeditorDialog() {
   return dialog;
 }
 
-export function openSubeditor({title, subtitle = "", iconName = "edit", formHtml, onSave}) {
+export function openSubeditor({title, subtitle = "", iconName = "edit", formHtml, onSave, submitLabel = "Save"}) {
   const dialog = getSubeditorDialog();
   dialog.innerHTML = `
     <header class="dialog-header">
@@ -37,7 +38,7 @@ export function openSubeditor({title, subtitle = "", iconName = "edit", formHtml
       ${formHtml}
       <div class="subeditor-footer">
         <button type="button" class="button outline" data-action="close-subeditor">Cancel</button>
-        <button type="submit" class="button primary">Save</button>
+        <button type="submit" class="button primary">${escape(submitLabel)}</button>
       </div>
     </form>
   `;
@@ -98,6 +99,10 @@ export function openAttackEditor({character, attackIndex = -1, onSave}) {
 
   const bonusValue = attack.bonus != null && attack.bonus !== "" ? (typeof attack.bonus === "number" ? signed(attack.bonus) : attack.bonus) : "";
   const properties=weaponProperties(attack);
+  const currentKind = attack.baseWeapon || attack.baseName || properties.baseName || "";
+  const currentRecord = currentKind ? matchWeapon(currentKind) : null;
+  const kindValue = currentRecord ? currentRecord.name : currentKind;
+  const kindLabel = (record) => `${record.name} — ${record.weaponCategory}, ${record.type === 'R' ? 'ranged' : 'melee'}${record.range ? `, ${record.range} ft` : ''}`;
 
   const formHtml = `
     <label>
@@ -114,6 +119,16 @@ export function openAttackEditor({character, attackIndex = -1, onSave}) {
         <input type="text" name="damage" value="${escape(attack.damage || "")}" placeholder="e.g. 1d8+3 slashing, 1d10 fire">
       </label>
     </div>
+    <label>
+      Weapon kind
+      <select name="kind">
+        <option value=""${!kindValue ? ' selected' : ''}>Non-weapon action (spell, cantrip, other)</option>
+        ${kindValue && !currentRecord ? `<option value="${escape(kindValue)}" selected>Custom weapon: ${escape(kindValue)}</option>` : ''}
+        ${kindValue && currentRecord ? `<option value="${escape(kindValue)}" selected>${escape(kindLabel(currentRecord))}</option>` : ''}
+        <option value="__loading__" disabled>Loading weapon catalog…</option>
+      </select>
+      <span class="sheet-editor-detail">The kind drives finesse, melee/ranged and range (shown below); the name above can stay custom. Changing it updates those for you.</span>
+    </label>
     <label class="sheet-editor-check"><input type="checkbox" name="finesse"${properties.finesse?' checked':''}> Finesse weapon (eligible for Sneak Attack)</label>
     <label>
       Notes / Properties
@@ -139,14 +154,46 @@ export function openAttackEditor({character, attackIndex = -1, onSave}) {
       const damage = data.get("damage")?.trim() || "";
       const note = data.get("note")?.trim() || "";
       const formattedName = note ? `${name} (${note})` : name;
-      return onSave({
+      // Weapon kind: drives baseWeapon, ranged/melee and range. The Finesse box (already synced
+      // live when the kind changes) stays the manual override for finesse itself.
+      const saved = {
         name: formattedName,
         bonus,
         damage,
         finesse:data.has('finesse'),weaponPropertiesEdited:true,rangedWeapon:properties.rangedWeapon,
-        note
-      });
+        note,
+        ...weaponKindFields(data.get("kind")?.trim() || "", attack, properties)
+      };
+      return onSave(saved);
     }
+  });
+
+  const dialog = document.getElementById("sheet-subeditor-dialog");
+  const kindSelect = dialog.querySelector('select[name="kind"]');
+  const finesseBox = dialog.querySelector('input[name="finesse"]');
+  // Fill the catalog in: replace the placeholder option with every weapon, keeping the current pick.
+  loadRules().then((rules) => {
+    const chosen = kindSelect.value;
+    const loading = kindSelect.querySelector('option[value="__loading__"]');
+    const options = rules.weapons.map((record) => {
+      const option = document.createElement('option');
+      option.value = record.name;
+      option.textContent = kindLabel(record);
+      if (record.name === chosen) option.selected = true;
+      return option;
+    });
+    kindSelect.replaceChildren(...(kindSelect.querySelector('option[value=""]') ? [kindSelect.querySelector('option[value=""]')] : []),
+      ...(kindValue && !currentRecord && kindSelect.querySelector(`option[value="${CSS.escape(kindValue)}"]`) ? [kindSelect.querySelector(`option[value="${CSS.escape(kindValue)}"]`)] : []),
+      ...options,
+    );
+    if (chosen) kindSelect.value = chosen;
+    loading?.remove();
+  }).catch(() => {});
+
+  // Changing the kind re-syncs the Finesse box from the new weapon's properties.
+  kindSelect?.addEventListener('change', () => {
+    const record = kindSelect.value ? matchWeapon(kindSelect.value) : null;
+    if (record && finesseBox) finesseBox.checked = Boolean(record.property?.includes('F'));
   });
 }
 
@@ -642,5 +689,21 @@ export function openSlotsEditor({character, onSave}) {
       }
       return onSave(slots);
     }
+  });
+}
+
+/** Ask how much of something to leave on the ground. `fields` are `{name, label, max, value}` whole-number inputs. */
+export function openDropEditor({title, subtitle = "", fields, onDrop}) {
+  const formHtml = `<div class="subeditor-grid">${fields.map(({name, label, max, value = 0}) => `
+      <label>${escape(label)} <small>(have ${text(max)})</small>
+        <input type="number" name="${escape(name)}" value="${Number(value)}" min="0" max="${Number(max)}" step="1">
+      </label>`).join("")}</div>`;
+  openSubeditor({
+    title, subtitle, iconName: "trash", formHtml, submitLabel: "Drop",
+    onSave: (data) => {
+      const amounts = Object.fromEntries(fields.map(({name, max}) => [name, Math.min(Number(max), Math.max(0, Math.trunc(Number(data.get(name))) || 0))]));
+      if (!Object.values(amounts).some(Boolean)) throw new Error("Choose how much to drop.");
+      return onDrop(amounts);
+    },
   });
 }

@@ -1,9 +1,11 @@
 import {applyHestiasFury} from './hestias-fury.mjs';
+import {applyVernalbloom} from './vernalbloom.mjs';
 import {normalizeRoomState} from './room-state.mjs';
 
 // Append migrations in order. Each migration must preserve room progress and explicit rules.
 const migrations = [
   (state) => { state.battle.actors.forEach(applyHestiasFury); },
+  (state) => { state.battle.actors.forEach(applyVernalbloom); },
 ];
 
 export function upgradeRoomState(state, map, {hasArtwork = false} = {}) {

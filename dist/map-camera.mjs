@@ -1,6 +1,7 @@
 import {escape} from "./format.mjs";
 import {rasterPixelRatio} from "./grid-view.mjs";
 import {icon} from "./icons.mjs";
+import {perfCount} from "./perf.mjs";
 
 const minZoom = .75;
 const maxZoom = 8;
@@ -34,7 +35,9 @@ export function mapHint() {
     <span class="map-hint-touch">One finger pans · Pinch zooms</span></span>`;
 }
 
-export function createCamera(frame, controls, map, saved, onView, onTap) {
+export function createCamera(frame, controls, map, saved, onView, onTap, onGestureEnd) {
+  // Count real canvas bindings, not discarded soft-render markup.
+  perfCount("canvas");
   const content = frame.querySelector(".board-content");
   const surface = content.firstElementChild;
   const canvas = surface.firstElementChild;
@@ -47,6 +50,8 @@ export function createCamera(frame, controls, map, saved, onView, onTap) {
   let lastCenter = saved?.center ?? mapCenter;
   let width, height, left, top, viewWidth, viewHeight;
   let painter, animation, lastView;
+  const pointers = new Map();
+  let drag, pinch, pinchFrame, blockClick, gestureActive;
 
   function render(force = false) {
     if (!painter || !frame.isConnected) return;
@@ -67,6 +72,9 @@ export function createCamera(frame, controls, map, saved, onView, onTap) {
         lastView.width === rasterWidth && lastView.height === rasterHeight &&
         x >= lastView.x && y >= lastView.y &&
         x + visibleWidth <= lastView.x + rasterWidth && y + visibleHeight <= lastView.y + rasterHeight) {
+      // Still inside the baked pan buffer: no artwork/fog rebuild this frame.
+      perfCount(force ? "cameraOverlayRepaint" : "cameraScrollReuse");
+      if (gestureActive) perfCount("cameraScrollReuseDrag");
       if (force) painter(canvas,lastView);
       return;
     }
@@ -74,6 +82,9 @@ export function createCamera(frame, controls, map, saved, onView, onTap) {
     const rasterY = Math.max(0,Math.min(height-rasterHeight,y-(rasterHeight-visibleHeight)/2));
     Object.assign(canvas.style,{left:`${rasterX}px`,top:`${rasterY}px`,width:`${rasterWidth}px`,height:`${rasterHeight}px`});
     lastView = {x:rasterX,y:rasterY,width:rasterWidth,height:rasterHeight,mapWidth:width,mapHeight:height,ratio};
+    // The pan buffer ran out; drawGrid can now rebuild artwork+fog (boardPanRebuild).
+    perfCount("cameraReraster");
+    if (gestureActive) perfCount("cameraRerasterDrag");
     painter(canvas,lastView);
   }
 
@@ -142,9 +153,15 @@ export function createCamera(frame, controls, map, saved, onView, onTap) {
   const observer = new ResizeObserver(resize);
   observer.observe(frame);
 
-  const pointers = new Map();
-  let drag, pinch, pinchFrame, blockClick;
   const moveThreshold = (pointerType) => pointerType === "touch" ? 10 : dragThreshold;
+  function finishGesture() {
+    if (!gestureActive) return;
+    gestureActive = false;
+    drag = null;
+    pinch = null;
+    frame.classList.remove("board-panning");
+    onGestureEnd?.();
+  }
   frame.addEventListener("wheel", (event) => {
     if (pointers.size) {event.preventDefault(); return;}
     // Plain scroll zooms (trackpads / mice). Pan with drag — never require Ctrl.
@@ -187,6 +204,7 @@ export function createCamera(frame, controls, map, saved, onView, onTap) {
     // Touch: claim the gesture immediately so the page / browser doesn't steal one-finger pans.
     if (event.pointerType === "touch") event.preventDefault();
     pointers.set(event.pointerId,event);
+    gestureActive = true;
     if (pointers.size === 1) {
       blockClick = false;
       startDrag(event);
@@ -238,10 +256,7 @@ export function createCamera(frame, controls, map, saved, onView, onTap) {
     }
     pinch = null;
     if (pointers.size === 1) startDrag(pointers.values().next().value);
-    else {
-      drag = null;
-      frame.classList.remove("board-panning");
-    }
+    else finishGesture();
   }
   for (const type of ["pointerup","pointercancel","lostpointercapture"]) {
     window.addEventListener(type,release,{capture:true,signal});
@@ -271,7 +286,7 @@ export function createCamera(frame, controls, map, saved, onView, onTap) {
 
   return {
     state:() => ({zoom,center:frame.isConnected ? position() : lastCenter}),
-    gesturing:() => pointers.size > 0 || Boolean(blockClick),
+    gesturing:() => pointers.size > 0,
     destroy() {
       listeners.abort();
       observer.disconnect();

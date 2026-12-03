@@ -1,10 +1,16 @@
-import {turnView, canTakeTurn, actorIsUp, concentrationRemaining, condition, currentActor, distanceFt, handsOccupied, hasFeature, incapacitated, moveLeft, movementGroup, speedOf, spellNeedsHands, supportedSpell} from "./combat.mjs";
+import {reactionManeuvers} from "./class-core.mjs";
+import {canQuicken} from "./metamagic.mjs";
+import {wildShapeCastReason} from "./wild-shape.mjs";
+import {turnView, canTakeTurn, actorIsUp, concentrationRemaining, condition, currentActor, distanceFt, handsOccupied, hasFeature, incapacitated, moveLeft, movementGroup, speedOf, spellNeedsHands, supportedSpell, weaponTurnReason} from "./combat.mjs";
 import {thrallsOf} from "./dominate.mjs";
 import {classActions} from "./class-actions.mjs";
+import {abilityReason} from "./class-abilities.mjs";
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
 import {cachedSpell, primeSpells, spellByKey} from "./rules-library.mjs";
 import {isArmed, reactionSpells} from "./reactions.mjs";
+import {hasVernalbloom, vernalbloomResources, verdantShotMaximum} from "./vernalbloom.mjs";
+import {momentumReady, verdantDC} from "./vernalbloom-combat.mjs";
 
 const timingNames={action:"Action",bonus:"Bonus action",free:"Free",move:"Movement",flurry:"Follow-up",reaction:"Reaction",hit:"On hit"};
 const schoolNames={A:"Abjuration",C:"Conjuration",D:"Divination",E:"Enchantment",V:"Evocation",I:"Illusion",N:"Necromancy",T:"Transmutation"};
@@ -111,7 +117,9 @@ function featureText(features,name) {
 }
 
 function symbol(name,kind) {
-  if(/heal|second wind|restor/i.test(name)) return "heart";
+  if(/heal|second wind|restor|lay on hands|recovery/i.test(name)) return "heart";
+  if(/rage|reckless|smite/i.test(name)) return "fist";
+  if(/turn undead|font of magic/i.test(name)) return "sparkles";
   if(/dash|wind|move|stand/i.test(name)) return "footprints";
   if(/hide|aim|sight/i.test(name)) return "eye";
   if(/defen|dodge|disengage|bladesong/i.test(name)) return "shield";
@@ -130,9 +138,9 @@ function baseReason(actor,battle,canAct) {
   return "";
 }
 
-export function entryReason(actor,battle,entry,canAct=true) {
+export function entryReason(actor,battle,entry,canAct=true,map) {
   battle=turnView(battle,actor);
-  if(entry.controlZone){const cast=entryReason(actor,battle,{...entry,controlZone:null},canAct),control=entryReason(actor,battle,{mode:'common',timing:'bonus',actionId:'control-spell-zone'},canAct);return cast&&control?cast:'';}
+  if(entry.controlZone){const cast=entryReason(actor,battle,{...entry,controlZone:null},canAct,map),control=entryReason(actor,battle,{mode:'common',timing:'bonus',actionId:'control-spell-zone'},canAct,map);return cast&&control?cast:'';}
   if(entry.inspect) return "";
   // Ending concentration is free and may happen on any turn (PHB).
   if(entry.actionId==='end-concentration') {
@@ -155,14 +163,18 @@ export function entryReason(actor,battle,entry,canAct=true) {
   if(entry.mode==="passive") return entry.resource && !entry.toggled && !(actor.resources?.[entry.resource]?.current>=entry.cost) ? "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining." : "";
   if(!battle.round) {
     if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
-    if(entry.mode==="feature") return "Use this class ability during combat.";
+    if(entry.mode==="feature" && !entry.data?.outOfCombat) return "Use this class ability during combat.";
   }
   if(entry.mode==="weapon" && battle.round) {
-    if(battle.action && battle.action!=="attack") return "Your action has already been used.";
-    if(battle.attacksMade>=actor.swings) return "No attacks remain this turn.";
-  } else if(battle.round && entry.timing==="action" && battle.action) return "Your action has already been used.";
+    const reason=weaponTurnReason(battle,actor,entry.data);
+    if(reason) return reason;
+  } else if(battle.round && entry.timing==="action" && battle.action && !(entry.mode==="spell" && canQuicken(actor,battle,entry.data,entry.timing))) return "Your action has already been used.";
   if(battle.round && entry.timing==="bonus" && battle.bonusUsed) return "Your bonus action has already been used.";
-  if(entry.resource && !(actor.resources?.[entry.resource]?.current>=entry.cost)) return "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining.";
+  if(entry.resource && !actor.resources?.[entry.resource]?.unlimited && !(actor.resources?.[entry.resource]?.current>=entry.cost)) return "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining.";
+  if(entry.mode==="feature" && entry.data) {
+    const special=abilityReason(actor,battle,entry.data,map);
+    if(special) return special;
+  }
   if(entry.mode==="feature") {
     if(entry.actionId==="flurry" && !battle.attacksMade) return "Take the Attack action first.";
     if(entry.actionId==="martial-arts" && !battle.martialAttack) return "Attack with an unarmed strike or monk weapon first.";
@@ -172,12 +184,15 @@ export function entryReason(actor,battle,entry,canAct=true) {
     if(entry.actionId==="stillness" && !condition(actor,"Charmed") && !condition(actor,"Frightened")) return "You are neither charmed nor frightened.";
     if(entry.actionId==="action-surge" && battle.actionSurged) return "Action Surge has already been used this turn.";
   }
+  if(entry.mode==="potion" && actor.wildShape) return "Your potions are merged into your Wild Shape.";
   if(entry.mode==="spell") {
     const spell=entry.data;
+    const shapeReason=wildShapeCastReason(actor,spell);
+    if(shapeReason && spell.key !== "exhale dragons breath") return shapeReason;
     if(spell.prepared===false) return "This spell is not prepared.";
     if(!entry.usable) return entry.manual ? "This spell currently requires a manual ruling. See its rules in your character sheet." : "This spell’s effect is not automated yet. See its rules in your character sheet.";
     if(handsOccupied(actor) && spellNeedsHands(spell)) return "Dragging occupies your hands. Only verbal-only spells can be cast.";
-    if(battle.round && entry.timing==="bonus" && (battle.cast?.level || battle.cast?.bonus || battle.cast?.reaction)) return "Another spell has restricted bonus-action casting this turn.";
+    if(battle.round && entry.timing==="bonus" && !spell.castUsage?.itemPower && (battle.cast?.level || battle.cast?.bonus || battle.cast?.reaction)) return "Another spell has restricted bonus-action casting this turn.";
     if(battle.round && spell.level>0 && entry.timing!=="bonus" && battle.cast?.bonus) return "After a bonus-action spell, your action can only cast a cantrip.";
     if(spell.level>0) {
       const usage=spell.castUsage;
@@ -196,7 +211,7 @@ export function entryReason(actor,battle,entry,canAct=true) {
   return "";
 }
 
-export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter=""}={}) {
+export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter="",map}={}) {
   battle=turnView(battle,actor);
   if(!actor) return [];
   const entries=[{id:"common:move",name:"Move",mode:"move",tab:"common",timing:"move",symbol:"footprints",
@@ -245,7 +260,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   for(const action of classActions(actor,battle)) entries.push({id:"feature:"+action.id,name:action.name,actionId:action.id,mode:"feature",tab:"feature",
     timing:action.timing,resource:action.resource,cost:action.cost,symbol:symbol(action.name,"feature"),data:action,
     description:featureText(features,action.feature),contextual:action.timing==="flurry",stats:action.timing==="flurry" ? [battle.flurry+" unarmed strikes remaining"] : [],
-    instant:!action.attack && !action.target && !action.area});
+    instant:!action.attack && !action.target && !action.area && !action.fields});
   for(const [id,name,description] of [["dash","Dash","Gain another movement allowance equal to your speed. This uses your action."],
     ["dodge","Dodge","Focus on avoiding attacks until your next turn."],["disengage","Disengage","Avoid opportunity attacks for the rest of this turn."]]) {
     entries.push({id:"common:"+id,actionId:id,name,mode:"common",tab:"common",timing:"action",instant:true,symbol:symbol(name,"common"),description});
@@ -273,17 +288,30 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
       description:"Issue a free telepathic command (Attack, Approach, Flee, Dodge, or Dash). The thrall obeys on its turn. Total control spends your action and lasts until the end of your next turn."});
   }
   if(hasFeature(actor,"Stunning Strike")) entries.push({id:"passive:stunning-strike",actionId:"arm-stun",name:"Stunning Strike",mode:"passive",tab:"feature",timing:"hit",resource:"ki",cost:1,instant:true,toggled:Boolean(actor.stunArmed),symbol:"fist",description:"Toggle Stunning Strike for melee hits, including bonus strikes. Toggling costs nothing; each eligible hit spends 1 Ki to force a Constitution save against being stunned."});
+  if(hasVernalbloom(actor)) {
+    const pool=actor.resources?.[vernalbloomResources.charges];
+    entries.push({id:"passive:verdant-shot",actionId:"arm-verdant",name:"Verdant Shot",mode:"passive",tab:"feature",timing:"hit",resource:vernalbloomResources.charges,cost:1,instant:true,toggled:Boolean(actor.verdantArmed),symbol:"sparkles",
+      stats:[(pool?.current??0)+" / "+(pool?.maximum??verdantShotMaximum)+" charges","DC "+verdantDC(actor)+" Strength",momentumReady(battle,actor)?"Spring’s Momentum ready (+1d6 radiant)":"Spring’s Momentum: move 10+ ft first"],
+      description:"Toggle Verdant Shot for Vernal Bloom. Each hit spends 1 charge (regained 1d3 at dawn): vines and roots erupt and the target makes a Strength save (DC 8 + proficiency + Dexterity) or is Restrained until the end of its next turn; on a success its speed drops by 10 ft until then. Spring’s Momentum is automatic: after you move 10+ feet on your turn, your first Vernal Bloom hit deals an extra 1d6 radiant damage."});
+  }
   if(hasFeature(actor,"Deflect Missiles")) entries.push({id:"passive:deflect-hand",actionId:"deflect-hand",name:"Free hand",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.freeHand),symbol:"fist",description:"Keep a hand free to catch a missile reduced to zero damage by Deflect Missiles."});
   if(hasFeature(actor,"Cutting Words")) entries.push({id:"passive:cutting-words",actionId:"cutting-words",name:"Cutting Words",mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.cuttingWords),symbol:"award",description:"Toggle automatic Cutting Words reactions. Each use spends one Bardic Inspiration die and your reaction."});
   for(const {rule} of reactionSpells(actor,battle.spellRules)) {
     const ref=rule.reference,armed=isArmed(actor,ref);
     entries.push({id:"passive:reaction:"+ref,actionId:armed?"disarm-reaction":"arm-reaction",reactionRef:ref,name:rule.name,mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:armed,symbol:"shield",description:"Arm this reaction spell so it fires automatically when its trigger happens (Shield on a hit, Absorb Elements on elemental damage, Counterspell when a foe casts, and so on)."});
   }
+  for (const maneuver of reactionManeuvers.filter(({name})=>hasFeature(actor,name))) {
+    entries.push({id:"passive:maneuver-"+maneuver.id,actionId:"maneuver-"+maneuver.id,name:maneuver.name,mode:"passive",tab:"passive",
+      timing:"reaction",instant:true,toggled:Boolean(actor.maneuverReactions?.[maneuver.id]),symbol:"shield",
+      resource:"superiority-dice",cost:1,description:maneuver.description});
+  }
+  if(hasFeature(actor,"Deflect Energy")) entries.push({id:"passive:deflect-energy",actionId:"deflect-energy",name:"Deflect Energy",mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.deflectEnergyArmed),symbol:"shield",description:"Use your reaction to reduce eligible elemental damage while Astral Body is active."});
+  if(hasFeature(actor,"Song of Defense")) entries.push({id:"passive:song-defense",actionId:"song-defense",name:"Song of Defense",mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.songDefenseArmed),symbol:"shield",description:"While Bladesong is active, use your reaction and the smallest slot that can absorb the damage. If none can, use the largest available."});
   if(actor.inspiration) entries.push({id:"passive:arm-inspiration",actionId:"arm-inspiration",name:"Use Inspiration",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.inspirationArmed),symbol:"award",description:"Add your Bardic Inspiration die to your next supported attack, save, or skill check."});
   entries.push({id:"reference:features",name:"Feature rules",mode:"reference",tab:"passive",timing:"free",symbol:"book",inspect:true,description:"Open your character sheet to read all unlocked features and any choices still to record."});
   const filters=parseHotbarFilters(filter);
   for(const entry of entries) {
-    entry.reason=entryReason(actor,battle,entry,canAct);
+    entry.reason=entryReason(actor,battle,entry,canAct,map);
     if(!entry.reason && entry.mode==="spell" && entry.level>0) {
       const slotFilters=filters.filter(part=>part.startsWith("slot:"));
       const pactFilters=filters.filter(part=>part.startsWith("pact:"));
@@ -486,7 +514,7 @@ export function renderActionResources(actor,battle,filter="") {
     ${chip('action',battle.round ? battle.action ? attacks ? attacks+' attack'+(attacks===1 ? '' : 's')+' left' : 'Action spent' : 'Action ready' : 'Actions','action',battle.round && Boolean(battle.action) && !attacks)}
     ${chip('bonus',battle.round ? battle.bonusUsed ? 'Bonus spent' : 'Bonus ready' : 'Bonus actions','bonus',battle.round && battle.bonusUsed)}
     ${Object.entries(actor.resources ?? {}).map(([id,pool])=>chip(pool.slotLevel ? 'pact:'+pool.slotLevel : 'resource:'+id,
-      pool.name+' '+pool.current+'/'+pool.maximum,pool.slotLevel ? 'spell' : 'class',pool.current<=0)).join('')}
+      pool.unlimited ? pool.name+' · unlimited' : pool.name+' '+pool.current+'/'+pool.maximum,pool.slotLevel ? 'spell' : 'class',!pool.unlimited && pool.current<=0)).join('')}
     ${Object.entries(actor.slots).filter(([,pool])=>pool.maximum>0).map(([rank,pool])=>chip('slot:'+rank,'Level '+rank+' · '+pool.current+'/'+pool.maximum,'spell',pool.current<=0)).join('')}
   </div>`;
 }

@@ -94,6 +94,14 @@ Triggers: `cast`, `enter`, `start`, `end`, `ram`, `step` (per 5 ft of movement t
 
 Common fields: `save`, `onSave` (`half`/`none`), `condition`, `repeatSave` (`start`/`end`/`damaged`), `escape: {ability}`, `status`, `push: {mode:'away'|'toward', distance, maxSize}`, `tempHp`, `excludeTypes`, `affects` (`all`/`enemies`/`allies`/`others`), `to` (`targets`/`self`/`source`).
 
+Newer block fields: `cure: ['Poisoned', …]` (on `effect`/`healing` blocks) removes those conditions from each target; `teleport.leap: true` marks a bounded leap (logged as "leaps", emits a `kind:'move'` event, no opportunity attacks, and a leap of 10+ ft counts as movement for Vernal Bloom's Spring's Momentum).
+
+Persistent zones may set `difficult: true` plus `difficultFor: 'enemies'` (the caster's side walks through freely), and a status with `zone: true` (persistent rule, on-cast effect) follows creatures in and out of the area (`syncZoneStatuses`), lasting only while they stand in it.
+
+### Item powers (Vernal Bloom, Hestia's Fury)
+
+Items grant level-0 `HB` spells with `castUsage: {maximum, rest, resource, itemOnly, itemPower: true}`. `itemOnly` ties the cast to the item (`castSpell` `itemOwner`), `itemPower` skips the one-leveled-spell-per-turn rule (only the bonus action itself is checked), and `resource` points at the pool in `actor.resources`. Item riders that are not castable (Vernal Bloom's Spring's Momentum and Verdant Shot) are listed as disabled built-ins in `spell-library/batch-items.mjs` so their clips resolve and appear in the Spell FX gallery. See `dist/vernalbloom.mjs` (hydration) and `dist/vernalbloom-combat.mjs` (hit riders); pools with `rest: 'dawn'` regain 1d3 on a long rest.
+
 ### Status model
 
 Anything that changes numbers for a while is an entry in `actor.conditions` with optional `mods` / `rollModifiers`. Table conditions (`Restrained`, `Hasted`, …) live in `dist/conditions.mjs` `conditionTable`. Spell statuses (Bless, Mage Armor, Shield, Hex) use the same list.

@@ -323,7 +323,7 @@
       "file": "assets/animations/3rd-level-call-lightning-calllightning-01-blueorange-1000x1000.webm",
       "source": "https://raw.githubusercontent.com/Jules-Bens-Aa/JB2A_DnD5e/e930132102cbfa22a0ba964a3df73feb3412727a/Library/3rd_Level/Call_Lightning/CallLightning_01_BlueOrange_1000x1000.webm",
       "sha256": "00d9fce02278381f836f13281aa730bd1bf8aa2367ddc2dddcc08fc86e9dad84",
-      "duration": 4.0,
+      "duration": 4,
       "notes": "Re-encoded to VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -363,7 +363,7 @@
       "file": "assets/animations/3rd-level-wind-wall-windwall-01-500x100.webm",
       "source": "https://raw.githubusercontent.com/Jules-Bens-Aa/JB2A_DnD5e/e930132102cbfa22a0ba964a3df73feb3412727a/Library/3rd_Level/Wind_Wall/WindWall_01_500x100.webm",
       "sha256": "476a099ef29c88c30b1bb7634a41555e7a732e197c9367637c2404730254549f",
-      "duration": 4.0,
+      "duration": 4,
       "notes": "Re-encoded to VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -379,7 +379,7 @@
       "file": "assets/animations/4th-level-wall-of-fire-walloffire-01-yellow-ring-400x400.webm",
       "source": "https://raw.githubusercontent.com/Jules-Bens-Aa/JB2A_DnD5e/e930132102cbfa22a0ba964a3df73feb3412727a/Library/4th_Level/Wall_Of_Fire/WallOfFire_01_Yellow_Ring_400x400.webm",
       "sha256": "f2b2a62067d92135122353328dfd38da98caba87d391d2742d8ff93fa07b88bb",
-      "duration": 4.0,
+      "duration": 4,
       "notes": "Re-encoded to VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -483,7 +483,7 @@
       "file": "assets/animations/combat-arrow-30.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/01-weapon/arrow/Arrow_1_Simple_COLOR_1_30ft_1600x400.webm",
       "sha256": "d1ad6e06ba8b4bd5076378696b2a532f271f3b8749c39eea77f0669aa31fe712",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX Arrow 1 Simple Color 1 (physical, no white trail). Catalogue preview keyed to transparent VP9 for VTT overlay."
     },
     {
@@ -915,7 +915,7 @@
       "file": "assets/animations/4th-level-wall-of-fire-walloffire-01-yellow-300x100.webm",
       "source": "https://raw.githubusercontent.com/Jules-Bens-Aa/JB2A_DnD5e/e930132102cbfa22a0ba964a3df73feb3412727a/Library/4th_Level/Wall_Of_Fire/WallOfFire_01_Yellow_300x100.webm",
       "sha256": "ad87934c919d6aab482dfd01303f173f86a236181ac5d443e456d3a43b196e61",
-      "duration": 4.0,
+      "duration": 4,
       "notes": "Re-encoded to VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -939,7 +939,7 @@
       "file": "assets/animations/blfx-ice-knife-30ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/projectile/Projectile_Ice_Knife_1_COLOR_1_30ft_1600x400.webm",
       "sha256": "9e6b4d19e67ea944696b808892db121e4709eadfae2431b3389823ec17c52798",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1051,7 +1051,7 @@
       "file": "assets/animations/blfx-absorb-elements.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/cast/Cast_Elemental_1_Color_1_1200x1200.webm",
       "sha256": "4ba58e3a915b2f5d58533ba052df7c14ce884d3156ca087228932bab0a8f9969",
-      "duration": 3.0,
+      "duration": 3,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1067,7 +1067,7 @@
       "file": "assets/animations/blfx-thunder-impact.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/impact/Damage_Thunder_Impact_1_1200x1200.webm",
       "sha256": "5943c5999fcacd0d53615de9e6abb50fefa68bf521eba73d2ae4b5e6cbf7d962",
-      "duration": 1.0,
+      "duration": 1,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1147,7 +1147,7 @@
       "file": "assets/animations/blfx-ice-storm-loop.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/template/circle/Ice_Storm_1_LOOP_COLOR_1_1200x1200.webm",
       "sha256": "b5a01da62726571e1fad0159c5e5b4cddfa4cb5b8a8c682f097028252c57b217",
-      "duration": 6.0,
+      "duration": 6,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1155,7 +1155,7 @@
       "file": "assets/animations/blfx-tidal-wave.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/template/circle/Wave_4_CIRCLE_COLOR_1_1200x1200.webm",
       "sha256": "9a259ec1b5a46c7c1dd44953e770c90b4771d7cde379a898f07b28d1ee0bff68",
-      "duration": 4.0,
+      "duration": 4,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1163,7 +1163,7 @@
       "file": "assets/animations/blfx-psychic-impact.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/impact/Damage_Psychic_Impact_1_1200x1200.webm",
       "sha256": "cb9184319a845a40f70e45fe8c721e6edc9e274fe3a35463c196fb93dfa3c2de",
-      "duration": 1.0,
+      "duration": 1,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1171,7 +1171,7 @@
       "file": "assets/animations/blfx-lightning-impact.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/impact/Damage_Lightning_Impact_1_1200x1200.webm",
       "sha256": "ad99fd6e3b7a9a01ece8f7bdab117551aaed8efb28187699f24597e7d70ddda0",
-      "duration": 1.0,
+      "duration": 1,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1187,7 +1187,7 @@
       "file": "assets/animations/blfx-force-impact.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/impact/Damage_Force_Impact_1_COLOR_1_1200x1200.webm",
       "sha256": "5426e248d18926ab1636630ff85e45864bcc08e8396355ae5597ea63ac128c34",
-      "duration": 1.0,
+      "duration": 1,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1211,7 +1211,7 @@
       "file": "assets/animations/blfx-holy-flare.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/cast/Cast_Light_Flare_1_Center_COLOR_1_1200x1200.webm",
       "sha256": "95e4f6aef6b70cba8d5bbe3f371c5ae39fb2144d664fc40227b74ae46c2cda67",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1227,7 +1227,7 @@
       "file": "assets/animations/blfx-nature-aura.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/template/circle/Aura_11_Nature_Plants_1_LOOP_COLOR_1_1200x1200.webm",
       "sha256": "755f5003c3bcfb2927a27a83746c244be2c64e0228c68440062c5c0cd08c404e",
-      "duration": 6.0,
+      "duration": 6,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1235,7 +1235,7 @@
       "file": "assets/animations/blfx-wind-aura.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/template/circle/Aura_9_Air_Wind_2_Jump_LOOP_COLOR_1_1200x1200.webm",
       "sha256": "b1b2134513aac44583680f35eba9aa6e057fcff5a58f848a6eb69448bc5fa269",
-      "duration": 3.0,
+      "duration": 3,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1251,7 +1251,7 @@
       "file": "assets/animations/blfx-enervation-30ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/ray/Ray_of_Enfeeblement_1_COLOR_1_RANGE_30ft_1600x400.webm",
       "sha256": "ee5854278174aae543873356abd6aff6adabc7b3f48106eb00fda76aba7df7b0",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1259,7 +1259,7 @@
       "file": "assets/animations/blfx-enervation-05ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/ray/Ray_of_Enfeeblement_1_COLOR_1_RANGE_05ft_600x400.webm",
       "sha256": "a538e8b4f9f36602fe484dda53f7c83040527fffa107ad80d1db89444412a7fd",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1267,7 +1267,7 @@
       "file": "assets/animations/blfx-enervation-15ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/ray/Ray_of_Enfeeblement_1_COLOR_1_RANGE_15ft_1000x400.webm",
       "sha256": "ef1a0fee81a83e2c670a514aa23aec072151a90c7ba281379c801bdda9b5d78f",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1275,7 +1275,7 @@
       "file": "assets/animations/blfx-enervation-60ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/ray/Ray_of_Enfeeblement_1_COLOR_1_RANGE_60ft_2800x400.webm",
       "sha256": "95364b43965df656886c2752905eebbc35e83a6f10c70b74594f11732b1aa7f7",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1283,7 +1283,7 @@
       "file": "assets/animations/blfx-enervation-90ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/ray/Ray_of_Enfeeblement_1_COLOR_1_RANGE_90ft_4000x400.webm",
       "sha256": "e599a6d548645596bf1d4a69febc5727dddf803b5249fc362c9dc335177843f3",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1299,7 +1299,7 @@
       "file": "assets/animations/blfx-acid-line.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/template/line/Breath_Weapon_1_Acid_LINE_1_COLOR_1_1200x400.webm",
       "sha256": "d5f11139bc802320d07fd0db48b969de67372c392818c0e5f79a0437bd484612",
-      "duration": 5.0,
+      "duration": 5,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1307,7 +1307,7 @@
       "file": "assets/animations/blfx-poison-impact.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/impact/Damage_Poison_Impact_1_1200x1200.webm",
       "sha256": "6786104c6377b711919a8e52e4ec15b2a8fe48ccb3f9bd63f6ca36f84e05322f",
-      "duration": 1.0,
+      "duration": 1,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1315,7 +1315,7 @@
       "file": "assets/animations/blfx-blink.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/cast/Blink_1_Gravity_CIRCLE_RADIUS_COLOR_1_1200x1200.webm",
       "sha256": "de475f5056a743450f7d70249de2687606c32b6433c64c71efa584ce2bbe7e2d",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1347,7 +1347,7 @@
       "file": "assets/animations/blfx-wall-light-ring.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/impact/Ring_Rays_1_COLOR_1_1200x1200.webm",
       "sha256": "ccea516f69275b9668770f976ad2b80dccd70c68e943af19cfa3322aad853d6f",
-      "duration": 1.0,
+      "duration": 1,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1355,7 +1355,7 @@
       "file": "assets/animations/blfx-earthbind.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/template/circle/Aura_3_Emanating_Inwards_Gravity_CIRCLE_RADIUS_LOOP_COLOR_1_1200x1200.webm",
       "sha256": "9c86241811de133a9e94629bcf462ddca34f2d2c84d427673c0873ceee056b39",
-      "duration": 4.0,
+      "duration": 4,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1363,7 +1363,7 @@
       "file": "assets/animations/blfx-charm.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/cast/Charm_1_LOOP_COLOR_1_1200x1200.webm",
       "sha256": "e198898489d0acf738b7f4390a2a0d284b8933f2a3259f77479fa91dc6acb826",
-      "duration": 5.0,
+      "duration": 5,
       "notes": "Boss Loot BLFX catalogue preview, re-encoded VP8 for browser playback. Flattened to opaque black-plate VP9 (alpha_mode=0) for Chromium screen-blend overlay. Keyed to transparent VP9 (yuva420p) for VTT overlay."
     },
     {
@@ -1379,7 +1379,7 @@
       "file": "assets/animations/blfx-thorn-whip-05ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/lash/Thorn_Whip_1_COLOR_1_05ft_600x800.webm",
       "sha256": "c68ee6b13ddfbcfd133be9de91ea243b3ee535575e7bbda5ffcf067e4ca282e5",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX Thorn Whip 1 Color 1. Catalogue preview \u2192 rgba split+alphamerge + curves crush; VP9 yuva420p -b:v 2M. https://bosslootstudio.com/blfx-assets/pack-01/spells/thorn-whip/"
     },
     {
@@ -1387,7 +1387,7 @@
       "file": "assets/animations/blfx-thorn-whip-15ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/lash/Thorn_Whip_1_COLOR_1_15ft_1000x800.webm",
       "sha256": "361298d4157a966734f7ce52b6f762c7c35192c67fb9e78bb8fe1ad11cd9fa6a",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX Thorn Whip 1 Color 1. Catalogue preview \u2192 rgba split+alphamerge + curves crush; VP9 yuva420p -b:v 2M. https://bosslootstudio.com/blfx-assets/pack-01/spells/thorn-whip/"
     },
     {
@@ -1395,7 +1395,7 @@
       "file": "assets/animations/blfx-thorn-whip-30ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/lash/Thorn_Whip_1_COLOR_1_30ft_1600x800.webm",
       "sha256": "14da593b84e0b645d1df9a5b409fa64f749e9e0cb5c10b3eec40b893affe12ac",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX Thorn Whip 1 Color 1. Catalogue preview \u2192 rgba split+alphamerge + curves crush; VP9 yuva420p -b:v 2M. https://bosslootstudio.com/blfx-assets/pack-01/spells/thorn-whip/"
     },
     {
@@ -1403,8 +1403,48 @@
       "file": "assets/animations/blfx-thorn-whip-60ft.webm",
       "source": "BLFX Assets Pack 01 catalogue: artwork/05-spell/range/lash/Thorn_Whip_1_COLOR_1_60ft_2800x800.webm",
       "sha256": "a7f36f97d9b05b13881c611311eb0d3738f0e39896c04e7911daac5b854c6829",
-      "duration": 2.0,
+      "duration": 2,
       "notes": "Boss Loot BLFX Thorn Whip 1 Color 1. Catalogue preview \u2192 rgba split+alphamerge + curves crush; VP9 yuva420p -b:v 2M. https://bosslootstudio.com/blfx-assets/pack-01/spells/thorn-whip/"
+    },
+    {
+      "id": "vernalbloom-flowers",
+      "file": "assets/animations/vernalbloom-flowers.webm",
+      "source": "Wayfarer original artwork \u2014 procedurally rendered by scripts/make-vernalbloom-fx.mjs (no third-party footage)",
+      "sha256": "4aa34a69cca52e5d136ddc9f94688e4eeb6e177454c6f252cbf39cac6991de4a",
+      "duration": 1.6,
+      "notes": "Bounding Step landing: small flowers, petals and glints bloom where the ranger touches down. Transparent VP9 (yuva420p, alpha_mode=1) with alpha-premultiplied RGB so screen-blend fallbacks look correct."
+    },
+    {
+      "id": "vernalbloom-vines",
+      "file": "assets/animations/vernalbloom-vines.webm",
+      "source": "Wayfarer original artwork \u2014 procedurally rendered by scripts/make-vernalbloom-fx.mjs (no third-party footage)",
+      "sha256": "f2ac1cc4a17c28995159abede75dfbfbf07d3add8b7ac2a9e20ec21cc3357716",
+      "duration": 1.6,
+      "notes": "Verdant Shot: vines and roots erupt from the point of impact, curl around the target and bud. Transparent VP9 (yuva420p, alpha_mode=1) with alpha-premultiplied RGB so screen-blend fallbacks look correct."
+    },
+    {
+      "id": "vernalbloom-radiance",
+      "file": "assets/animations/vernalbloom-radiance.webm",
+      "source": "Wayfarer original artwork \u2014 procedurally rendered by scripts/make-vernalbloom-fx.mjs (no third-party footage)",
+      "sha256": "dc66008e53323fd50783452f5892d380046950e5e6de6d751cc3ef5db74090bc",
+      "duration": 1.2,
+      "notes": "Spring's Momentum: golden-green radiant burst with petals. Transparent VP9 (yuva420p, alpha_mode=1) with alpha-premultiplied RGB so screen-blend fallbacks look correct."
+    },
+    {
+      "id": "vernalbloom-arrow-burst",
+      "file": "assets/animations/vernalbloom-arrow-burst.webm",
+      "source": "Wayfarer original artwork \u2014 procedurally rendered by scripts/make-vernalbloom-fx.mjs (no third-party footage)",
+      "sha256": "e8b4fbdd3ea27585d560ad0486993f7ec0b3ac8e2c1bfde7650bc20a251e2fd9",
+      "duration": 2.3,
+      "notes": "Arrow of Renewal cast: a glowing arrow plunges into the ground and grass and flowers erupt across the area. Transparent VP9 (yuva420p, alpha_mode=1) with alpha-premultiplied RGB so screen-blend fallbacks look correct."
+    },
+    {
+      "id": "vernalbloom-meadow",
+      "file": "assets/animations/vernalbloom-meadow.webm",
+      "source": "Wayfarer original artwork \u2014 procedurally rendered by scripts/make-vernalbloom-fx.mjs (no third-party footage)",
+      "sha256": "3310c0a4d75c9a41d000f6435b6d866b194581820632bcf68e91f7f960935c21",
+      "duration": 4,
+      "notes": "Arrow of Renewal zone loop: swaying grass and flowers, seamless over 4 seconds. Transparent VP9 (yuva420p, alpha_mode=1) with alpha-premultiplied RGB so screen-blend fallbacks look correct."
     }
   ],
   "sourceRevision": "e930132102cbfa22a0ba964a3df73feb3412727a",

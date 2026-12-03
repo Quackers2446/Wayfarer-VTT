@@ -1,6 +1,6 @@
 /** Cragmaw kennel (area 021): tether rock, Animal Handling, free / befriend, alert east den. */
 
-import { actorIsUp, canStand, d20, distanceFt, joinInitiative, log, occupies, keyAt, previewMovement } from "./combat.mjs";
+import { addInspiration, actorIsUp, canStand, d20, distanceFt, joinInitiative, log, occupies, keyAt, previewMovement } from "./combat.mjs";
 import { actorCells } from "./actor-space.mjs";
 import { regionCells } from "./encounters.mjs";
 import { mapFloor } from "./map-walls.mjs";
@@ -425,6 +425,7 @@ export function calmKennelWolves(battle, map, actor, { useMeat = false, random =
 
     const modifier = skillModifier(actor, "animal handling");
     const roll = d20(modifier, { advantage, random, label: "Animal Handling" });
+    addInspiration(actor,roll,random);
     log(battle, actor.name + " Animal Handling (DC " + CALM_DC + ")" + (advantage ? " with advantage" : "")
       + " — " + roll.breakdown + " = " + roll.total + ".");
 
@@ -679,6 +680,15 @@ export function pullAlertedDen(battle, map, random = Math.random) {
   for (const goblin of battle.actors.filter((actor) =>
     actor.origin === ALERT_REGION && actor.side === "hostile" && actorIsUp(actor) && occupies(actor))) {
     joinInitiative(battle, goblin, random);
+  }
+}
+
+/** Befriended pack members that missed the opening roll still join and fight beside the party. */
+export function pullBefriendedPack(battle, map, random = Math.random) {
+  if (!isCragmawHideout(map) || !battle.round) return;
+  for (const wolf of kennelWolves(battle)) {
+    if (!wolf.kennelAlly || wolf.side !== "party" || !actorIsUp(wolf) || !occupies(wolf)) continue;
+    joinInitiative(battle, wolf, random);
   }
 }
 

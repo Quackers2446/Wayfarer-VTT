@@ -1,4 +1,5 @@
 import {hestiaSpells} from './hestias-fury.mjs';
+import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
 import {applySpellChoices, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
 import {ruleKey} from "./rules-library.mjs";
@@ -327,6 +328,27 @@ export function enrichCharacter(record) {
   }
   if (!filled(raw.speed) && Number.isFinite(walk) && unarmoredMonk) character.speed = String(walk+classDetails.mechanics.movement);
   character.classRules.unarmoredMonk = Boolean(unarmoredMonk);
+  const heavyArmor = ["ring-mail","chain-mail","splint","plate"].includes(raw.sheetEdits?.armor);
+  character.classRules.heavyArmor = heavyArmor;
+  const barbarianLevel = classDetails.mechanics.levels.Barbarian;
+  const unarmoredBarbarian = barbarianLevel && !classDetails.mechanics.levels.Monk && classDetails.traits.includes("Unarmored Defense") &&
+    (!raw.sheetEdits?.armor || raw.sheetEdits.armor === "unarmored");
+  if (unarmoredBarbarian && Number.isFinite(mod.dex) && Number.isFinite(mod.con) &&
+      (!filled(raw.ac) || raw.sheetEdits?.armor === "unarmored" && raw.sheetEdits.ac == null)) {
+    character.ac = 10+mod.dex+mod.con+(raw.sheetEdits?.shield ? 2 : 0);
+    derived.add("Barbarian Unarmored Defense");
+  }
+  if (barbarianLevel >= 5 && !heavyArmor && !filled(raw.speed) && Number.isFinite(walk) && classDetails.traits.includes("Fast Movement")) {
+    character.speed = String((Number(character.speed) || walk)+10);
+    derived.add("Barbarian Fast Movement");
+  }
+  const wearingArmor = Boolean(raw.sheetEdits?.armor && raw.sheetEdits.armor !== "unarmored");
+  character.classRules.wearingArmor = wearingArmor;
+  // Defense adds +1 AC while wearing armor. An explicit sheet override keeps the player's own total.
+  if (classDetails.traits.includes("Defense") && wearingArmor && raw.sheetEdits?.ac == null && Number.isFinite(character.ac)) {
+    character.ac += 1;
+    derived.add("Fighting Style: Defense");
+  }
   character.classRules.bladesongAllowed = !raw.sheetEdits?.shield && !["hide","chain-shirt","scale-mail","breastplate","half-plate","ring-mail","chain-mail","splint","plate"].includes(raw.sheetEdits?.armor);
   character.rulesDetails.derived = [...derived];
   for (const [field,values] of Object.entries(classDetails.fixedProficiencies ?? {})) {
@@ -377,5 +399,7 @@ export function enrichCharacter(record) {
     }
   }
   character.spells = hestiaSpells(character);
+  character.spells = vernalbloomSpells(character);
+  if (hasVernalbloom(character)) character.resources = {...vernalbloomPools(), ...character.resources};
   return character;
 }

@@ -1,0 +1,373 @@
+/**
+ * Phase 4: immutable move command intents, fingerprints, atomic receipts, and
+ * Ready/Acting/Done chrome derived from committed battle state.
+ */
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFile, readdir } from 'node:fs/promises';
+import { sessionRequest } from '../worker/session.mjs';
+import { trainingMap, trainingActors } from '../dist/encounters.mjs';
+import { newBattle } from '../dist/combat.mjs';
+import { gameScreen } from '../dist/game-screen.mjs';
+import {
+  COMMAND_FORMAT,
+  COMMAND_RETRY_MS,
+  COMMAND_SKEW_MS,
+  createAttackCommand,
+  createEndTurnCommand,
+  createMoveCommand,
+  createSpellCommand,
+  encodeCommandIntent,
+  fingerprintIntent,
+  moveCommandIntent,
+  parseCommandId,
+  pickNewestSnapshot,
+  validateCommandEnvelope,
+} from '../dist/session-commands.mjs';
+
+const now = Date.now();
+const intentA = moveCommandIntent({ actor: 'hero-1', x: 3, y: 4, createdAt: now });
+const intentB = moveCommandIntent({ actor: 'hero-1', x: 4, y: 3, createdAt: now });
+assert.equal(intentA.format, COMMAND_FORMAT);
+assert.equal(encodeCommandIntent({ b: 1, a: { d: 2, c: 3 } }), '{"a":{"c":3,"d":2},"b":1}');
+assert.equal(
+  await fingerprintIntent({ z: 1, a: 2, nested: { y: 3, x: 4 } }),
+  await fingerprintIntent({ a: 2, nested: { x: 4, y: 3 }, z: 1 }),
+  'equivalent intent with reordered keys hashes identically',
+);
+assert.notEqual(await fingerprintIntent(intentA), await fingerprintIntent(intentB));
+
+const command = createMoveCommand('hero-1', 3, 4, { createdAt: now });
+assert.deepEqual(parseCommandId(command.id), { createdAt: now, id: command.id.slice(String(now).length + 1) });
+assert.equal(validateCommandEnvelope(command, now).ok, true);
+assert.equal(validateCommandEnvelope({ ...command, createdAt: now + 1 }, now).error, 'The command timestamp did not match its id.');
+assert.equal(
+  validateCommandEnvelope(command, now + COMMAND_RETRY_MS + COMMAND_SKEW_MS).error,
+  'The command has expired.',
+);
+assert.equal(validateCommandEnvelope(command, now - COMMAND_SKEW_MS).ok, true, 'creation within skew of server time is accepted');
+assert.equal(
+  validateCommandEnvelope(command, now - COMMAND_SKEW_MS - 1).error,
+  'The command timestamp is too far in the future.',
+);
+
+const sqlite = new DatabaseSync(':memory:');
+sqlite.exec('PRAGMA foreign_keys=ON');
+for (const file of (await readdir(new URL('../drizzle/', import.meta.url))).filter((file) => file.endsWith('.sql')).sort()) {
+  sqlite.exec(await readFile(new URL('../drizzle/' + file, import.meta.url), 'utf8'));
+}
+
+const DB = {
+  prepare(sql) {
+    let values = [];
+    return {
+      bind(...args) { values = args; return this; },
+      async first(column) {
+        const row = sqlite.prepare(sql).get(...values);
+        return column ? row?.[column] ?? null : row ?? null;
+      },
+      async all() { return { results: sqlite.prepare(sql).all(...values) }; },
+      async run() {
+        const result = sqlite.prepare(sql).run(...values);
+        return { meta: { changes: Number(result.changes) } };
+      },
+    };
+  },
+  async batch(statements) {
+    sqlite.exec('BEGIN');
+    try {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      sqlite.exec('COMMIT');
+      return results;
+    } catch (error) {
+      sqlite.exec('ROLLBACK');
+      throw error;
+    }
+  },
+};
+
+const env = { DB };
+const origin = 'https://test.example';
+const controller = crypto.randomUUID();
+const cookies = new Map();
+
+function cookieHeader() {
+  if (!cookies.size) return '';
+  return [...cookies].map(([name, value]) => `${name}=${value}`).join('; ');
+}
+
+function storeCookies(response) {
+  for (const header of response.headers.getSetCookie?.() ?? []) {
+    const [pair] = header.split(';');
+    const at = pair.indexOf('=');
+    const name = pair.slice(0, at);
+    const value = pair.slice(at + 1);
+    if (value) cookies.set(name, value);
+    else cookies.delete(name);
+  }
+  if (!(response.headers.getSetCookie?.() ?? []).length) {
+    const cookie = response.headers.get('Set-Cookie');
+    if (!cookie) return;
+    const [pair] = cookie.split(';');
+    const at = pair.indexOf('=');
+    const name = pair.slice(0, at);
+    const value = pair.slice(at + 1);
+    if (value) cookies.set(name, value);
+    else cookies.delete(name);
+  }
+}
+
+async function api(path, method = 'GET', body) {
+  const request = new Request(origin + path, {
+    method,
+    headers: {
+      Origin: origin,
+      'Content-Type': 'application/json',
+      ...(cookieHeader() ? { Cookie: cookieHeader() } : {}),
+    },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const response = await sessionRequest(request, env);
+  storeCookies(response);
+  return response;
+}
+
+const created = await api('/api/sessions', 'POST', {
+  controller,
+  map: trainingMap,
+  state: {
+    battle: { ...newBattle(), actors: trainingActors(), controllers: {} },
+    room: { name: 'Command QA', adventure: 'training', adventureName: 'Practice yard' },
+  },
+});
+assert.equal(created.status, 201, await created.clone().text());
+const { id } = await created.json();
+const path = `/api/sessions/${id}`;
+let snapshot = await (await api(path)).json();
+
+const moved = structuredClone(snapshot.state);
+moved.battle.actors[0].x += 1;
+const moveCmd = createMoveCommand(moved.battle.actors[0].id, moved.battle.actors[0].x, moved.battle.actors[0].y);
+const first = await api(path, 'PUT', {
+  revision: snapshot.revision,
+  state: moved,
+  controller,
+  command: { id: moveCmd.id, createdAt: moveCmd.createdAt, intent: moveCmd.intent },
+});
+assert.equal(first.status, 200, await first.clone().text());
+const firstBody = await first.json();
+assert.equal(firstBody.revision, snapshot.revision + 1);
+assert.equal(firstBody.ack.revision, firstBody.revision);
+const receipt = sqlite.prepare(
+  'SELECT fingerprint, result_revision, ack FROM session_commands WHERE session_id=? AND controller=? AND command_id=?',
+).get(id, controller, moveCmd.id);
+assert.ok(receipt);
+assert.equal(receipt.result_revision, firstBody.revision);
+assert.equal(receipt.fingerprint, await fingerprintIntent(moveCmd.intent));
+
+// Duplicate receipt with the same intent returns the original ack without advancing revision.
+const replay = await api(path, 'PUT', {
+  revision: snapshot.revision,
+  state: moved,
+  controller,
+  command: { id: moveCmd.id, createdAt: moveCmd.createdAt, intent: moveCmd.intent },
+});
+assert.equal(replay.status, 200, await replay.clone().text());
+const replayBody = await replay.json();
+assert.equal(replayBody.revision, firstBody.revision);
+assert.equal(replayBody.ack.revision, firstBody.revision);
+assert.equal(
+  sqlite.prepare('SELECT revision FROM game_sessions WHERE id=?').get(id).revision,
+  firstBody.revision,
+  'receipt replay must not advance the room revision',
+);
+
+// Same id with different intent is rejected.
+const clash = await api(path, 'PUT', {
+  revision: firstBody.revision,
+  state: moved,
+  controller,
+  command: {
+    id: moveCmd.id,
+    createdAt: moveCmd.createdAt,
+    intent: { ...moveCmd.intent, x: moveCmd.intent.x + 1 },
+  },
+});
+assert.equal(clash.status, 400);
+assert.match((await clash.json()).message, /different intent/);
+
+// Losing compare-and-swap creates no receipt for a fresh command id.
+snapshot = await (await api(path)).json();
+const contested = structuredClone(snapshot.state);
+contested.battle.actors[0].y += 1;
+const other = createMoveCommand(contested.battle.actors[0].id, contested.battle.actors[0].x, contested.battle.actors[0].y);
+const winnerState = structuredClone(snapshot.state);
+winnerState.battle.actors[0].hp = Math.max(1, winnerState.battle.actors[0].hp - 1);
+assert.equal((await api(path, 'PUT', { revision: snapshot.revision, state: winnerState, controller })).status, 200);
+const lost = await api(path, 'PUT', {
+  revision: snapshot.revision,
+  state: contested,
+  controller,
+  command: { id: other.id, createdAt: other.createdAt, intent: other.intent },
+});
+assert.equal(lost.status, 409);
+assert.ok((await lost.json()).state);
+assert.equal(
+  sqlite.prepare('SELECT 1 FROM session_commands WHERE session_id=? AND command_id=?').get(id, other.id),
+  undefined,
+  'a losing write creates no receipt',
+);
+
+// Room deletion removes receipts with the same revision guard as other dependent rows.
+snapshot = await (await api(path)).json();
+assert.ok(sqlite.prepare('SELECT 1 FROM session_commands WHERE session_id=?').get(id));
+assert.equal((await api(path, 'DELETE', { revision: snapshot.revision, controller })).status, 204);
+assert.equal(sqlite.prepare('SELECT 1 FROM session_commands WHERE session_id=?').get(id), undefined);
+assert.equal(sqlite.prepare('SELECT 1 FROM game_sessions WHERE id=?').get(id), undefined);
+
+const actors = trainingActors();
+const hero = actors[0];
+const foe = actors.find((actor) => actor.side === 'hostile') ?? actors[1];
+const readyBattle = {
+  ...newBattle(),
+  round: 1,
+  turn: 0,
+  order: [hero.id, foe.id],
+  actors,
+  sharedEnded: {},
+};
+const readyHtml = gameScreen({
+  map: trainingMap,
+  battle: readyBattle,
+  roomName: 'Turn QA',
+  saveStatus: 'Saved',
+  selected: hero,
+  party: actors.filter((actor) => actor.side === 'party'),
+  category: 'move',
+  actions: '',
+  tacticalTools: '',
+  status: '',
+  logOpen: false,
+  toolsOpen: false,
+  storyOpen: false,
+  storyContent: '',
+  canAct: true,
+  controllers: { [hero.id]: 'qa' },
+  controller: 'qa',
+  hotbar: '',
+  resourceControls: '',
+  destination: '',
+  adventureName: '',
+  hasToken: true,
+  tableOpen: false,
+  tableContent: '',
+  shared: true,
+  visibleInitiative: null,
+  yourTurn: true,
+  yourReadyIds: [hero.id],
+});
+assert.match(readyHtml, /data-turn-phase="ready"/);
+assert.match(readyHtml, />Ready</);
+
+const actingBattle = {
+  ...readyBattle,
+  movement: { actor: hero.id, path: [{ x: hero.x + 1, y: hero.y }], index: 0 },
+};
+const actingHtml = gameScreen({
+  map: trainingMap,
+  battle: actingBattle,
+  roomName: 'Turn QA',
+  saveStatus: 'Saved',
+  selected: hero,
+  party: actors.filter((actor) => actor.side === 'party'),
+  category: 'move',
+  actions: '',
+  tacticalTools: '',
+  status: '',
+  logOpen: false,
+  toolsOpen: false,
+  storyOpen: false,
+  storyContent: '',
+  canAct: true,
+  controllers: { [hero.id]: 'qa' },
+  controller: 'qa',
+  hotbar: '',
+  resourceControls: '',
+  destination: '',
+  adventureName: '',
+  hasToken: true,
+  tableOpen: false,
+  tableContent: '',
+  shared: true,
+  visibleInitiative: null,
+  yourTurn: true,
+  yourReadyIds: [hero.id],
+});
+assert.match(actingHtml, /data-turn-phase="acting"/);
+assert.match(actingHtml, /Acting ·/);
+
+const doneBattle = {
+  ...readyBattle,
+  sharedEnded: { [hero.id]: true },
+};
+const doneHtml = gameScreen({
+  map: trainingMap,
+  battle: doneBattle,
+  roomName: 'Turn QA',
+  saveStatus: 'Saved',
+  selected: hero,
+  party: actors.filter((actor) => actor.side === 'party'),
+  category: 'move',
+  actions: '',
+  tacticalTools: '',
+  status: '',
+  logOpen: false,
+  toolsOpen: false,
+  storyOpen: false,
+  storyContent: '',
+  canAct: true,
+  controllers: { [hero.id]: 'qa' },
+  controller: 'qa',
+  hotbar: '',
+  resourceControls: '',
+  destination: '',
+  adventureName: '',
+  hasToken: true,
+  tableOpen: false,
+  tableContent: '',
+  shared: true,
+  visibleInitiative: null,
+  yourTurn: false,
+  yourReadyIds: [],
+});
+assert.match(doneHtml, /data-turn-phase="done"/);
+assert.match(doneHtml, />Done</);
+
+const attack = createAttackCommand('hero-1', { target: 'goblin', weapon: 'Longsword', mode: 'advantage' });
+const spell = createSpellCommand('hero-1', { spell: 'phb|fireball', slot: 3, x: 4, y: 5, targets: ['b', 'a'] });
+const end = createEndTurnCommand('hero-1');
+assert.equal(attack.intent.action, 'attack');
+assert.equal(spell.intent.action, 'spell');
+assert.deepEqual(spell.intent.targets, ['a', 'b']);
+assert.equal(end.intent.action, 'end-turn');
+const stamp = Date.now();
+assert.equal(
+  await fingerprintIntent(createSpellCommand('hero-1', { spell: 'phb|fireball', slot: 3, targets: ['b', 'a'] }, stamp).intent),
+  await fingerprintIntent(createSpellCommand('hero-1', { spell: 'phb|fireball', slot: 3, targets: ['a', 'b'] }, stamp).intent),
+  'spell target order is normalized before hashing',
+);
+
+const staleConflict = { state: { rev: 2 }, revision: 2 };
+const live = { state: { rev: 3 }, revision: 3 };
+assert.equal(pickNewestSnapshot(staleConflict, null, live).revision, 3);
+assert.equal(pickNewestSnapshot(staleConflict, { state: { rev: 4 }, revision: 4 }, live).revision, 4);
+
+const play = await readFile(new URL('../dist/play.mjs', import.meta.url), 'utf8');
+assert.match(play, /createMoveCommand/);
+assert.match(play, /createAttackCommand|createSpellCommand|createEndTurnCommand/);
+assert.match(play, /pendingCommand/);
+assert.match(play, /newestCommittedSnapshot/);
+assert.match(play, /Keep the same immutable command id\/intent across rebase retries/);
+
+console.log('Session command intents, receipts, deletion cleanup, and Ready/Acting/Done chrome verified.');

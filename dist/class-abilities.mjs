@@ -1,0 +1,397 @@
+// Resolution for the class abilities that spend shared resources: Rage, Reckless Attack, Lay on Hands, Divine Smite,
+// Arcane Recovery, Font of Magic conversions and Channel Divinity: Turn Undead. class-actions.mjs merges these definitions
+// into the hotbar list and calls `resolveAbility` after its own turn and action validation.
+import {
+  actorIsUp, addCondition, advanceTime, applyDamage, canSee, canStand, condition, distanceFt, endConcentration, endWildShape, heal, lineClear, log, occupies,
+  recordDamage, removeCondition, rollDice, savingThrow,
+} from "./combat.mjs";
+import {afflictionKind} from "./conditions.mjs";
+import {sameParty} from "./parties.mjs";
+import {captureImpact, recordAction} from "./action-events.mjs";
+import {
+  RAGE, RAGE_SECONDS, RECKLESS, SLOT_COSTS, arcaneRecoveryBudget, challengeRating, destroyUndeadCR, isRaging, rageDamageBonus,
+  levelOf, rageMods, recklessEntry, smiteDice, wholeNumber,
+} from "./class-core.mjs";
+
+import {createHomunculus,homunculusFields,homunculusOf,orderHomunculus} from "./class-companions.mjs";
+import {applyWildShape,eligibleWildShapes} from "./wild-shape.mjs";
+
+export const abilityDefinitions = [
+  {id:"rage",name:"Rage",feature:"Rage",timing:"bonus",resource:"rage",cost:1},
+  {id:"end-rage",name:"End Rage",feature:"Rage",timing:"free"},
+  {id:"reckless",name:"Reckless Attack",feature:"Reckless Attack",timing:"free"},
+  {id:"lay-on-hands",name:"Lay on Hands",feature:"Lay on Hands",timing:"action",resource:"layOnHands",cost:1,target:"ally-or-self",fields:"lay-on-hands",outOfCombat:true},
+  {id:"divine-smite",name:"Divine Smite",feature:"Divine Smite",timing:"hit",fields:"slot-rank"},
+  {id:"arcane-recovery",name:"Arcane Recovery",feature:"Arcane Recovery",timing:"free",resource:"arcaneRecovery",cost:1,fields:"recovery",outOfCombat:true},
+  {id:"slot-to-points",name:"Font of Magic · Slot to points",feature:"Font of Magic",timing:"bonus",fields:"slot-rank",outOfCombat:true},
+  {id:"points-to-slot",name:"Font of Magic · Create slot",feature:"Font of Magic",timing:"bonus",fields:"slot-rank",outOfCombat:true},
+  {id:"natural-recovery",name:"Natural Recovery",feature:"Natural Recovery",timing:"free",resource:"naturalRecovery",cost:1,fields:"recovery",outOfCombat:true},
+  {id:"wild-shape",name:"Wild Shape",feature:"Wild Shape",timing:"action",resource:"wildShape",cost:1,fields:"wild-shape",outOfCombat:true},
+  {id:"elemental-wild-shape",name:"Elemental Wild Shape",feature:"Elemental Wild Shape",timing:"bonus",resource:"wildShape",cost:2,fields:"wild-shape",outOfCombat:true},
+  {id:"beast-multiattack",name:"Multiattack",feature:"Wild Shape",timing:"action"},
+  {id:"end-wild-shape",name:"Revert to normal form",feature:"Wild Shape",timing:"bonus",outOfCombat:true},
+  {id:"wild-shape-heal",name:"Heal Wild Shape",feature:"Combat Wild Shape",timing:"bonus",fields:"slot-rank",outOfCombat:true},
+  {id:"homunculus-create",name:"Infuse Homunculus Servant",feature:"Homunculus Servant",timing:"free",fields:"homunculus-gem",outOfCombat:true},
+  {id:"homunculus-order",name:"Command Homunculus",feature:"Homunculus Servant",timing:"bonus",target:"enemy",fields:"homunculus-order"},
+  {id:"homunculus-mend",name:"Mend Homunculus",feature:"Homunculus Servant",timing:"free",outOfCombat:true},
+  {id:"turn-undead",name:"Channel Divinity · Turn Undead",feature:"Channel Divinity: Turn Undead",timing:"action",resource:"channelDivinity",cost:1},
+];
+export const abilityIds = new Set(abilityDefinitions.map(({id}) => id));
+
+const pool = (actor,key) => actor.resources?.[key];
+const unlimited = (resource) => Boolean(resource?.unlimited);
+const spend = (resource,amount) => {if (!unlimited(resource)) resource.current -= amount;};
+
+export function abilityVisible(actor,definition) {
+  if (definition.id === "rage") return !isRaging(actor);
+  if (definition.id === "end-rage") return isRaging(actor);
+  if (definition.id === "homunculus-mend") return actor.spells?.some(spell => /^mending$/i.test(spell.name));
+  if (definition.id === "beast-multiattack") return Boolean(actor.wildShape && actor.beastMultiattack?.length);
+  if (["end-wild-shape","wild-shape-heal"].includes(definition.id)) return Boolean(actor.wildShape);
+  return true;
+}
+
+/** Every slot a Divine Smite could spend: ordinary ranks first, then Pact Magic. */
+export function smiteSlots(actor) {
+  const slots = Object.entries(actor.slots ?? {}).filter(([rank,slot]) => Number(rank) > 0 && slot.current > 0)
+    .map(([rank,slot]) => ({value:String(rank),rank:Number(rank),label:"Level "+rank+" slot · "+slot.current+" left"}))
+    .sort((a,b) => a.rank-b.rank);
+  const pact = pool(actor,"pactMagic");
+  if (pact?.current > 0) slots.push({value:"pact",rank:pact.slotLevel,label:"Pact Magic · level "+pact.slotLevel+" · "+pact.current+" left"});
+  return slots;
+}
+
+/** Ordinary slots (any rank) that Font of Magic can convert into sorcery points. */
+const convertibleSlots = (actor) => Object.entries(actor.slots ?? {}).filter(([rank,slot]) => Number(rank) > 0 && slot.current > 0)
+  .map(([rank,slot]) => ({value:String(rank),rank:Number(rank),label:"Level "+rank+" slot · "+slot.current+" left"})).sort((a,b) => a.rank-b.rank);
+
+const affordableSlots = (actor) => {
+  const points = pool(actor,"sorcery-points")?.current ?? 0;
+  return Object.entries(SLOT_COSTS).filter(([,cost]) => cost <= points)
+    .map(([rank,cost]) => ({value:rank,rank:Number(rank),label:"Level "+rank+" slot · "+cost+" sorcery points"}));
+};
+
+export function activeSmiteWindow(battle,actor) {
+  const window = actor.smiteWindow;
+  if (!window || window.round !== battle.round || (window.combatId ?? null) !== (battle.combatId ?? null)) return null;
+  const target = battle.actors.find(({id}) => id === window.target);
+  return target && actorIsUp(target) && occupies(target) ? {...window,creature:target} : null;
+}
+
+/** Slots Arcane Recovery could still restore, by rank (1-5). */
+const recoverable = (actor) => Object.entries(actor.slots ?? {}).filter(([rank,slot]) => Number(rank) >= 1 && Number(rank) <= 5 && slot.maximum > slot.current)
+  .map(([rank,slot]) => ({rank:Number(rank),missing:slot.maximum-slot.current}));
+
+const recoveryBudget = (actor,definition) => definition.id === "natural-recovery" ?
+  Math.ceil(levelOf(actor,"Druid")/2) : arcaneRecoveryBudget(actor);
+
+function undeadNearby(battle,actor,map) {
+  return battle.actors.filter((target) => target.side !== actor.side && target.side !== "neutral" && occupies(target) && actorIsUp(target) &&
+    String(target.creatureType ?? "").toLowerCase() === "undead" && distanceFt(actor,target) <= 30 &&
+    (!condition(target,"Deafened") || !condition(target,"Blinded") && canSee(battle,target,actor,map)));
+}
+
+/** A player-facing reason this ability cannot be used right now, or "" when it can. */
+export function abilityReason(actor,battle,definition,map) {
+  switch (definition.id) {
+    case "rage":
+      if (isRaging(actor)) return "Already raging.";
+      if (actor.classRules?.heavyArmor) return "Rage cannot be used while wearing heavy armor.";
+      return "";
+    case "end-rage": return isRaging(actor) ? "" : "Not raging.";
+    case "reckless":
+      if (!battle.round) return "Use Reckless Attack on your turn in combat.";
+      if (recklessEntry(actor)) return "Reckless Attack is already declared this turn.";
+      if (battle.attacksMade > 0) return "Declare Reckless Attack before your first attack this turn.";
+      return "";
+    case "lay-on-hands": return pool(actor,"layOnHands")?.current > 0 ? "" : "No Lay on Hands points remain.";
+    case "divine-smite":
+      if (!activeSmiteWindow(battle,actor)) return "Hit a creature with a melee weapon attack first.";
+      return smiteSlots(actor).length ? "" : "No spell slot remains for Divine Smite.";
+    case "arcane-recovery":
+    case "natural-recovery":
+      if (battle.round) return definition.name+" is used after a short rest, outside combat.";
+      if (!actor[definition.resource+"Ready"]) return "Finish a short rest first. "+definition.name+" is used once per long rest.";
+      return recoverable(actor).length ? "" : "No expended spell slots of 5th level or lower to recover.";
+    case "slot-to-points": {
+      const points = pool(actor,"sorcery-points");
+      if (!points) return "No sorcery points.";
+      if (points.current >= points.maximum) return "Sorcery points are already full.";
+      return convertibleSlots(actor).length ? "" : "No spell slot remains to convert.";
+    }
+    case "points-to-slot": return affordableSlots(actor).length ? "" : "Not enough sorcery points (a 1st-level slot costs 2).";
+    case "homunculus-create":
+      if (homunculusOf(battle,actor)) return "Your Homunculus Servant is already active.";
+      if (!actor.homunculusInfusionReady) return "Finish a long rest before applying this infusion.";
+      return homunculusFields(actor).length ? "" : "You need a gem or crystal worth at least 100 gp.";
+    case "homunculus-order": return homunculusOf(battle,actor) ? "" : "Infuse a Homunculus Servant first.";
+    case "homunculus-mend": {
+      if (battle.round) return "Mending takes one minute. Finish combat first.";
+      const servant = homunculusOf(battle,actor);
+      return servant && servant.hp < servant.maxHp ? "" : "There is no damaged Homunculus Servant to mend.";
+    }
+    case "wild-shape":
+    case "elemental-wild-shape":
+      return occupies(actor) ? "" : "Place the druid on the map first.";
+    case "beast-multiattack": return actor.wildShape && actor.beastMultiattack?.length ? "" : "This form has no supported Multiattack.";
+    case "end-wild-shape": return actor.wildShape ? "" : "You are already in your normal form.";
+    case "wild-shape-heal":
+      if (!actor.wildShape) return "Assume a Wild Shape form first.";
+      if (actor.hp >= actor.maxHp) return "The form is already at full hit points.";
+      return smiteSlots(actor).length ? "" : "No spell slot remains.";
+    case "turn-undead": return undeadNearby(battle,actor,map).length ? "" : "No undead within 30 feet that can see or hear you.";
+    default: return "";
+  }
+}
+
+/** Descriptors the sheet and hotbar render for abilities that need a choice. */
+export function abilityFields(actor,battle,definition) {
+  switch (definition.fields) {
+    case "lay-on-hands": {
+      const points = pool(actor,"layOnHands")?.current ?? 0;
+      return [
+        {id:"ability-amount",label:"Hit points to restore ("+points+" available)",type:"number",min:1,max:points,value:Math.min(points,5)},
+        {id:"ability-cure",label:"Or neutralize (5 points)",type:"select",options:[
+          {value:"",label:"Restore hit points"},{value:"poison",label:"Neutralize a poison"},{value:"disease",label:"Cure a disease"}]},
+      ];
+    }
+    case "slot-rank": {
+      const options = ["divine-smite","wild-shape-heal"].includes(definition.id) ? smiteSlots(actor) : definition.id === "slot-to-points" ? convertibleSlots(actor) : affordableSlots(actor);
+      return [{id:"ability-rank",label:["divine-smite","wild-shape-heal"].includes(definition.id) ? "Spell slot" : definition.id === "slot-to-points" ? "Slot to expend" : "Slot to create",type:"select",options}];
+    }
+    case "homunculus-gem": return [{id:"ability-gem",label:"Gem heart",type:"select",options:homunculusFields(actor)}];
+    case "homunculus-order": return [{id:"ability-order",label:"Command",type:"select",options:[
+      {value:"strike",label:"Force Strike · selected enemy"},{value:"dodge",label:"Dodge"},{value:"disengage",label:"Disengage"},{value:"dash",label:"Dash"},
+    ]}];
+    case "wild-shape": return [{id:"ability-form",label:definition.id === "elemental-wild-shape" ? "Elemental form" : "Beast you’ve seen",
+      type:"select",options:eligibleWildShapes(actor,definition.id === "elemental-wild-shape").map(([value,form]) => ({
+        value,label:form.name+" · CR "+form.cr+" · "+form.stats.maxHp+" HP",
+      }))}];
+    case "recovery": {
+      const budget = recoveryBudget(actor,definition);
+      return recoverable(actor).map(({rank,missing}) => ({id:"ability-recover-"+rank,label:"Level "+rank+" slots (up to "+Math.min(missing,Math.floor(budget/rank))+")",
+        type:"number",min:0,max:Math.min(missing,Math.floor(budget/rank)),value:0}));
+    }
+    default: return [];
+  }
+}
+
+/** Read the submitted values of `abilityFields` back into the options `useClassAction` expects. */
+export function readAbilityOptions(definition,read) {
+  switch (definition?.fields) {
+    case "lay-on-hands": return {amount:Number(read("ability-amount")),cure:read("ability-cure") || ""};
+    case "slot-rank": return {rank:read("ability-rank")};
+    case "homunculus-gem": return {gem:read("ability-gem")};
+    case "homunculus-order": return {order:read("ability-order")};
+    case "wild-shape": return {form:read("ability-form")};
+    case "recovery": return {recover:Object.fromEntries([1,2,3,4,5].map((rank) => [rank,Number(read("ability-recover-"+rank) || 0)]))};
+    default: return {};
+  }
+}
+
+function startRage(battle,actor) {
+  spend(pool(actor,"rage"),1);
+  battle.bonusUsed = true;
+  endConcentration(battle,actor);
+  const bonus = rageDamageBonus(actor);
+  addCondition(battle,actor,RAGE,RAGE_SECONDS,{mods:rageMods(),attacked:false,hurt:false,
+    summary:"Rage: +"+bonus+" damage with Strength weapons, resistance to bludgeoning, piercing and slashing, advantage on Strength checks and saves. No spells or concentration."});
+  log(battle,actor.name+" flies into a rage"+(bonus ? " (+"+bonus+" melee damage)" : "")+".");
+}
+
+function declareReckless(battle,actor) {
+  addCondition(battle,actor,RECKLESS,RAGE_SECONDS,{mods:{attackedBy:"adv"},until:{when:"start",actor:actor.id,round:battle.round+1},round:battle.round,
+    summary:"Reckless Attack: advantage on Strength melee attacks this turn; attacks against you have advantage until your next turn."});
+  log(battle,actor.name+" attacks recklessly: advantage on Strength melee attacks this turn, and attacks against them have advantage until their next turn.");
+}
+
+export function layOnHandsTarget(actor,target) {
+  if (!target || target.dead || target.hp <= 0 && !target.resolveDeath) return "Choose a living creature to touch.";
+  if (target.id !== actor.id && (target.side !== actor.side || target.side === "party" && !sameParty(actor,target))) return "Choose an ally or yourself.";
+  if (target.id !== actor.id && (!occupies(target) || distanceFt(actor,target) > 5)) return "Lay on Hands needs a creature within 5 feet.";
+  if (["undead","construct"].includes(String(target.creatureType ?? "").toLowerCase())) return "Lay on Hands has no effect on undead or constructs.";
+  return "";
+}
+
+function layOnHands(battle,actor,options) {
+  const target = options.target ?? actor;
+  const points = pool(actor,"layOnHands");
+  const blocked = layOnHandsTarget(actor,target);
+  if (blocked) throw new Error(blocked);
+  if (target.id !== actor.id && options.map && !lineClear(battle,actor,target,options.map)) throw new Error("Lay on Hands requires a clear path to touch the creature.");
+  if (options.cure) {
+    if (!["poison","disease"].includes(options.cure)) throw new Error("Choose poison or disease.");
+    if (points.current < 5) throw new Error("Neutralizing a poison or disease costs 5 points.");
+    const affliction = (target.conditions ?? []).find((effect) => afflictionKind(effect) === options.cure);
+    if (!affliction) throw new Error(target.name+" has no "+options.cure+" to remove.");
+    removeCondition(target,affliction);
+    points.current -= 5;
+    log(battle,actor.name+" spends 5 points to "+(options.cure === "poison" ? "neutralize a poison" : "cure a disease")+" affecting "+target.name+".");
+    recordAction(battle,actor,{outcome:"Cured"});
+    return;
+  }
+  const requested = wholeNumber(options.amount);
+  if (!(requested >= 1)) throw new Error("Choose how many hit points to restore.");
+  if (requested > points.current) throw new Error("Lay on Hands has only "+points.current+" points left.");
+  const missing = target.maxHp-target.hp;
+  if (missing <= 0) throw new Error(target.name+" is already at full hit points.");
+  const restored = heal(target,Math.min(requested,missing));
+  points.current -= restored;
+  captureImpact(battle,target,{amount:restored,healing:true});
+  log(battle,actor.name+" lays hands on "+(target.id === actor.id ? "themself" : target.name)+" and restores "+restored+" HP ("+points.current+" points left).");
+}
+
+function divineSmite(battle,actor,options,random) {
+  const window = activeSmiteWindow(battle,actor);
+  if (!window) throw new Error("Hit a creature with a melee weapon attack first.");
+  const choice = smiteSlots(actor).find(({value}) => value === String(options.rank));
+  if (!choice) throw new Error("Choose a spell slot with a use remaining.");
+  const target = window.creature;
+  if (choice.value === "pact") pool(actor,"pactMagic").current -= 1;
+  else actor.slots[choice.rank].current -= 1;
+  const dice = smiteDice(choice.rank,target);
+  const roll = rollDice(dice+"d8",{doubleDice:window.critical,random,label:"Divine Smite"});
+  delete actor.smiteWindow;
+  recordDamage(battle,target,roll.total,"radiant","Divine Smite "+roll.breakdown,window.critical,random,actor,{magical:true,spell:true});
+  log(battle,actor.name+" smites "+target.name+" with a level "+choice.rank+" slot"+(window.critical ? " on a critical hit" : "")+".");
+}
+
+function recoverSlots(battle,actor,definition,options) {
+  const budget = recoveryBudget(actor,definition);
+  const request = Object.entries(options.recover ?? {}).map(([rank,count]) => [Number(rank),wholeNumber(count)]).filter(([,count]) => count !== 0);
+  if (!request.length) throw new Error("Choose the spell slots to recover.");
+  let total = 0;
+  for (const [rank,count] of request) {
+    const slot = actor.slots?.[rank];
+    if (!(rank >= 1 && rank <= 5) || !(count >= 1)) throw new Error(definition.name+" restores slots of 5th level or lower.");
+    if (!(slot?.maximum > slot.current) || count > slot.maximum-slot.current) throw new Error("Level "+rank+" has no more expended slots to recover.");
+    total += rank*count;
+  }
+  if (total > budget) throw new Error(definition.name+" can restore at most "+budget+" combined slot levels.");
+  for (const [rank,count] of request) actor.slots[rank].current += count;
+  spend(pool(actor,definition.resource),1);
+  delete actor[definition.resource+"Ready"];
+  log(battle,actor.name+" recovers "+request.map(([rank,count]) => count+" level "+rank).join(", ")+" spell slot"+(total === 1 ? "" : "s")+" with "+definition.name+".");
+}
+
+function slotToPoints(battle,actor,options) {
+  const choice = convertibleSlots(actor).find(({value}) => value === String(options.rank));
+  if (!choice) throw new Error("Choose a spell slot with a use remaining.");
+  const points = pool(actor,"sorcery-points");
+  const gained = Math.min(choice.rank,points.maximum-points.current);
+  actor.slots[choice.rank].current -= 1;
+  points.current += gained;
+  log(battle,actor.name+" converts a level "+choice.rank+" slot into "+gained+" sorcery point"+(gained === 1 ? "" : "s")+" ("+points.current+" / "+points.maximum+").");
+}
+
+function pointsToSlot(battle,actor,options) {
+  const rank = wholeNumber(options.rank);
+  const cost = SLOT_COSTS[rank];
+  const points = pool(actor,"sorcery-points");
+  if (!cost) throw new Error("Font of Magic creates slots of 1st through 5th level.");
+  if (!(points?.current >= cost)) throw new Error("A level "+rank+" slot costs "+cost+" sorcery points.");
+  points.current -= cost;
+  const slot = actor.slots[rank] ??= {current:0,maximum:0};
+  slot.current = (slot.current ?? 0)+1;
+  log(battle,actor.name+" spends "+cost+" sorcery points to create a level "+rank+" slot; it vanishes at the next long rest.");
+}
+
+function wildShape(battle,actor,definition,options) {
+  const choice = eligibleWildShapes(actor,definition.id === "elemental-wild-shape").find(([id]) => id === options.form);
+  if (!choice) throw new Error("Choose an eligible Wild Shape form.");
+  const [id,form] = choice;
+  if (actor.dragging || actor.carrying) throw new Error("Put down the creature you are moving first.");
+  if (options.map && !canStand(battle,{...actor,creatureSize:form.stats.creatureSize},actor.x,actor.y,options.map)) {
+    throw new Error("This form does not fit here.");
+  }
+  spend(pool(actor,"wildShape"),definition.cost);
+  applyWildShape(actor,id,form,battle.elapsed ?? 0);
+  log(battle,actor.name+" assumes the form of "+form.name+" with "+actor.hp+" HP.");
+  recordAction(battle,actor,{outcome:form.name});
+}
+
+function healWildShape(battle,actor,options,random) {
+  const slot = smiteSlots(actor).find(({value}) => value === String(options.rank));
+  if (!slot) throw new Error("Choose a spell slot with a use remaining.");
+  if (slot.value === "pact") pool(actor,"pactMagic").current -= 1;
+  else actor.slots[slot.rank].current -= 1;
+  const roll = rollDice(slot.rank+"d8",{random,label:"Combat Wild Shape"});
+  const restored = heal(actor,roll.total);
+  captureImpact(battle,actor,{amount:restored,healing:true});
+  log(battle,actor.name+" restores "+restored+" HP in Wild Shape ("+roll.breakdown+").");
+}
+
+function turnUndead(battle,actor,random,map) {
+  const dc = actor.spellDC;
+  if (!Number.isFinite(dc)) throw new Error("Complete this character’s spell save DC on the sheet.");
+  const targets = undeadNearby(battle,actor,map);
+  if (!targets.length) throw new Error("No undead within 30 feet that can see or hear you.");
+  spend(pool(actor,"channelDivinity"),1);
+  battle.action = "feature";
+  const threshold = destroyUndeadCR(actor);
+  log(battle,actor.name+" presents a holy symbol: Turn Undead (DC "+dc+").");
+  for (const target of targets) {
+    const save = savingThrow(target,"wis",{battle,random});
+    if (save.total >= dc) {
+      log(battle,target.name+" Wisdom save "+save.total+" vs DC "+dc+" — resists.");
+      continue;
+    }
+    const cr = challengeRating(target);
+    if (threshold != null && cr != null && cr <= threshold) {
+      log(battle,target.name+" Wisdom save "+save.total+" vs DC "+dc+" — fails and is destroyed (CR "+cr+" ≤ "+threshold+").");
+      applyDamage(battle,target,target.hp+target.maxHp+(target.tempHp ?? 0),undefined,true,random,actor,{noReaction:true});
+      continue;
+    }
+    log(battle,target.name+" Wisdom save "+save.total+" vs DC "+dc+" — fails and is turned.");
+    addCondition(battle,target,"Turned",RAGE_SECONDS,{source:actor.id,ends:{onDamaged:true},mods:{noReactions:true},
+      summary:"Turned: flees from the cleric, takes only the Dash or Dodge action, no reactions. Ends if it takes damage."});
+  }
+}
+
+/** Run the ability end to end, spending its own costs. Returns true when the id belongs to this module. */
+export function resolveAbility(battle,actor,definition,options,random) {
+  if (!abilityIds.has(definition.id)) return false;
+  const reason = abilityReason(actor,battle,definition,options.map);
+  if (reason) throw new Error(reason);
+  const inCombat = Boolean(battle.round);
+  const consume = () => {
+    if (!inCombat) return;
+    if (definition.timing === "action") battle.action = "feature";
+    if (definition.timing === "bonus") battle.bonusUsed = true;
+  };
+  switch (definition.id) {
+    case "rage": startRage(battle,actor); break;
+    case "end-rage": removeCondition(actor,condition(actor,RAGE)); log(battle,actor.name+" calms their rage."); break;
+    case "reckless": declareReckless(battle,actor); break;
+    case "lay-on-hands": layOnHands(battle,actor,options); consume(); break;
+    case "divine-smite": divineSmite(battle,actor,options,random); break;
+    case "arcane-recovery":
+    case "natural-recovery": recoverSlots(battle,actor,definition,options); break;
+    case "wild-shape":
+    case "elemental-wild-shape": wildShape(battle,actor,definition,options); consume(); break;
+    case "beast-multiattack":
+      battle.action = "attack";
+      battle.beastMultiattack = true;
+      log(battle,actor.name+" prepares Multiattack: "+actor.beastMultiattack.join(", ")+".");
+      break;
+    case "end-wild-shape": endWildShape(battle,actor,options.map); consume(); break;
+    case "wild-shape-heal": healWildShape(battle,actor,options,random); consume(); break;
+    case "slot-to-points": slotToPoints(battle,actor,options); consume(); break;
+    case "points-to-slot": pointsToSlot(battle,actor,options); consume(); break;
+    case "homunculus-create": createHomunculus(battle,actor,options.gem,options.map); break;
+    case "homunculus-order": orderHomunculus(battle,actor,options.order,options.target); consume(); break;
+    case "homunculus-mend": {
+      const servant = homunculusOf(battle,actor);
+      if (actor.wildShape || !occupies(actor) || !occupies(servant) || distanceFt(actor,servant) > 5 || !lineClear(battle,actor,servant,options.map)) {
+        throw Error("Move within touch range of your Homunculus Servant to cast Mending.");
+      }
+      const restored = heal(servant,rollDice("2d6",{random,label:"Mending"}).total);
+      advanceTime(battle,60);
+      captureImpact(battle,servant,{amount:restored,healing:true});
+      log(battle,actor.name+" mends "+servant.name+" for "+restored+" HP.");
+      break;
+    }
+    case "turn-undead": turnUndead(battle,actor,random,options.map); break;
+  }
+  return true;
+}

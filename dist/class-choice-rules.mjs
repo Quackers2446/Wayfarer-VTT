@@ -56,6 +56,8 @@ export function prerequisiteProblems(record,context) {
       if (!context.traits.some(trait=>key(trait)===key(name))) problems.push(name);
     }
     for (const reference of required.item ?? []) {
+      if (record.source === "TCE" && record.name === "Homunculus Servant" && record.featureType?.includes("AI") &&
+          reference === "A gem or crystal worth at least 100 gp") continue;
       const name=reference.split('|')[0];
       if (!context.items.some(item=>key(item.name)===key(name))) problems.push(name);
     }

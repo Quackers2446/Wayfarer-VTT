@@ -41,25 +41,145 @@ export function blackjackValue(cards) {
   return value;
 }
 
-function draw(hand,side,random) {
-  const used = new Set([...hand.dealer,...hand.player]);
-  const available = deck.filter(card => !used.has(card));
-  hand[side].push(available[random(available.length)]);
+const MAX_BLACKJACK_HANDS = 4;
+const blackjackPayouts = {blackjack:2.5,win:2,push:1};
+
+function cardRank(card) {
+  const rank = card.slice(0,-1);
+  return rank === "A" ? 11 : ranks.indexOf(rank) >= 10 ? 10 : Number(rank);
 }
 
-function settleBlackjack(actor,hand) {
-  const player = blackjackValue(hand.player), dealer = blackjackValue(hand.dealer);
-  const natural = player === 21 && hand.player.length === 2 && !hand.doubled;
-  const dealerNatural = dealer === 21 && hand.dealer.length === 2;
-  const outcome = player > 21 ? "bust"
+/** Legacy saves stored one hand under `player`; expose both shapes to the view and rules. */
+export function blackjackHands(hand) {
+  if (!hand) return [];
+  if (Array.isArray(hand.hands)) return hand.hands;
+  return [{
+    cards: hand.player ?? [], stake: Number(hand.stake) || 0, doubled: Boolean(hand.doubled),
+    outcome: hand.outcome ?? null, payout: Number(hand.payout) || 0, done: Boolean(hand.outcome),
+  }];
+}
+
+export function blackjackActive(hand) {
+  return Boolean(hand && !hand.outcome && !hand.done);
+}
+
+function splitProblem(hand,balance) {
+  const hands = hand.hands ?? blackjackHands(hand);
+  const current = hands[hand.active ?? 0];
+  if (!current || current.done || current.outcome || current.doubled) return "Split is only available on the opening two cards.";
+  if (current.splitAces) return "Split aces cannot be split again.";
+  if (hands.length >= MAX_BLACKJACK_HANDS) return "You can split at most three times.";
+  if (current.cards.length !== 2 || cardRank(current.cards[0]) !== cardRank(current.cards[1])) {
+    return "Split needs two cards of equal value.";
+  }
+  if (Number(balance) < Number(current.stake)) return "You don’t have enough coin to match the split wager.";
+  return null;
+}
+
+export function blackjackPair(hand) {
+  return blackjackActive(hand) && splitProblem(hand,Infinity) === null;
+}
+
+export function blackjackCanSplit(hand,balance = Infinity) {
+  return blackjackActive(hand) && splitProblem(hand,balance) === null;
+}
+
+function normalizeBlackjack(hand) {
+  if (Array.isArray(hand.hands)) {
+    hand.active = Number.isInteger(hand.active) ? hand.active : 0;
+    hand.hands = hand.hands.map(entry => ({
+      ...entry,
+      doubled: Boolean(entry.doubled),
+      payout: Number(entry.payout) || 0,
+      done: Boolean(entry.done || entry.outcome),
+    }));
+    return hand;
+  }
+  return {
+    ...hand,
+    hands: blackjackHands(hand),
+    active: 0,
+    payout: Number(hand.payout) || 0,
+    done: Boolean(hand.outcome),
+  };
+}
+
+function currentHand(hand) {
+  return hand.hands[hand.active ?? 0];
+}
+
+function allCards(hand) {
+  return [...(hand.dealer ?? []), ...blackjackHands(hand).flatMap(entry => entry.cards ?? [])];
+}
+
+function draw(hand,target,random) {
+  const used = new Set(allCards(hand));
+  const available = deck.filter(card => !used.has(card));
+  target.push(available[random(available.length)]);
+}
+
+/** A 21 after a split or double is not a natural blackjack. */
+const isNatural = (hand) => !hand.split && hand.cards.length === 2 && blackjackValue(hand.cards) === 21 && !hand.doubled;
+
+function settleHand(hand,dealer,dealerNatural) {
+  if (hand.outcome) return;
+  const player = blackjackValue(hand.cards);
+  const natural = isNatural(hand);
+  hand.outcome = player > 21 ? "bust"
     : natural && dealerNatural ? "push"
     : dealerNatural ? "loss"
     : natural ? "blackjack"
     : dealer > 21 || player > dealer ? "win"
     : player === dealer ? "push" : "loss";
-  hand.outcome = outcome;
-  hand.payout = hand.stake * ({blackjack:2.5,win:2,push:1}[outcome] ?? 0);
+  hand.payout = hand.stake * (blackjackPayouts[hand.outcome] ?? 0);
+  hand.done = true;
+}
+
+function aggregateOutcome(hands) {
+  if (hands.length === 1) return hands[0].outcome;
+  const staked = hands.reduce((sum,entry) => sum + entry.stake,0);
+  const paid = hands.reduce((sum,entry) => sum + (entry.payout ?? 0),0);
+  if (paid > staked) return "win";
+  if (paid === staked) return "push";
+  return "loss";
+}
+
+function syncLegacy(hand) {
+  const current = currentHand(hand) ?? hand.hands.at(-1);
+  hand.player = current?.cards ?? [];
+  hand.stake = current?.stake ?? hand.stake;
+  hand.doubled = Boolean(current?.doubled);
+  hand.payout = hand.hands.reduce((sum,entry) => sum + (entry.payout ?? 0),0);
+  hand.totalStake = hand.hands.reduce((sum,entry) => sum + entry.stake,0);
+}
+
+function settleBlackjack(actor,hand) {
+  const dealer = blackjackValue(hand.dealer);
+  const dealerNatural = hand.dealer.length === 2 && dealer === 21;
+  for (const entry of hand.hands) settleHand(entry,dealer,dealerNatural);
+  hand.payout = hand.hands.reduce((sum,entry) => sum + (entry.payout ?? 0),0);
+  hand.outcome = aggregateOutcome(hand.hands);
+  hand.done = true;
   if (hand.payout) creditTavern(actor,"cp",hand.payout);
+  syncLegacy(hand);
+}
+
+function advanceBlackjack(hand) {
+  while (hand.active < hand.hands.length && hand.hands[hand.active]?.done) hand.active += 1;
+}
+
+function finishBlackjack(actor,hand,random) {
+  if (!hand.hands.every(entry => entry.done)) {
+    syncLegacy(hand);
+    return false;
+  }
+  // The dealer only plays when a hand is still live: not bust (a doubled bust has no outcome yet,
+  // so judge the cards) and not a natural, which the dealer cannot improve on or beat.
+  if (hand.hands.some(entry => blackjackValue(entry.cards) <= 21 && !isNatural(entry))) {
+    while (blackjackValue(hand.dealer) < 17) draw(hand,hand.dealer,random);
+  }
+  settleBlackjack(actor,hand);
+  return true;
 }
 
 export function rouletteMultiplier(bet,number) {
@@ -80,8 +200,9 @@ export function tavernGameState(battle,actor) {
 export function runTavernGame(battle,actor,move,{stake,bet} = {},random = randomIndex) {
   const prior = tavernGameState(battle,actor);
   const balance = tavernWallet(actor);
-  const hand = prior.blackjack;
-  const active = hand && !hand.outcome;
+  const hand = prior.blackjack && normalizeBlackjack(prior.blackjack);
+  const active = blackjackActive(hand);
+  const current = active ? currentHand(hand) : null;
   if (move === "deal" || move === "spin") {
     if (!TAVERN_STAKES.includes(stake)) throw new Error("Choose a wager in silver pieces.");
     if (active) throw new Error("Finish your blackjack hand first.");
@@ -89,35 +210,69 @@ export function runTavernGame(battle,actor,move,{stake,bet} = {},random = random
   if (move === "spin" && !(Number.isInteger(bet) && bet >= 0 && bet <= 36) && !Object.hasOwn(ROULETTE_OUTSIDE,bet)) {
     throw new Error("Choose a number or outside bet before spinning.");
   }
-  if (["hit","stand","double"].includes(move) && !active) throw new Error("Deal a hand first.");
-  if (move === "double" && (hand.player.length !== 2 || hand.doubled)) throw new Error("Double down is available on the opening two cards.");
+  if (["hit","stand","double","split"].includes(move) && !active) throw new Error("Deal a hand first.");
+  if (move === "double" && (current.cards.length !== 2 || current.doubled || current.splitAces)) {
+    throw new Error("Double down is available on the opening two cards, and not on split aces.");
+  }
+  if (move === "split") {
+    const problem = splitProblem(hand,balance);
+    if (problem) throw new Error(problem);
+  }
 
   let result, message;
   switch (move) {
     case "deal": {
       payTavern(actor,stake*10);
-      result = {id:crypto.randomUUID(),stake:stake*10,player:[],dealer:[]};
-      for (let i=0;i<2;i++) { draw(result,"player",random); draw(result,"dealer",random); }
+      result = {
+        id:crypto.randomUUID(),stake:stake*10,dealer:[],
+        hands:[{cards:[],stake:stake*10,doubled:false,outcome:null,payout:0,done:false}],
+        active:0,outcome:null,payout:0,totalStake:stake*10,
+      };
+      for (let i=0;i<2;i++) { draw(result,currentHand(result).cards,random); draw(result,result.dealer,random); }
+      syncLegacy(result);
       if (blackjackValue(result.player)===21 || blackjackValue(result.dealer)===21) settleBlackjack(actor,result);
       break;
     }
     case "hit":
     case "stand":
-    case "double": {
-      result = structuredClone(hand);
+    case "double":
+    case "split": {
+      result = normalizeBlackjack(structuredClone(hand));
+      const playing = currentHand(result);
       if (move === "double") {
-        payTavern(actor,result.stake);
-        result.stake *= 2;
-        result.doubled = true;
+        payTavern(actor,playing.stake);
+        playing.stake *= 2;
+        playing.doubled = true;
       }
-      if (move !== "stand") draw(result,"player",random);
-      const player = blackjackValue(result.player);
-      if (player >= 21 || move !== "hit") {
-        if (player <= 21) {
-          while (blackjackValue(result.dealer)<17) draw(result,"dealer",random);
+      if (move === "split") {
+        const splitStake = playing.stake;
+        payTavern(actor,splitStake);
+        const [first,second] = playing.cards;
+        const splitAces = cardRank(first) === 11;
+        const make = card => ({
+          cards:[card],stake:splitStake,doubled:false,outcome:null,payout:0,split:true,splitAces,done:false,
+        });
+        const left = make(first), right = make(second);
+        result.hands.splice(result.active,1,left,right);
+        draw(result,left.cards,random);
+        draw(result,right.cards,random);
+        // Split aces receive one card each and stand; other split hands play normally.
+        if (splitAces) { left.done = true; right.done = true; }
+        else {
+          if (blackjackValue(left.cards) >= 21) left.done = true;
+          if (blackjackValue(right.cards) >= 21) right.done = true;
         }
-        settleBlackjack(actor,result);
+      } else {
+        if (move !== "stand") draw(result,playing.cards,random);
+        if (move === "double" || move === "stand") playing.done = true;
+        if (move === "hit") {
+          const value = blackjackValue(playing.cards);
+          if (value > 21) { playing.outcome = "bust"; playing.payout = 0; playing.done = true; }
+          else if (value === 21) playing.done = true;
+        }
       }
+      advanceBlackjack(result);
+      finishBlackjack(actor,result,random);
       break;
     }
     case "spin": {
@@ -147,14 +302,20 @@ export function runTavernGame(battle,actor,move,{stake,bet} = {},random = random
       message = `loses roulette (bet ${betLabel}, pocket ${result.pocket} ${color}) — lost ${stakeText}.`;
     }
   } else if (result.outcome) {
-    const stakeText = formatCp(result.stake);
-    const label = ({blackjack:"natural twenty-one",win:"hand won",loss:"dealer wins",push:"push",bust:"bust"}[result.outcome]);
-    if (result.outcome === "push") {
+    const stakeText = formatCp(result.totalStake ?? result.stake);
+    const handLabel = outcome => ({blackjack:"natural twenty-one",win:"hand won",loss:"dealer wins",push:"push",bust:"bust"}[outcome]);
+    const payout = result.payout ?? 0;
+    const net = payout - (result.totalStake ?? result.stake);
+    const split = (result.hands?.length ?? 0) > 1;
+    const label = split
+      ? result.hands.map((entry,index) => `hand ${index+1} ${handLabel(entry.outcome)}`).join(", ")
+      : handLabel(result.outcome);
+    if (net > 0) {
+      message = `wins blackjack (${label}) — stake ${stakeText}, payout ${formatCp(payout)} (+${formatCp(net)}).`;
+    } else if (net === 0) {
       message = `pushes blackjack (${label}) — stake ${stakeText} returned.`;
-    } else if ((result.payout ?? 0) > result.stake) {
-      message = `wins blackjack (${label}) — stake ${stakeText}, payout ${formatCp(result.payout)} (+${formatCp(result.payout - result.stake)}).`;
-    } else if ((result.payout ?? 0) === result.stake && result.payout > 0) {
-      message = `pushes blackjack (${label}) — stake ${stakeText} returned.`;
+    } else if (payout > 0) {
+      message = `loses blackjack (${label}) — stake ${stakeText}, payout ${formatCp(payout)} (−${formatCp(-net)}).`;
     } else {
       message = `loses blackjack (${label}) — lost ${stakeText}.`;
     }

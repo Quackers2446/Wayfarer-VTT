@@ -1,3 +1,4 @@
+import {createInspirationReplay} from "../dist/inspiration-roll.mjs";
 import assert from "node:assert/strict";
 import { automaticRoom, extractRegionFeatures } from "../dist/scene-data.mjs";
 import {
@@ -143,8 +144,19 @@ const map = {
   assert.equal(hintedCard.check, undefined, "DC stays hidden until revealed");
   assert.throws(() => useFeature(battle, hero, battle.features[0], playMap), /Reveal this fully/);
 
-  investigateFeature(battle, hero, battle.features[0], playMap, () => 0.99);
-  assert.equal(battle.features[0].state, "revealed");
+  battle.features[0].check = {skill:"investigation",dc:13};
+  hero.skillBonuses = {investigation:0};
+  hero.inspiration = {id:"feature-inspiration",faces:6,expires:600};
+  const outcomes = [.4,.99];
+  const check = createInspirationReplay(hero.id,(state,random)=>investigateFeature(state,state.actors.find(actor=>actor.id===hero.id),state.features[0],playMap,random),
+    ()=>outcomes.shift());
+  assert.equal(check.inspect(battle).offer.kept,9);
+  assert.equal(battle.features[0].state,"hinted");
+  assert.ok(hero.inspiration);
+  check.answer(true);
+  assert.equal(check.commit(battle).success,true);
+  assert.equal(hero.inspiration,undefined);
+  assert.equal(battle.features[0].state,"revealed");
 
   const card = featureCardModel(battle.features[0]);
   assert.equal(card.canUse, true);

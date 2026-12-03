@@ -4,6 +4,8 @@
  * then notifies this object to broadcast.
  */
 
+import { computeStatePatch, STATE_PATCH_PROTOCOL, STATE_PATCH_VERSION, supportsStatePatch } from "./state-patch.mjs";
+
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const chatHistory = 200;
 const voiceSignalHistory = 240;
@@ -25,6 +27,10 @@ export class RoomSync {
     this.env = env;
     this._voiceCleanupAt = 0;
     this._voiceSchemaReady = false;
+    /** @type {number|null} Last revision room-broadcast to all live sockets. Join snapshots must not advance this. */
+    this._lastBroadcastRevision = null;
+    /** @type {{ revision: number, state: object, hasArtwork: boolean }|null} */
+    this._broadcastBaseline = null;
     // Keep sockets alive while the DO hibernates — no duration charge for pings.
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
@@ -164,6 +170,12 @@ export class RoomSync {
     const type = msg?.type;
     if (type === "hello" || type === "heartbeat") {
       await this.touchPlayer(sessionId, controller);
+      if (type === "hello") {
+        const protocols = Array.isArray(msg.protocols)
+          ? msg.protocols.filter((value) => typeof value === "string").slice(0, 8)
+          : [];
+        ws.serializeAttachment({ ...(ws.deserializeAttachment() || {}), protocols });
+      }
       if (msg.voice) await this.touchVoice(sessionId, controller, msg.voice, ws);
       if (type === "hello") {
         // Accept already sends a snapshot; hello must not re-send the full state payload.
@@ -243,6 +255,9 @@ export class RoomSync {
       map: state.currentMap,
       hasArtwork: Boolean(row.artwork_type),
     });
+    // Per-socket join/reconnect recovery must not mark this revision as room-broadcast.
+    // Otherwise a late save notify for the same revision is dropped and peers who
+    // still sit on the previous revision never receive it.
     this.send(ws, { type: "players", players: await this.listPlayers(sessionId) });
     this.ensureVoiceSchema();
     this.send(ws, {
@@ -261,19 +276,7 @@ export class RoomSync {
     const kind = body.kind || "state";
 
     if (kind === "state" || kind === "all") {
-      const row = await this.env.DB.prepare(
-        "SELECT state, revision, artwork_type FROM game_sessions WHERE id=?",
-      ).bind(sessionId).first();
-      if (row) {
-        const state = JSON.parse(row.state);
-        this.broadcast({
-          type: "state",
-          revision: row.revision,
-          state,
-          map: state.currentMap,
-          hasArtwork: Boolean(row.artwork_type),
-        });
-      }
+      await this.broadcastCommittedState(sessionId, body, kind);
     }
     if (kind === "players" || kind === "all") {
       this.broadcast({ type: "players", players: await this.listPlayers(sessionId) });
@@ -304,6 +307,123 @@ export class RoomSync {
     if (kind === "chat") {
       const messages = body.messages || await this.recentChat(sessionId, body.after ?? 0);
       if (messages.length) this.broadcast({ type: "chat", messages });
+    }
+  }
+
+  /**
+   * Fan out a committed save. Prefer a versioned patch from the in-memory
+   * baseline when revisions are consecutive and the update is representable;
+   * otherwise send a full snapshot and reseeds the baseline. Join/reconnect
+   * still load from D1 via sendSnapshot() and must not advance the baseline.
+   */
+  async broadcastCommittedState(sessionId, body, kind = "state") {
+    const started = Date.now();
+    let revision = Number.isSafeInteger(body.revision) ? body.revision : null;
+    let state = body.state && typeof body.state === "object" ? body.state : null;
+    let hasArtwork = typeof body.hasArtwork === "boolean" ? body.hasArtwork : null;
+    let d1Reads = 0;
+
+    // Out-of-order or duplicate notify: keep the newest live revision.
+    if (revision != null && this._lastBroadcastRevision != null && revision <= this._lastBroadcastRevision) {
+      if (this.env.PERF_LOG === "1") {
+        console.log(JSON.stringify({
+          perf: "room-sync", sessionId, kind, revision, d1Reads: 0, bytes: 0,
+          ms: Date.now() - started, skipped: "stale-revision",
+        }));
+      }
+      return;
+    }
+
+    if (!state || revision == null) {
+      d1Reads = 1;
+      const row = await this.env.DB.prepare(
+        "SELECT state, revision, artwork_type FROM game_sessions WHERE id=?",
+      ).bind(sessionId).first();
+      if (!row) {
+        if (this.env.PERF_LOG === "1") {
+          console.log(JSON.stringify({
+            perf: "room-sync", sessionId, kind, revision: null,
+            d1Reads, bytes: 0, ms: Date.now() - started,
+          }));
+        }
+        return;
+      }
+      revision = row.revision;
+      if (this._lastBroadcastRevision != null && revision <= this._lastBroadcastRevision) {
+        if (this.env.PERF_LOG === "1") {
+          console.log(JSON.stringify({
+            perf: "room-sync", sessionId, kind, revision, d1Reads, bytes: 0,
+            ms: Date.now() - started, skipped: "stale-revision",
+          }));
+        }
+        return;
+      }
+      state = typeof row.state === "string" ? JSON.parse(row.state) : row.state;
+      if (hasArtwork == null) hasArtwork = Boolean(row.artwork_type);
+    }
+
+    hasArtwork = Boolean(hasArtwork);
+    const snapshot = {
+      type: "state",
+      revision,
+      state,
+      map: state.currentMap,
+      hasArtwork,
+    };
+
+    let fallback = null;
+    let patch = null;
+    const baseline = this._broadcastBaseline;
+    if (!baseline) fallback = "cold";
+    else if (revision !== baseline.revision + 1) fallback = "nonconsecutive";
+    else {
+      const computed = computeStatePatch(baseline.state, state);
+      if (!computed) fallback = "unpatchable";
+      else {
+        patch = {
+          type: "patch",
+          version: STATE_PATCH_VERSION,
+          protocol: STATE_PATCH_PROTOCOL,
+          fromRevision: baseline.revision,
+          toRevision: revision,
+          hasArtwork,
+          ops: computed.ops,
+        };
+      }
+    }
+
+    let patchBytes = 0;
+    let snapshotBytes = 0;
+    if (this.env.PERF_LOG === "1") {
+      snapshotBytes = new TextEncoder().encode(JSON.stringify(snapshot)).length;
+      if (patch) patchBytes = new TextEncoder().encode(JSON.stringify(patch)).length;
+    }
+
+    if (patch) {
+      this.broadcastStateUpdate(snapshot, patch);
+    } else {
+      this.broadcast(snapshot);
+    }
+
+    this._lastBroadcastRevision = revision;
+    this._broadcastBaseline = { revision, state: structuredClone(state), hasArtwork };
+
+    if (this.env.PERF_LOG === "1") {
+      console.log(JSON.stringify({
+        perf: "room-sync", sessionId, kind, revision, d1Reads,
+        bytes: patch ? patchBytes : snapshotBytes,
+        snapshotBytes, patchBytes: patch ? patchBytes : 0,
+        fallback: fallback || undefined,
+        ms: Date.now() - started,
+      }));
+    }
+  }
+
+  broadcastStateUpdate(snapshot, patch) {
+    for (const ws of this.ctx.getWebSockets()) {
+      const meta = ws.deserializeAttachment() || {};
+      if (supportsStatePatch(meta.protocols)) this.send(ws, patch);
+      else this.send(ws, snapshot);
     }
   }
 

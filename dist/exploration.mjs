@@ -118,11 +118,11 @@ export function partyEscaped(battle) {
   const enemies=battle.actors.filter(actor=>hostile(actor) && battle.order.includes(actor.id));
   if (!enemies.length) return false;
   const partyIds = new Set(battle.order.map(id => battle.actors.find(actor => actor.id === id))
-    .filter(actor => actor?.side === 'party').map(actor => actorPartyId(actor)));
+    .filter(actor => actor?.side === 'party' && !actor.homunculusOwner).map(actor => actorPartyId(actor)));
   if (!partyIds.size) return false;
   let sawParty = false;
   for (const partyId of partyIds) {
-    const party=battle.actors.filter(actor=>actor.side==='party' && actorPartyId(actor)===partyId && !actor.dead && occupies(actor) && battle.order.includes(actor.id));
+    const party=battle.actors.filter(actor=>actor.side==='party' && !actor.homunculusOwner && actorPartyId(actor)===partyId && !actor.dead && occupies(actor) && battle.order.includes(actor.id));
     if (!party.length) continue;
     sawParty = true;
     if (!party.every(ally => enemies.every(enemy => distanceFt(ally, enemy) > 90))) return false;

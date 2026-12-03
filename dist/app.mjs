@@ -14,6 +14,8 @@ import {listHomebrew} from './homebrew-store.mjs';
 import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs';
 import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
+import {syncActorEconomy} from "./character-sync.mjs";
+import {COIN_UNITS, itemKey} from "./item-exchange.mjs";
 import {setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=room-live8";
 import {archiveName, attachArchive, formatEntries, fullSpell, hasArchive, loadRules, restoreArchive, spellByKey, spellFacts} from "./rules-library.mjs";
 import {characterPage, characterProfile, fillSheetResults, initials, sheetPath} from "./character-view.mjs";
@@ -27,7 +29,8 @@ import {
   openDetailsEditor,
   openSkillsEditor,
   openSpellEditor,
-  openSlotsEditor
+  openSlotsEditor,
+  openDropEditor
 } from "./sheet-subeditors.mjs";
 import {enrichCharacter, loadCharacterRules, sheetSkills} from "./character-rules.mjs";
 import {readSheetEdits, validateSheetEdits} from "./sheet-editor.mjs";
@@ -601,14 +604,14 @@ function showGameSheet(character, section = "overview") {
   if (section !== "overview") dialog.querySelector('.sheet-tab[aria-current]')?.focus({preventScroll:true});
 }
 
-document.addEventListener("wayfarer:inspect", (event) => {
-  const actor = event.detail;
+/** The in-room character sheet for a live party/NPC token. */
+function gameSheetCharacter(actor) {
   const local = state.characters.find((character) => "party:" + character.id === actor.id);
   const imported = actor.sharedSheet ?? (local ? enrichCharacter(local) : null);
   const potions = new Map((actor.potions ?? []).map(({name,quantity}) => [name,quantity]));
   const abilities = imported?.abilities ?? [["STR","Strength"],["DEX","Dexterity"],["CON","Constitution"],
     ["INT","Intelligence"],["WIS","Wisdom"],["CHA","Charisma"]].map(([abbr,label]) => ({abbr,label}));
-  showGameSheet({
+  return {
     sourceName:"Game token", characterClass:"", species:"", skills:[], items:[], spells:actor.spells ?? [], level:actor.level,
     ...imported, id:imported?.id ?? actor.id, name:actor.name, hp:actor.hp, maxHp:actor.maxHp,
     abilities:abilities.map((ability) => ({...ability,modifier:actor.ability?.[ability.abbr.toLowerCase()] ?? ability.modifier,
@@ -622,7 +625,18 @@ document.addEventListener("wayfarer:inspect", (event) => {
     attacks:actor.attacks,resources:actor.resources,classRules:actor.classRules,
     xp:actor.xp ?? imported?.xp,currency:actor.currency ?? imported?.currency,
     items:(actor.items ?? imported?.items ?? []).map((item) => ({...item,quantity:potions.get(item.name) ?? item.quantity})),
-  });
+  };
+}
+
+document.addEventListener("wayfarer:inspect", (event) => showGameSheet(gameSheetCharacter(event.detail)));
+
+// The room changed a character from outside the sheet (a drop, a trade): redraw the open sheet from the live token.
+document.addEventListener("wayfarer:room-actor-changed", (event) => {
+  const {ok, message, actor} = event.detail ?? {};
+  if (message) notice(message);
+  if (ok && actor && gameSheet?.character?.gameActorId === actor.id && dialog.open) {
+    showGameSheet(gameSheetCharacter(actor), gameSheet.section);
+  }
 });
 
 function openHotbarDetailDialog(model) {
@@ -927,6 +941,28 @@ function getActiveCharacterView(targetElement) {
   return {view, character, raw, isGame: Boolean(isDialog && gameSheet)};
 }
 
+// A room asks the account record to merge items, gold and XP with its own copy (see character-sync.mjs).
+document.addEventListener("wayfarer:character-economy", (event) => {
+  const {characterId, actor, dryRun} = event.detail ?? {};
+  const record = state.characters.find(({id}) => id === characterId);
+  if (!record || !actor) return;
+  const result = syncActorEconomy(actor, record, {dryRun});
+  event.detail.changed = result.actorChanged;
+  if (!dryRun && result.recordChanged) {
+    touchCharacter(record);
+    save();
+  }
+});
+
+/** HP, temp HP and spell-slot amounts belong to the room, so the in-room sheet keeps showing the room's values. */
+function roomLocalSheetValues(character, enriched) {
+  const resources = Object.fromEntries(Object.entries(enriched.resources ?? {}).map(([key, pool]) =>
+    [key, character.resources?.[key] ? {...pool, current: character.resources[key].current} : pool]));
+  const spellSlots = Object.fromEntries(Object.entries(enriched.spellSlots ?? {}).map(([rank, slot]) =>
+    [rank, character.spellSlots?.[rank] ? {...slot, current: character.spellSlots[rank].current} : slot]));
+  return {hp: character.hp, tempHp: character.tempHp, resources, spellSlots};
+}
+
 function updateActiveCharacter(targetElement, mutator) {
   const active = getActiveCharacterView(targetElement);
   if (!active) return false;
@@ -942,12 +978,14 @@ function updateActiveCharacter(targetElement, mutator) {
   if (isGame && gameSheet) {
     if (raw) {
       const enriched = enrichCharacter(raw);
-      gameSheet.character = {...character, ...enriched};
+      gameSheet.character = {...character, ...enriched, ...roomLocalSheetValues(character, enriched)};
     }
     showGameSheet(gameSheet.character, gameSheet.section);
   } else {
     render();
   }
+  // Live rooms mirror the token from the sheet, so the battle layer can refresh in-room tokens.
+  if (raw) document.dispatchEvent(new CustomEvent("wayfarer:character-sheet-updated", {detail: {characterId: raw.id}}));
   return true;
 }
 
@@ -991,6 +1029,38 @@ document.addEventListener("click", async (event) => {
       const idx = Number.parseInt(index ?? id, 10);
       updateActiveCharacter(control, (char) => {
         if (char.attacks) char.attacks.splice(idx, 1);
+      });
+      break;
+    }
+    case "drop-item": {
+      const active = getActiveCharacterView(control);
+      const actorId = active?.isGame && active.character.gameActorId;
+      const item = active?.character.items?.[Number.parseInt(index ?? id, 10)];
+      if (!actorId || !item) break;
+      const have = Math.max(1, item.quantity ?? 1);
+      openDropEditor({
+        title: "Drop " + item.name,
+        subtitle: "Leaves it on the ground where " + active.character.name + " stands. Anyone next to it can pick it up.",
+        fields: [{name: "quantity", label: "Quantity", max: have, value: have}],
+        onDrop: ({quantity}) => {
+          document.dispatchEvent(new CustomEvent("wayfarer:drop-items", {detail: {actorId, bundle: {items: [{key: itemKey(item), quantity}]}}}));
+        },
+      });
+      break;
+    }
+    case "drop-coins": {
+      const active = getActiveCharacterView(control);
+      const actorId = active?.isGame && active.character.gameActorId;
+      if (!actorId) break;
+      const coins = COIN_UNITS.filter((unit) => (active.character.currency?.[unit] ?? 0) > 0);
+      if (!coins.length) { notice("No coins to drop."); break; }
+      openDropEditor({
+        title: "Drop coins",
+        subtitle: "Coins land on the ground where " + active.character.name + " stands.",
+        fields: coins.map((unit) => ({name: unit, label: unit.toUpperCase(), max: active.character.currency[unit], value: 0})),
+        onDrop: (amounts) => {
+          document.dispatchEvent(new CustomEvent("wayfarer:drop-items", {detail: {actorId, bundle: {currency: amounts}}}));
+        },
       });
       break;
     }
@@ -1115,11 +1185,19 @@ document.addEventListener("click", async (event) => {
       openVitalsEditor({
         character: active.character,
         onSave: (vitals) => {
+          // In a room, current HP and temp HP belong to that room's character; the record keeps its own.
+          const roomActorId = active.isGame ? active.character.gameActorId : null;
+          if (roomActorId) {
+            const maxHp = vitals.maxHp ?? active.character.maxHp;
+            const hp = vitals.hp == null ? null : Math.min(vitals.hp, maxHp ?? vitals.hp);
+            document.dispatchEvent(new CustomEvent("wayfarer:room-vitals", {detail: {actorId: roomActorId, hp, tempHp: vitals.tempHp}}));
+            gameSheet.character = {...gameSheet.character, ...(hp == null ? {} : {hp}), tempHp: vitals.tempHp ?? 0};
+          }
           updateActiveCharacter(control, (char) => {
             char.sheetEdits = char.sheetEdits || {};
-            if (vitals.hp != null) { char.hp = vitals.hp; char.sheetEdits.hp = vitals.hp; }
+            if (vitals.hp != null && !roomActorId) { char.hp = vitals.hp; char.sheetEdits.hp = vitals.hp; }
             if (vitals.maxHp != null) { char.maxHp = vitals.maxHp; char.sheetEdits.maxHp = vitals.maxHp; }
-            if (vitals.tempHp != null) { char.tempHp = vitals.tempHp; char.sheetEdits.tempHp = vitals.tempHp; }
+            if (vitals.tempHp != null && !roomActorId) { char.tempHp = vitals.tempHp; char.sheetEdits.tempHp = vitals.tempHp; }
             if (vitals.ac != null) { char.ac = vitals.ac; char.sheetEdits.ac = vitals.ac; }
             if (vitals.initiative != null) { char.initiative = vitals.initiative; char.sheetEdits.initiative = vitals.initiative; }
             if (vitals.speed != null) { char.speed = String(vitals.speed); char.sheetEdits.speed = String(vitals.speed); }
@@ -1235,13 +1313,23 @@ document.addEventListener("click", async (event) => {
     case "edit-slots": {
       const active = getActiveCharacterView(control);
       if (!active) break;
+      // In a room, "remaining" is that room's count; only the maximum is a property of the character.
+      const roomActorId = active.isGame ? active.character.gameActorId : null;
       openSlotsEditor({
-        character: active.character,
+        character: roomActorId ? {...active.character, sheetEdits: {...active.character.sheetEdits, slots: {}}} : active.character,
         onSave: (slots) => {
+          if (roomActorId) {
+            document.dispatchEvent(new CustomEvent("wayfarer:room-vitals", {detail: {actorId: roomActorId, slots}}));
+            gameSheet.character = {...gameSheet.character, spellSlots: {...gameSheet.character.spellSlots, ...slots}};
+          }
           updateActiveCharacter(control, (char) => {
             char.sheetEdits = char.sheetEdits || {};
-            char.sheetEdits.slots = {...(char.sheetEdits.slots || {}), ...slots};
-            char.spellSlots = {...(char.spellSlots || {}), ...slots};
+            const kept = roomActorId
+              ? Object.fromEntries(Object.entries(slots).map(([rank, {maximum}]) => [rank,
+                {current: Math.min(char.spellSlots?.[rank]?.current ?? maximum, maximum), maximum}]))
+              : slots;
+            char.sheetEdits.slots = {...(char.sheetEdits.slots || {}), ...kept};
+            char.spellSlots = {...(char.spellSlots || {}), ...kept};
           });
         }
       });

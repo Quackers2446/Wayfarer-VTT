@@ -11,9 +11,10 @@ import {batch as level4} from './batch-level4.mjs';
 import {batch as level5to9} from './batch-level5-9.mjs';
 import {batch as gaps} from './batch-gaps.mjs';
 import {batch as xge} from './batch-xge.mjs';
+import {batch as items} from './batch-items.mjs';
 import {ruleKey} from '../spell-rule-schema.mjs';
 
-export const builtinFiles = {migrated, exemplars, cantrips, level1, level2, level3, level4, 'level5-9': level5to9, gaps, xge};
+export const builtinFiles = {migrated, exemplars, cantrips, level1, level2, level3, level4, 'level5-9': level5to9, gaps, xge, items};
 const rules = {}, names = {};
 for (const [file, list] of Object.entries(builtinFiles)) {
   for (const rule of list) {

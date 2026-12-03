@@ -1,0 +1,83 @@
+import {hasClassTrait,levelOf} from "./class-core.mjs";
+import {skillAbilities} from "./class-choice-rules.mjs";
+import {syncStatusHp} from "./conditions.mjs";
+import {forms} from "./wild-shape-forms.mjs";
+
+const physical = ["str","dex","con"];
+const formFields = ["statName","source","tokenArt","creatureType","creatureSize","speed","swimSpeed","flySpeed",
+  "strength","dex","ability","saves","resist","immune","vulnerable","conditionImmune","packTactics","ac","maxHp","hp",
+  "attacks","darkvision","skillBonuses","swings","maxHpBonusApplied","sleepImmune","beastMultiattack"];
+
+export function eligibleWildShapes(actor,elemental = false) {
+  const level = levelOf(actor,"Druid");
+  if (!hasClassTrait(actor,"Wild Shape") || level < 2) return [];
+  if (elemental && !hasClassTrait(actor,"Elemental Wild Shape")) return [];
+  const maxCR = hasClassTrait(actor,"Circle Forms") ? Math.max(1,Math.floor(level/3)) : level >= 8 ? 1 : level >= 4 ? .5 : .25;
+  return Object.entries(forms).filter(([,form]) => form.elemental === elemental && (elemental ||
+    form.cr <= maxCR && (level >= 4 || !form.stats.swimSpeed) && (level >= 8 || !form.stats.flySpeed)));
+}
+
+const betterBonuses = (character,form) => {
+  const combined = {...character};
+  for (const [key,value] of Object.entries(form)) combined[key] = Math.max(combined[key] ?? -Infinity,value);
+  return combined;
+};
+
+export function applyWildShape(actor,id,form,elapsed) {
+  const normal = actor.wildShape?.normal ?? Object.fromEntries(formFields.filter((key) => actor[key] !== undefined).map((key) => [key,actor[key]]));
+  const stats = structuredClone(form.stats);
+  const ability = {...normal.ability};
+  for (const key of physical) ability[key] = stats.ability[key];
+  const saves = {...normal.saves};
+  for (const key of physical) {
+    if (Number.isFinite(saves[key])) saves[key] += (ability[key] ?? 0)-(normal.ability[key] ?? 0);
+  }
+  const skills = {...normal.skillBonuses};
+  for (const [skill,key] of Object.entries(skillAbilities)) {
+    if (physical.includes(key) && Number.isFinite(skills[skill])) skills[skill] += (ability[key] ?? 0)-(normal.ability[key] ?? 0);
+  }
+  Object.assign(stats,{hp:stats.maxHp,ability,saves:betterBonuses(saves,stats.saves),
+    skillBonuses:betterBonuses(skills,stats.skillBonuses)});
+  if (actor.aid) { stats.hp += actor.aid; stats.maxHp += actor.aid; }
+  if (hasClassTrait(actor,"Primal Strike")) stats.attacks = stats.attacks.map((attack) => ({...attack,magical:true}));
+  for (const key of formFields) {
+    if (stats[key] === undefined) delete actor[key];
+    else actor[key] = stats[key];
+  }
+  actor.wildShape = {id,name:form.name,normal,expires:elapsed+Math.floor(levelOf(actor,"Druid")/2)*3600};
+  syncStatusHp(actor);
+}
+
+export function revertWildShape(actor) {
+  const form = actor.wildShape;
+  if (!form) return null;
+  for (const key of formFields) {
+    if (form.normal[key] === undefined) delete actor[key];
+    else actor[key] = form.normal[key];
+  }
+  delete actor.wildShape;
+  syncStatusHp(actor);
+  return form;
+}
+
+// Aid is shared across bodies. If it expires in a form, the normal body's saved HP also loses the bonus.
+export function expireWildShapeAid(actor) {
+  const normal = actor.wildShape?.normal;
+  if (!normal || !actor.aid) return;
+  normal.maxHp -= actor.aid;
+  normal.hp = Math.max(1,normal.hp-actor.aid);
+}
+
+export function wildShapeCastReason(actor,spell) {
+  if (!actor.wildShape) return "";
+  if (spell?.castUsage?.itemPower) return "Your equipment is merged into your Wild Shape.";
+  if (!hasClassTrait(actor,"Beast Spells")) return "You cannot cast spells while in Wild Shape.";
+  const druidOnly = Object.keys(actor.classRules.levels).every((name) => name === "Druid");
+  if (spell?.castingClass !== "Druid" && !(druidOnly && !spell?.castUsage)) return "Beast Spells applies to your druid spells.";
+  if (!spell?.components) return "This spell has no verified component data for Beast Spells.";
+  const material = spell.components.m;
+  if (material && (!hasClassTrait(actor,"Archdruid") || material.cost || material.consume)) {
+    return "You cannot provide this spell’s material components in Wild Shape.";
+  }
+  return "";
+}

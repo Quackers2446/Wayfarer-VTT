@@ -1,17 +1,18 @@
 import {builtinList} from './spell-library/index.mjs';
 import {defaultSpellAnimation,builtinSpellColors} from './spell-animation-library.mjs';
+import {zoneLoopVisual} from './zone-visuals.mjs';
 import {escape} from './format.mjs';
 
-/** Catalogue BLFX (incl. keyed spell-fx-poison) need canvas alpha in Chromium. */
+/** Catalogue BLFX (incl. keyed spell-fx-poison) and Wayfarer's Vernal Bloom clips are true-alpha WebMs: they need canvas alpha in Chromium. */
 function clipBlend(url) {
   if (!url) return '';
-  if (/spell-fx-poison|\/assets\/animations\/blfx-/i.test(url)) return 'alpha';
+  if (/spell-fx-poison|\/assets\/animations\/(?:blfx|vernalbloom)-/i.test(url)) return 'alpha';
   if (/fire|flame|ice|frost|storm|lightning|radiant|holy|sacred|wind|wall.?of|moonbeam|spirit|energy|aura/i.test(url)) return 'screen';
   return 'screen';
 }
 
 function cacheBust(url) {
-  return url + (url.includes('?') ? '&' : '?') + 'v=blfx6';
+  return url + (url.includes('?') ? '&' : '?') + 'v=blfx8';
 }
 
 const shapeLabels = {
@@ -131,9 +132,11 @@ function catalogEntries() {
   return builtinList()
     .map(rule => {
       const visual = resolvedVisual(rule);
+      const loop = rule.persistent ? zoneLoopVisual({rule, name: rule.name}) : null;
       return {
         rule,
         visual,
+        loop: loop?.url ? loop : null,
         kind: fxKind(visual),
         shape: shapeSummary(rule),
         blurb: effectBlurb(rule),
@@ -228,13 +231,13 @@ export function mountSpellFxGallery(host) {
     return video;
   }
 
-  function playSelected() {
+  function playSelected(useLoop = false) {
     const stage = host.querySelector('.fx-preview-stage');
     const note = host.querySelector('.fx-preview-note');
     if (!stage || !selected) return;
     stopPreview();
     stage.replaceChildren();
-    const visual = selected.visual;
+    const visual = useLoop && selected.loop ? selected.loop : selected.visual;
     if (visual?.url) {
       const blend = clipBlend(visual.url);
       if (blend === 'alpha') {
@@ -254,7 +257,7 @@ export function mountSpellFxGallery(host) {
         previewVideo = video;
         void video.play().catch(() => {});
       }
-      if (note) note.textContent = (visual.label || 'Spell animation') + (visual.kind ? ' · ' + visual.kind : '');
+      if (note) note.textContent = (useLoop ? 'Zone loop · ' : '') + (visual.label || 'Spell animation') + (visual.kind ? ' · ' + visual.kind : '');
       return;
     }
     if (visual?.builtin) {
@@ -312,9 +315,10 @@ export function mountSpellFxGallery(host) {
       <div><dt>Resolved animation</dt><dd>${escape(animLine)}</dd></div>
     </dl>
     <fieldset class="fx-preview-panel"><legend>Animation preview</legend>
-      <p>Included animations by <a href="https://jb2a.com/" target="_blank" rel="noopener">JB2A</a> and Boss Loot BLFX. <a href="/assets/animations/credits.json" target="_blank" rel="noopener">Sources and credits</a>.</p>
+      <p>Included animations by <a href="https://jb2a.com/" target="_blank" rel="noopener">JB2A</a>, Boss Loot BLFX and Wayfarer originals (Vernal Bloom). <a href="/assets/animations/credits.json" target="_blank" rel="noopener">Sources and credits</a>.</p>
       <div class="fx-preview-toolbar">
         <button type="button" class="button primary small" data-fx-action="play"${kind === 'none' ? ' disabled' : ''}>Play animation</button>
+        ${entry.loop ? '<button type="button" class="button outline small" data-fx-action="loop">Play zone loop</button>' : ''}
         <button type="button" class="button outline small" data-fx-action="stop">Stop</button>
       </div>
       <div class="fx-preview-stage" aria-live="polite"></div>
@@ -389,6 +393,7 @@ export function mountSpellFxGallery(host) {
     }
     const action = event.target.closest('[data-fx-action]')?.dataset.fxAction;
     if (action === 'play') playSelected();
+    if (action === 'loop') playSelected(true);
     if (action === 'stop') {
       stopPreview();
       const stage = host.querySelector('.fx-preview-stage');

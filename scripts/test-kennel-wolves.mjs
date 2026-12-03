@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { applyDamage, makeActor, newBattle, speedOf } from "../dist/combat.mjs";
+import {
+  applyDamage, canTakeTurn, currentActor, endTurn, makeActor, movementGroup, newBattle,
+  sharedTurnGroup, speedOf, startInitiative, turnView,
+} from "../dist/combat.mjs";
+import { runEnemyTurns } from "../dist/enemy-turn.mjs";
 import {
   ALERT_REGION,
   CALM_DC,
@@ -18,6 +22,7 @@ import {
   kennelActions,
   kennelPole,
   petKennelWolves,
+  pullBefriendedPack,
   seedKennelWolves,
 } from "../dist/kennel-wolves.mjs";
 
@@ -189,3 +194,55 @@ function distanceApprox(a, b) {
 assert.equal(CALM_DC, 15);
 assert.equal(MEAT_NAME, "Scrap meat");
 console.log("test-kennel-wolves: ok");
+
+// ── Befriended wolves own initiative slots without breaking the shared party turn ──
+// Regression: a kennel wolf at the cursor used to throw "It is not this token's turn."
+// (canTakeTurn was false for kennelAlly), which rolled back the previous player's End Turn.
+const combatMap = { module: "LMoP", id: "1ab", cols: 30, rows: 21, width: 4950, height: 3465, size: 165, offsetX: 0, offsetY: 0, regions: [] };
+function wolfCombat(order) {
+  const pc1 = makeActor({ name: "PC1", side: "party", initiative: 50, hp: 40, x: 2, y: 2, attacks: [{ name: "Sword", bonus: 5, damage: "1d6+3" }] });
+  const pc2 = makeActor({ name: "PC2", side: "party", initiative: 40, hp: 40, x: 3, y: 2, attacks: [{ name: "Sword", bonus: 5, damage: "1d6+3" }] });
+  const wolf = makeActor({ name: "Wolf", side: "party", kennelAlly: true, kennelWolf: true, initiative: 30, hp: 20, x: 4, y: 3, speed: 40, attacks: [{ name: "Bite", bonus: 4, damage: "1d6+2" }] });
+  const gob = makeActor({ name: "Goblin", side: "hostile", initiative: 20, hp: 60, x: 14, y: 8, ac: 10, attacks: [{ name: "Scimitar", bonus: 4, damage: "1d6+2" }] });
+  const byName = { PC1: pc1, PC2: pc2, Wolf: wolf, Goblin: gob };
+  const fight = { ...newBattle(), actors: [pc1, pc2, wolf, gob] };
+  fight.controllers = { [pc1.id]: "player-1", [pc2.id]: "player-2" };
+  startInitiative(fight, () => 0.5);
+  fight.order = order.map((name) => byName[name].id);
+  fight.turn = 0;
+  return { fight, byName };
+}
+for (const order of [["PC1", "PC2", "Wolf", "Goblin"], ["PC1", "Wolf", "PC2", "Goblin"], ["Wolf", "PC1", "PC2", "Goblin"]]) {
+  const { fight, byName } = wolfCombat(order);
+  if (order[0] === "Wolf") {
+    assert.equal(canTakeTurn(fight, byName.Wolf), true, "wolf may act at the cursor");
+    assert.equal(canTakeTurn(fight, byName.PC1), false, "players wait out the wolf slot");
+    assert.deepEqual(sharedTurnGroup(fight), []);
+    assert.deepEqual(movementGroup(fight).map((actor) => actor.name), ["Wolf"]);
+  }
+  runEnemyTurns(fight, combatMap, () => 0.5);
+  endTurn(fight, () => 0.5, byName.PC1);
+  runEnemyTurns(fight, combatMap, () => 0.5);
+  endTurn(fight, () => 0.5, byName.PC2);
+  runEnemyTurns(fight, combatMap, () => 0.5);
+  assert.equal(fight.round, 2, order.join(">") + ": round advances past the wolf slot");
+  assert.equal(canTakeTurn(fight, byName.PC1), true);
+  assert.equal(canTakeTurn(fight, byName.PC2), true);
+  assert.equal(turnView(fight, byName.PC1).spent, 0, "fresh budget next round");
+  endTurn(fight, () => 0.5, byName.PC1);
+  assert.throws(() => endTurn(fight, () => 0.5, byName.PC1), /cannot end/, "no double end for an ended member");
+  assert.equal(canTakeTurn(fight, byName.PC2), true, "the next player may still end");
+}
+console.log("kennel wolves act on their own initiative slots; shared party turns complete around them");
+
+// A pack that missed the opening roll still comes to the fight.
+{
+  const { fight, byName } = wolfCombat(["PC1", "PC2", "Goblin"]);
+  fight.order = fight.order.filter((id) => id !== byName.Wolf.id); // left behind in the opening roll
+  assert.ok(!fight.order.includes(byName.Wolf.id));
+  pullBefriendedPack(fight, combatMap, () => 0.5);
+  assert.ok(fight.order.includes(byName.Wolf.id), "befriended pack joins the fight");
+  pullBefriendedPack(fight, combatMap, () => 0.5);
+  assert.equal(fight.order.filter((id) => id === byName.Wolf.id).length, 1, "idempotent — no duplicate slot");
+}
+console.log("befriended pack joins an open fight (mirrors the alerted-den pull-in)");

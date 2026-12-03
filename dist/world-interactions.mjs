@@ -1,9 +1,11 @@
+import {previewingInspiration} from "./inspiration-roll.mjs";
 import {automaticRoom} from './scene-data.mjs';
 import {cellCenter, creatureActor, regionAt, regionCells} from './encounters.mjs';
 import {mapFloor} from './map-walls.mjs';
-import {actorIsUp,canTakeTurn,incapacitated,distanceFt,lineClear,canStand,log,spendObjectAction,rollDice,applyDamage,d20,armorClass,placeToken,keyAt} from './combat.mjs';
+import {addInspiration,actorIsUp,canTakeTurn,incapacitated,distanceFt,lineClear,canStand,log,spendObjectAction,rollDice,applyDamage,d20,armorClass,placeToken,keyAt} from './combat.mjs';
 import {creatureSize,containsCell,actorCells} from './actor-space.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
+import {sweepDroppedBags} from './item-exchange.mjs';
 import {FEATURE_STATES, featuresInRegion, setFeatureState, syncMarkerForFeature} from './room-features.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
@@ -39,6 +41,7 @@ export function takeLoot(battle,actor,source,map,index=null){
   for(const item of items){grantInventoryItem(actor,item);item.quantity=0;}
   actor.currency ??= {};for(const [unit,amount] of Object.entries(coins)){actor.currency[unit]=(Number(actor.currency[unit])||0)+amount;source.lootCurrency[unit]=0;}
   source.looted=lootContents(source).items.length===0&&!Object.keys(lootContents(source).currency).length;
+  if(source.dropped&&source.looted)sweepDroppedBags(battle);
   actor.rewardsRevision=(actor.rewardsRevision??0)+1;syncRewardSheets(battle);
   log(battle,actor.name+' collects '+[...items.map(item=>item.name),...Object.entries(coins).map(([unit,n])=>n+' '+unit)].join(', ')+' from '+source.name+'.');
  });
@@ -156,6 +159,7 @@ function rollFeatureCheck(battle, actor, feature, random) {
   const dc = feature.check?.dc ?? 13;
   const modifier = skillModifier(actor, skill);
   const result = d20(modifier, { random, label: skill + " check" });
+  addInspiration(actor,result,random);
   log(battle, actor.name + " " + skill + " check (DC " + dc + ") — " + result.breakdown + " = " + result.total + ".");
   return { ...result, skill, dc, success: result.total >= dc };
 }
@@ -182,7 +186,7 @@ async function applyFeatureOutcomes(battle, actor, feature, map, when, random) {
       syncMarkerForFeature(battle, feature);
       notes.push("You can collect what you found.");
     } else if (outcome.effect === "spawn_creature" && outcome.creature) {
-      await spawnFeatureCreature(battle, map, feature, outcome, random);
+      if (!previewingInspiration(battle)) await spawnFeatureCreature(battle, map, feature, outcome, random);
       notes.push((outcome.creature) + " is revealed!");
       setFeatureState(feature, "triggered");
       syncMarkerForFeature(battle, feature);

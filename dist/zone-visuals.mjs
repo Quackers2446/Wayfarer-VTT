@@ -164,6 +164,8 @@ export function spellClipBlend(visual, key = '') {
   // layer often drops alpha and shows the RGB plate. Screen-blend hides that plate
   // on the dark board the same way glowing JB2A plates do.
   if (/\/assets\/animations\/combat-(?:arrow|dagger|greataxe|greatsword|greatclub|glaive|halberd|spikes|unarmed|astral-arms)/i.test(url)) return 'screen';
+  // Vernal Bloom: procedural true-alpha clips; premultiplied RGB, so a dropped alpha channel shows a black plate that screen-blend hides.
+  if (/\/assets\/animations\/vernalbloom-/i.test(url)) return 'screen';
   // Catalogue BLFX spell plates (keyed) — same Chromium alpha-drop as combat trails.
   if (/\/assets\/animations\/spell-fx-poison\.webm/i.test(url)) return 'screen';
   if (url.startsWith('/assets/animations/blfx-')) {

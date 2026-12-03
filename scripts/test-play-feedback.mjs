@@ -45,5 +45,20 @@ actor.x=15;battle.actionEvents.push({id:4,actor:actor.id,kind:'move',x:15,y:1});
 reducedMotion.sync('table',battle);
 assert.deepEqual(reducedMotion.positions.get(actor.id),{x:15,y:1});
 assert.equal(reducedMotion.moving(actor.id),false);
+// A distance label is static once painted; it must not keep the animation loop alive.
+let labeledTime=time,labelFrameCount=0,labelFrame;
+globalThis.requestAnimationFrame=callback=>{labelFrameCount++;labelFrame=callback;return labelFrameCount;};
+let labelPaints=0;
+const labeled=createTokenMotion(()=>labelPaints++,()=>labeledTime,()=>false);
+const walker=makeActor({name:'Walker',side:'party',hp:20,x:0,y:0}),walkBattle={actors:[walker],actionEvents:[]};
+labeled.sync('labels',walkBattle);
+Object.assign(walker,{x:2,y:0});
+walkBattle.actionEvents=[{id:1,actor:walker.id,kind:'move',action:'Moved 10 ft',distance:10,path:[{x:1,y:0},{x:2,y:0}]}];
+labeled.sync('labels',walkBattle);
+for(let guard=0;labelFrame&&guard<100;guard++){const callback=labelFrame;labelFrame=undefined;labeledTime+=50;callback(labeledTime);}
+assert.equal(labelFrame,undefined,'a visible distance label does not request more animation frames');
+assert.equal(labeled.moving(walker.id),false);
+assert.equal(labeled.labels.size,1,'the movement label stays while its timer runs');
+assert.equal(labelPaints,labelFrameCount,'the board paints once per slide frame, not once per remaining label frame');
 assert.equal(cueDuration({kind:'move'}),0);assert.ok(cueDuration({outcome:'Hit',side:'party'})>cueDuration({outcome:'Hit',side:'hostile'}));assert.ok(movementEvent({action:'Moved 10 ft'}));
 console.log('Sneak Attack adjacency and once-per-turn costs, natural-twenty crits, all die types, shared movement budgets, path animation, rapid retargeting and message priorities verified.');

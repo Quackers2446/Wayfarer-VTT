@@ -1,7 +1,9 @@
+import {superiorityResource} from "./class-core.mjs";
 import {ruleKey} from "./rules-library.mjs";
 import {choiceValues, preparedCount, prerequisiteProblems, sourceAllowed, sourceProficiencies} from "./class-choice-rules.mjs";
 import {additionalSpellChoices} from "./class-spell-choices.mjs";
 
+export const UNLIMITED_USES = 99;
 let database = {optionalFeatures:[],feats:[],spells:[]};
 const idOf = (record) => record.name.toLowerCase()+"|"+record.source.toLowerCase();
 const words = (text) => String(text ?? "").replace(/\{@\w+ ([^}]+)\}/g,(_,body) => body.split("|")[0]);
@@ -15,6 +17,16 @@ export function pactMagicResource(level,edition="2014") {
   const rules=database.classes?.find(record=>record.name==="Warlock" && record.edition===edition);
   const pact=rules?.slots[level-1]?.pact;
   return pact ? {name:"Pact Magic · level "+pact[0],maximum:pact[1],rest:"short",slotLevel:pact[0]} : null;
+}
+export function druidFeaturePools({levels,edition,traits}) {
+  if (edition !== "2014" || !(levels.Druid >= 2)) return {};
+  const pools = {};
+  if (traits.includes("Wild Shape")) {
+    const unlimited = levels.Druid >= 20;
+    pools.wildShape = {name:"Wild Shape",maximum:unlimited ? UNLIMITED_USES : 2,rest:"short",...(unlimited ? {unlimited:true} : {})};
+  }
+  if (traits.includes("Natural Recovery")) pools.naturalRecovery = {name:"Natural Recovery",maximum:1,rest:"long"};
+  return pools;
 }
 export function selectedFeatNames(character) {
   const selected = new Set(Object.values(character.sheetEdits?.featureChoices ?? {}).flat());
@@ -317,13 +329,26 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     rest:traitNames.has("Font of Inspiration") ? "short" : "long"};
   if (traitNames.has("Second Wind")) pools.secondWind = {name:"Second Wind",maximum:1,rest:"short"};
   if (traitNames.has("Action Surge")) pools.actionSurge = {name:"Action Surge",maximum:levels.Fighter >= 17 ? 2 : 1,rest:"short"};
+  if (edition === "2014" && traitNames.has("Wholeness of Body")) pools.wholeness = {name:"Wholeness of Body",maximum:1,rest:"long"};
   if (traitNames.has("Bladesong")) pools.bladesong = {name:"Bladesong",maximum:pb,rest:"long"};
-  const rage = tables["Rages"];
-  if (traitNames.has("Rage") && Number.isFinite(rage)) pools.rage = {name:"Rage",maximum:rage,rest:"long"};
+  // The source gives Rage counts as strings ("2", "Unlimited"); unlimited keeps a large counter so saves and sheet edits stay numeric.
+  const rageText = String(tables["Rages"] ?? "").trim();
+  const rages = /^unlimited$/i.test(rageText) ? UNLIMITED_USES : Number(rageText);
+  if (traitNames.has("Rage") && Number.isFinite(rages) && rageText !== "") {
+    pools.rage = {name:"Rage",maximum:rages,rest:"long",...(rages === UNLIMITED_USES ? {unlimited:true} : {})};
+  }
+  if (traitNames.has("Lay on Hands") && levels.Paladin) pools.layOnHands = {name:"Lay on Hands",maximum:5*levels.Paladin,rest:"long"};
+  if (traitNames.has("Arcane Recovery") && levels.Wizard) pools.arcaneRecovery = {name:"Arcane Recovery",maximum:1,rest:"long"};
+  Object.assign(pools,druidFeaturePools({levels,edition,traits:[...traitNames]}));
+  const channelUses = Math.max(levels.Cleric >= 18 ? 3 : levels.Cleric >= 6 ? 2 : levels.Cleric >= 2 ? 1 : 0,levels.Paladin >= 3 ? 1 : 0);
+  if (traitNames.has("Channel Divinity") && channelUses) pools.channelDivinity = {name:"Channel Divinity",maximum:channelUses,rest:"short"};
   for (const [label,maximum] of Object.entries(tables)) {
     if (!Number.isFinite(maximum) || maximum <= 0 || !/points|uses|superiority dice|psi dice/i.test(label) || label === "Ki Points") continue;
     const key = ruleKey(label).replaceAll(" ","-");
     pools[key] = {name:label,maximum,rest:/superiority|psi/i.test(label) ? "short" : "long"};
+  }
+  if (edition === "2014" && traitNames.has("Combat Superiority") && levels.Fighter >= 3) {
+    pools["superiority-dice"] = superiorityResource(levels.Fighter);
   }
   const extraAttack = features.some((feature) => /^Extra Attack/.test(feature.name)) ||
     features.some((feature) => nestedEntries(feature.entries).some((entry) => entry.name === "Extra Attack"));

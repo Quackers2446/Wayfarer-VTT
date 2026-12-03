@@ -4,7 +4,7 @@ export const hestiaName = 'Hestia’s Fury';
 export const hestiaWallPool = 'spell:hestias fury:wall of fire';
 
 export function hasHestiasFury(record) {
-  return [record.attacks, record.items].some(entries => entries?.some(entry =>
+  return !record.wildShape && [record.attacks, record.items].some(entries => entries?.some(entry =>
     entry.quantity !== 0 && /^hestias fury\b/.test(ruleKey(entry.name))));
 }
 

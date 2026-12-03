@@ -1,9 +1,12 @@
 import {
-  turnView, canTakeTurn, actorIsUp, addCondition, addInspiration, advanceTime, canSee, condition, currentActor, d20, distanceFt, hasFeature, heal, incapacitated,
+  turnView, canTakeTurn, actorIsUp, addCondition, addInspiration, advanceTime, canSee, condition, currentActor, d20, distanceFt, endWildShape, hasFeature, heal, incapacitated,
   log, occupies, rollDice, savingThrow, speedOf, applyDamage,
 } from "./combat.mjs";
 import {captureImpact, recordAction, withActionEvent} from "./action-events.mjs";
-import {pactMagicResource} from "./class-features.mjs";
+import {druidFeaturePools,pactMagicResource} from "./class-features.mjs";
+import {abilityDefinitions, abilityIds, abilityVisible, activeSmiteWindow, resolveAbility} from "./class-abilities.mjs";
+import {RAGE, RECKLESS, hasClassTrait, isRaging, levelOf, superiorityFaces, superiorityResource} from "./class-core.mjs";
+import {sameParty} from "./parties.mjs";
 import {weaponProperties} from './weapon-properties.mjs';
 
 export function migratePactResources(actor) {
@@ -16,10 +19,27 @@ export function migratePactResources(actor) {
   if(onlyPact) actor.slots={};
 }
 
+export function migrateDruidResources(actor) {
+  if (!actor.classRules?.levels || !actor.classRules?.traits) return;
+  for (const [key,pool] of Object.entries(druidFeaturePools(actor.classRules))) {
+    (actor.resources ??= {})[key] ??= {...pool,current:pool.maximum};
+  }
+}
+
+export function migrateSubclassResources(actor) {
+  if (hasClassTrait(actor,"Combat Superiority")) {
+    const pool = superiorityResource(levelOf(actor,"Fighter"));
+    (actor.resources ??= {})["superiority-dice"] ??= {...pool,current:pool.maximum};
+  }
+  if (hasClassTrait(actor,"Wholeness of Body")) {
+    (actor.resources ??= {}).wholeness ??= {name:"Wholeness of Body",maximum:1,current:1,rest:"long"};
+  }
+}
+
 export function classWeapons(actor,battle) {
   battle=turnView(battle,actor);
   const attacks = actor.attacks.map(weaponProperties);
-  if (actor.astralArms && hasFeature(actor,"Arms of the Astral Self")) {
+  if (!actor.wildShape && actor.astralArms && hasFeature(actor,"Arms of the Astral Self")) {
     const wisdom = actor.ability.wis ?? 0;
     attacks.push({name:"Astral Arms",bonus:wisdom+(actor.proficiency ?? 0),
       damage:(actor.classRules.unarmoredMonk ? "1d"+actor.classRules.martialDie : "1")+(wisdom >= 0 ? "+" : "")+wisdom,type:"force",
@@ -34,7 +54,7 @@ export function classWeapons(actor,battle) {
 export function syncClassResources(actor,source) {
   actor.classRules = source.classRules;
   actor.proficiency = source.proficiency;
-  actor.skillBonuses = source.skillBonuses;
+  if (!actor.wildShape) actor.skillBonuses = source.skillBonuses;
   actor.proficientSkills = source.proficientSkills;
   const previousResources = actor.resources ?? {};
   actor.resources = {};
@@ -44,6 +64,7 @@ export function syncClassResources(actor,source) {
     actor.resources[key] = {...pool,current:Math.min(current,pool.maximum)};
     if(legacyPact && actor.slots) for(const rank of Object.keys(actor.slots)) if(!(source.slots?.[rank]?.maximum>0)) delete actor.slots[rank];
   }
+  if (actor.wildShape) return;
   actor.swings = Math.max(1,source.classRules?.swings ?? actor.swings);
   for (const attack of source.attacks.filter((entry) => entry.unarmed)) {
     const existing = actor.attacks.find((entry) => entry.name === attack.name);
@@ -67,10 +88,14 @@ const definitions = [
   {id:"astral-arms",name:"Summon Astral Arms",feature:"Arms of the Astral Self",timing:"bonus",resource:"ki",cost:1,area:10},
   {id:"astral-visage",name:"Summon Astral Visage",feature:"Visage of the Astral Self",timing:"bonus",resource:"ki",cost:1},
   {id:"astral-both",name:"Summon Astral Arms and Visage",feature:"Visage of the Astral Self",timing:"bonus",resource:"ki",cost:2,area:10},
+  {id:"astral-body",name:"Manifest Astral Body",feature:"Body of the Astral Self",timing:"free",outOfCombat:true},
+  {id:"astral-awaken",name:"Awaken Astral Self",feature:"Awakened Astral Self",timing:"bonus",resource:"ki",cost:5,area:10},
   {id:"stillness",name:"Stillness of Mind",feature:"Stillness of Mind",timing:"action"},
+  {id:"wholeness",name:"Wholeness of Body",feature:"Wholeness of Body",timing:"action",resource:"wholeness",cost:1,outOfCombat:true},
   {id:"second-wind",name:"Second Wind",feature:"Second Wind",timing:"bonus",resource:"secondWind",cost:1},
   {id:"action-surge",name:"Action Surge",feature:"Action Surge",timing:"free",resource:"actionSurge",cost:1},
-  {id:"inspire",name:"Bardic Inspiration",feature:"Bardic Inspiration",timing:"bonus",resource:"inspiration",cost:1,target:"ally"},
+  {id:"rally",name:"Rally",feature:"Rally",timing:"bonus",resource:"superiority-dice",cost:1,target:"ally",outOfCombat:true},
+  {id:"inspire",name:"Bardic Inspiration",feature:"Bardic Inspiration",timing:"bonus",resource:"inspiration",cost:1,target:"ally",outOfCombat:true},
   {id:"master-help",name:"Master of Tactics · Help",feature:"Master of Tactics",timing:"bonus",target:"enemy"},
   {id:"steady-aim",name:"Steady Aim",feature:"Steady Aim",timing:"bonus"},
   {id:"bladesong",name:"Bladesong",feature:"Bladesong",timing:"bonus",resource:"bladesong",cost:1},
@@ -78,22 +103,32 @@ const definitions = [
 
 export function classActions(actor,battle) {
   battle=turnView(battle,actor);
-  return definitions.filter((entry) => hasFeature(actor,entry.feature) &&
+  return [...definitions,...abilityDefinitions].filter((entry) => hasFeature(actor,entry.feature) &&
+    (!abilityIds.has(entry.id) || abilityVisible(actor,entry)) &&
     (entry.id !== "martial-arts" || actor.classRules.unarmoredMonk) &&
     (entry.id !== "flurry-strike" || battle.flurry > 0)).map(entry=>({...entry,
+      name:entry.id === "end-wild-shape" ? "Revert · "+actor.wildShape.name : entry.name,
+      timing:entry.id === "wild-shape" && hasClassTrait(actor,"Combat Wild Shape") ? "bonus" : entry.timing,
       cost:entry.id === "astral-both" ? (actor.classRules?.featureCosts?.["Arms of the Astral Self"]?.cost ?? 1)+(actor.classRules?.featureCosts?.["Visage of the Astral Self"]?.cost ?? 1) :
         actor.classRules?.featureCosts?.[entry.feature]?.cost ?? entry.cost}));
 }
 
 function requireAction(battle,actor,definition) {
-  if (!canTakeTurn(battle,actor) || !actorIsUp(actor) || incapacitated(actor)) {
+  // Abilities flagged `outOfCombat` (Lay on Hands, Font of Magic, Arcane Recovery) work while exploring; riders such as Divine Smite
+  // ("hit" timing) follow an attack rather than a turn budget.
+  const exploring = !battle.round && definition.outOfCombat;
+  if (!actorIsUp(actor) || incapacitated(actor) || !exploring && definition.timing !== "hit" && !canTakeTurn(battle,actor)) {
     throw new Error("Use this ability on this character’s turn.");
   }
   if (battle.movement || battle.classReaction) throw new Error("Resolve the pending reaction first.");
-  if (definition.timing === "action" && battle.action) throw new Error("This character has used their action.");
-  if (definition.timing === "bonus" && battle.bonusUsed) throw new Error("This character has used their bonus action.");
-  if (definition.resource && !(actor.resources?.[definition.resource]?.current >= definition.cost)) {
-    throw new Error("Not enough "+(actor.resources?.[definition.resource]?.name ?? definition.resource)+" remaining.");
+  if (!exploring) {
+    if (definition.timing === "action" && battle.action) throw new Error("This character has used their action.");
+    if (definition.timing === "bonus" && battle.bonusUsed) throw new Error("This character has used their bonus action.");
+  }
+  if (definition.id === "wholeness" && actor.hp >= actor.maxHp) throw Error("This character is already at full hit points.");
+  const resource = definition.resource && actor.resources?.[definition.resource];
+  if (definition.resource && !resource?.unlimited && !(resource?.current >= definition.cost)) {
+    throw new Error("Not enough "+(resource?.name ?? definition.resource)+" remaining.");
   }
 }
 
@@ -109,25 +144,39 @@ function hide(battle,actor,map,random) {
   log(battle,actor.name+" hides with a Stealth check of "+result.total+".");
 }
 
+export function inspirationTarget(actor,target) {
+  return target && target.id !== actor.id && sameParty(actor,target) && actorIsUp(target) &&
+    occupies(actor) && occupies(target) && distanceFt(actor,target) <= 60 && !condition(target,"Deafened") && !target.inspiration;
+}
+
 export function useClassAction(battle,actor,id,options = {},random = Math.random) {
   battle=turnView(battle,actor);
   const definition = classActions(actor,battle).find((entry) => entry.id === id);
+  if (id === "divine-smite" && !options.target) options = {...options,target:activeSmiteWindow(battle,actor)?.creature};
   return withActionEvent(battle,actor,{action:definition?.name ?? id,kind:"ability",target:options.target?.name},
     () => resolveClassAction(battle,actor,id,options,random));
 }
 
 function resolveClassAction(battle,actor,id,options,random) {
-  const definition = classActions(actor,battle).find((entry) => entry.id === id);
+  // Abilities hidden from the hotbar (Rage while raging) still answer with their own reason instead of "no such feature".
+  const definition = classActions(actor,battle).find((entry) => entry.id === id) ??
+    abilityDefinitions.find((entry) => entry.id === id && hasFeature(actor,entry.feature));
   if (!definition) throw new Error("This character does not have that feature.");
   requireAction(battle,actor,definition);
+  if (resolveAbility(battle,actor,definition,options,random)) return;
   if (definition.attack) throw new Error("Choose a target for the unarmed strike.");
   const target = options.target;
   if (id === "flurry" && !battle.attacksMade) throw new Error("Take the Attack action first.");
   if (id === "steady-aim" && battle.spent) throw new Error("Steady Aim requires that you have not moved this turn.");
   if (id === "action-surge" && battle.actionSurged) throw new Error("Action Surge is already used this turn.");
+  if (id === "astral-body" && (!actor.astralArms || !actor.astralVisage)) throw Error("Summon both your astral arms and visage first.");
+  if (id === "bladesong" && actor.bladesong) throw Error("Bladesong is already active.");
   if (id === "bladesong" && actor.classRules.bladesongAllowed === false) throw new Error("Bladesong requires light armor or no armor and no shield.");
-  if (id === "inspire" && (!target || target.id === actor.id || target.side !== actor.side || !actorIsUp(target) ||
-      distanceFt(actor,target) > 60 || condition(target,"Deafened") || target.inspiration)) {
+  if (id === "rally" && (!target || target === actor || !sameParty(actor,target) || !actorIsUp(target) ||
+      !occupies(target) || !occupies(actor) || condition(target,"Deafened") && !canSee(battle,target,actor,options.map))) {
+    throw Error("Choose another party member who can see or hear you.");
+  }
+  if (id === "inspire" && !inspirationTarget(actor,target)) {
     throw new Error("Choose an ally within 60 ft who can hear you and has no Bardic Inspiration die.");
   }
   if (id === "master-help" && (!target || target.side === actor.side || !actorIsUp(target) ||
@@ -141,10 +190,11 @@ function resolveClassAction(battle,actor,id,options,random) {
   if (definition.resource) actor.resources[definition.resource].current -= definition.cost;
   if (definition.resource === "ki" && definition.timing === "action") battle.kiAction = true;
   if (definition.timing === "action") battle.action = "feature";
-  if (definition.timing === "bonus") battle.bonusUsed = true;
+  if (battle.round && definition.timing === "bonus") battle.bonusUsed = true;
 
   if (id === "cunning-dash" || id === "step-dash") battle.dash += speedOf(actor);
   if (id === "cunning-disengage" || id === "step-disengage") actor.disengaged = true;
+  if (id === "step-dash" || id === "step-disengage") actor.stepOfTheWind = true;
   if (id === "patient-defense") actor.dodging = true;
   if (id === "flurry") battle.flurry = 2;
   if (id === "quickened-healing") {
@@ -154,12 +204,12 @@ function resolveClassAction(battle,actor,id,options,random) {
     log(battle,actor.name+" regains "+restored+" HP with Quickened Healing ("+roll.breakdown+").");
   }
   if (id.startsWith("astral-")) {
-    if (id === "astral-arms" || id === "astral-both") {
+    if (["astral-arms","astral-both","astral-awaken"].includes(id)) {
       actor.astralArms = {expires:(battle.elapsed ?? 0)+600};
       for (const enemy of options.targets ?? []) {
         if (!actorIsUp(enemy) || !occupies(enemy) || enemy.id === actor.id || distanceFt(actor,enemy) > 10 ||
             !canSee(battle,actor,enemy,options.map)) continue;
-        const save = savingThrow(enemy,"dex",{random});
+        const save = savingThrow(enemy,"dex",{battle,random});
         const dc = actor.classRules.kiDC;
         log(battle,enemy.name+" Dexterity save "+save.total+" vs Ki DC "+dc+".");
         if (save.total < dc) {
@@ -169,9 +219,17 @@ function resolveClassAction(battle,actor,id,options,random) {
         }
       }
     }
-    if (id === "astral-visage" || id === "astral-both") actor.astralVisage = {expires:(battle.elapsed ?? 0)+600};
+    if (["astral-visage","astral-both","astral-awaken"].includes(id)) actor.astralVisage = {expires:(battle.elapsed ?? 0)+600};
+    if (id === "astral-body" || id === "astral-awaken") actor.astralBody = true;
+    if (id === "astral-awaken") actor.astralAwakened = {expires:(battle.elapsed ?? 0)+600};
+
   }
   if (id === "stillness") actor.conditions = (actor.conditions ?? []).filter((entry) => !["Charmed","Frightened"].includes(entry.name));
+  if (id === "wholeness") {
+    const restored = heal(actor,3*levelOf(actor,"Monk"));
+    captureImpact(battle,actor,{amount:restored,healing:true});
+    log(battle,actor.name+" regains "+restored+" HP with Wholeness of Body.");
+  }
   if (id === "second-wind") {
     const restored = heal(actor,rollDice("1d10+"+actor.classRules.levels.Fighter,{random,label:"Second Wind"}).total);
     captureImpact(battle,actor,{amount:restored,healing:true});
@@ -181,37 +239,68 @@ function resolveClassAction(battle,actor,id,options,random) {
     battle.action = null;
     battle.attacksMade = 0;
     battle.actionSurged = true;
+    battle.astralOnly = true;
+    battle.beastMultiattack = false;
   }
-  if (id === "inspire") target.inspiration = {faces:actor.classRules.inspirationDie,expires:(battle.elapsed ?? 0)+600};
+  if (id === "rally") {
+    const amount = rollDice("1d"+superiorityFaces(actor),{random,label:"Rally"}).total+(actor.ability.cha ?? 0);
+    if (amount > (target.tempHp ?? 0)) {
+      target.tempHp = amount;
+      target.agathys = null;
+      delete target.tempExpires;
+    }
+    log(battle,target.name+" has "+target.tempHp+" temporary HP after Rally.");
+  }
+  if (id === "inspire") target.inspiration = {id:globalThis.crypto.randomUUID(),faces:actor.classRules.inspirationDie,expires:(battle.elapsed ?? 0)+600};
   if (id === "master-help") target.helped = {side:actor.side,helper:actor.id,expiresRound:battle.round+1};
   if (id === "steady-aim") actor.steadyAim = true;
   if (id === "bladesong") actor.bladesong = {expires:(battle.elapsed ?? 0)+60};
   log(battle,actor.name+" uses "+definition.name+(target ? " on "+target.name : "")+".");
 }
 
-export function classSkillCheck(battle,actor,name,map,random = Math.random) {
-  return withActionEvent(battle,actor,{action:name+" check",kind:"check"},() => resolveSkillCheck(battle,actor,name,map,random));
+export function classSkillCheck(battle,actor,name,map,random = Math.random,inspirationChoice) {
+  return withActionEvent(battle,actor,{action:name+" check",kind:"check"},() => {
+    const result = rollClassSkillCheck(actor,name,random);
+    addInspiration(actor,result,random,inspirationChoice);
+    log(battle,actor.name+" "+name+" check — "+result.breakdown+" = "+result.total+".");
+    return result;
+  });
 }
 
-function resolveSkillCheck(battle,actor,name,map,random) {
+export function rollClassSkillCheck(actor,name,random = Math.random) {
   if (!actorIsUp(actor) || incapacitated(actor)) throw new Error("This character cannot make this check.");
   let modifier = actor.skillBonuses?.[name];
   if (!Number.isFinite(modifier)) throw new Error("Complete this skill’s modifier on the character sheet.");
   if(name === "athletics" && actor.astralArms) modifier+=Math.max(0,(actor.ability.wis ?? 0)-(actor.ability.str ?? 0));
   const astral = actor.astralVisage && ["insight","intimidation"].includes(name);
   const acrobatics = actor.bladesong && name === "acrobatics";
-  const result = d20(modifier,{advantage:Boolean(astral || acrobatics),random,label:name+" check"});
+  const raging = name === "athletics" && isRaging(actor);
+  const result = d20(modifier,{advantage:Boolean(astral || acrobatics || raging),random,label:name+" check"});
+  // Indomitable Might: a Strength check total below your Strength score becomes that score.
+  if (name === "athletics" && hasClassTrait(actor,"Indomitable Might") && Number.isFinite(actor.strength) && result.total < actor.strength) {
+    result.total = actor.strength;
+    result.breakdown += " (Indomitable Might minimum "+actor.strength+")";
+  }
   if (hasFeature(actor,"Reliable Talent") && actor.proficientSkills?.includes(name) && result.kept < 10) {
     result.total += 10-result.kept;
     result.breakdown += " (Reliable Talent minimum 10)";
   }
-  addInspiration(actor,result,random);
-  log(battle,actor.name+" "+name+" check — "+result.breakdown+" = "+result.total+".");
   return result;
 }
 
+/** Song of Rest: a Bard who is up adds one extra die of healing for everyone who finishes the short rest. */
+function songOfRest(battle,heroes,random) {
+  const dice=heroes.filter(actorIsUp).flatMap(bard=>(bard.classRules?.traits??[]).map(name=>/^Song of Rest(?: \(d(\d+)\))?$/.exec(name)).filter(Boolean)
+    .map(match=>({bard,faces:Number(match[1]??6)})));
+  if(!dice.length) return;
+  const best=dice.reduce((top,entry)=>entry.faces>top.faces?entry:top);
+  const roll=rollDice('1d'+best.faces,{random,label:'Song of Rest'});
+  for(const actor of heroes.filter(actorIsUp)) heal(actor,roll.total);
+  log(battle,best.bard.name+"’s Song of Rest restores an extra "+roll.total+" HP to the party.");
+}
+
 export function shortRestsLeft(battle){return Math.max(0,2-(battle.rest?.shortUsed??0));}
-export function restParty(battle,long = false,{advance=true,partyId}={}) {
+export function restParty(battle,long = false,{advance=true,partyId,random=Math.random}={}) {
   if (battle.round || battle.movement) throw new Error("Finish combat before resting.");
   if(!long&&!shortRestsLeft(battle))throw new Error('Both short rests are spent. Take a long rest first.');
   const heroes = battle.actors.filter((actor) => actor.side === "party" && !actor.dead &&
@@ -220,27 +309,52 @@ export function restParty(battle,long = false,{advance=true,partyId}={}) {
   battle.rest??={};battle.rest.shortUsed=long?0:(battle.rest.shortUsed??0)+1;
   for (const actor of heroes) {
     withActionEvent(battle,actor,{action:long ? "Long rest · 8 hours" : "Short rest · 1 hour",kind:"rest"},()=>{
+    if (actor.wildShape && (long || actor.wildShape.expires <= (battle.elapsed ?? 0)+3600)) endWildShape(battle,actor);
     const beforeHp=actor.hp;
     for (const pool of Object.values(actor.resources ?? {})) {
-      if (long || pool.rest === "short") pool.current = pool.maximum;
+      // Dawn pools (Vernal Bloom's charges) regain 1d3 per long rest instead of refilling.
+      if (pool.rest === "dawn") {
+        if (long && pool.current < pool.maximum) {
+          const gained = rollDice("1d3",{random,label:pool.name+" · dawn recharge"}).total;
+          pool.current = Math.min(pool.maximum,(pool.current ?? 0)+gained);
+        }
+      } else if (long || pool.rest === "short") pool.current = pool.maximum;
     }
     if (long) {
       heal(actor,actor.maxHp);
+      if (hasClassTrait(actor,"Homunculus Servant")) actor.homunculusInfusionReady = true;
       actor.tempHp=0;
       for (const pool of Object.values(actor.slots)) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
     } else if (actor.classRules?.pact && !actor.resources?.pactMagic) {
       for (const pool of Object.values(actor.slots)) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
+    }
+    if (!long && hasClassTrait(actor,"Sorcerous Restoration")) {
+      const sorcery = actor.resources?.["sorcery-points"];
+      if (sorcery) sorcery.current = Math.min(sorcery.maximum,sorcery.current+4);
     }
     if(!long)heal(actor,Math.floor(actor.maxHp/2));
     if(actor.hp>0)actor.prone=false;
     actor.reactionUsed = false;
     delete actor.astralArms;
     delete actor.astralVisage;
+    delete actor.astralBody;
+    delete actor.astralAwakened;
+    delete actor.astralEmpoweredTurn;
     delete actor.bladesong;
     delete actor.sneakTurn;
+    delete actor.relentlessUses;
+    delete actor.stepOfTheWind;
+    delete actor.smiteWindow;
+    actor.conditions=(actor.conditions??[]).filter(effect=>effect.name!==RAGE && effect.name!==RECKLESS);
+    // Arcane Recovery is spent when a short rest finishes; a long rest refills the pool and closes the window.
+    if(long) delete actor.arcaneRecoveryReady;
+    else if(hasClassTrait(actor,"Arcane Recovery") && actor.resources?.arcaneRecovery?.current>0) actor.arcaneRecoveryReady=true;
+    if(long) delete actor.naturalRecoveryReady;
+    else if(hasClassTrait(actor,"Natural Recovery") && actor.resources?.naturalRecovery?.current>0) actor.naturalRecoveryReady=true;
     log(battle,actor.name+' recovers '+(actor.hp-beforeHp)+' HP; '+(long?'long':'short')+'-rest resources refreshed.');
     });
   }
+  if(!long) songOfRest(battle,heroes,random);
   if(advance)advanceTime(battle,long ? 28800 : 3600);
   log(battle,"The party finishes a "+(long ? "long" : "short")+" rest.");
 }

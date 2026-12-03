@@ -7,6 +7,7 @@ import {hasExplored} from "./fog-memory.mjs";
 import {artworkDestination, cellAt, cellBounds, cellCenter, firstLine} from "./map-grid.mjs";
 import {actorCells,tokenSize,tokenRadius,containsCell} from './actor-space.mjs';
 import {getWallData} from "./map-walls.mjs";
+import {perfCount} from "./perf.mjs";
 
 const maxRasterEdge = 4096;
 const maxRasterPixels = 8 * 1024 * 1024;
@@ -710,6 +711,16 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   const cached=backgroundFrames.get(canvas),viewKey=[view.x,view.y,view.width,view.height,view.mapWidth,view.mapHeight,ratio].join(':');
   const layered=backgroundKey && canvas.parentElement;
   const reuse=layered && cached?.key===backgroundKey && cached.viewKey===viewKey;
+  // Profile how often a paint has to rebuild artwork+fog instead of reusing the baked
+  // background: `boardPanRebuild` is the camera exposing new pixels, `boardKeyRebuild`
+  // is a real state/art/fog change.
+  if(layered){
+    if(reuse)perfCount("boardCacheHit");
+    else {
+      perfCount("boardCacheMiss");
+      perfCount(cached && cached.key===backgroundKey ? "boardPanRebuild" : "boardKeyRebuild");
+    }
+  }
   if(!reuse){
   c.fillStyle = "#1f2b24";
   c.fillRect(left,top,width,height);
@@ -810,7 +821,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   if (fog && !layered) drawFog(c,map,fog);
 
   for (const zone of battle.spellZones ?? []) {
-    c.fillStyle = zone.name === "Darkness" ? "#160e28a8" : "#b3cad252";
+    c.fillStyle = zone.tint ?? (zone.name === "Darkness" ? "#160e28a8" : "#b3cad252");
     for (const key of zone.cells) {
       const [x,y] = key.split(":").map(Number);
       if (!fog || fog.visible.has(key) || hasExplored(fog.memory,x,y)) c.fillRect(...cellBounds(map,{x,y}));

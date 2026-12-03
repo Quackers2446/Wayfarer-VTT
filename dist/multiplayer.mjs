@@ -1,6 +1,7 @@
 import {profilePortrait} from "./profile-photo.mjs";
 import {defaultSpawn, spawnMarkers} from "./spawn-points.mjs";
 import {escape} from "./format.mjs";
+import {perfBytes, perfCount, perfEnabled, perfSample} from "./perf.mjs";
 import {DEFAULT_PARTY_ID, actorPartyId, ensureParties, partyFull, partyLabel, partyMembers, partyRosterLimit} from "./parties.mjs";
 
 const api = "/api/sessions";
@@ -97,8 +98,17 @@ export const deleteRoom=(id,revision)=>request(`${api}/${id}`,{method:'DELETE',h
 
 export const readSession = (id, after) => request(`${api}/${id}${after == null ? "" : "?after=" + after}`);
 
-export function writeSession(id, revision, state, controller) {
-  return request(`${api}/${id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({revision,state,controller})},true);
+export function writeSession(id, revision, state, controller, command) {
+  const body = JSON.stringify(command
+    ? {revision,state,controller,command:{id:command.id,createdAt:command.createdAt,intent:command.intent}}
+    : {revision,state,controller});
+  if (perfEnabled()) {
+    const bytes = new TextEncoder().encode(body).length;
+    perfCount("saves");
+    perfBytes("saveBytes", bytes);
+    perfSample("saveBytes", bytes);
+  }
+  return request(`${api}/${id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body},true);
 }
 
 export function syncSessionPlayers(id, controller, username) {

@@ -238,13 +238,34 @@ body:has(.game-main) {
   left: 8px;
   top: 8px;
   width: 66px;
-  /* Leave room for the bottom-left move preview / status text. */
-  max-height: calc(100% - 122px);
+  /* Extend to the board edge on wide layouts; narrow layouts add clearance below. */
+  max-height: calc(100% - 16px);
+  box-sizing: border-box;
+  /* Room for the final card plus the soft scroll fade at the viewport edge. */
+  padding: 0 0 26px;
   overflow: auto;
-  padding: 0;
+  overscroll-behavior: contain;
+  scroll-snap-type: y proximity;
+  /* A soft edge reads as "more below" instead of a hard cut when the rail scrolls. */
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
   border: 0;
   background: transparent;
-  scrollbar-width: thin
+  scrollbar-width: thin;
+  scrollbar-color: var(--game-line) transparent
+}
+
+.game-party::-webkit-scrollbar {
+  width: 6px
+}
+
+.game-party::-webkit-scrollbar-track {
+  background: transparent
+}
+
+.game-party::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--game-line) 85%, transparent)
 }
 
 .game-party h2 {
@@ -291,7 +312,8 @@ body:has(.game-main) {
   border: 1px solid var(--game-line);
   padding: 4px;
   background: var(--game-glass-soft);
-  box-shadow: 0 2px 7px var(--game-shadow)
+  box-shadow: 0 2px 7px var(--game-shadow);
+  scroll-snap-align: start
 }
 
 .game-character-current {
@@ -550,6 +572,28 @@ body:has(.game-main) {
 
 .game-turn-yours.game-turn-current {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-gold, #edcf90) 65%, transparent)
+}
+
+.game-turn-ready {
+  outline: 1px solid color-mix(in srgb, var(--game-gold, #edcf90) 55%, transparent)
+}
+
+.game-turn-acting {
+  outline: 1px solid color-mix(in srgb, var(--game-danger, #c45c48) 70%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--game-danger, #c45c48) 35%, transparent)
+}
+
+.game-turn-done {
+  opacity: .62
+}
+
+.game-label.is-acting {
+  color: var(--game-danger, #c45c48);
+  font-weight: 800
+}
+
+.game-label.is-done {
+  opacity: .72
 }
 
 .combat-cues {
@@ -2323,7 +2367,7 @@ body:has(.game-main) {
   }
 
   .game-party {
-    padding: 6px 3px
+    padding: 6px 3px 26px
   }
 
   .game-roster {
@@ -3224,8 +3268,8 @@ body:has(.game-main) {
     left: 5px;
     top: 6px;
     width: 56px;
-    max-height: calc(100% - 104px);
-    padding: 0
+    max-height: calc(100% - 16px);
+    padding: 0 0 26px
   }
 
   .game-avatar {
@@ -5140,8 +5184,8 @@ body:has(.game-main) {
     left: max(6px, env(safe-area-inset-left, 0px));
     top: 6px;
     width: 64px;
-    max-height: calc(100% - 104px);
-    padding: 4px 3px;
+    max-height: calc(100% - 16px);
+    padding: 4px 3px 26px;
     z-index: 5;
     box-sizing: border-box;
     overflow-x: visible;
@@ -5372,6 +5416,14 @@ body:has(.game-main) {
 
   .game-compact .map-hint {
     display: none
+  }
+}
+
+/* Narrow layouts place the map status under the rail, so keep the last card clear. */
+@media (max-width: 600px) {
+  .game-party,
+  .game-compact .game-party {
+    max-height: calc(100% - 104px)
   }
 }
 
@@ -5686,9 +5738,22 @@ body:has(.game-main) {
 }
 .casino-hand p { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px; margin:0 0 8px; }
 .casino-hand ul { display:flex; flex-wrap:wrap; gap:5px; margin:0; padding:0; list-style:none; }
+.casino-hand { border-radius:8px; padding:4px; transition:background-color .2s ease, box-shadow .2s ease; }
+.casino-hand-active { background:#ffffff12; box-shadow:inset 0 0 0 1px #ffe2a066; }
 .casino-card {
   width:38px; height:53px; padding:3px 5px; color:#292822; background:#fff3d8;
   border:1px solid #d2b87c; border-radius:5px; font-weight:700; box-shadow:0 2px 4px #102219a8;
+  transform-origin:center;
+}
+.casino-card-dealt { animation:card-deal .3s cubic-bezier(.2,.8,.3,1) var(--card-delay,0ms) both; }
+.casino-card-revealed { animation:card-reveal .42s cubic-bezier(.2,.8,.3,1) var(--card-delay,0ms) both; }
+@keyframes card-deal {
+  from { opacity:0; transform:translateY(-14px) rotate(-5deg) scale(.92); }
+  to { opacity:1; transform:none; }
+}
+@keyframes card-reveal {
+  from { opacity:.35; transform:perspective(360px) rotateY(88deg); }
+  to { opacity:1; transform:perspective(360px) rotateY(0); }
 }
 .casino-card strong { display:block; text-align:center; font-size:1.05rem; }
 .casino-card-red { color:#a12a31; }
@@ -5745,6 +5810,7 @@ body:has(.game-main) {
 @media (prefers-reduced-motion:reduce) {
   .roulette-wheel.is-spinning .roulette-rotor,.roulette-wheel.is-spinning .roulette-ball-orbit,
   .roulette-wheel.is-spinning .roulette-ball { animation:none; }
+  .casino-card-dealt,.casino-card-revealed { animation:none; }
 }
 
 #character-recovery-form {
@@ -5765,3 +5831,22 @@ body:has(.game-main) {
 .party-expedition .play-action-row { flex-wrap: wrap; }
 
 .game-top-right > [data-expedition-shortcut] .game-button-label { display: inline; }
+
+/* Bottom-left status: keep it at the very edge until the party rail reaches
+   down into that band, then step the text past the portraits. */
+.game-board-meta {
+  transition: left .16s ease
+}
+@media (max-width: 700px) {
+  .game-board-meta.game-meta-clear-party {
+    left: 68px
+  }
+}
+.game-compact .game-board-meta.game-meta-clear-party {
+  left: calc(max(6px, env(safe-area-inset-left, 0px)) + 72px)
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-board-meta {
+    transition: none
+  }
+}

@@ -1,4 +1,4 @@
-import { actorIsUp, d20, distanceFt, heal, incapacitated, lineClear, log, modifier, occupies, rollDice } from "./combat.mjs";
+import { addInspiration, actorIsUp, d20, distanceFt, heal, incapacitated, lineClear, log, modifier, occupies, rollDice } from "./combat.mjs";
 import { actorPartyId } from "./parties.mjs";
 import { withActionEvent } from "./action-events.mjs";
 import { grantInventoryItem, skillModifier, syncRewardSheets } from "./world-interactions.mjs";
@@ -38,15 +38,34 @@ export function tavernWallet(actor) {
   return Object.entries(coins).reduce((total,[unit,value]) => total + (actor.currency?.[unit] ?? 0) * value,0);
 }
 
+const spendOrder = ["cp","sp","ep","gp","pp"];
+// Change is never handed back as electrum or platinum.
+const changeOrder = ["gp","sp","cp"];
+
+/**
+ * Pay in coin the way a person would: spend the small coins first, and when a larger coin has to
+ * be broken give the change back in gold, silver and copper. Coins that aren't needed stay as
+ * they were — paying 1 sp from 10 gp leaves 9 gp 9 sp, not platinum and electrum.
+ */
 export function payTavern(actor, price, message = "You don’t have enough coin.") {
-  let balance = tavernWallet(actor);
-  if (balance < price) throw new Error(message);
-  balance -= price;
-  actor.currency = Object.fromEntries(Object.entries(coins).map(([unit,value]) => {
-    const count = Math.floor(balance / value);
-    balance %= value;
-    return [unit,count];
-  }));
+  if (tavernWallet(actor) < price) throw new Error(message);
+  const held = Object.fromEntries(spendOrder.map(unit => [unit,Math.max(0,Math.floor(Number(actor.currency?.[unit]) || 0))]));
+  let owed = price;
+  for (const unit of spendOrder) {
+    const spend = Math.min(held[unit],Math.floor(owed / coins[unit]));
+    held[unit] -= spend;
+    owed -= spend * coins[unit];
+  }
+  if (owed > 0) {
+    const unit = spendOrder.find(entry => held[entry] > 0 && coins[entry] > owed);
+    held[unit] -= 1;
+    let change = coins[unit] - owed;
+    for (const entry of changeOrder) {
+      held[entry] += Math.floor(change / coins[entry]);
+      change %= coins[entry];
+    }
+  }
+  actor.currency = {...actor.currency,...held};
 }
 
 export function creditTavern(actor, unit, amount) {
@@ -71,9 +90,11 @@ function closeEnough(battle, map, actor, target) {
 
 export const hasTavernConversation = place => Object.hasOwn(contacts,place);
 
-const tavernSupplies = ["currency","items","potions","hp"];
-export async function tavernSupplyFingerprint(actor) {
-  const data = JSON.stringify(tavernSupplies.map(field => actor[field] ?? null));
+// Supplies are account-wide goods. HP is room-local, so a tavern treatment never follows a hero into an expedition.
+const tavernSupplies = ["currency","items","potions"];
+const legacyTavernSupplies = [...tavernSupplies,"hp"];
+export async function tavernSupplyFingerprint(actor, fields = tavernSupplies) {
+  const data = JSON.stringify(fields.map(field => actor[field] ?? null));
   const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(data));
   return Array.from(new Uint8Array(bytes),byte=>byte.toString(16).padStart(2,"0")).join("");
 }
@@ -82,7 +103,12 @@ export async function applyReturnedTavernSupplies(campaignActor, hubActor, campa
   const checkpoint = hubActor.tavernCheckpoint;
   if (checkpoint?.campaignId !== campaignId || !hubActor.tavernUpdate ||
       checkpoint.update === hubActor.tavernUpdate || campaignActor.tavernUpdate === hubActor.tavernUpdate) return false;
-  if (await tavernSupplyFingerprint(campaignActor) !== checkpoint.fingerprint) {
+  // Items and gold already travel through the character record (character-sync.mjs): the owner's
+  // client merges the tavern's purchases into the expedition when it next opens it.
+  if (campaignActor.economyBase && hubActor.economyBase) return false;
+  // Checkpoints written before HP became room-local also hashed HP.
+  const [current, legacy] = await Promise.all([tavernSupplyFingerprint(campaignActor), tavernSupplyFingerprint(campaignActor,legacyTavernSupplies)]);
+  if (checkpoint.fingerprint !== current && checkpoint.fingerprint !== legacy) {
     throw new Error("This character’s supplies changed in the expedition. Finish their other session before taking more supplies from the tavern.");
   }
   for (const field of tavernSupplies) {
@@ -320,6 +346,7 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random) 
       break;
     case "cask-repair": {
       const roll = d20(modifier(actor.dex) ?? 0,{random,label:"Dexterity check"});
+      addInspiration(actor,roll,random);
       state.cask = "patched";
       result = roll.total >= 10
         ? "The wedge bites and the leak stops. Return to Nella in the kitchen."
@@ -354,6 +381,7 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random) 
     case "tally-question": {
       const [skill,dc] = id === "tally-forgery" ? ["Investigation",10] : ["Persuasion",12];
       const roll = d20(skillModifier(actor,skill),{random,label:skill + " check"});
+      addInspiration(actor,roll,random);
       state.pellPressed = true;
       if (roll.total >= dc) state.receipt = true;
       result = skill + " " + roll.total + " vs DC " + dc + ". " + (state.receipt
@@ -429,8 +457,8 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random) 
   return result;
 }
 
-export function performTavernChoice(battle,map,actor,place,id,label) {
-  const activity = () => runTavernChoice(battle,map,actor,place,id);
+export function performTavernChoice(battle,map,actor,place,id,label,random = Math.random) {
+  const activity = () => runTavernChoice(battle,map,actor,place,id,random);
   return ["bones","tally-question","tally-forgery","treatment","cask-repair"].includes(id)
     ? withActionEvent(battle,actor,{action:label,kind:"check"},activity) : activity();
 }

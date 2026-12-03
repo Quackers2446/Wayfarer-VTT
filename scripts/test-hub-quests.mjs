@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { canStand, makeActor, newBattle } from "../dist/combat.mjs";
-import { isBuiltinModule, moduleMapsOrBuiltin, ypHubMaps, cragmawHideoutMap } from "../dist/encounters.mjs";
+import { applySceneFogDefault, isBuiltinModule, mapFogDefault, moduleMapsOrBuiltin, ypHubMaps, cragmawHideoutMap } from "../dist/encounters.mjs";
 import { AMBUSH_ID, triboarAmbushMap } from "../dist/goblin-ambush.mjs";
 import { expeditionStateForParties, hubPartyQuest, hubActions, hubDepartureActions, runHubAction, seedYpHubScene, YP_FIRST, YP_SECOND } from "../dist/hub-quests.mjs";
 import { commitRoomState, travelExpedition, travelRoom } from "../dist/room-state.mjs";
@@ -79,6 +79,35 @@ const toCave = travelExpedition(expedition, structuredClone(cragmawHideoutMap));
 assert.equal(toCave.currentMap.id, "1ab");
 assert.equal(toCave.room.name, "Cragmaw Hideout", "following tracks renames the room off Triboar Trail");
 assert.equal(toCave.battle.fogEnabled, true, "Cragmaw defaults fog on");
+
+// A published Map Studio template saved fog off must not keep Cragmaw dark. The
+// default applies once per scene so a later manual toggle still survives a revisit.
+assert.equal(mapFogDefault(cragmawHideoutMap), true, "Cragmaw declares a fog default");
+assert.equal(mapFogDefault(triboarAmbushMap), false, "the ambush map keeps its own default");
+{
+  const cragmawScene = { fogEnabled: false, fogSettings: { opacity: 1 } };
+  applySceneFogDefault(cragmawHideoutMap, cragmawScene);
+  assert.equal(cragmawScene.fogEnabled, true, "the template's fog-off loses to the map default");
+  assert.equal(cragmawScene.fogDefaultApplied, true, "the default is recorded once per scene");
+  cragmawScene.fogEnabled = false; // player toggles fog off after the default applied
+  applySceneFogDefault(cragmawHideoutMap, cragmawScene);
+  assert.equal(cragmawScene.fogEnabled, false, "a later manual fog toggle is respected");
+  // A published template that cleared fog (`fog: null`) still opens Cragmaw dark on first entry ...
+  const clearedScene = { fogEnabled: false, fogCleared: true };
+  applySceneFogDefault(cragmawHideoutMap, clearedScene);
+  assert.equal(clearedScene.fogEnabled, true, "a template-cleared Cragmaw still opens with fog on");
+  assert.equal(clearedScene.fogCleared, false);
+  // ... while a fog the players cleared afterwards stays clear.
+  clearedScene.fogEnabled = false; clearedScene.fogCleared = true;
+  applySceneFogDefault(cragmawHideoutMap, clearedScene);
+  assert.equal(clearedScene.fogEnabled, false, "a scene cleared after the default applied stays clear");
+  const otherScene = { fogEnabled: false };
+  applySceneFogDefault(triboarAmbushMap, otherScene);
+  assert.equal(otherScene.fogEnabled, false, "other maps are unaffected");
+  const freshScene = {};
+  applySceneFogDefault(triboarAmbushMap, freshScene);
+  assert.equal(freshScene.fogEnabled, true, "fresh scenes still default fog on");
+}
 const fullTrail = structuredClone(expedition);
 for (let i=1; i<6; i++) fullTrail.battle.actors.push(makeActor({
   id:"party:trail-"+i,name:"Trail adventurer "+i,side:"party",hp:8,sceneKey:triboarAmbushMap.key,

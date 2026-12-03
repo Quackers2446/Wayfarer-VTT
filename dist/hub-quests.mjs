@@ -1,6 +1,7 @@
 /** Yawning Portal hub interactions, Missing Expedition quest, and expedition travel helpers. */
 
 import {gridGeometry} from "./map-grid.mjs";
+import {freshRoomVitals} from "./character-sync.mjs";
 import {sceneFields} from "./room-state.mjs";
 import { actorIsUp, canStand, distanceFt, lineClear, log, makeActor, occupies, placeToken } from "./combat.mjs";
 import { regionCells, YP_ROOF_KEY, ypHubMaps } from "./encounters.mjs";
@@ -422,6 +423,10 @@ export function expeditionStateForParties(state, plan) {
   const actors = next.battle.actors.filter(actor => !actor.dead && plan.partyIds.includes(actorPartyId(actor)));
   const ids = new Set(actors.map(actor => actor.id));
   next.battle.actors = actors;
+  // An expedition is its own room: HP, slots, resources and rests start fresh instead of
+  // inheriting the tavern's. Items, gold and XP carry over (and stay synced via the character record).
+  for (const actor of actors) freshRoomVitals(actor);
+  delete next.battle.rest;
   for (const field of ["controllers", "sheets"]) {
     next.battle[field] = Object.fromEntries(Object.entries(next.battle[field] ?? {}).filter(([id]) => ids.has(id)));
   }

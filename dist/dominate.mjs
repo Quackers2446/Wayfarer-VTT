@@ -169,3 +169,18 @@ export function runDominatedTurn(battle, map, actor, random = Math.random) {
   executeOrder(battle, map, actor, order, random);
   return true;
 }
+
+/** Channel Divinity: Turn Undead. A turned creature spends its turn fleeing the cleric and may only Dash. Returns true when handled. */
+export function runTurnedTurn(battle, map, actor) {
+  const mark = actor.conditions?.find((effect) => effect.name === 'Turned');
+  const source = mark && battle.actors.find((entry) => entry.id === mark.source);
+  if (!source || !canAct(actor)) return Boolean(mark);
+  log(battle, actor.name + ' is turned and flees from ' + source.name + '.');
+  moveAway(battle, map, actor, source);
+  if (battle.movement) return true;
+  if (!battle.action && canAct(actor)) turnAction(battle, actor, 'dash');
+  moveAway(battle, map, actor, source);
+  if (battle.movement) return true;
+  if (!battle.action && canAct(actor)) turnAction(battle, actor, 'dodge');
+  return true;
+}

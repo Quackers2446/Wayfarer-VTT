@@ -1,9 +1,11 @@
 import {applyHestiasFury} from './hestias-fury.mjs';
+import {applyVernalbloom} from './vernalbloom.mjs';
 import {xpForCR,itemFromReference} from "./encounter-rewards.mjs";
 import {weaponProperties} from './weapon-properties.mjs';
 import {cellAt, cellCenter, gridGeometry, legacyGeometry, sourceGrid, validGeometry} from "./map-grid.mjs";
 import {diceTerms, makeActor, modifier} from "./combat.mjs";
 import {enrichCharacter} from "./character-rules.mjs";
+import {economyOf, healingItems} from "./character-sync.mjs";
 import {bestiaryTokenPath, matchSpell, matchWeapon, monsterRecord, readArchive, ruleKey, spellByKey, spellKey} from "./rules-library.mjs";
 
 const types = {S:"slashing", P:"piercing", B:"bludgeoning"};
@@ -127,8 +129,8 @@ const pilotRooms = {
 
 export const roomNotes = {
   "021":"Wolves start chained to the pole. Calm (Animal Handling), free, or befriend them. Failure alerts the eastern den.",
-  "025":"Stream passage. If the lookout spots the party, water rushes through here (Str DC 10 or be swept).",
-  "029":"Goblin lookout. If he sees the party, he signals the twin pools and floods the passage.",
+  "025":"Western Passage: rubble and steep escarpments make it difficult terrain. The ledge between the escarpments is fragile — more than 100 lb on it sends the mass tumbling east (DC 10 Dex save, 2d6 bludgeoning, prone on a failure).",
+  "029":"Goblin lookout on the bridge, out of the water. If he sees the party, he signals the twin pools and a flood surges down the whole tunnel from the pools to the cave mouth (DC 10 Dex to get clear near the passage or kennel steps, then DC 15 Str to hold on; failure is prone, 1d6 bludgeoning, washed to the cave mouth).",
   "02f":"Sildar starts bound, unarmed, and at 1 hit point.",
 };
 
@@ -248,23 +250,6 @@ function attackFromSheet(item) {
   return weaponProperties({...result,...Object.fromEntries(['finesse','rangedWeapon','weaponPropertiesEdited','baseWeapon','note','reach','normalRange','longRange'].filter(key=>item[key]!=null).map(key=>[key,item[key]]))});
 }
 
-function healingItems(items) {
-  const strengths = {
-    "potion of healing":"2d4+2", "healing potion":"2d4+2",
-    "potion of greater healing":"4d4+4", "greater healing potion":"4d4+4",
-    "potion of superior healing":"8d4+8", "superior healing potion":"8d4+8",
-    "potion of supreme healing":"10d4+20", "supreme healing potion":"10d4+20",
-  };
-  return items.flatMap((item) => {
-    const {name, quantity} = item;
-    const override = /^healing potions?\s*\(([^)]+)\)$/i.exec(name)?.[1];
-    const formula = (item.formula && diceTerms(item.formula) ? item.formula : null)
-      ?? (override && diceTerms(override) ? override : null)
-      ?? strengths[ruleKey(name)];
-    return formula && quantity > 0 ? [{name, quantity, formula}] : [];
-  });
-}
-
 export function partyActor(record) {
   const character = enrichCharacter(record);
   const speed = /^\d+(?:\s*ft\.?)?$/i.test(character.speed) ? Number.parseInt(character.speed,10) : null;
@@ -317,7 +302,9 @@ export function partyActor(record) {
       name:"Unarmed Strike",bonus:ability+character.proficiency,damage,type:"bludgeoning",reach:5,unarmed:true,monkWeapon:true,
     });
   }
-  return applyHestiasFury(makeActor({
+  // `economyBase` is the last items/gold/XP this room and the account record agreed on (see character-sync.mjs).
+  return applyVernalbloom(applyHestiasFury(makeActor({
+    economyBase:economyOf(character),
     strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp:character.xp ?? 0,
     id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name, ac:character.ac, tokenImage:character.tokenImage,
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
@@ -335,7 +322,7 @@ export function partyActor(record) {
     slots:{...Object.fromEntries(spells.filter((spell) => spell.level).map((spell) =>
       [spell.level,{current:null,maximum:null}])), ...structuredClone(character.spellSlots ?? {})},
     spellAbility, spellDC:character.spellDC, spellAttack:character.spellAttack, level:character.level,
-  }));
+  })));
 }
 
 export function monsterAttack(action) {
@@ -587,6 +574,8 @@ export const cragmawHideoutMap = {
   id: "1ab",
   title: "Cragmaw Hideout",
   caption: "Goblin Arrows",
+  /** Fog of war belongs on for this dungeon unless its scene explicitly cleared fog. */
+  fogDefault: true,
   asset: "adventure/LMoP/Cragmaw Hideout.webp",
   artist: "Mike Schley",
   width: 4937,
@@ -602,6 +591,34 @@ export const cragmawHideoutMap = {
 };
 
 /**
+ * Maps whose fog of war defaults on even when a Map Studio template saved it off or cleared it.
+ * Once the default has been applied to a scene, its fog setting belongs to the players.
+ */
+export function mapFogDefault(map) {
+  if (!map) return false;
+  if (map.fogDefault === true) return true;
+  if (map.module === "LMoP" && map.id === "1ab") return true;
+  return /cragmaw\s*hideout/i.test(String(map.key ?? ""));
+}
+
+/**
+ * Fog defaults on for fresh scenes. Maps with an authored fog default (Cragmaw Hideout) turn on
+ * even when a saved Map Studio template left fog off or cleared it. The decision is recorded once
+ * per scene so a later manual toggle, persisted in the scene, is respected on the next visit.
+ */
+export function applySceneFogDefault(map, scene) {
+  if (!scene) return scene;
+  if (mapFogDefault(map) && scene.fogDefaultApplied !== true) {
+    scene.fogEnabled = true;
+    scene.fogCleared = false;
+    scene.fogDefaultApplied = true;
+  } else if (scene.fogEnabled == null) {
+    scene.fogEnabled = true;
+  }
+  return scene;
+}
+
+/**
  * Prefer the full archive Cragmaw map (regions + roster hooks). The stub alone cannot
  * populate goblins/Sildar because authored rooms use 5etools area ids (021, 02f, …).
  */
@@ -613,7 +630,10 @@ export async function resolveExpeditionMap(destination) {
     const maps = await moduleMaps("LMoP");
     const full = maps.find((entry) => entry.id === "1ab" && !/\(player\)/i.test(entry.title ?? ""))
       ?? maps.find((entry) => /cragmaw\s*hideout/i.test(entry.title ?? "") && !/player/i.test(entry.title ?? ""));
-    if (full?.regions?.length > 1) return structuredClone(full);
+    if (full?.regions?.length > 1) {
+      // The archive map replaces the stub but keeps the authored fog default.
+      return {...structuredClone(full), ...(mapFogDefault(stub) ? {fogDefault: true} : {})};
+    }
   } catch {
     // Archive missing or unreadable — keep the stub.
   }

@@ -1,0 +1,141 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>pending</title>
+<body>
+<div id="root"></div>
+<script type="module">
+import { gameScreen, patchGameScreen } from '../dist/game-screen.mjs';
+import { newBattle } from '../dist/combat.mjs';
+import { trainingActors, trainingMap } from '../dist/encounters.mjs';
+
+const fail = (message) => { document.title = 'SOFT_RENDER_FAIL: ' + message; };
+window.addEventListener('error', (event) => fail(event.message));
+window.addEventListener('unhandledrejection', (event) => fail(String(event.reason)));
+
+try {
+  const battle = { ...newBattle(), actors: trainingActors() };
+  const base = {
+    map: trainingMap, battle, roomName: 'Soft QA', saveStatus: 'Saved',
+    selected: battle.actors[0], party: battle.actors.filter((actor) => actor.side === 'party'),
+    category: 'move', actions: '', tacticalTools: '', status: 'old status', logOpen: true,
+    logHistory: ['Round 1 begins.', 'Ada advances.'],
+    eventLogMode: 'expanded', eventLogPlacement: 'separate', toolsOpen: false, storyOpen: false,
+    storyContent: '', canAct: true, controllers: {}, controller: 'qa-player', hotbar: '',
+    resourceControls: '', destination: '', adventureName: '', hasToken: true, tableOpen: false,
+    tableContent: '', shared: true, visibleInitiative: null, players: [],
+    compact: false, actionsSheetOpen: true,
+  };
+  const root = document.getElementById('root');
+  root.innerHTML = gameScreen(base);
+
+  const board = root.querySelector('.board-frame');
+  const canvas = root.querySelector('.board-raster');
+  const cues = root.querySelector('.combat-cues');
+  const chatSlot = root.querySelector('.game-chat-slot');
+  const voiceSlot = root.querySelector('.game-voice-slot');
+  const voiceChannel = root.querySelector('.game-voice-channel-slot');
+  const liveLog = root.querySelector('.game-live-log');
+  const completeLog = root.querySelector('.game-complete-log');
+  const mapControls = root.querySelector('.map-controls');
+  if (!board || !canvas || !cues || !chatSlot || !voiceSlot || !voiceChannel || !liveLog || !completeLog || !mapControls) {
+    throw new Error('initial screen missing nodes');
+  }
+  board.dataset.liveBoard = '1';
+  canvas.width = 137;
+  mapControls.dataset.liveControls = '1';
+  const chatInput = document.createElement('textarea');
+  chatInput.id = 'chat-input';
+  chatSlot.append(chatInput);
+  chatInput.focus();
+  if (document.activeElement !== chatInput) throw new Error('chat input did not take focus');
+  let chatBlurred = false;
+  chatInput.addEventListener('blur', () => { chatBlurred = true; });
+  const voiceMarker = document.createElement('b');
+  voiceMarker.id = 'voice-marker';
+  voiceSlot.append(voiceMarker);
+  const channelMarker = document.createElement('u');
+  channelMarker.id = 'channel-marker';
+  voiceChannel.append(channelMarker);
+  const feedMarker = document.createElement('em');
+  feedMarker.id = 'feed-marker';
+  liveLog.append(feedMarker);
+  const firstLogLine = completeLog.children[0];
+
+  const sticky = new Set([board, canvas, cues, chatSlot, chatInput, mapControls]);
+  const moved = [];
+  const trackMove = (label, node) => {
+    if (sticky.has(node) || [...sticky].some((entry) => node instanceof Node && node.contains?.(entry))) {
+      moved.push(label);
+    }
+  };
+  const removeChild = Node.prototype.removeChild;
+  const insertBefore = Node.prototype.insertBefore;
+  const appendChild = Node.prototype.appendChild;
+  Node.prototype.removeChild = function (child) {
+    trackMove('removeChild', child);
+    return removeChild.call(this, child);
+  };
+  Node.prototype.insertBefore = function (node, child) {
+    if (this.contains(node)) trackMove('insertBefore', node);
+    return insertBefore.call(this, node, child);
+  };
+  Node.prototype.appendChild = function (node) {
+    if (this.contains(node)) trackMove('appendChild', node);
+    return appendChild.call(this, node);
+  };
+
+  const next = {
+    ...base, saveStatus: 'Offline', status: 'ally moved',
+    logHistory: ['Round 1 begins.', 'Ada advances.', 'Boris strikes.'],
+    party: base.party.map((actor) => actor.id === base.party[0].id ? { ...actor, hp: Math.max(1, actor.hp - 1) } : actor),
+  };
+  const template = document.createElement('template');
+  template.innerHTML = gameScreen(next);
+  if (!patchGameScreen(root, template.content)) throw new Error('patch returned false');
+  Node.prototype.removeChild = removeChild;
+  Node.prototype.insertBefore = insertBefore;
+  Node.prototype.appendChild = appendChild;
+
+  if (moved.length) throw new Error('sticky node moved: ' + moved.join(', '));
+  if (chatBlurred) throw new Error('chat input blurred during patch');
+  if (root.querySelector('.board-frame') !== board) throw new Error('board frame was replaced');
+  if (board.dataset.liveBoard !== '1') throw new Error('board frame state was lost');
+  if (root.querySelector('.board-raster') !== canvas || canvas.width !== 137) throw new Error('canvas was replaced');
+  if (root.querySelector('.combat-cues') !== cues) throw new Error('cue layer was replaced');
+  if (root.querySelector('.game-chat-slot') !== chatSlot) throw new Error('chat slot was replaced');
+  if (document.activeElement !== chatInput) throw new Error('chat input lost focus');
+  if (root.querySelector('.game-voice-slot') !== voiceSlot || !voiceSlot.querySelector('#voice-marker')) throw new Error('voice slot was lost');
+  if (root.querySelector('.game-voice-channel-slot') !== voiceChannel || !voiceChannel.querySelector('#channel-marker')) {
+    throw new Error('voice channel was replaced');
+  }
+  if (root.querySelector('.game-live-log') !== liveLog || !liveLog.querySelector('#feed-marker')) {
+    throw new Error('live activity feed was replaced');
+  }
+  if (root.querySelector('.map-controls') !== mapControls) throw new Error('map controls were replaced');
+  if (root.querySelector('.game-complete-log')?.children[0] !== firstLogLine) {
+    throw new Error('expanded activity history rebuilt instead of appending');
+  }
+  if (root.querySelector('.game-complete-log')?.children.length !== 3) {
+    throw new Error('expanded activity history did not append the new line');
+  }
+  if (root.querySelector('#game-map-status').textContent !== 'ally moved') throw new Error('status did not update');
+  if (!root.querySelector('.game-save-status')?.textContent.includes('Offline')) throw new Error('save status did not update');
+
+  const defeated = document.createElement('template');
+  defeated.innerHTML = gameScreen({ ...next, defeated: true });
+  if (!patchGameScreen(root, defeated.content)) throw new Error('defeated patch returned false');
+  if (!root.querySelector('.game-defeated')) throw new Error('defeated panel did not appear');
+  if (root.querySelector('.board-frame') !== board) throw new Error('board lost after defeated patch');
+  if (chatBlurred) throw new Error('chat input blurred during defeated patch');
+
+  const restored = document.createElement('template');
+  restored.innerHTML = gameScreen(next);
+  if (!patchGameScreen(root, restored.content)) throw new Error('restore patch returned false');
+  if (root.querySelector('.game-defeated')) throw new Error('defeated panel did not clear');
+
+  document.title = 'SOFT_RENDER_OK';
+} catch (error) {
+  fail(error.message);
+}
+</script>
+</body>

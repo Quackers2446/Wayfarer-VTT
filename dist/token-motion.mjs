@@ -1,7 +1,7 @@
 const same=(a,b)=>a && b && a.x===b.x && a.y===b.y;
 export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches) {
   const positions=new Map(),labels=new Map(),tracks=new Map(),last=new Map();
-  let scope,cursor=0,frame;
+  let scope,cursor=0,frame,labelTimer;
   function sample(track,time) {
     const t=Math.max(0,Math.min(1,(time-track.started)/track.duration));
     // Ease into a stride and slow before stopping without pausing at each grid square.
@@ -19,11 +19,28 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
       positions.set(id,sample(track,time).point);
       if(time>=track.started+track.duration) tracks.delete(id);
     }
-    for(const [id,label] of labels) if(time>=label.until) labels.delete(id);
     onFrame();
-    if(tracks.size || labels.size) frame=requestAnimationFrame(tick);
+    if(tracks.size) frame=requestAnimationFrame(tick);
   }
-  function reset() {cancelAnimationFrame(frame);frame=undefined;positions.clear();tracks.clear();last.clear();labels.clear();cursor=0;scope=undefined;}
+  // A movement label is static once painted. Keep one timer for its expiry instead of
+  // holding the animation loop open just to redraw the same label for ~1 s after a stop.
+  function flushLabels(time=now()) {
+    labelTimer=undefined;
+    let expired=false;
+    for(const [id,label] of labels) if(time>=label.until){labels.delete(id);expired=true;}
+    if(expired && frame===undefined) onFrame();
+    armLabels();
+  }
+  function armLabels() {
+    clearTimeout(labelTimer);labelTimer=undefined;
+    let deadline=Infinity;
+    for(const label of labels.values()) deadline=Math.min(deadline,label.until);
+    if(deadline===Infinity) return;
+    labelTimer=setTimeout(flushLabels,Math.max(0,deadline-now()));
+    // Tests and background tabs must not be held open by a label timer.
+    labelTimer.unref?.();
+  }
+  function reset() {cancelAnimationFrame(frame);frame=undefined;clearTimeout(labelTimer);labelTimer=undefined;positions.clear();tracks.clear();last.clear();labels.clear();cursor=0;scope=undefined;}
   return {
     positions,labels,reset,
     moving: id => tracks.has(id),
@@ -72,7 +89,8 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
       }
       for(const id of last.keys()) if(!live.has(id)) {last.delete(id);positions.delete(id);tracks.delete(id);labels.delete(id);}
       cursor=latest;
-      if((tracks.size || labels.size) && frame===undefined) frame=requestAnimationFrame(tick);
+      armLabels();
+      if(tracks.size && frame===undefined) frame=requestAnimationFrame(tick);
     },
   };
 }

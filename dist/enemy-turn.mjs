@@ -2,8 +2,10 @@ import {
   actorIsUp, approachPath, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, lineClear,
   log, moveLeft, moveToken, occupies, opportunity, resolveOpportunity, rollStrike, speedOf, turnAction,
 } from "./combat.mjs";
-import {runDominatedTurn} from "./dominate.mjs";
+import {ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
+import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
 import {overlaps} from './actor-space.mjs';
+import {checkWesternLedge} from "./western-passage.mjs";
 
 const canAct = (actor) => actorIsUp(actor) && occupies(actor);
 const weaponRange = (weapon) => weapon.normalRange || weapon.reach || 5;
@@ -26,7 +28,7 @@ export function enemyTurnPending(battle) {
   // Dead PCs must not freeze initiative — auto-skip their cursor slot.
   if (actor?.dead) return true;
   // Befriended kennel wolves act automatically on the party's side.
-  if (actor?.kennelAlly) return true;
+  if (ownInitiativeAlly(actor)) return true;
   if (unclaimedParty(battle, actor)) return true;
   return actor?.side === "hostile" || (actor?.side === "party" &&
     (incapacitated(actor) && (!waitingForSave(actor) || battle.deathRolled) || actor.stable && !actorIsUp(actor)));
@@ -64,6 +66,7 @@ function approach(battle, map, actor, targets, weapons) {
 function enemyTurn(battle, map, actor, heroes, random) {
   if (!canAct(actor) || incapacitated(actor)) return;
   if (runDominatedTurn(battle, map, actor, random)) return;
+  if (runTurnedTurn(battle, map, actor)) return;
   if (actor.prone && speedOf(actor) && moveLeft(battle,actor) >= speedOf(actor)/2) {
     turnAction(battle,actor,"stand");
   }
@@ -123,7 +126,7 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       continue;
     }
     const heroes = battle.actors.filter(({side}) => side === "party");
-    if (!heroes.some((actor) => occupies(actor) && (actorIsUp(actor) || waitingForSave(actor)))) {
+    if (!heroes.some((actor) => !actor.homunculusOwner && occupies(actor) && (actorIsUp(actor) || waitingForSave(actor)))) {
       endInitiative(battle);
       const message = heroes.length ? "The party can no longer continue." : "Add a party member to start combat.";
       log(battle,message);
@@ -135,6 +138,13 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       continue;
     }
     if (!battle.actors.some((actor) => actor.side === "hostile" && battle.order.includes(actor.id) && canAct(actor))) break;
+    if (actor?.homunculusOwner) {
+      runHomunculusTurn(battle,map,actor,random);
+      lastEnemy = actor.name;
+      if (battle.movement || battle.classReaction) break;
+      endTurn(battle,random,actor);
+      continue;
+    }
     if (actor?.kennelAlly && actor.side === "party") {
       const foes = battle.actors.filter((entry) => entry.side === "hostile" && canAct(entry));
       enemyTurn(battle, map, actor, foes, random);
@@ -150,6 +160,7 @@ export function runEnemyTurns(battle, map, random = Math.random) {
     }
     if (actor?.side === "hostile") {
       enemyTurn(battle,map,actor,heroes,random);
+      checkWesternLedge(battle,map,actor,random);
       lastEnemy = actor.name;
       if (battle.movement || battle.classReaction) break;
     } else if (!incapacitated(actor) && (!actor?.stable || actorIsUp(actor))) break;

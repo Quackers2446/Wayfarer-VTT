@@ -5,11 +5,11 @@ export function awardDefeatXP(battle,victim,killer,writeLog){
   if(!battle.round || victim.side!=='hostile' || victim.xpAwarded || !victim.dead)return;
   victim.xpAwarded=true;
   const ids=battle.encounterParticipants ?? battle.order;
-  const party=battle.actors.filter(actor=>actor.side==='party' && ids.includes(actor.id)).sort((a,b)=>a.id.localeCompare(b.id));
+  const party=battle.actors.filter(actor=>actor.side==='party' && !actor.homunculusOwner && ids.includes(actor.id)).sort((a,b)=>a.id.localeCompare(b.id));
   const total=Number.isFinite(victim.rewardXp)?victim.rewardXp:xpForCR(victim.cr);if(!total || !party.length)return;
   const base=Math.floor(total/party.length),remainder=total%party.length,awards=[];
   for(const [index,actor] of party.entries()){
-    const share=base+(index<remainder?1:0),bonus=actor.id===killer?.id?Math.floor(share*.2):0,gained=share+bonus;
+    const share=base+(index<remainder?1:0),bonus=actor.id===(killer?.homunculusOwner ?? killer?.id)?Math.floor(share*.2):0,gained=share+bonus;
     actor.xp=(Number(actor.xp)||0)+gained;actor.earnedXp=(actor.earnedXp??0)+gained;
     actor.rewardsRevision=(actor.rewardsRevision??0)+1;awards.push({actor:actor.id,name:actor.name,xp:gained,bonus});
   }

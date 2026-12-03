@@ -14,3 +14,8 @@
 .game-board-meta .map-controls{position:absolute;right:var(--message-controls-right,0px);bottom:0;margin-left:0}
 .game-board-meta>div:first-child{position:static;align-self:flex-end}
 .game-event-header .panel-move{cursor:grab;font-size:19px;justify-content:center}.game-event-header .panel-reset{font-size:18px;justify-content:center}
+.trade-panel{display:grid;gap:7px}.trade-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.trade-panel h4{margin:0 0 4px;font-size:.82rem;text-transform:uppercase;letter-spacing:.04em;color:#b9c8b6}
+.trade-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:3px 0}.trade-row input{width:64px}
+.trade-their-offer ul{margin:0;padding-left:18px}.trade-status{margin:0}.trade-start{margin-top:8px}.trade-start p{margin:0 0 4px}
+.world-loot li .button{margin-left:6px}

@@ -1,5 +1,8 @@
 /** Live WebSocket channel for a shared room. Falls back to HTTP polls when disconnected. */
 
+import { perfBytes, perfCount, perfEnabled, perfSample } from "./perf.mjs";
+import { STATE_PATCH_PROTOCOL } from "./state-patch.mjs";
+
 const api = "/api/sessions";
 
 export function sessionLiveUrl(sessionId, controller) {
@@ -13,6 +16,7 @@ export function sessionLiveUrl(sessionId, controller) {
  *   sessionId: string,
  *   controller: string,
  *   onState?: (msg: object) => void,
+ *   onPatch?: (msg: object) => void,
  *   onPlayers?: (players: object[]) => void,
  *   onVoice?: (msg: object) => void,
  *   onChat?: (messages: object[]) => void,
@@ -24,6 +28,7 @@ export function connectSessionLive(options) {
     sessionId,
     controller,
     onState,
+    onPatch,
     onPlayers,
     onVoice,
     onChat,
@@ -67,10 +72,28 @@ export function connectSessionLive(options) {
   }
 
   function handleMessage(event) {
+    let bytes = 0;
+    if (perfEnabled()) {
+      perfCount("wsMessages");
+      if (typeof event.data === "string") {
+        bytes = new TextEncoder().encode(event.data).length;
+        perfBytes("wsBytes", bytes);
+        perfSample("wsBytes", bytes);
+      }
+    }
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
     if (!msg || typeof msg !== "object") return;
-    if (msg.type === "state") onState?.(msg);
+    if (msg.type === "state") {
+      if (bytes) perfSample("stateBytes", bytes);
+      perfCount("wsState");
+      onState?.(msg);
+    }
+    else if (msg.type === "patch") {
+      if (bytes) perfSample("patchBytes", bytes);
+      perfCount("wsPatch");
+      onPatch?.(msg);
+    }
     else if (msg.type === "players") onPlayers?.(msg.players || []);
     else if (msg.type === "voice") onVoice?.(msg);
     else if (msg.type === "chat") onChat?.(msg.messages || []);
@@ -91,7 +114,7 @@ export function connectSessionLive(options) {
     socket.addEventListener("open", () => {
       attempt = 0;
       status("open");
-      send({ type: "hello", voice: lastVoice || undefined });
+      send({ type: "hello", protocols: [STATE_PATCH_PROTOCOL], voice: lastVoice || undefined });
       heartbeatTimer = setInterval(() => {
         // App-level heartbeat (auto ping/pong also keeps hibernation happy).
         if (socket?.readyState === WebSocket.OPEN) {

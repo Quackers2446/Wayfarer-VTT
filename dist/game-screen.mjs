@@ -33,7 +33,7 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
     return `<div class="game-character ${character.id === selected?.id ? "game-character-current" : ""} ${claimState}">
       <button type="button" class="game-portrait" id="game-portrait-${id}" data-play="party-portrait" data-id="${id}"
         aria-label="${selectable?'Select':'Inspect'} ${name}" aria-pressed="${selectedHere}" aria-keyshortcuts="Shift+Enter"
-        title="${escape(hint+' · '+character.hp+'/'+character.maxHp+' HP'+(allyNpc ? ' · Ally (AI)' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
+        title="${escape(character.name+' · '+hint+' · '+character.hp+'/'+character.maxHp+' HP'+(allyNpc ? ' · Ally (AI)' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
         <span class="game-avatar palette-${index%4}" aria-hidden="true">
           <span data-token-initial>${escape(initials)}</span><canvas data-creature-portrait="${id}" hidden></canvas>
         </span>
@@ -113,6 +113,15 @@ function characterRecoveryPanel(recovery, stranded, status, busy, hub) {
   </div></aside>`;
 }
 
+function sharedTurnPhase(battle, actor) {
+  if (!actor || !battle.round) return "";
+  if (battle.classReaction?.actor === actor.id) return "acting";
+  if (battle.movement?.actor === actor.id) return "acting";
+  if (battle.sharedEnded?.[actor.id]) return "done";
+  if (canTakeTurn(battle, actor) && actorIsUp(actor)) return "ready";
+  return "";
+}
+
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
@@ -127,14 +136,22 @@ export function gameScreen({
   const movers = movementGroup(battle);
   const readyMine = new Set(yourReadyIds);
   const reacting=Boolean(battle.classReaction);
-  const movingEarly = active && selected && !canTakeTurn(battle,selected) && !reacting && !yourTurn;
+  const actingActor = battle.classReaction
+    ? battle.actors.find((entry) => entry.id === battle.classReaction.actor)
+    : battle.movement
+      ? battle.actors.find((entry) => entry.id === battle.movement.actor)
+      : null;
+  const selectedPhase = sharedTurnPhase(battle, selected);
+  const movingEarly = active && selected && !canTakeTurn(battle,selected) && !reacting && !yourTurn && selectedPhase !== "acting";
   const enemyTurn = active && selected?.side === "hostile";
   const phaseLabel = !active ? "Exploring"
     : yourTurn ? `Your turn · Round ${battle.round}`
     : (battle.combatKind === "pvp" ? "PvP · Round " : "Combat · Round ") + battle.round;
-  const turnLabel = reacting ? "Reaction · Deflect Missiles"
+  const turnLabel = reacting ? `Acting · ${actingActor?.name ?? "Reaction"}`
+    : selectedPhase === "acting" ? `Acting · ${selected?.name ?? "Move"}`
+    : selectedPhase === "done" ? "Done"
     : enemyTurn ? "Enemy turn · game controlled"
-    : yourTurn ? (sharedTurnGroup(battle).length > 1 ? "Your turn · shared" : "Your turn")
+    : selectedPhase === "ready" || yourTurn ? (sharedTurnGroup(battle).length > 1 ? "Ready · shared" : "Ready")
     : movingEarly ? "Waiting for next turn"
     : active ? (sharedTurnGroup(battle).length > 1 ? "Shared turn" : "Current turn")
     : "Selected character";
@@ -188,12 +205,16 @@ export function gameScreen({
         ${shared ? `<div class="game-voice-channel-slot"></div>` : ""}
         ${active ? `<div class="game-initiative" aria-label="Initiative order">${battle.order.filter((id) => !visibleInitiative || visibleInitiative.has(id)).map((id) => {
           const actor = battle.actors.find((entry) => entry.id === id);
+          if (!actor) return "";
           const yours = readyMine.has(actor.id);
-          return actor ? `<span class="game-turn ${actor.id === turn?.id ? "game-turn-current" : movers.includes(actor) ? "game-turn-shared" : ""}${yours ? " game-turn-yours" : ""} ${actor.side === "hostile" ? "game-turn-hostile" : ""}"
-            title="${escape(actor.name)}${yours ? " · your turn" : ""}"><span class="game-turn-portrait" aria-hidden="true">
+          const phase = sharedTurnPhase(battle, actor);
+          const phaseMark = phase === "ready" ? " · Ready" : phase === "acting" ? " · Acting" : phase === "done" ? " · Done" : "";
+          const reactionMark = battle.classReaction?.actor === actor.id ? " · reaction pending" : "";
+          return `<span class="game-turn ${actor.id === turn?.id ? "game-turn-current" : movers.includes(actor) ? "game-turn-shared" : ""}${yours ? " game-turn-yours" : ""}${phase ? ` game-turn-${phase}` : ""} ${actor.side === "hostile" ? "game-turn-hostile" : ""}"
+            title="${escape(actor.name)}${yours ? " · your turn" : ""}${phaseMark}${reactionMark}" data-turn-phase="${phase || "idle"}"><span class="game-turn-portrait" aria-hidden="true">
               <span data-token-initial>${escape(actor.marker ?? actor.name.charAt(0))}</span>
               <canvas data-creature-portrait="${escape(actor.id)}" hidden></canvas>
-            </span><small>${actor.initiativeRoll}</small></span>` : "";
+            </span><small>${actor.initiativeRoll}</small></span>`;
         }).join("")}</div>` : ""}
         ${mapViewport(map,true)}
         <div class="combat-cues" aria-live="polite" aria-atomic="true"></div>
@@ -223,7 +244,7 @@ export function gameScreen({
     <footer class="game-hud" aria-busy="${busy}">
       <div class="game-hud-top">
         <div class="game-active">
-          <span class="game-label${yourTurn ? " is-your-turn" : ""}">${escape(turnLabel)}</span>
+          <span class="game-label${yourTurn || selectedPhase === "ready" ? " is-your-turn" : ""}${selectedPhase === "acting" ? " is-acting" : ""}${selectedPhase === "done" ? " is-done" : ""}" data-turn-phase="${selectedPhase || (active ? "idle" : "explore")}">${escape(turnLabel)}</span>
           <strong>${escape(selected?.name ?? "Choose a party member")}</strong>
           ${(() => {
             const conc = selected ? concentrationRemaining(battle, selected) : null;
@@ -282,4 +303,264 @@ export function gameScreen({
       </div>
     </div>` : ""}
   </section>`;
+}
+
+function syncCompleteLog(liveOl, nextOl) {
+  const liveKeys = [...liveOl.children].map((li) => li.textContent);
+  const nextKeys = [...nextOl.children].map((li) => li.textContent);
+  if (liveKeys.length === nextKeys.length && liveKeys.every((key, i) => key === nextKeys[i])) return;
+
+  let removed = -1;
+  for (let drop = 0; drop <= liveKeys.length; drop++) {
+    const kept = liveKeys.length - drop;
+    if (kept > nextKeys.length) continue;
+    if (liveKeys.slice(drop).every((key, i) => key === nextKeys[i])) {
+      removed = drop;
+      break;
+    }
+  }
+  if (removed < 0) {
+    liveOl.replaceChildren(...[...nextOl.children].map((li) => li.cloneNode(true)));
+    return;
+  }
+  for (let i = 0; i < removed; i++) liveOl.firstElementChild?.remove();
+  for (let i = liveOl.childElementCount; i < nextKeys.length; i++) {
+    liveOl.append(nextOl.children[i].cloneNode(true));
+  }
+}
+
+function patchActivityHome(liveHome, nextHome) {
+  if (liveHome.dataset.activityPlacement !== nextHome.dataset.activityPlacement) {
+    liveHome.dataset.activityPlacement = nextHome.dataset.activityPlacement;
+  }
+  const liveSlot = liveHome.querySelector(".game-event-slot");
+  const nextSlot = nextHome.querySelector(".game-event-slot");
+  if (!liveSlot || !nextSlot) {
+    const liveLog = liveHome.querySelector(".game-live-log");
+    liveHome.replaceChildren(...nextHome.childNodes);
+    if (liveLog) {
+      const slot = liveHome.querySelector(".game-live-log");
+      if (slot) slot.replaceWith(liveLog);
+    }
+    return;
+  }
+  if (liveSlot.dataset.logMode !== nextSlot.dataset.logMode) {
+    const liveLog = liveSlot.querySelector(".game-live-log");
+    liveSlot.replaceWith(nextSlot);
+    if (liveLog) {
+      const slot = nextSlot.querySelector(".game-live-log");
+      if (slot) slot.replaceWith(liveLog);
+    }
+    return;
+  }
+
+  const liveHeader = liveSlot.querySelector(".game-event-header");
+  const nextHeader = nextSlot.querySelector(".game-event-header");
+  if (liveHeader && nextHeader) liveHeader.replaceWith(nextHeader);
+
+  const liveBody = liveSlot.querySelector(".game-event-body");
+  const nextBody = nextSlot.querySelector(".game-event-body");
+  if (!liveBody || !nextBody) return;
+  liveBody.hidden = nextBody.hidden;
+  liveBody.toggleAttribute("hidden", nextBody.hasAttribute("hidden"));
+
+  const liveLog = liveBody.querySelector(".game-live-log");
+  const nextLog = nextBody.querySelector(".game-live-log");
+  if (liveLog && nextLog) {
+    liveLog.hidden = nextLog.hidden;
+    liveLog.toggleAttribute("hidden", nextLog.hasAttribute("hidden"));
+  }
+
+  const liveOl = liveBody.querySelector(".game-complete-log");
+  const nextOl = nextBody.querySelector(".game-complete-log");
+  if (liveOl && nextOl) {
+    liveOl.hidden = nextOl.hidden;
+    liveOl.toggleAttribute("hidden", nextOl.hasAttribute("hidden"));
+    syncCompleteLog(liveOl, nextOl);
+  }
+}
+
+function patchBoardMeta(liveMeta, nextMeta) {
+  if (!liveMeta || !nextMeta) return false;
+  const livePreview = liveMeta.querySelector("#game-move-preview");
+  const nextPreview = nextMeta.querySelector("#game-move-preview");
+  if (livePreview && nextPreview) livePreview.textContent = nextPreview.textContent;
+  const liveStatus = liveMeta.querySelector("#game-map-status");
+  const nextStatus = nextMeta.querySelector("#game-map-status");
+  if (liveStatus && nextStatus) liveStatus.textContent = nextStatus.textContent;
+  const liveHint = liveMeta.querySelector(".map-hint");
+  const nextHint = nextMeta.querySelector(".map-hint");
+  if (liveHint && nextHint && liveHint.outerHTML !== nextHint.outerHTML) liveHint.replaceWith(nextHint);
+
+  const liveControls = liveMeta.querySelector(".map-controls");
+  const nextControls = nextMeta.querySelector(".map-controls");
+  if (liveControls && nextControls) {
+    for (const nextButton of nextControls.querySelectorAll("[data-camera]")) {
+      const liveButton = liveControls.querySelector(`[data-camera="${nextButton.dataset.camera}"]`);
+      if (liveButton) liveButton.disabled = nextButton.disabled;
+    }
+  } else if (nextControls && !liveControls) {
+    liveMeta.append(nextControls);
+  }
+  return true;
+}
+
+/** Move `node` only when it is not already after `anchor`. Never call this on sticky hosts. */
+function placeAfter(anchor, node) {
+  if (!anchor || !node || node.previousElementSibling === anchor) return;
+  anchor.after(node);
+}
+
+function patchStage(liveStage, nextStage) {
+  const board = liveStage.querySelector(":scope > .board-frame");
+  if (!board || !nextStage.querySelector(":scope > .board-frame")) return false;
+  // Board and cue layer stay put — only neighbors are inserted/updated around them.
+  const cues = liveStage.querySelector(":scope > .combat-cues");
+
+  const nextVoice = nextStage.querySelector(":scope > .game-voice-channel-slot");
+  const liveVoice = liveStage.querySelector(":scope > .game-voice-channel-slot");
+  if (nextVoice && !liveVoice) board.before(nextVoice);
+  else if (!nextVoice) liveVoice?.remove();
+
+  const nextInit = nextStage.querySelector(":scope > .game-initiative");
+  const liveInit = liveStage.querySelector(":scope > .game-initiative");
+  if (nextInit && liveInit) liveInit.replaceWith(nextInit);
+  else if (nextInit) board.before(nextInit);
+  else liveInit?.remove();
+
+  if (!cues) {
+    const nextCues = nextStage.querySelector(":scope > .combat-cues");
+    if (nextCues) board.after(nextCues);
+  }
+
+  const liveCues = liveStage.querySelector(":scope > .combat-cues");
+  const liveMeta = liveStage.querySelector(":scope > .game-board-meta");
+  const nextMeta = nextStage.querySelector(":scope > .game-board-meta");
+  if (liveMeta && nextMeta) {
+    patchBoardMeta(liveMeta, nextMeta);
+    placeAfter(liveCues || board, liveMeta);
+  } else if (nextMeta) {
+    placeAfter(liveCues || board, nextMeta);
+  }
+
+  for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation")) {
+    flyout.remove();
+  }
+  for (const flyout of [...nextStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation")]) {
+    liveStage.append(flyout);
+  }
+  return true;
+}
+
+function patchDock(liveDock, nextDock) {
+  liveDock.className = nextDock.className;
+  const chatSlot = liveDock.querySelector(".game-chat-slot");
+  const liveHome = liveDock.querySelector(".game-activity-home");
+  const nextHome = nextDock.querySelector(".game-activity-home");
+  if (liveHome && nextHome) {
+    patchActivityHome(liveHome, nextHome);
+    // Keep the chat slot still — move the activity home if order drifted.
+    if (chatSlot && liveHome.nextElementSibling !== chatSlot) chatSlot.before(liveHome);
+  } else if (nextHome) {
+    if (chatSlot) chatSlot.before(nextHome);
+    else liveDock.prepend(nextHome);
+  } else {
+    liveHome?.remove();
+  }
+  if (!chatSlot) {
+    const nextChat = nextDock.querySelector(".game-chat-slot");
+    if (nextChat) liveDock.append(nextChat);
+  }
+}
+
+export function patchGameScreen(element, source) {
+  const live = element.querySelector(".game-screen");
+  const next = source.querySelector(".game-screen");
+  if (!live || !next) return false;
+  const liveTop = live.querySelector(".game-top");
+  const nextTop = next.querySelector(".game-top");
+  const liveMiddle = live.querySelector(".game-middle");
+  const nextMiddle = next.querySelector(".game-middle");
+  if (!liveTop || !nextTop || !liveMiddle || !nextMiddle) return false;
+  live.className = next.className;
+
+  // Top chrome: keep the mounted voice button connected while the rest updates.
+  const voiceSlot = liveTop.querySelector(".game-voice-slot");
+  const menuOpen = liveTop.querySelector(".game-top-menu")?.open;
+  const liveLocation = liveTop.querySelector(".game-location");
+  const nextLocation = nextTop.querySelector(".game-location");
+  if (liveLocation && nextLocation) liveLocation.replaceWith(nextLocation);
+
+  const liveRight = liveTop.querySelector(".game-top-right");
+  const nextRight = nextTop.querySelector(".game-top-right");
+  if (liveRight && nextRight) {
+    const liveSave = liveRight.querySelector(".game-save-status");
+    const nextSave = nextRight.querySelector(".game-save-status");
+    if (liveSave && nextSave) liveSave.textContent = nextSave.textContent;
+    else if (nextSave && !liveSave) liveRight.prepend(nextSave);
+    else if (!nextSave) liveSave?.remove();
+
+    const livePhase = liveRight.querySelector(".game-phase");
+    const nextPhase = nextRight.querySelector(".game-phase");
+    if (livePhase && nextPhase) {
+      livePhase.className = nextPhase.className;
+      livePhase.innerHTML = nextPhase.innerHTML;
+    } else if (nextPhase && !livePhase) {
+      const anchor = liveRight.querySelector(".game-save-status");
+      if (anchor) anchor.after(nextPhase);
+      else liveRight.prepend(nextPhase);
+    } else if (!nextPhase) livePhase?.remove();
+
+    const liveShortcut = liveRight.querySelector("[data-expedition-shortcut]");
+    const nextShortcut = nextRight.querySelector("[data-expedition-shortcut]");
+    if (liveShortcut && nextShortcut) liveShortcut.replaceWith(nextShortcut);
+    else if (nextShortcut && !liveShortcut) {
+      const before = voiceSlot ?? liveRight.querySelector(".game-top-chrome") ?? liveRight.querySelector(".game-top-menu");
+      if (before) before.before(nextShortcut);
+      else liveRight.append(nextShortcut);
+    } else if (!nextShortcut) liveShortcut?.remove();
+
+    const liveChrome = liveRight.querySelector(".game-top-chrome");
+    const nextChrome = nextRight.querySelector(".game-top-chrome");
+    if (liveChrome && nextChrome) liveChrome.replaceWith(nextChrome);
+    else if (nextChrome && !liveChrome) liveRight.append(nextChrome);
+
+    const liveMenu = liveRight.querySelector(".game-top-menu");
+    const nextMenu = nextRight.querySelector(".game-top-menu");
+    if (liveMenu && nextMenu) liveMenu.replaceWith(nextMenu);
+    else if (nextMenu && !liveMenu) liveRight.append(nextMenu);
+    else if (!nextMenu) liveMenu?.remove();
+
+    // Only relocate the voice host when it drifted; moving it always blurs descendants.
+    if (voiceSlot) {
+      const phase = liveRight.querySelector(".game-phase");
+      const anchor = phase ?? liveRight.querySelector(".game-save-status");
+      if (anchor && voiceSlot.previousElementSibling !== anchor) anchor.after(voiceSlot);
+    }
+  }
+  if (menuOpen) liveTop.querySelector(".game-top-menu")?.setAttribute("open", "");
+
+  const liveParty = liveMiddle.querySelector(".game-party");
+  const nextParty = nextMiddle.querySelector(".game-party");
+  if (liveParty && nextParty) {
+    liveParty.className = nextParty.className;
+    liveParty.replaceChildren(...nextParty.childNodes);
+  }
+
+  const liveStage = liveMiddle.querySelector(".game-stage");
+  const nextStage = nextMiddle.querySelector(".game-stage");
+  if (!liveStage || !nextStage || !patchStage(liveStage, nextStage)) return false;
+
+  const liveDock = liveMiddle.querySelector(".game-social-dock");
+  const nextDock = nextMiddle.querySelector(".game-social-dock");
+  if (liveDock && nextDock) patchDock(liveDock, nextDock);
+
+  // HUD, aim banner, recovery, and defeated panels are stateless markup.
+  for (const child of [...live.children]) {
+    if (child !== liveTop && child !== liveMiddle) child.remove();
+  }
+  for (const child of [...next.children]) {
+    if (!child.matches(".game-top, .game-middle")) live.append(child);
+  }
+  return true;
 }

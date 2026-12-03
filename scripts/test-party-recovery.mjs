@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { levelFromEarnedXp, creationLevelCap } from "../dist/campaign-progression.mjs";
 import { makeActor, newBattle, startInitiative, deathSave, recoverDownedCharacter, canTakeTurn } from "../dist/combat.mjs";
@@ -11,9 +11,9 @@ import { MAX_PARTY_SIZE, partyFull, partyMembers } from "../dist/parties.mjs";
 import { sessionRequest } from "../worker/session.mjs";
 
 const db = new DatabaseSync(":memory:");
-for (const name of ["0000_shared_tables","0001_session_chat","0002_session_players","0003_session_images",
-  "0004_room_creator_auth","0005_accounts","0006_profile_photos","0007_session_voice","0008_session_player_auth","0012_game_settings"]) {
-  db.exec(await readFile(new URL("../drizzle/"+name+".sql",import.meta.url),"utf8"));
+db.exec("PRAGMA foreign_keys=ON");
+for (const name of (await readdir(new URL("../drizzle/", import.meta.url))).filter((file) => file.endsWith(".sql")).sort()) {
+  db.exec(await readFile(new URL("../drizzle/"+name,import.meta.url),"utf8"));
 }
 const DB = {
   prepare(sql) {

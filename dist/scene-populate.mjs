@@ -12,6 +12,7 @@ import {
   stripSourceExcerpts,
 } from "./room-features.mjs";
 import { seedKennelWolves } from "./kennel-wolves.mjs";
+import { seedWesternPassage } from "./western-passage.mjs";
 import { applyMapTemplate, loadMapTemplate } from "./map-templates.mjs";
 
 export const areaKey = (region) => region?.key ?? region?.id;
@@ -112,7 +113,7 @@ export async function populateScene(map, battle, random = Math.random) {
     const result = facts.get(region.id);
     const first = areaKey(region) === region.id;
     const special = map.module === "LMoP" && map.id === "1ab" && region.id === "029"
-      ? [{type:"hazard",name:"Flood",detail:"The lookout can signal the goblins at the twin pools to release a flood through the passage.",hidden:true}]
+      ? [{type:"hazard",name:"Flood",detail:"The lookout can signal the goblins at the twin pools to release a flood down the whole tunnel.",hidden:true}]
       : [];
     const baseline = (result.features ?? []).map((feature) => normalizeFeature(feature, {
       moduleId: map.module,
@@ -243,4 +244,5 @@ export async function populateScene(map, battle, random = Math.random) {
   }
   battle.sceneReady = true;
   seedKennelWolves(map, battle);
+  seedWesternPassage(map, battle);
 }

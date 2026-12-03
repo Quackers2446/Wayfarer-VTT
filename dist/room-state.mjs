@@ -5,7 +5,7 @@ import {cellsNearSpawn, defaultSpawn} from './spawn-points.mjs';
 
 // One canonical battle/character ledger belongs to a room. Scenes contain only
 // physical map data; they never contain another battle, party, XP or inventory.
-export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision'];
+export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision'];
 const clone=value=>structuredClone(value);
 const savedMap=map=>({...map,regions:map.regions.map(region=>({...region,entry:region.entry?{name:region.entry.name,entries:(region.entry.entries??[]).filter(entry=>entry?.type==='insetReadaloud')}:undefined}))});
 export function roomMapChoices(state,available=[]){
@@ -146,6 +146,7 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
   entrance.points.reduce((sum,[x])=>sum+x,0)/entrance.points.length,
   entrance.points.reduce((sum,[,y])=>sum+y,0)/entrance.points.length);
  for(const actor of party){
+  if (actor.homunculusOwner && actor.dead) continue;
   const remembered=scene?.partyPositions?.[actor.id];
   const stand=({x,y})=>canStand(active,actor,x,y,nextMap);
   const cell=(remembered?.x!=null && remembered.y!=null && stand(remembered) ? remembered : null)
@@ -224,6 +225,17 @@ export function travelActorFloor(state,actor,nextMap,landing=null){
  if(!cell)throw Error(landing?'The far end of this stairway is blocked. Try a different staircase.':'There is no open arrival space on that floor.');
  placeToken(placeBattle,body,cell.x,cell.y,placeMap);
  if(arrival&&cell===nearSpawn)body.spawnId=arrival.id;
+ for(const companion of next.battle.actors.filter(entry=>entry.homunculusOwner===body.id && !entry.dead)){
+  companion.sceneKey=nextMap.key;
+  companion.x=null;companion.y=null;
+  const spot=cellsNearSpawn(body,placeMap,({x,y})=>canStand(placeBattle,companion,x,y,placeMap),2);
+  delete fromScene.partyPositions[companion.id];
+  if(spot){
+   placeToken(placeBattle,companion,spot.x,spot.y,placeMap);
+   floorActors.push(companion);
+   destScene.partyPositions[companion.id]=spot;
+  }
+ }
  const carried=next.battle.actors.find(entry=>entry.id===body.carrying||entry.id===body.dragging);
  if(carried){carried.sceneKey=nextMap.key;carried.x=body.x;carried.y=body.y;}
 

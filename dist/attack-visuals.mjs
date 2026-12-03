@@ -149,8 +149,30 @@ export function attackAnimationCatalog() {
     note: 'BLFX Unarmed Strike Claw Color 2 — ethereal claw swing',
   });
 
+  add({
+    clipKey: 'special:vernalbloom-radiance',
+    id: 'vernalbloom-radiance',
+    name: 'Vernal Bloom · Spring’s Momentum',
+    group: 'special',
+    motion: 'impact',
+    url: '/assets/animations/vernalbloom-radiance.webm',
+    weapons: ['Vernal Bloom (on hit after moving 10 ft)'],
+    note: 'Wayfarer original — radiant petal burst on the first hit after moving',
+  });
+  add({
+    clipKey: 'special:vernalbloom-vines',
+    id: 'vernalbloom-vines',
+    name: 'Vernal Bloom · Verdant Shot',
+    group: 'special',
+    motion: 'impact',
+    url: '/assets/animations/vernalbloom-vines.webm',
+    weapons: ['Vernal Bloom (charge spent on hit)'],
+    note: 'Wayfarer original — vines and roots erupt from the point of impact',
+  });
+
   const projectileUsers = {
-    arrow: ['shortbow', 'longbow', 'bow', 'arrow', 'crossbow', 'hand crossbow', 'light crossbow', 'heavy crossbow'],
+    // Vernal Bloom is a homebrew longbow (baseWeapon Longbow) and fires these same BLFX arrow clips; its riders are listed under special.
+    arrow: ['shortbow', 'longbow', 'bow', 'arrow', 'crossbow', 'hand crossbow', 'light crossbow', 'heavy crossbow', 'Vernal Bloom'],
     'throw-dagger': ['dagger (thrown)'],
   };
   for (const [family, ranges] of Object.entries(shotClips)) {
