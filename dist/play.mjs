@@ -1,3 +1,6 @@
+import {aimTactics,createTacticalCache,enemyDetails,moveTactics} from './tactical-preview.mjs';
+import {createTacticalOverlays,pingNames,tacticalScopeKey} from './tactical-overlays.mjs';
+import {restoreMove,safeMoveEvidence} from './movement-undo.mjs';
 import {projectEnvironmentZones} from './custom-spells.mjs';
 import {beginParley,chooseParley,nearbyParleys,parleyForNpc,renderParley,sceneParley,speakerPresent} from './parley-engine.mjs';
 import {alertedEnemyIds,hideAction,observeExplorationStep,scopedSightCones,usesAdventureStealth} from './stealth-engine.mjs';
@@ -21,7 +24,7 @@ import {verdantCharges} from './vernalbloom-combat.mjs';
 import './custom-select.mjs';
 import {loadRestEncounters,restTableChoices,restPolicy,restRiskSummary,restBlocked,takeDungeonRest} from './dungeon-rests.mjs';
 import { loadSpellRules, setSpellRuleContext, customSpellRule } from './spell-rule-store.mjs';
-import { customSpellCells, moveCustomSphere, fireZoneBeam } from './custom-spells.mjs';
+import { customSpellCells, moveCustomSphere, fireZoneBeam, sizedRule } from './custom-spells.mjs';
 import { directional, needsEndpoint } from './spell-shapes.mjs';
 import { allowsWallRing, formRule } from './spell-animation-library.mjs';
 import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction } from './reactions.mjs';
@@ -110,6 +113,8 @@ import {
 } from "./multiplayer.mjs";
 import { connectSessionLive } from "./session-live.mjs";
 import {
+  createActionCommand,
+  commandExpiresAt,
   createAttackCommand,
   createEndTurnCommand,
   createMoveCommand,
@@ -340,6 +345,8 @@ function openReactionPause(event, resume, showChoices) {
 document.addEventListener('wayfarer:chat-roll', event => {
   const rollEvent = event.detail;
   if (!rollEvent) return;
+  lastMoveUndo=null;
+  updateTacticalReadout();
   const currentBattle = table?.state?.battle ?? battle;
   if (!currentBattle) {
     combatCues.triggerRoll?.(rollEvent);
@@ -964,6 +971,7 @@ try { preferredGame = JSON.parse(localStorage.getItem(activeMapKey)); } catch { 
 function root() { return document.querySelector("#play-mount"); }
 function saveBattle(entry = map, state = battle) {
   if (table) return;
+  if (state===battle) lastMoveUndo=null;
   const alignment = state.gridManual ?? state.alignedGrid ?? entry.printedGrid ?? null;
   previewState = isYpHub(entry) && previewState?.currentMap
     ? commitHubFloorState(previewState,entry,state,alignment)
@@ -1342,6 +1350,222 @@ function sampleBoardFog() {
   return null;
 }
 
+const moveCache = createTacticalCache();
+const aimCache = createTacticalCache();
+const tacticalOverlays = createTacticalOverlays();
+let tacticalPoint, touchAim, tacticalAim, tacticalMove, tacticalFrame, tacticalScope = '', pingPoint;
+let lastMoveUndo;
+let intentTimer, intentAt = -Infinity, sentIntent, pendingIntent;
+const percentOdds = new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:4});
+
+function tacticalViewer() {
+  const actor=viewerSceneActor();
+  if (!actor || !onViewerFloor(actor) || table && battle.controllers?.[actor.id]!==controller) return null;
+  return {roomId:table?.id ?? 'local',sceneKey:map.key,partyId:actorPartyId(actor),actorId:actor.id};
+}
+
+function clearAllyAim() {
+  clearTimeout(intentTimer);
+  pendingIntent=null;
+  if (sentIntent) table?.live?.send({type:'intent',mode:'clear'});
+  sentIntent=null;
+}
+
+function clearTacticalInput() {
+  clearAllyAim();
+  clearTimeout(explorationPreview);
+  tacticalPoint=touchAim=tacticalAim=tacticalMove=pingPoint=null;
+  if (cursor?.movement || cursor?.aim) cursor=null;
+  pathPreview=null;
+}
+
+function syncTacticalScope() {
+  const viewer=context?.game && !wallEditor.active ? tacticalViewer() : null;
+  const key=JSON.stringify([tacticalScopeKey(viewer),viewer?.actorId]);
+  if (tacticalScope!==key) {
+    clearAllyAim();
+    tacticalOverlays.clear();
+    pingPoint=null;
+    tacticalScope=key;
+  }
+  tacticalOverlays.scope(viewer);
+  if (table?.live?.connected && table.tacticalActor!==(viewer?.actorId ?? null)) {
+    table.tacticalActor=viewer?.actorId ?? null;
+    table.live.send({type:'tactical-view',actorId:table.tacticalActor});
+  }
+  return viewer;
+}
+
+function publishAllyAim(mode, tiles) {
+  const actor=selectedActor();
+  const scope=table?.relayScope;
+  if (!scope?.aimTurn || scope.actorId!==actor?.id || table.writing || !table.live?.connected ||
+      !canTakeTurn(battle,actor) || !tiles?.length || tiles.length>256) {
+    clearAllyAim();
+    return;
+  }
+  const message={type:'intent',mode,actorId:actor.id,revision:table.revision,
+    [mode==='move' ? 'path' : 'cells']:tiles};
+  const key=JSON.stringify(message);
+  if (key===sentIntent) {
+    clearTimeout(intentTimer);
+    pendingIntent=null;
+    return;
+  }
+  if (key===pendingIntent) return;
+  pendingIntent=key;
+  clearTimeout(intentTimer);
+  const send=()=>{
+    if (pendingIntent!==key) return;
+    pendingIntent=null;
+    if (table?.revision===message.revision && table.live?.send(message)) {
+      sentIntent=key;
+      intentAt=performance.now();
+    }
+  };
+  const delay=125-(performance.now()-intentAt);
+  if (delay>0) intentTimer=setTimeout(send,delay);
+  else send();
+}
+
+function scheduleTacticalPaint() {
+  if (tacticalFrame || !context?.game || !root()) return;
+  tacticalFrame=requestAnimationFrame(()=>{
+    tacticalFrame=0;
+    if (!context?.game || !root()) return;
+    const animated=tacticalOverlays.activePings();
+    paintAnimationFrame();
+    if (animated) scheduleTacticalPaint();
+  });
+}
+
+function sendTacticalPing(kind,point) {
+  if (!pingNames[kind] || !point) return;
+  const viewer=syncTacticalScope();
+  if (!viewer || !currentTacticalSight(viewer).has(keyAt(point.x,point.y))) return;
+  if (table) table.live?.send({type:'ping',kind,x:point.x,y:point.y,actorId:viewer.actorId,revision:table.revision});
+  else {
+    const colors={move:'#86d8ba',target:'#f0cb79',alert:'#f29883'};
+    tacticalOverlays.receive({...viewer,type:'ping',kind,x:point.x,y:point.y,color:colors[kind]});
+    scheduleTacticalPaint();
+  }
+}
+
+function currentTacticalSight(viewer=tacticalViewer(), fog) {
+  const vision=viewerVision(battle,map,table ? controller : null,viewer?.partyId).visible;
+  // Animated fog can lag behind committed LOS during a token slide.
+  if (!fog || fog.visible===vision) return vision;
+  return new Set([...vision].filter(cell=>fog.visible.has(cell)));
+}
+
+function tacticalEnemies(visible,sight) {
+  return new Set(battle.actors.filter(actor=>visible?.has(actor.id) && onViewerFloor(actor) &&
+    !actor.dead && !condition(actor,'Invisible') && !condition(actor,'Hidden') && actor.x!=null && touchesArea(actor,sight)).map(actor=>actor.id));
+}
+
+function tacticalTarget(cell, visible, sight) {
+  const candidates=tacticalEnemies(visible,sight);
+  return cell && battle.actors.find(actor=>candidates.has(actor.id) && occupies(actor) && containsCell(actor,cell.x,cell.y));
+}
+
+function spellAimFootprint(actor,effect,square,end,rank) {
+  if (!square || !effect || effect.teleport) return null;
+  if (effect.custom) {
+    const definition=formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined);
+    if (needsEndpoint(definition) && !end) return null;
+    return customSpellCells(sizedRule(definition,rank || effect.level),actor,square,map,{end,hotSide:spellHotSide});
+  }
+  return effect.area || effect.cone ? spellCells(battle,actor,square,effect,map,rank || effect.level) : null;
+}
+
+function evaluateBoardAim(visible,sight) {
+  if (wallEditor.active || !context?.game) return null;
+  const point=tacticalPoint ?? touchAim, actor=selectedActor();
+  const hover=tacticalTarget(point,visible,sight);
+  const enemy=hover && isCombatFoe(actor,hover) ? hover : null;
+  const base=enemy ? {enemy,rows:[]} : null;
+  if (!canControl(actor) || !['spell','weapon','custom'].includes(category)) return base;
+  const {choice,target:selected}=combatSelection(actor,visible);
+  if (!choice?.usable) return base;
+  const form=root()?.querySelector('#combat-form');
+  const spell=choice.mode==='spell' ? choice.data : null;
+  const effect=spell ? supportedSpell(spell.reference || spell.key,battle.spellRules) : null;
+  const rank=slotRank(form?.querySelector('#cast-slot')?.value || castSlot);
+  const weapon=choice.mode==='weapon' ? choice.data : choice.mode==='custom' ? {
+    bonus:customWeapon.bonus==='' ? null : Number(customWeapon.bonus), damage:customWeapon.damage,
+    normalRange:Number(customWeapon.normalRange)||undefined, reach:Number(customWeapon.reach)||5,
+  } : effect?.custom && effect.definition.weaponAttack ? classWeapons(actor,battle)
+    .filter(entry=>!entry.normalRange && Number.isFinite(entry.bonus))[Number(form?.querySelector('#spell-weapon')?.value)||0] : null;
+  const aimed=Boolean(effect?.area || effect?.cone);
+  const wall=wallAimRule();
+  const square=wall ? spellSquare : point ?? spellSquare;
+  const end=spellEnd ?? (wall ? point : null);
+  const field = id => form?.querySelector('#'+id)?.value;
+  const options={weapon,effect,spell,rank,cover,mode:rollMode,area:aimed,
+    focusedAim:Number(field('focused-aim'))||0,maneuver,metamagic:field('spell-metamagic')||metamagic,
+    heightenedTarget,carefulTargets,transmuteType,seekingExtra:seekAttack,empoweredExtra:empowerDamage};
+  const key=JSON.stringify([actor.id,category,choice.name,point?.x,point?.y,square?.x,square?.y,end?.x,end?.y,
+    selected?.id,spellWallForm,spellHotSide,options]);
+  return aimCache.read([battle,map,sight],key,()=>{
+    const endTiming=perfBegin('tacticalAim');
+    try {
+      const scope=tacticalEnemies(visible,sight);
+      const footprint=aimed && square && square.x>=0 && square.y>=0 && square.x<map.cols && square.y<map.rows
+        ? spellAimFootprint(actor,effect,square,end,rank) : null;
+      const targets=aimed ? footprint ? battle.actors.filter(target=>scope.has(target.id) &&
+        isCombatFoe(actor,target) && touchesArea(target,footprint)) : [] : [hover ?? (!point ? selected : null)]
+          .filter(target=>target && scope.has(target.id) && isCombatFoe(actor,target));
+      const rows=targets.map(target=>({target,odds:aimTactics(battle,map,actor,target,{...options,visible:scope})}));
+      return {enemy:enemy ?? rows[0]?.target,rows,footprint,hovering:Boolean(point),square};
+    } finally { endTiming(); }
+  });
+}
+
+function updateTacticalReadout() {
+  const element=root();
+  const readout=element?.querySelector('.tactical-readout');
+  if (!readout) return;
+  const enemy=tacticalAim?.enemy;
+  const rows=tacticalAim?.rows ?? [];
+  const details=enemy && (touchAim || !tacticalPoint || rows.length) ? enemyDetails(enemy) : [];
+  const content=details.length ? '<strong>'+escape(enemy.name)+'</strong>'+escape(details.join(' · ')) : '';
+  const odds=rows.map(({target,odds})=>{
+    if (!odds) return '';
+    const probabilities=odds.hitChance!=null ? [percentOdds.format(odds.hitChance)+' hit',percentOdds.format(odds.critChance)+' crit'] :
+      odds.saveFailChance!=null ? [percentOdds.format(odds.saveFailChance)+' save failure'] : [];
+    return '<div class="tactical-pills">'+[target.name,...probabilities,...odds.pills].map(value=>'<span>'+escape(value)+'</span>').join('')+'</div>';
+  }).join('');
+  if (readout.tacticalContent!==content+odds) {
+    readout.tacticalContent=content+odds;
+    readout.innerHTML=content+odds;
+  }
+  readout.hidden=!content && !odds;
+  element.querySelector('[data-play="tactical-inspect"]').hidden=!enemy || !touchAim;
+  const confirm=element.querySelector('[data-play="tactical-confirm"]');
+  confirm.hidden=!(touchAim?.confirm || pendingSquare && compactPlayUi());
+  confirm.textContent=pendingSquare ? 'Move here' : 'Confirm';
+  element.querySelector('[data-play="undo-move"]').hidden=!currentMoveUndo();
+  element.querySelector('.tactical-ping-menu').hidden=!pingPoint;
+}
+
+function updateBoardTactics(visible,sight) {
+  tacticalAim=evaluateBoardAim(visible,sight);
+  updateTacticalReadout();
+  if (tacticalAim?.hovering && tacticalAim.footprint?.size) {
+    const points=[...tacticalAim.footprint].filter(key=>sight.has(key)).map(key=>key.split(':').map(Number));
+    publishAllyAim('aoe',points);
+  } else if (tacticalMove?.path.length) {
+    publishAllyAim('move',tacticalMove.path.filter(cell=>sight.has(keyAt(cell.x,cell.y))).map(({x,y})=>[x,y]));
+  } else clearAllyAim();
+}
+
+function currentMoveUndo() {
+  const hint=lastMoveUndo;
+  return hint && hint.roomId===(table?.id ?? 'local') && hint.sceneKey===map.key && hint.actorId===selectedActor()?.id &&
+    !table?.writing && (!table || hint.revision===table.revision) && Date.now()<hint.expiresAt &&
+    (battle.actionEvents?.at(-1)?.id ?? 0)===hint.eventId && canControl(selectedActor()) ? hint : null;
+}
+
 function paintBoard(fog = sampleBoardFog()) {
   const element = root();
   if (!element || !camera || !context) return;
@@ -1356,12 +1580,18 @@ function paintBoard(fog = sampleBoardFog()) {
   const spellDef=effect?.custom?formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined):null;
   const aimingWall = spellDef && needsEndpoint(spellDef) && spellSquare && !spellEnd;
   const aimEnd = spellEnd ?? (aimingWall && cursor && Number.isFinite(cursor.x) ? {x: cursor.x, y: cursor.y} : undefined);
-  const footprint=spellSquare&&spellDef?customSpellCells(spellDef,actor,spellSquare,map,{end:aimEnd,hotSide:spellHotSide}):spellSquare ? effect && (effect.area || effect.cone) && actor ?
-    spellCells(battle, actor, spellSquare, effect, map, slotRank(castSlot || firstRank || actor.resources?.pactMagic?.slotLevel || effect.level)) :
-    new Set([keyAt(spellSquare.x, spellSquare.y)]) : null;
+  const footprint=spellAimFootprint(actor,effect,spellSquare,aimEnd,
+    slotRank(castSlot || firstRank || actor?.resources?.pactMagic?.slotLevel || effect?.level))
+    ?? (spellSquare && !aimingWall ? new Set([keyAt(spellSquare.x,spellSquare.y)]) : null);
   const vision = fog ?? (context?.game ? viewerVision(battle, map, table ? controller : null) : null);
   const sight = vision?.visible;
   const visible = visibleTokens(sight, { includeDefeated: true });
+  const viewer=context.game ? syncTacticalScope() : null;
+  const tacticalSight=context.game ? currentTacticalSight(viewer,fog) : null;
+  if (context.game && cursor?.movement && actor && (cursor.tacticalSight!==tacticalSight || cursor.previewBattle!==battle)) {
+    refreshMovementPreview(cursor,tacticalSight);
+  }
+  if (context.game) { updateMovementPreviewMessage(); updateBoardTactics(visible,tacticalSight); }
   const selectedTarget = context?.game && category === "weapon" && canControl(actor)
     ? combatSelection(actor, visible).target?.id : targetId;
   const tokenImages = collectArtwork(visible);
@@ -1371,21 +1601,21 @@ function paintBoard(fog = sampleBoardFog()) {
   const drawingMap = liveAlignment ? { ...map, ...gridGeometry(map, liveAlignment) } : map;
   const liveArtFit = alignmentOpen ? (artFitDraft ?? battle.artworkFit) : battle.artworkFit;
   const previewCursor=cursor?.movement && (tool!=="move" || !["move","interact"].includes(category) || bodyPlacement) ? null : cursor;
-  const coneParty=context.game && usesAdventureStealth(map) && !wallEditor.active ? adventureViewerParty() : null;
+  const coneParty=context.game && usesAdventureStealth(map) ? viewer?.partyId : null;
   const options = {
     room: context.game && tool !== "room" ? null : room, selected: actor?.id, target: selectedTarget, hovered: context.game ? tokenHover.hovered : undefined, cursor:previewCursor, art,
     roofArt: roofArt || null,
     roofOpacity: 0.42,
     roofCutaway,
     tokenPositions: context.game ? tokenMotion.positions : null, movementLabels: context.game ? tokenMotion.labels : null,
-    path: pathPreview, visible, fog,
+    path: pathPreview, visible, fog, movementTactics:tacticalMove, tacticalSight, tacticalOverlay:context.game ? tacticalOverlays : null,
     sightCones: coneParty ? scopedSightCones(battle,map,{
       roomId:table?.id ?? "local",sceneKey:map.key,partyId:coneParty,
-      visible:sight,permitted:viewerVision(battle,map,table ? controller : null,coneParty).visible,visibleActors:visible,
+      visible:tacticalSight,visibleActors:tacticalEnemies(visible,tacticalSight),
     }) : [],
     wallEditor: wallEditor.active ? wallEditor : null,
     // Hide 5etools room outlines while artwork is loading — show a loader instead of the schematic.
-    footprint, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
+    footprint:tacticalAim?.footprint ?? footprint, committedFootprint:footprint, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
     markers: (() => {
       const shown = visibleMarkers(sight).filter((marker) => marker.type !== "spawn");
       const ids = new Set(shown.map((marker) => marker.id));
@@ -1421,6 +1651,7 @@ function paintBoard(fog = sampleBoardFog()) {
       }
       return shown;
     })(), tokenImages, overlay: artworkLoading ? "none" : alignmentOpen ? "printed" : battle.gridOverlay ?? "artwork",
+    partyId: viewer?.partyId ?? null,
   };
   // Stable string key — a fresh object every paint defeated the layered board cache and
   // forced full artwork/fog/marker redraws on every token-motion frame (huge on giant maps).
@@ -1446,7 +1677,6 @@ function paintBoard(fog = sampleBoardFog()) {
     Object.keys(battle.terrain || {}).length,
     (battle.spellZones || []).map((zone) => `${zone.id || zone.name || ""}:${zone.square ? `${zone.square.x},${zone.square.y}` : ""}:${zone.cells?.length ?? 0}`).join(","),
     options.markers.map((marker) => [marker.id, marker.x, marker.y, marker.type, marker.kind || "", marker.state || "", marker.hinted ? 1 : 0, marker.revealed ? 1 : 0, marker.looted ? 1 : 0].join(":")).join("|"),
-    options.footprint ? [...options.footprint].join(",") : "",
     options.wallEditor ? "walls" : "",
     sceneViewSignature,
     roofCutaway ? "cutaway" : roofArt ? "roof" : "noroof",
@@ -1477,6 +1707,9 @@ function paintBoard(fog = sampleBoardFog()) {
     fog: fogActive(),
     sight: fogActive() ? sight : null,
     listener: selectedActor(),
+    actorDetails: actor => isCombatFoe(selectedActor(),actor) && !condition(actor,'Hidden') &&
+      !condition(actor,'Invisible') && onViewerFloor(actor) && tacticalSight && touchesArea(actor,tacticalSight)
+      ? enemyDetails(actor) : null,
     revealSecret: table?.role === "dm",
     combat: Boolean(battle.round),
     surface: element.querySelector('#play-grid'),
@@ -3107,6 +3340,9 @@ function redraw({ soft = false } = {}) {
   }
   const element = root();
   if (!element || !context) return;
+  moveCache.clear();
+  aimCache.clear();
+  if (cursor?.movement) cursor.previewBattle=null;
   closeDistantInteraction();
   const active = document.activeElement?.id;
   if (context.game && table?.state) document.title = (table.state.room?.name || map.title) + ' · Wayfarer';
@@ -3594,6 +3830,7 @@ function dynamicFogTools() {
 }
 
 function resetActionSelection() {
+  clearTacticalInput();
   spellEnd=null;controlledZone=null;
   hotbarSelection = ''; hotbarTools = false;
   combatChoice = ""; castSlot = ""; metamagic = ""; maneuver = ""; transmuteType = "acid"; carefulTargets = []; heightenedTarget = ""; empowerDamage = false; seekAttack = false; targetId = ""; spellSquare = null; extraTargets.clear();
@@ -3603,7 +3840,8 @@ function resetActionSelection() {
 }
 
 function canRollInitiative() {
-  const available = (side) => battle.actors.some((actor) => actor.side === side && actorIsUp(actor) && occupies(actor));
+  const available = (side) => battle.actors.some((actor) => actor.side === side && !actor.escaped && !actor.surrendered &&
+    actorIsUp(actor) && occupies(actor));
   const parties = new Set(battle.actors.filter(actor => actor.side === 'party' && actorIsUp(actor) && occupies(actor)).map(actorPartyId));
   return (available("party") && available("hostile")) || parties.size >= 2;
 }
@@ -3628,7 +3866,8 @@ function advanceCombat() {
   if (context?.game) tokenMotion.sync(table?.id ?? map.key, battle);
   if (message && !status && (!context.game || !battle.round)) status = message;
   if (battle.round && !battle.movement && !isPvpCombat(battle) &&
-    !battle.actors.some((actor) => actor.side === "hostile" && battle.order.includes(actor.id) && actorIsUp(actor) && occupies(actor))) {
+    !battle.actors.some((actor) => actor.side === "hostile" && !actor.escaped && !actor.surrendered &&
+      battle.order.includes(actor.id) && actorIsUp(actor) && occupies(actor))) {
     endInitiative(battle);
     status = context.game ? "Encounter cleared. Free movement restored." : "Encounter cleared.";
     if (refreshAmbushCleared(battle, map)) {
@@ -4691,14 +4930,33 @@ function startSessionLive(connection) {
     onChat(messages) {
       connection.chat?.applyLiveChat?.(messages);
     },
+    onTactical(message) {
+      if (table!==connection) return;
+      if (message.type==='tactical-view') {
+        if (message.reconnect) { startSessionLive(connection); return; }
+        connection.relayScope=message.scope;
+        if (message.scope?.actorId!==tacticalViewer()?.actorId) connection.tacticalActor=undefined;
+        if (context?.game && camera) scheduleBoardPaint();
+        return;
+      }
+      if (tacticalOverlays.receive(message)) scheduleTacticalPaint();
+    },
     onStatus(value) {
       connection.liveStatus = value;
       if (table !== connection) return;
       if (value === "open") {
+        connection.tacticalActor=undefined;
+        if (context?.game && camera) scheduleBoardPaint();
         connection.online = true;
         clearTimeout(connection.timer);
         clearTimeout(connection.playerTimer);
       } else if (value === "closed" || value === "error") {
+        connection.relayScope=null;
+        sentIntent=null;
+        clearAllyAim();
+        tacticalOverlays.clear();
+        pingPoint=null;
+        if (context?.game && camera) scheduleBoardPaint();
         // Resume slowed HTTP polls until the socket reconnects.
         scheduleTablePoll(connection);
         schedulePlayerPoll(connection);
@@ -4784,6 +5042,11 @@ async function connectTable(connection, username) {
 }
 
 function leaveTable() {
+  clearTacticalInput();
+  tacticalOverlays.clear();
+  lastMoveUndo=null;
+  cancelAnimationFrame(tacticalFrame);
+  tacticalFrame=0;
   if (!table) return;
   const connection = table;
   clearTimeout(connection.timer);
@@ -4915,6 +5178,12 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
   const connection = table;
   if (connection && (!connection.state || connection.writing)) return;
   if (battle.playerInspiration && !cosmetic && !resolveRoll) return;
+  const moving=command?.intent.action==='move';
+  const localBefore=moving && !connection ? structuredClone({battle,currentMap:map}) : null;
+  let undoEvidence=null;
+  clearTacticalInput();
+  lastMoveUndo=null;
+  updateTacticalReadout();
   bindAdventureBoard(battle,map);
   let succeeded = true, floorTravel;
   const storyBefore = storyVersion(battle);
@@ -5041,9 +5310,11 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
             // Keep the same immutable command id/intent across rebase retries.
             return await interact(run, { cosmetic, retryMove, remaining: remaining - 1, quietError, onError, command, resolveRoll });
           }
+          if (command?.intent.action==='undo-move' && conflict.revision===connection.revision) applyTableState(connection,conflict);
           if (!quietError) status = result.message || "Another player acted first. Review the board and try again.";
         } else if (Number.isSafeInteger(result.revision)) {
           const ackRevision = Number(result.ack?.revision ?? result.revision);
+          if (moving && result.ack?.undo) undoEvidence={evidence:result.ack.undo,revision:ackRevision};
           // Late acknowledgments must not rewind a newer committed snapshot/prediction clear.
           if (!(Number.isFinite(ackRevision) && connection.revision >= ackRevision)) {
             if (Number.isFinite(ackRevision) && ackRevision > connection.revision + 1) {
@@ -5062,6 +5333,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
           }
         } else {
           succeeded = false;
+          if (command?.intent.action==='undo-move') applyTableState(connection,connection);
           if (!quietError) status = result.message || "The action could not be saved.";
         }
         tableMessage = "";
@@ -5115,6 +5387,17 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
     location.hash = hubId ? sessionHash(hubId) : "#hub";
     return true;
   }
+  if (succeeded && localBefore && !floorTravel) {
+    try {
+      const evidence=safeMoveEvidence(localBefore,{battle,currentMap:map},command.intent,null,{fog:fogActive()});
+      if (evidence) undoEvidence={evidence};
+    } catch { /* Legacy map data may not establish undo eligibility. */ }
+  }
+  if (succeeded && undoEvidence) {
+    lastMoveUndo={...undoEvidence,roomId:connection?.id ?? 'local',sceneKey:map.key,
+      actorId:command.intent.actor,moveId:command.id,expiresAt:commandExpiresAt(command.createdAt),
+      eventId:battle.actionEvents?.at(-1)?.id};
+  }
   if (context) redraw({ soft: true });
   if (connection === table && queuedMove) {
     const move = queuedMove; queuedMove = null;
@@ -5150,7 +5433,8 @@ function interactCell(x, y, region, { step = false } = {}) {
   } : undefined;
   const originX = mover?.x, originY = mover?.y;
   // Command id + immutable intent are fixed before interact()'s retry recursion.
-  const command = table ? commandForBoardClick(mover, x, y, { step }) : undefined;
+  const command = table ? commandForBoardClick(mover, x, y, { step })
+    : mover && canControl(mover) ? createMoveCommand(mover.id,x,y,{step}) : undefined;
   return interact(() => {
     // Direction keys take one adjacent step; never pathfind around a blocked edge.
     if (step && previewMovement(battle, selectedActor(), x, y, map)?.path.length !== 1) return;
@@ -5265,9 +5549,12 @@ export async function setGameTokenImage(id, image, session) {
 function inspectActor(id) {
   const actor=battle.actors.find(entry=>entry.id===id);
   if(!actor)return;
+  const enemy=isCombatFoe(selectedActor(),actor);
+  if (enemy && (condition(actor,'Hidden') || condition(actor,'Invisible') ||
+      !visibleTokens()?.has(id) || !touchesArea(actor,currentTacticalSight()))) return;
   document.dispatchEvent(new CustomEvent("wayfarer:inspect",{
     detail:structuredClone({...actor,tokenImage:partyTokenImage(actor),tokenSession:table?.id,
-      ac:armorClass(actor),sharedSheet:table?battle.sheets?.[id]:undefined}),
+      ac:armorClass(actor),tacticalDetails:enemy ? enemyDetails(actor) : undefined,sharedSheet:table?battle.sheets?.[id]:undefined}),
   }));
 }
 
@@ -5341,6 +5628,39 @@ document.addEventListener("click", async (event) => {
   if (event.target.id === "play-grid") {
     const pos = gridPosition(map, event.target, event);
     const { x, y, region, gx, gy, fx, fy, edge } = pos;
+    if (context.game && !wallEditor.active && tool==='move') {
+      if (performance.now()-heldPingAt<750) { heldPingAt=-Infinity; return; }
+      if (event.altKey) {
+        const target=tacticalTarget(pos,visibleTokens(),currentTacticalSight());
+        sendTacticalPing(event.shiftKey ? 'alert' : target ? 'target' : 'move',pos);
+        return;
+      }
+      if (pingPoint) { pingPoint=null; updateTacticalReadout(); return; }
+      if (event.shiftKey) {
+        const target=tacticalTarget(pos,visibleTokens(),currentTacticalSight());
+        if (target && isCombatFoe(selectedActor(),target)) { inspectActor(target.id); return; }
+      }
+      if ((event.pointerType==='touch' || compactPlayUi()) && !table?.writing) {
+        const actor=selectedActor(), visible=visibleTokens(), sight=currentTacticalSight();
+        const target=tacticalTarget(pos,visible,sight);
+        const choice=['weapon','spell','custom'].includes(category) && combatSelection(actor,visible).choice;
+        const effect=choice?.mode==='spell' && supportedSpell(choice.data.reference || choice.data.key,battle.spellRules);
+        const enemy=target && isCombatFoe(actor,target);
+        const aim=choice?.usable && (enemy || effect?.area || effect?.cone);
+        const inspect=enemy && ['move','interact','weapon','spell','custom'].includes(category);
+        if ((aim || inspect) && (touchAim?.x!==x || touchAim?.y!==y)) {
+          tacticalPoint=null;
+          touchAim={x,y,region,confirm:Boolean(aim)};
+          if (cursor?.movement) cursor=null;
+          pathPreview=tacticalMove=null;
+          const endTouch=perfBegin('tacticalTouch');
+          paintBoardPreview();
+          endTouch();
+          return;
+        }
+        touchAim=null;
+      }
+    }
     // Prefer battle walls; fall back to map-baked / template doors so clicks still resolve.
     const wallData = getWallData(map, battle);
     // Door toggle is always free (cosmetic) — never spends a combat action.
@@ -5748,6 +6068,31 @@ document.addEventListener("click", async (event) => {
       loadArtwork(map);
     }, { cosmetic: true });
     return;
+  }
+  if (play === 'tactical-inspect') { if (tacticalAim?.enemy) inspectActor(tacticalAim.enemy.id); return; }
+  if (play === 'tactical-confirm') {
+    if (pendingSquare || touchAim?.confirm) {
+      const {x,y,region}=pendingSquare ?? touchAim;
+      pendingSquare=touchAim=null;
+      return interactCell(x,y,region);
+    }
+    return;
+  }
+  if (play === 'tactical-ping' || play === 'tactical-ping-cancel') {
+    if (play==='tactical-ping') sendTacticalPing(button.dataset.kind,pingPoint);
+    pingPoint=null;
+    updateTacticalReadout();
+    return;
+  }
+  if (play === 'undo-move') {
+    const hint=currentMoveUndo();
+    if (!hint) return;
+    const command=table ? createActionCommand('undo-move',hint.actorId,{moveId:hint.moveId}) : null;
+    return interact(()=>{
+      restoreMove(battle,hint.actorId,hint.evidence,command?.createdAt ?? Date.now());
+      if (!table) tokenMotion.sync(map.key,battle);
+      status='Move undone.';
+    },{cosmetic:true,command,remaining:0});
   }
   if (play === "commit-move") {
     if (pendingSquare) {
@@ -6301,99 +6646,157 @@ document.addEventListener("keydown", (event) => {
     cursor.y = Math.max(0, Math.min(map.rows - 1, cursor.y + dy));
     camera?.reveal(mapPoint(cursor));
     if (context.game && ["move", "interact", "jump"].includes(category) && tool === "move") movePreview(cursor.x, cursor.y);
-    else paintBoard();
+    else { tacticalPoint={x:cursor.x,y:cursor.y}; paintBoard(); }
     event.target.setAttribute("aria-label", "Square " + (cursor.x + 1) + ", " + (cursor.y + 1));
+  } else if (event.altKey && context?.game && tool==='move') {
+    const target=tacticalTarget(cursor,visibleTokens(),currentTacticalSight());
+    sendTacticalPing(event.shiftKey ? 'alert' : target ? 'target' : 'move',cursor);
+  } else if (event.shiftKey && context?.game && tool==='move') {
+    const target=tacticalTarget(cursor,visibleTokens(),currentTacticalSight());
+    if (target && isCombatFoe(selectedActor(),target)) inspectActor(target.id);
   } else interactCell(cursor.x, cursor.y, regionAt(map, ...cellCenter(map, cursor)));
 });
 
-function paintMovementPreview(){
-  if(animatedBoard?.camera===camera && camera && context?.game){
-    animatedBoard.options.cursor=cursor;
-    animatedBoard.options.path=pathPreview;
-    paintAnimationFrame();
-  }else paintBoard();
-}
-
-function updateMovementPreviewMessage(){
-  const line=root()?.querySelector("#game-move-preview");
-  if(line)line.textContent=previewMessage;
+function updateMovementPreviewMessage() {
+  const line=root()?.querySelector('#game-move-preview');
+  if (line) line.textContent=previewMessage;
 }
 
 let explorationPreview;
+
+function refreshMovementPreview(request,sight) {
+  const actor=selectedActor(),{x,y}=request;
+  request.previewBattle=battle;
+  request.tacticalSight=sight;
+  const jumping=category==='jump';
+  const known=canUseMapSquare(x,y);
+  request.known=known;
+  const mode=Boolean(battle.round),verb=jumping?'Jump':'Move';
+  const route=canControl(actor) && known && (actor.x!==x || actor.y!==y)
+    ? moveCache.read([battle,map,sight],JSON.stringify([actor.id,x,y,jumping]),()=>{
+      const end=perfBegin('tacticalMove');
+      try {
+        const vision=tacticalEnemies(visibleTokens(sight),sight);
+        return moveTactics(battle,map,actor,x,y,{jump:jumping,visible:vision});
+      } finally { end(); }
+    }) : null;
+  tacticalMove=route;
+  request.blocked=!route;
+  request.label=verb+' '+actor.name.trim().split(/\s+/)[0]+(route?.cost ? ' · '+route.cost+' ft' : '');
+  pathPreview=route?.path.length ? [actor,...route.path.map(cell=>({...cell,creatureSize:request.creatureSize}))] : null;
+  const threats=route?.oaThreats.map(({enemyId})=>battle.actors.find(enemy=>enemy.id===enemyId)?.name).filter(Boolean);
+  previewMessage=route ? verb+' '+actor.name+' · '+route.cost+' ft'+(mode ? ' · '+route.remaining+' ft remaining' : '')+
+    (route.difficult.length ? ' · Difficult terrain' : '')+(threats.length ? ' · Opportunity attack: '+threats.join(', ') : '') :
+    !known ? 'Choose a seen square for '+actor.name+'.' : actor.x===x && actor.y===y ? 'Choose a destination for '+actor.name+'.' :
+    "Can't "+verb.toLowerCase()+" "+actor.name+" here · "+(jumping?'beyond jump reach, blocked, or drop forbids jump':mode?'blocked or beyond remaining movement':'blocked or unreachable');
+  updateMovementPreviewMessage();
+  return route;
+}
+
 function movePreview(x,y,{pointer=false}={}){
   clearTimeout(explorationPreview);
   const actor=selectedActor();
   if(!canControl(actor))return null;
-  const known=canUseMapSquare(x,y);
-  const sameSquare=actor.x===x&&actor.y===y;
-  const size=creatureSize(actor), name=actor.name.trim().split(/\s+/)[0];
-  const mode=Boolean(battle.round);
-  const jumping=category==='jump';
-  const verb=jumping?'Jump':'Move';
-  const request={x,y,creatureSize:size,movement:true,known,blocked:false,pointer,label:''};
+  const sight=animatedBoard?.options.tacticalSight ?? currentTacticalSight();
+  const request={x,y,creatureSize:creatureSize(actor),movement:true,known:true,blocked:false,pointer,label:'',
+    previewBattle:battle,tacticalSight:sight};
   cursor=request;
+  tacticalMove=null;
   pathPreview=null;
-  const show=route=>{
-    request.blocked=!route;
-    request.label=route?.cost?verb+' '+name+' · '+route.cost+' ft':verb+' '+name;
-    pathPreview=route?.path.length?[actor,...route.path.map(cell=>({...cell,creatureSize:size}))]:null;
-    previewMessage=route?verb+' '+actor.name+' · '+route.cost+' ft'+(mode?' · '+(moveLeft(battle,actor)-route.cost)+' ft remaining':''):
-      "Can't "+verb.toLowerCase()+" "+actor.name+" here · "+(jumping?'beyond jump reach, blocked, or drop forbids jump':mode?'blocked or beyond remaining movement':'blocked or unreachable');
-    updateMovementPreviewMessage();
-    paintMovementPreview();
+  const show=()=>{
+    if (cursor!==request || !canControl(selectedActor())) return null;
+    const route=refreshMovementPreview(request,animatedBoard?.options.tacticalSight ?? currentTacticalSight());
+    paintBoardPreview();
     return route;
   };
-  if(!known || sameSquare){
-    previewMessage=!known?"Choose a seen square for "+actor.name+".":"Choose a destination for "+actor.name+".";
-    updateMovementPreviewMessage();
-    paintMovementPreview();
-    return null;
-  }
-  if(jumping||mode||!pointer||!canStand(battle,actor,x,y,map))return show(previewMovement(battle,actor,x,y,map,{jump:jumping}));
+  if (category==='jump' || battle.round || !pointer || !canUseMapSquare(x,y) || !canStand(battle,actor,x,y,map)) return show();
   // Exploration routes can span large maps. Wait for the pointer to settle.
-  const board=map,state=battle,fromX=actor.x,fromY=actor.y;
-  request.label="Checking route…";
-  previewMessage="Finding a route for "+actor.name+"…";
+  request.label='Checking route…';
+  previewMessage='Finding a route for '+actor.name+'…';
   updateMovementPreviewMessage();
-  paintMovementPreview();
-  explorationPreview=setTimeout(()=>{
-    if(cursor===request&&battle===state&&map===board&&selectedActor()===actor&&actor.x===fromX&&actor.y===fromY){
-      show(previewMovement(state,actor,x,y,board,{jump:category==='jump'}));
-    }
-  },90);
+  paintBoardPreview();
+  explorationPreview=setTimeout(show,90);
   return null;
 }
 
-document.addEventListener("pointermove", (event) => {
-  if (wallEditor.active || !context?.game || ((gridDraft || artFitDraft) && root()?.querySelector("#grid-settings")?.open) || event.target.id !== "play-grid") return;
-  if (tool === "wall" || tool === "door" || tool === "erase-wall") {
-    const pos = gridPosition(map, event.target, event);
-    cursor = { x: pos.x, y: pos.y, edge: pos.edge, tool };
+function paintBoardPreview() {
+  if (animatedBoard?.camera!==camera || !camera || !context?.game) { paintBoard(); return; }
+  const {options}=animatedBoard;
+  updateBoardTactics(options.visible,options.tacticalSight);
+  options.cursor=cursor;
+  options.path=pathPreview;
+  options.movementTactics=tacticalMove;
+  options.footprint=tacticalAim?.footprint ?? options.committedFootprint;
+  paintAnimationFrame();
+}
+
+document.addEventListener('pointermove', event => {
+  if (wallEditor.active || !context?.game || camera?.gesturing() ||
+      ((gridDraft || artFitDraft) && root()?.querySelector('#grid-settings')?.open) || event.target.id!=='play-grid') return;
+  if (tool==='wall' || tool==='door' || tool==='erase-wall') {
+    const pos=gridPosition(map,event.target,event);
+    cursor={x:pos.x,y:pos.y,edge:pos.edge,tool};
     paintBoard();
     return;
   }
-  const { x, y } = gridPosition(map, event.target, event);
-  if (wallAimRule()) {
-    if (!cursor?.aim || cursor.x !== x || cursor.y !== y) {
-      cursor = { x, y, aim: true };
-      paintBoard();
-    }
-    return;
-  }
-  if (tool !== "move" || !["move","interact","jump"].includes(category) || bodyPlacement ||
-      event.pointerType==="touch" || event.buttons) return;
-  if (!cursor?.movement || cursor.x !== x || cursor.y !== y) movePreview(x,y,{pointer:true});
+  if (tool!=='move' || event.pointerType==='touch' || event.buttons) return;
+  const {x,y}=gridPosition(map,event.target,event);
+  if (tacticalPoint?.x===x && tacticalPoint.y===y) return;
+  const measure=perfBegin('tacticalHover');
+  tacticalPoint={x,y};
+  touchAim=null;
+  if (['move','interact','jump'].includes(category) && !bodyPlacement) {
+    movePreview(x,y,{pointer:true});
+  } else if (wallAimRule()) {
+    cursor={x,y,aim:true};
+    paintBoard();
+  } else paintBoardPreview();
+  measure();
 });
 
 document.addEventListener('pointerout',event=>{
-  if(event.target.id!=='play-grid'||!cursor?.pointer||pendingSquare)return;
-  clearTimeout(explorationPreview);
-  cursor=null;
-  pathPreview=null;
-  previewMessage='';
-  updateMovementPreviewMessage();
-  paintMovementPreview();
+  if (event.target.id!=='play-grid' || !tacticalPoint) return;
+  tacticalPoint=null;
+  if (cursor?.pointer && !pendingSquare) {
+    clearTimeout(explorationPreview);
+    cursor=null;
+    pathPreview=tacticalMove=null;
+    previewMessage='';
+    updateMovementPreviewMessage();
+  }
+  if (cursor?.aim) cursor=null;
+  paintBoardPreview();
 });
+
+let pingPress, pingTimer, heldPingAt=-Infinity;
+
+function stopPingPress() {
+  clearTimeout(pingTimer);
+  pingPress=null;
+}
+
+document.addEventListener('pointerdown',event=>{
+  stopPingPress();
+  if (!event.isPrimary || event.target.id!=='play-grid' || event.pointerType!=='touch' || !context?.game || wallEditor.active || tool!=='move') return;
+  const point=gridPosition(map,event.target,event);
+  pingPress={id:event.pointerId,startX:event.clientX,startY:event.clientY};
+  pingTimer=setTimeout(()=>{
+    if (!pingPress || root()?.querySelector('.board-panning') || !tacticalViewer() || !currentTacticalSight().has(keyAt(point.x,point.y))) return;
+    pingPoint=point;
+    heldPingAt=performance.now();
+    updateTacticalReadout();
+  },500);
+},true);
+window.addEventListener('pointermove',event=>{
+  if (pingPress?.id===event.pointerId && Math.hypot(event.clientX-pingPress.startX,event.clientY-pingPress.startY)>10) stopPingPress();
+},true);
+for (const name of ['pointerup','pointercancel']) window.addEventListener(name,event=>{
+  if (pingPress?.id===event.pointerId && pingPoint) heldPingAt=performance.now();
+  stopPingPress();
+},true);
+document.addEventListener('contextmenu',event=>{
+  if (event.target.id==='play-grid' && (pingPress || performance.now()-heldPingAt<750)) event.preventDefault();
+},true);
 
 function positionHotbarTooltip(event) {
   const tile = event.target.closest?.('.hotbar-tile');
@@ -6450,7 +6853,7 @@ document.addEventListener('keydown', event => {
   if (!context?.game || !root() || event.altKey || event.ctrlKey || event.metaKey || event.repeat ||
     event.target.closest?.('input,select,textarea,[contenteditable="true"],.game-event-slot') || document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape' && tavernTalk) { event.preventDefault(); tavernTalk = null; redraw(); return; }
-  if (event.key === 'Escape' && (hotbarSelection || hotbarTools || pendingSquare)) { event.preventDefault(); resetActionSelection(); category = 'move'; tool = 'move'; redraw(); return; }
+  if (event.key === 'Escape' && (hotbarSelection || hotbarTools || pendingSquare || touchAim || pingPoint)) { event.preventDefault(); resetActionSelection(); category = 'move'; tool = 'move'; redraw(); return; }
   if (!/^\d$/.test(event.key)) return;
   const tile = root().querySelector('[data-hotbar-shortcut="' + event.key + '"]');
   if (tile && tile.getAttribute('aria-disabled') !== 'true') { event.preventDefault(); tile.click(); }
@@ -6585,12 +6988,14 @@ document.addEventListener("change", (event) => {
     case "combat-choice": combatChoice = value; spellSquare = null; castSlot = ""; extraTargets.clear(); break;
     case "cast-slot": castSlot = value; break;
     case "spell-metamagic": metamagic = value; break;
-    case "metamagic-heightened": heightenedTarget=value; return;
-    case "metamagic-type": transmuteType = value; return;
-    case "metamagic-empower": empowerDamage = event.target.checked; return;
-    case "metamagic-seek": seekAttack = event.target.checked; return;
-    case "metamagic-careful": carefulTargets = [...event.target.selectedOptions].map(entry=>entry.value); return;
-    case "attack-maneuver": maneuver = value; return;
+    case "metamagic-heightened": heightenedTarget=value; paintBoardPreview(); return;
+    case "metamagic-type": transmuteType = value; paintBoardPreview(); return;
+    case "metamagic-empower": empowerDamage = event.target.checked; paintBoardPreview(); return;
+    case "metamagic-seek": seekAttack = event.target.checked; paintBoardPreview(); return;
+    case "metamagic-careful": carefulTargets = [...event.target.selectedOptions].map(entry=>entry.value); paintBoardPreview(); return;
+    case "attack-maneuver": maneuver=value; paintBoardPreview(); return;
+    case "focused-aim":
+    case "spell-weapon": paintBoardPreview(); return;
     case "breath-type": breathType = value; return;
     case "feature-select": featureChoice = value; break;
     case "target-select": targetId = value; break;

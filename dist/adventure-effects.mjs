@@ -1,4 +1,4 @@
-import {registerTriggerAction} from './adventure-triggers.mjs';
+import {registerTriggerAction,scheduleHazardTelegraph} from './adventure-triggers.mjs';
 import {setAuthoredPropState} from './adventure-props.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {addEnvironmentZone,applyEnvironmentEffects} from './custom-spells.mjs';
@@ -7,19 +7,45 @@ import {normalizedMapPoint} from './adventure-projection.mjs';
 import {cellAt} from './map-grid.mjs';
 import {beginParley,nearbyParleys} from './parley-engine.mjs';
 import {withActionEvent} from './action-events.mjs';
+import {shapeCells} from './spell-shapes.mjs';
 
 registerTriggerAction('setPropState',(battle,map,action)=>setAuthoredPropState(battle,map,action.prop,action.state));
 registerTriggerAction('spawnReinforcements',(battle,map,action,{random})=>{
   const actor=battle.actors.find(actor=>actor.id===action.actorId && (actor.sceneKey ?? map.key)===map.key);
-  if (!actorIsUp(actor) || actor.side!=='hostile' || actor.x!=null || actor.y!=null) return;
+  if (!actorIsUp(actor) || actor.escaped || actor.side!=='hostile' || actor.x!=null || actor.y!=null) return;
   const cell=cellAt(map,action.point[0]*map.width,action.point[1]*map.height);
   if (!canStand(battle,actor,cell.x,cell.y,map)) return;
   placeToken(battle,actor,cell.x,cell.y,map);
   if (battle.round) joinInitiative(battle,actor,random);
   log(battle,actor.name+' arrives as reinforcements.');
 });
-registerTriggerAction('fireEffect',(battle,map,action,{actor,random})=>{
+/** Schedule an authored fireEffect for a later initiative count. */
+export function scheduleDelayedFireEffect(battle,map,action,actor,{partyId=null,triggerId=null}={}) {
+  if (!battle.round || !occupies(actor)) return null;
+  const origin={x:actor.x,y:actor.y};
+  const zone=action.zone;
+  const radius=zone?.radius ?? 0;
+  const cells=shapeCells({shape:radius ? 'circle' : 'point',radius},origin,origin,map);
+  if (!cells.size) return null;
+  const resolveRound=battle.round+action.delay;
+  const entry=scheduleHazardTelegraph(battle,{
+    id:`hazard:${actor.id}:${triggerId ?? action.name}:${battle.round}:${battle.turn}:${(battle.hazardTelegraphs ?? []).length}`,
+    name:action.name,cells,resolveRound,resolveTurn:battle.turn,
+    sceneKey:map.key,partyId,origin,dc:action.dc,
+    effects:action.effects,zone,tint:zone?.tint,
+  });
+  log(battle,action.name+' is telegraphed for round '+resolveRound+'.');
+  return entry;
+}
+
+registerTriggerAction('fireEffect',(battle,map,action,{actor,random,partyId,triggerId})=>{
   if (!actorIsUp(actor)) return;
+  // A delayed hazard persists a telegraph footprint on the live overlay and
+  // resolves on the authored initiative count instead of firing immediately.
+  if (action.delay) {
+    scheduleDelayedFireEffect(battle,map,action,actor,{partyId,triggerId});
+    return;
+  }
   withActionEvent(battle,actor,{kind:'hazard',action:action.name},()=>{
     const point=action.zone && occupies(actor) ? normalizedMapPoint(map,actor.x+.5,actor.y+.5) : null;
     if (action.effects) applyEnvironmentEffects(battle,map,actor,actor,

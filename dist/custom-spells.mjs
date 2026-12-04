@@ -1,3 +1,4 @@
+import {actorPartyId} from './parties.mjs';
 import {adventureBoard,bindAdventureBoard} from './adventure-triggers.mjs';
 import {cellAt} from './map-grid.mjs';
 import {noteKennelAttack} from './kennel-wolves.mjs';
@@ -73,12 +74,17 @@ function addStatus(ctx,target,spec){
 // ───────────── block application ─────────────
 function relation(caster,target){return target.id===caster.id?'self':target.side===caster.side?'allies':target.side==='neutral'?'neutral':'enemies';}
 const allowedByAffects=(caster,target,affects)=>!affects||affects==='all'||(affects==='others'?target.id!==caster.id:affects==='allies'?target.side===caster.side:relation(caster,target)==='enemies');
+export function customSaveOptions(battle,target,ability,heightened=false) {
+ return {battle,disadvantage:heightened,advantage:ability==='dex'&&target.dodging&&actorIsUp(target),
+  autoFail:target.hp===0&&['str','dex'].includes(ability)||autoFailsSave(target,ability)};
+}
 function resolveSave(ctx,target,ability,cacheKey){
  const {battle,random,dc}=ctx;
  if(cacheKey&&ctx.saves?.has(cacheKey+':'+ability))return ctx.saves.get(cacheKey+':'+ability);
  const heightened = ctx.heightenedTarget === target.id && !ctx.heightenedUsed;
  if (heightened) ctx.heightenedUsed = true;
- const saved=ctx.carefulTargets?.includes(target.id) || !(target.hp===0&&['str','dex'].includes(ability)||autoFailsSave(target,ability)) && savingThrow(target,ability,{battle,random,disadvantage:heightened,advantage:ability==='dex'&&target.dodging&&actorIsUp(target)}).total>=dc;
+ const options=customSaveOptions(battle,target,ability,heightened);
+ const saved=ctx.carefulTargets?.includes(target.id) || !options.autoFail && savingThrow(target,ability,{...options,random}).total>=dc;
  log(battle,target.name+' '+ability.toUpperCase()+' save vs DC '+dc+' · '+(saved?'succeeds':'fails')+'.');
  ctx.saves?.set(cacheKey+':'+ability,saved);
  return saved;
@@ -115,16 +121,16 @@ export function applyEnvironmentEffects(battle,map,target,origin,rule,dc,random)
 }
 
 // Environmental zones reuse the spell-zone lifecycle without a fake actor in initiative.
-export function addEnvironmentZone(battle,map,point,rule,dc,zone,{triggeredBy,random=Math.random}={}) {
+export function addEnvironmentZone(battle,map,point,rule,dc,zone,{triggeredBy,partyId=null,cells:fixedCells,random=Math.random}={}) {
   const square=cellAt(map,point[0]*map.width,point[1]*map.height);
   const zoneRule={...rule,shape:zone.radius ? 'circle' : 'point',radius:zone.radius,persistent:true,duration:zone.duration};
   bindAdventureBoard(battle,map);
-  const cells=[...shapeCells(zoneRule,square,square,map)];
+  const cells=fixedCells ? [...fixedCells] : [...shapeCells(zoneRule,square,square,map)];
   if (!cells.length) return null;
-  const previous=battle.spellZones?.find(entry=>entry.environment?.sceneKey===map.key && entry.rule?.reference===rule.reference &&
+  const previous=battle.spellZones?.find(entry=>entry.environment?.sceneKey===map.key && (entry.environment.partyId ?? null)===partyId && entry.rule?.reference===rule.reference &&
     entry.name===rule.name && entry.environment.point.every((value,index)=>value===point[index]));
   const entry={
-    id:previous?.id ?? crypto.randomUUID(),custom:true,environment:{point,sceneKey:map.key},caster:null,
+    id:previous?.id ?? crypto.randomUUID(),custom:true,environment:{point,sceneKey:map.key,...(partyId ? {partyId} : {})},caster:null,
     name:rule.name,rule:zoneRule,slot:0,dc,level:1,ability:0,concentration:false,
     blocksVision:zone.blocksVision===true,difficult:zone.difficult===true,tint:zone.tint ?? '#b07744a6',
     side:'neutral',cells,square,triggered:previous?.triggered ?? {},
@@ -461,12 +467,13 @@ function runZoneBlock(battle,zone,caster,actor,index,label,random,map){
  withActionEvent(battle,zone.environment ? actor : caster,{action:zone.name+' · '+label,kind:zone.environment ? 'hazard' : 'spell',target:actor.name,targetActor:actor.id},()=>applyBlock({...zoneContext(battle,zone,caster,random),map},[actor],block,{entryKey:'zone'+index}));
 }
 export function customZoneTriggers(battle,actor,phase,from,random=Math.random,{onlyZone}={}){
- expireCustomZones(battle);syncZoneStatuses(battle,random);if(!actor||actor.dead||actor.carriedBy||actor.draggedBy)return;
+ expireCustomZones(battle);syncZoneStatuses(battle,random);if(!actor||!occupies(actor))return;
  for(const zone of (onlyZone ? [onlyZone] : [...(battle.spellZones??[])])){
   if(!zone?.custom)continue;
   const caster=zone.environment ? {id:null,name:zone.name,...zone.square,side:'neutral'} :
    battle.actors.find(actor=>actor.id===zone.caster);
   if(!caster || zone.environment && actor.sceneKey && actor.sceneKey!==zone.environment.sceneKey)continue;
+  if(zone.environment?.partyId && actor.side==='party' && actorPartyId(actor)!==zone.environment.partyId)continue;
   for(const [i,block] of zone.rule.effects.entries()){
    const trigger=block.trigger??'cast',stepping=phase==='enter'&&trigger==='step';
    if(trigger!==phase&&!stepping)continue;

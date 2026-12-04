@@ -177,7 +177,7 @@ export function gameScreen({
     shared ? button("Voice","mic","game-voice",`aria-label="Proximity voice"`) : "",
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
   ].filter(Boolean).join("");
-  return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen ? " game-social-open" : ""}" aria-label="Wayfarer game">
+  return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen && (!compact || eventLogMode === "expanded") ? " game-social-open" : ""}" aria-label="Wayfarer game">
     <header class="game-top">
       <div class="game-location">
         <a href="#play" class="game-button game-exit" aria-label="${shared ? "Rooms" : "Setup"}">${icon("home",16)}<span>${shared ? "Rooms" : "Setup"}</span></a>
@@ -219,7 +219,19 @@ export function gameScreen({
         ${mapViewport(map,true)}
         <div class="combat-cues" aria-live="polite" aria-atomic="true"></div>
         <div class="game-board-meta">
-          <div><p id="game-move-preview" class="game-move-preview">${escape(canAct && destination || '')}</p><p id="game-map-status" role="status">${escape(status)}</p>${mapHint()}</div>
+          <div><div class="tactical-readout" hidden></div>
+            <div class="tactical-controls">
+              <button type="button" class="button outline small" data-play="tactical-inspect" hidden>Inspect</button>
+              <button type="button" class="button primary small" data-play="tactical-confirm" hidden>Confirm</button>
+              <button type="button" class="button outline small" data-play="undo-move" hidden>Undo Move</button>
+            </div>
+            <div class="tactical-ping-menu" role="group" aria-label="Tactical ping" hidden>
+              <button type="button" class="button outline small" data-play="tactical-ping" data-kind="move">Move here</button>
+              <button type="button" class="button outline small" data-play="tactical-ping" data-kind="target">Focus target</button>
+              <button type="button" class="button outline small" data-play="tactical-ping" data-kind="alert">Danger / Wait</button>
+              <button type="button" class="button outline small" data-play="tactical-ping-cancel">Cancel</button>
+            </div>
+            <p id="game-move-preview" class="game-move-preview">${escape(canAct && destination || '')}</p><p id="game-map-status" role="status">${escape(status)}</p>${mapHint()}</div>
           ${mapControls(hasToken)}
         </div>
         ${storyOpen ? `<aside class="game-flyout story-flyout" aria-label="Story journal">${storyContent}</aside>` : ""}

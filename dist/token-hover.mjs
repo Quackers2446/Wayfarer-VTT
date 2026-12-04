@@ -53,7 +53,9 @@ export function createTokenHover(onHover) {
       const tip=ensureTooltip();
       const absolute=Number.isFinite(actor.absoluteAltitudeFt)?actor.absoluteAltitudeFt:(Number(actor.altitudeFt)||0);
       const altitude=absolute>0?` · ${absolute} ft up`:'';
-      tip.textContent=actor.name+altitude;tip.dataset.actor=actor.id;delete tip.dataset.feature;delete tip.dataset.door;
+      const copy=[actor.name+altitude,...(view.actorDetails?.(actor) ?? [])].join('\n');
+      if(tip.textContent!==copy)tip.textContent=copy;
+      tip.dataset.actor=actor.id;delete tip.dataset.feature;delete tip.dataset.door;
       const [cx,cy]=cellCenter(map,actor);
       const radius=tokenRadius(map,actor)/map.height*bounds.height;
       placeTooltip(map,surface,cx,cy,radius);

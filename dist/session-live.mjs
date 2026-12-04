@@ -20,6 +20,7 @@ export function sessionLiveUrl(sessionId, controller) {
  *   onPlayers?: (players: object[]) => void,
  *   onVoice?: (msg: object) => void,
  *   onChat?: (messages: object[]) => void,
+ *   onTactical?: (msg: object) => void,
  *   onStatus?: (status: 'connecting'|'open'|'closed'|'error') => void,
  * }} options
  */
@@ -32,6 +33,7 @@ export function connectSessionLive(options) {
     onPlayers,
     onVoice,
     onChat,
+    onTactical,
     onStatus,
   } = options;
 
@@ -97,6 +99,7 @@ export function connectSessionLive(options) {
     else if (msg.type === "players") onPlayers?.(msg.players || []);
     else if (msg.type === "voice") onVoice?.(msg);
     else if (msg.type === "chat") onChat?.(msg.messages || []);
+    else if (["ping","intent","tactical-view","tactical-clear"].includes(msg.type)) onTactical?.(msg);
   }
 
   function connect() {

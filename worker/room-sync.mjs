@@ -6,6 +6,8 @@
 
 import { computeStatePatch, STATE_PATCH_PROTOCOL, STATE_PATCH_VERSION, supportsStatePatch } from "./state-patch.mjs";
 
+import {sameTacticalScope, tacticalBytes, tacticalPayload, tacticalScope} from './tactical-relay.mjs';
+
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const chatHistory = 200;
 const voiceSignalHistory = 240;
@@ -31,6 +33,7 @@ export class RoomSync {
     this._lastBroadcastRevision = null;
     /** @type {{ revision: number, state: object, hasArtwork: boolean }|null} */
     this._broadcastBaseline = null;
+    this._tacticalState = null;
     // Keep sockets alive while the DO hibernates — no duration charge for pings.
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
   }
@@ -98,6 +101,7 @@ export class RoomSync {
       server.serializeAttachment({
         controller: controller.toLowerCase(),
         sessionId: this._sessionId,
+        tacticalSource: crypto.randomUUID(),
       });
 
       // Snapshot after accept so the client gets current room state immediately.
@@ -159,15 +163,22 @@ export class RoomSync {
     }
     this._sessionId = sessionId;
 
+    const raw = typeof message === "string" ? message : new TextDecoder().decode(message);
+    if (raw.length > 32768) return;
     let msg;
     try {
-      msg = typeof message === "string" ? JSON.parse(message) : JSON.parse(new TextDecoder().decode(message));
+      msg = JSON.parse(raw);
     } catch {
       this.send(ws, { type: "error", message: "Invalid JSON." });
       return;
     }
 
     const type = msg?.type;
+    if (type === 'ping' || type === 'intent' || type === 'tactical-view') {
+      if (raw.length > tacticalBytes || new TextEncoder().encode(raw).byteLength > tacticalBytes) return;
+      this.handleTactical(ws, msg, meta);
+      return;
+    }
     if (type === "hello" || type === "heartbeat") {
       await this.touchPlayer(sessionId, controller);
       if (type === "hello") {
@@ -199,6 +210,7 @@ export class RoomSync {
 
   async webSocketClose(ws) {
     const meta = ws.deserializeAttachment() || {};
+    this.clearTacticalIntent(ws, meta);
     if (!meta.voice?.joined) return;
     const controller = meta.controller;
     if (!controller) return;
@@ -210,6 +222,7 @@ export class RoomSync {
   }
 
   async webSocketError(ws) {
+    this.clearTacticalIntent(ws, ws.deserializeAttachment() || {});
     try { ws.close(1011, "error"); } catch { /* ignore */ }
   }
 
@@ -230,6 +243,77 @@ export class RoomSync {
     }
   }
 
+  sendTactical(payload, meta, except) {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws !== except && sameTacticalScope(meta, ws.deserializeAttachment())) this.send(ws, payload);
+    }
+  }
+
+  clearTacticalIntent(ws, meta) {
+    if (!meta.tacticalAiming) return;
+    this.sendTactical({type:'intent',mode:'clear',source:meta.tacticalSource,roomId:meta.sessionId,
+      sceneKey:meta.tactical.sceneKey,partyId:meta.tactical.partyId,actorId:meta.tactical.actorId}, meta, ws);
+    meta.tacticalAiming = false;
+    ws.serializeAttachment(meta);
+  }
+
+  syncTacticalSocket(ws, state, revision, preferred) {
+    const meta = ws.deserializeAttachment() || {};
+    if (meta.tacticalRevision > revision) return;
+    const previous = meta.tactical;
+    if (preferred !== undefined) meta.tacticalDisabled = preferred === null;
+    const scope = meta.tacticalDisabled ? null : tacticalScope(state, meta.controller, preferred ?? previous?.actorId);
+    const changed = JSON.stringify(previous ?? null) !== JSON.stringify(scope);
+    if (changed) this.clearTacticalIntent(ws, meta);
+    if (previous && (!scope || scope.actorId!==previous.actorId || scope.sceneKey!==previous.sceneKey || scope.partyId!==previous.partyId)) {
+      this.sendTactical({type:'tactical-clear',source:meta.tacticalSource,roomId:meta.sessionId,
+        sceneKey:previous.sceneKey,partyId:previous.partyId},meta,ws);
+    }
+    meta.tactical = scope;
+    meta.tacticalRevision = revision;
+    meta.tacticalSource ??= crypto.randomUUID();
+    ws.serializeAttachment(meta);
+    if (changed) this.send(ws,{type:'tactical-view',scope,revision,roomId:meta.sessionId});
+  }
+
+  handleTactical(ws, msg, meta) {
+    if (msg.type === 'intent' && msg.mode === 'clear') {
+      this.clearTacticalIntent(ws, meta);
+      return;
+    }
+    if (msg.type === 'tactical-view') {
+      const current = this._tacticalState;
+      if (meta.tacticalRevision==null) return;
+      if (typeof msg.actorId !== 'string' && msg.actorId !== null) return;
+      if (meta.tactical?.actorId === msg.actorId || msg.actorId === null && !meta.tactical) return;
+      // A cold object can keep relaying the scope stored on each socket. The
+      // first explicit viewer change after wake needs the committed roster.
+      if (!current) {
+        if (msg.actorId === null) {
+          this.clearTacticalIntent(ws, meta);
+          ws.serializeAttachment({...meta,tactical:null,tacticalDisabled:true});
+        } else this.send(ws,{type:'tactical-view',reconnect:true,roomId:meta.sessionId});
+        return;
+      }
+      if (msg.actorId !== null && tacticalScope(current.state,meta.controller,msg.actorId)?.actorId !== msg.actorId) return;
+      this.syncTacticalSocket(ws,current.state,current.revision,msg.actorId);
+      return;
+    }
+    const payload = tacticalPayload(msg, meta);
+    if (!payload) return;
+    const now = Date.now();
+    const field = msg.type === 'ping' ? 'lastTacticalPing' : 'lastTacticalIntent';
+    const interval = msg.type === 'ping' ? 400 : 115;
+    if (this.ctx.getWebSockets().some(socket => {
+      const other = socket.deserializeAttachment() || {};
+      return other.controller === meta.controller && now - (other[field] ?? 0) < interval;
+    })) return;
+    meta[field] = now;
+    if (msg.type === 'intent') meta.tacticalAiming = true;
+    ws.serializeAttachment(meta);
+    this.sendTactical(payload,meta,msg.type === 'intent' ? ws : undefined);
+  }
+
   async sendSnapshot(ws) {
     const meta = ws.deserializeAttachment() || {};
     const sessionId = meta.sessionId || this._sessionId;
@@ -248,6 +332,8 @@ export class RoomSync {
       return;
     }
     const state = JSON.parse(row.state);
+    if (!this._tacticalState || row.revision >= this._tacticalState.revision) this._tacticalState = {state,revision:row.revision};
+    this.syncTacticalSocket(ws,this._tacticalState.state,this._tacticalState.revision);
     this.send(ws, {
       type: "state",
       revision: row.revision,
@@ -275,6 +361,16 @@ export class RoomSync {
     this._sessionId = sessionId;
     const kind = body.kind || "state";
 
+    if (kind === 'deleted') {
+      this._tacticalState = null;
+      for (const socket of this.ctx.getWebSockets()) {
+        const meta = socket.deserializeAttachment() || {};
+        this.clearTacticalIntent(socket,meta);
+        socket.serializeAttachment({...meta,tactical:null});
+        socket.close(1008,'Room deleted');
+      }
+      return;
+    }
     if (kind === "state" || kind === "all") {
       await this.broadcastCommittedState(sessionId, body, kind);
     }
@@ -399,6 +495,10 @@ export class RoomSync {
       if (patch) patchBytes = new TextEncoder().encode(JSON.stringify(patch)).length;
     }
 
+    if (!this._tacticalState || revision >= this._tacticalState.revision) {
+      this._tacticalState = {state,revision};
+      for (const socket of this.ctx.getWebSockets()) this.syncTacticalSocket(socket,state,revision);
+    }
     if (patch) {
       this.broadcastStateUpdate(snapshot, patch);
     } else {

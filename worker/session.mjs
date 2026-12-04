@@ -1,3 +1,4 @@
+import {safeMoveEvidence,undoCommittedMove} from '../dist/movement-undo.mjs';
 import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';
 import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';
@@ -589,12 +590,36 @@ async function update(request, env, id) {
   // Command retries may keep an older observed revision; honor a matching receipt first.
   if (metadata && metadata.revision !== input.revision) {
     if (input.command != null) {
+      if (input.command.intent?.action === 'undo-move') {
+        const seat = await authorizePlayerSeat(request,env,id,input.controller);
+        if (seat.error) return seat.error;
+      }
       const replay = await replayCommandReceipt(env, id, input);
       if (replay) return replay;
     }
     const current=await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
     if (!current) return fail(404,"This session could not be found.");
     return reply({state:JSON.parse(current.state),revision:current.revision},409);
+  }
+  if (input.command?.intent?.action === 'undo-move') {
+    const checked = validateCommandEnvelope(input.command);
+    if (checked.error) return fail(400,checked.error);
+    const seat = await authorizePlayerSeat(request,env,id,input.controller);
+    if (seat.error) return seat.error;
+    const intent = input.command.intent;
+    const move = typeof intent.moveId === 'string' && intent.moveId.length < 90
+      ? await readCommandReceipt(env,id,seat.controller,intent.moveId) : null;
+    const ack = move && parseReceiptAck(move);
+    const prior = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
+    if (!prior) return fail(404,"This session could not be found.");
+    const canonical = JSON.parse(prior.state);
+    const denied = () => reply({state:canonical,revision:prior.revision,message:"That move can no longer be undone."},409);
+    if (!ack?.undo || move.expires_at <= Date.now() || move.result_revision!==input.revision ||
+        prior.revision!==input.revision || canonical.battle.actionEvents?.at(-1)?.actor!==intent.actor) return denied();
+    const next = undoCommittedMove(canonical,intent,ack.undo,seat.controller,input.command.createdAt);
+    if (!next) return denied();
+    return commitSessionCommand(env,{id,input:{...input,state:next},state:JSON.stringify(next),mapPayload:null,
+      hasArtwork:Boolean(metadata?.artwork_type),command:input.command,undoAfter:ack.movedAt});
   }
   const incoming = input.state.battle;
   const candidateReplacements = incoming.actors.filter(actor=>actor.replacementFor && incoming.controllers?.[actor.id]);
@@ -727,6 +752,25 @@ async function update(request, env, id) {
 
   const command = input.command;
   if (command != null) {
+    let undo;
+    if (command.intent?.action === 'move' && incoming.actionEvents?.at(-1)?.kind === 'move' &&
+        beforeControllers[command.intent.actor] === input.controller && validateCommandEnvelope(command).ok) {
+      const seat = await authorizePlayerSeat(request,env,id,input.controller);
+      if (!seat.error) {
+        const prior = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
+        if (prior?.revision===input.revision) {
+          try {
+            const canonical=JSON.parse(prior.state);
+            const actor=canonical.battle.actors.find(entry=>entry.id===command.intent.actor);
+            const key=actor?.sceneKey ?? canonical.currentMap?.key;
+            const scene=key===canonical.currentMap?.key ? canonical.battle : canonical.world?.maps?.[key]?.environment;
+            const fog=scene?.fogEnabled!==false || !accounts.isAdminEmail(env,seat.account?.email);
+            undo=safeMoveEvidence(canonical,input.state,command.intent,seat.controller,{fog});
+          }
+          catch { /* Old or incomplete map data cannot establish undo eligibility. */ }
+        }
+      }
+    }
     return commitSessionCommand(env, {
       id,
       input,
@@ -734,6 +778,7 @@ async function update(request, env, id) {
       mapPayload,
       hasArtwork: Boolean(metadata?.artwork_type),
       command,
+      undo,
     });
   }
 
@@ -783,7 +828,7 @@ async function replayCommandReceipt(env, id, input) {
   return reply({ revision: existing.result_revision, ack: parseReceiptAck(existing) });
 }
 
-async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtwork, command }) {
+async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtwork, command, undo, undoAfter }) {
   const now = Date.now();
   const checked = validateCommandEnvelope(command, now);
   if (checked.error) return fail(400, checked.error);
@@ -794,7 +839,8 @@ async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtw
   const expiresAt = commandExpiresAt(command.createdAt);
   const token = crypto.randomUUID();
   const nextRevision = input.revision + 1;
-  const ack = compactAck({ revision: nextRevision });
+  const resultAck = {revision:nextRevision,...(undo ? {undo,movedAt:now} : {})};
+  const ack = compactAck(resultAck);
 
   // Drop expired receipts opportunistically; does not advance the room revision.
   await env.DB.prepare("DELETE FROM session_commands WHERE expires_at < ?").bind(now).run();
@@ -803,6 +849,10 @@ async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtw
     ? env.DB.prepare(
       "UPDATE game_sessions SET state=?, map=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?",
     ).bind(state, mapPayload, token, id, input.revision)
+    : undoAfter != null ? env.DB.prepare(
+      `UPDATE game_sessions SET state=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?
+       AND NOT EXISTS (SELECT 1 FROM session_chat WHERE session_id=? AND sent_at>=? AND body LIKE ?)`,
+    ).bind(state,token,id,input.revision,id,undoAfter,'🎲%\n\u200B%')
     : env.DB.prepare(
       "UPDATE game_sessions SET state=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?",
     ).bind(state, token, id, input.revision);
@@ -836,7 +886,7 @@ async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtw
       state: input.state,
       hasArtwork,
     });
-    return reply({ revision: nextRevision, ack: { revision: nextRevision } });
+    return reply({ revision: nextRevision, ack: resultAck });
   }
   if (updateChanges === 0 && insertChanges === 0) {
     const existing = await readCommandReceipt(env, id, controller, command.id);
@@ -852,6 +902,9 @@ async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtw
 
 async function sessionLive(request, env, id, url) {
   if (!env.ROOM_SYNC) return fail(503, "Live sync is unavailable on this deployment.");
+  if (request.method !== "GET" || request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+    return fail(400,"Expected a WebSocket upgrade.");
+  }
   const controller = url.searchParams.get("controller");
   const seat = await authorizePlayerSeat(request, env, id, controller);
   if (seat.error) return seat.error;
@@ -859,7 +912,7 @@ async function sessionLive(request, env, id, url) {
     return fail(404, "This session could not be found.");
   }
   const stub = env.ROOM_SYNC.get(env.ROOM_SYNC.idFromName(id.toLowerCase()));
-  const forward = new URL(request.url);
+  const forward = new URL("https://room-sync/live");
   forward.searchParams.set("session", id.toLowerCase());
   forward.searchParams.set("controller", seat.controller);
   return stub.fetch(new Request(forward, request));
@@ -1304,6 +1357,7 @@ async function removeRoom(request,env,id){
   statements.push(env.DB.prepare('DELETE FROM game_sessions WHERE id=? AND revision=?').bind(id,input.revision));
   const results=await env.DB.batch(statements);
   if(!results.at(-1).meta.changes)return fail(409,'The room changed while you were confirming deletion. Review it and try again.');
+  await notifyRoomSync(env,id,'deleted');
   if(env.BUCKET){let cursor;do{const page=await env.BUCKET.list({prefix:id,...(cursor?{cursor}:{})});if(page.objects.length)await env.BUCKET.delete(page.objects.map(o=>o.key));cursor=page.truncated?page.cursor:null;}while(cursor);}
   return new Response(null,{status:204,headers});
 }

@@ -1,0 +1,63 @@
+import {adventureScene} from './adventure-library/index.mjs';
+import {cellCenter} from './map-grid.mjs';
+import {regionAt} from './encounters.mjs';
+import {doorAdjacentCells, doorBlocksMovement, doorWithinReach, getWallData} from './map-walls.mjs';
+import {actorIsUp, incapacitated, log, occupies} from './combat.mjs';
+import {actorPartyId, isPlayerCharacter} from './parties.mjs';
+
+export const campKey = (map, actor) => map.key + ':' + actorPartyId(actor);
+export const campMembers = (battle, map, leader) => battle.actors.filter(actor =>
+  isPlayerCharacter(actor) && !actor.dead && occupies(actor) && actorPartyId(actor) === actorPartyId(leader) &&
+  (actor.sceneKey ?? map.key) === map.key);
+export const canWatch = actor => actorIsUp(actor) && !incapacitated(actor);
+export const rationCount = actor => (actor.items ?? []).filter(row => /^rations(?:\b|$)/i.test(row.name))
+  .reduce((total, row) => total + (row.quantity ?? 1), 0);
+
+export function adjacentCampDoors(battle, map, actor) {
+  if (!actor || !occupies(actor)) return [];
+  const room = regionAt(map, ...cellCenter(map, actor));
+  return (getWallData(map, battle)?.doors ?? []).filter(door => door.state !== 'window' && door.state !== 'secret' &&
+    doorWithinReach(actor, door, 5) && (!room || doorAdjacentCells(door).some(cell =>
+      regionAt(map, ...cellCenter(map, cell))?.id === room.id)));
+}
+
+export function sceneRestStatus(battle, map, actor) {
+  const blueprint = adventureScene(map);
+  const policy = blueprint?.restPolicy ?? (map.module === 'YPHub' || map.module === 'training' ? 'safe' : 'legacy');
+  if (policy === 'forbidden') return {policy, blocked:'Resting is forbidden in this area.'};
+  if (policy === 'safe') return {policy, safe:true, reason:'This area is safe to rest in.'};
+  if (policy === 'legacy') return {policy};
+  const room = actor && occupies(actor) && regionAt(map, ...cellCenter(map, actor));
+  if (room && blueprint.restSpots?.includes(room.id)) return {policy, safe:true, reason:'The party is at an authored safe resting spot.'};
+  const doors = adjacentCampDoors(battle, map, actor);
+  const secured = doors.length > 0 && doors.every(door => doorBlocksMovement(door) &&
+    battle.rest?.barricades?.[campKey(map, actor)]?.includes(door.id));
+  return {policy, safe:secured, doors, reason:secured ? 'The adjacent doors are barricaded.' : 'This camp is unsecured. A wandering encounter can interrupt recovery.'};
+}
+
+export function toggleBarricade(battle, map, actor, doorId) {
+  if (!canWatch(actor) || battle.round || battle.movement || battle.classReaction) throw Error('A conscious character can barricade doors out of combat.');
+  const door = adjacentCampDoors(battle, map, actor).find(entry => entry.id === doorId);
+  if (!door || !doorBlocksMovement(door)) throw Error('Stand next to a closed door to barricade it.');
+  battle.rest ??= {};
+  const barricades = battle.rest.barricades ??= {};
+  const key = campKey(map, actor);
+  const current = barricades[key] ?? [];
+  const remove = current.includes(doorId);
+  barricades[key] = remove ? current.filter(id => id !== doorId) : [...current, doorId];
+  log(battle, actor.name + (remove ? ' removes the barricade from ' : ' barricades ') + (door.label || 'the door') + '.');
+}
+
+export function unbarDoor(battle, map, doorId) {
+  for (const [key, ids] of Object.entries(battle.rest?.barricades ?? {})) {
+    if (key.startsWith(map.key + ':')) battle.rest.barricades[key] = ids.filter(id => id !== doorId);
+  }
+}
+
+export function setCampRations(battle, actor) {
+  const ration = actor.items?.find(row => /^rations(?:\b|$)/i.test(row.name) && (row.quantity ?? 1) > 0);
+  if (!ration) throw Error(actor.name + ' needs a ration.');
+  ration.quantity = (ration.quantity ?? 1) - 1;
+  actor.rewardsRevision = (actor.rewardsRevision ?? 0) + 1;
+  log(battle, actor.name + ' spends a ration at camp.');
+}

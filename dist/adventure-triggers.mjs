@@ -22,6 +22,41 @@ export function registerAdventureHandler(id, callbacks) {
   handlers.set(id,callbacks);
 }
 
+/** Persist a delayed hazard footprint with its resolution initiative count. */
+export function scheduleHazardTelegraph(battle, telegraph) {
+  const entry = {
+    ...structuredClone(telegraph),
+    id:telegraph.id ?? globalThis.crypto.randomUUID(),
+    name:telegraph.name || 'Lair hazard',
+    cells:[...(telegraph.cells ?? [])],
+    resolveTurn:telegraph.resolveTurn ?? 0,
+    resolveActorId:telegraph.resolveActorId ?? battle.order?.[telegraph.resolveTurn ?? 0] ?? null,
+    sceneKey:telegraph.sceneKey ?? null,
+    partyId:telegraph.partyId ?? null,
+    combatId:telegraph.combatId ?? battle.combatId ?? null,
+    damage:telegraph.damage ?? '2d6',
+    type:telegraph.type || 'fire',
+  };
+  battle.hazardTelegraphs = [...(battle.hazardTelegraphs ?? []), entry];
+  return entry;
+}
+
+export function hazardMatchesEncounter(battle,hazard) {
+  return !hazard.combatId || hazard.combatId===battle.combatId;
+}
+
+export function visibleHazardTelegraphs(battle,{sceneKey=null,partyId=null,visible=null}={}) {
+  const shown=[];
+  for (const hazard of battle.hazardTelegraphs ?? []) {
+    if (!hazardMatchesEncounter(battle,hazard) || hazard.sceneKey && hazard.sceneKey!==sceneKey ||
+        hazard.partyId && hazard.partyId!==partyId) continue;
+    const cells=visible ? hazard.cells.filter(key=>visible.has(key)) : hazard.cells;
+    if (cells.length) shown.push({id:hazard.id,name:hazard.name,cells,tint:hazard.tint,
+      resolveRound:hazard.resolveRound,resolveTurn:hazard.resolveTurn});
+  }
+  return shown;
+}
+
 // Movement and action hooks stop after one handler claims the event. Setup and
 // action discovery can collect results from every handler in blueprint order.
 export function runAdventureHooks(event, battle, map, context = {}) {
@@ -64,6 +99,7 @@ export function dispatchAdventureEvent(event,battle,map,context={}) {
     const once='trigger_'+(partyId ? partyId+'_' : '')+trigger.id;
     const stamp=JSON.stringify([scene.key,prefix,trigger.id]);
     if (active.has(stamp) || !matches(trigger.when,event,scene,context) ||
+        !battle.round && trigger.do.some(action=>action.type==='fireEffect' && action.delay) ||
         trigger.once && battle.sceneProps?.[scene.key]?.[once]?.state==='used' ||
         !Object.entries(trigger.ifFlags ?? {}).every(([flag,value])=>(battle.flags?.[prefix+flag] ?? false)===value)) continue;
     active.add(stamp);

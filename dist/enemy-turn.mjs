@@ -1,12 +1,17 @@
+import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {isKennelWolf} from './kennel-wolves.mjs';
 import {useClassAction} from "./class-actions.mjs";
 import {
-  actorIsUp, approachPath, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, lineClear,
+  actorIsUp, approachPath, canStand, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, lineClear,
   log, moveLeft, moveToken, occupies, opportunity, resolveOpportunity, rollStrike, speedOf, turnAction,
 } from "./combat.mjs";
 import {ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
 import {overlaps} from './actor-space.mjs';
+import {
+  AI_ROLES, checkMorale, chooseEnemyTile, classifyEnemyRole, fleeTowardExit, offerEnemyHelp,
+  pendingHazardTelegraphs, resolveHazardTelegraphs, rollEnemyRecharges, useRechargeAbility,
+} from './enemy-ai-roles.mjs';
 
 const canAct = (actor) => actorIsUp(actor) && occupies(actor);
 const weaponRange = (weapon) => weapon.normalRange || weapon.reach || 5;
@@ -23,6 +28,7 @@ const unclaimedParty = (battle, actor) => Boolean(
 export function enemyTurnPending(battle) {
   if (!battle.round) return false;
   if (battle.classReaction) return false;
+  if (pendingHazardTelegraphs(battle).length) return true;
   const reaction = opportunity(battle);
   if (reaction) return reaction.foe.side === "hostile";
   const actor = currentActor(battle);
@@ -65,45 +71,111 @@ function approach(battle, map, actor, targets, weapons) {
   moveToken(battle,actor,step.x,step.y,map);
 }
 
-function enemyTurn(battle, map, actor, heroes, random) {
-  if (!canAct(actor) || incapacitated(actor)) return;
-  if (runDominatedTurn(battle, map, actor, random)) return;
-  if (runTurnedTurn(battle, map, actor)) return;
-  if (actor.prone && speedOf(actor) && moveLeft(battle,actor) >= speedOf(actor)/2) {
-    turnAction(battle,actor,"stand");
+function roleApproach(battle, map, actor, targets, weapons, role, {pursue=true}={}) {
+  if (!moveLeft(battle, actor) || !targets.length || !weapons.length) return;
+  const choice = chooseEnemyTile(battle, map, actor, targets, weapons, {role,pursue});
+  if (!choice?.path.length) return;
+  if (choice.needsDash && !battle.action && speedOf(actor)>0 &&
+      !attackTarget(battle,map,actor,targets,weapons)) turnAction(battle,actor,"dash");
+  const remaining=moveLeft(battle,actor);
+  const step=choice.path.findLast(cell=>cell.cost<=remaining && canStand(battle,actor,cell.x,cell.y,map));
+  if (!step) return;
+  if (actor.nimbleEscape && !battle.bonusUsed && targets.some((target) =>
+    distanceFt(actor, target) <= 5 && distanceFt({...actor, ...step}, target) > 5)) {
+    turnAction(battle, actor, "bonus-disengage");
   }
+  moveToken(battle, actor, step.x, step.y, map);
+}
+
+function enemyWeapons(actor) {
   let weapons = actor.attacks.filter((weapon) => Number.isFinite(weapon.bonus) && diceTerms(weapon.damage))
-    .flatMap((weapon) => weapon.thrown ? [weapon,{...weapon,...weapon.thrown,name:weapon.name+" (thrown)"}] : [weapon]);
+    .flatMap((weapon) => weapon.thrown ? [weapon, {...weapon, ...weapon.thrown, name: weapon.name + " (thrown)"}] : [weapon]);
   // LMoP ambush: melee rushers prefer scimitar; bow goblins prefer shortbow and stay back.
   if (actor.ambushRole === "ranged") {
     weapons = weapons.slice().sort((a, b) => Number(Boolean(b.normalRange)) - Number(Boolean(a.normalRange)));
   } else if (actor.ambushRole === "melee") {
     weapons = weapons.slice().sort((a, b) => Number(Boolean(a.normalRange)) - Number(Boolean(b.normalRange)));
   } else {
-    weapons = weapons.slice().sort((a, b) => Number(Boolean(a.normalRange)) - Number(Boolean(b.normalRange)));
+    const role = classifyEnemyRole(actor);
+    if (role === AI_ROLES.artillery || role === AI_ROLES.skirmisher) {
+      weapons = weapons.slice().sort((a, b) => Number(Boolean(b.normalRange)) - Number(Boolean(a.normalRange)));
+    } else {
+      weapons = weapons.slice().sort((a, b) => Number(Boolean(a.normalRange)) - Number(Boolean(b.normalRange)));
+    }
   }
-  const rangedOnly = actor.ambushRole === "ranged"
+  return weapons;
+}
+
+function enemyTurn(battle, map, actor, heroes, random) {
+  if (!canAct(actor) || incapacitated(actor) || actor.escaped || actor.surrendered) return;
+  if (runDominatedTurn(battle, map, actor, random)) return;
+  if (runTurnedTurn(battle, map, actor)) return;
+
+  rollEnemyRecharges(battle, actor, random);
+
+  if (actor.fleeing) {
+    fleeTowardExit(battle, map, actor, random);
+    return;
+  }
+  const morale = checkMorale(battle, map, actor, random);
+  if (morale?.outcome === 'surrender' || morale?.outcome === 'flee') return;
+
+  if (actor.prone && speedOf(actor) && moveLeft(battle,actor) >= speedOf(actor)/2) {
+    turnAction(battle,actor,"stand");
+  }
+
+  const role = classifyEnemyRole(actor);
+  const weapons = enemyWeapons(actor);
+  const rangedOnly = actor.ambushRole === "ranged" || role === AI_ROLES.artillery
     ? weapons.filter((weapon) => weapon.normalRange)
     : weapons;
   const available=heroes.filter(target=>canAct(target) && !charmedBy(actor,target));
   const provoker=isKennelWolf(actor) && actor.side==="hostile" && available.find(target=>target.id===battle.kennelAggro);
-  const targets=provoker ? [provoker] : available.sort((a,b)=>distanceFt(actor,a)-distanceFt(actor,b));
+  const targets=provoker ? [provoker] : available.sort((a,b)=>{
+    const threat = (target) => {
+      const ratio = target.hp / Math.max(1, target.maxHp ?? target.hp);
+      return (1 - ratio) * 8 + (target.concentration ? 5 : 0) + distanceFt(actor, target) * -0.05;
+    };
+    return threat(b) - threat(a) || distanceFt(actor,a)-distanceFt(actor,b);
+  });
   const nearest = targets[0];
   const tether=battle.actors.find(entry=>entry.stormHarpoon?.target===actor.id && occupies(entry));
   if (!battle.action && actor.hp>6 && tether && distanceFt(actor,tether)>=50 && !attackTarget(battle,map,actor,targets,weapons)) {
     useClassAction(battle,actor,"storm-remove",{map},random);
   }
+
+  if (role === AI_ROLES.support && !battle.action) {
+    const allies = battle.actors.filter((entry) => entry.side === actor.side && entry.id !== actor.id && canAct(entry));
+    if (offerEnemyHelp(battle, actor, allies)) return;
+  }
+
+  if (useRechargeAbility(battle, map, actor, targets, random)) return;
+
+  if (role === AI_ROLES.artillery && actor.concentration && actor.hp < (actor.maxHp ?? actor.hp) * 0.5 &&
+      !attackTarget(battle, map, actor, targets, rangedOnly.length ? rangedOnly : weapons, true)) {
+    roleApproach(battle,map,actor,targets,rangedOnly.length ? rangedOnly : weapons,role,{pursue:false});
+    if (battle.movement) return;
+    if (!battle.action && canAct(actor)) turnAction(battle, actor, "dodge");
+    return;
+  }
+
   if (actor.ambushRole === "ranged" && nearest && distanceFt(actor, nearest) <= 5 && actor.nimbleEscape && !battle.bonusUsed) {
     // Step off the party before shooting when possible.
     turnAction(battle, actor, "bonus-disengage");
     approach(battle, map, actor, targets, rangedOnly.length ? rangedOnly : weapons);
     if (battle.movement) return;
   }
-  if (!battle.action && !attackTarget(battle,map,actor,targets, rangedOnly.length ? rangedOnly : weapons, true)) {
-    approach(battle, map, actor, targets, actor.ambushRole === "ranged" && rangedOnly.length ? rangedOnly : weapons);
+
+  const moveWeapons = (actor.ambushRole === "ranged" || role === AI_ROLES.artillery) && rangedOnly.length
+    ? rangedOnly : weapons;
+  if (!battle.action && !attackTarget(battle, map, actor, targets, moveWeapons, true)) {
+    if (actor.ambushRole || actor.aiLegacyApproach) approach(battle, map, actor, targets, moveWeapons);
+    else roleApproach(battle, map, actor, targets, moveWeapons, role);
     if (battle.movement) return;
   }
-  const strikeWeapons = actor.ambushRole === "ranged" && rangedOnly.length ? rangedOnly : weapons;
+
+  const strikeWeapons = (actor.ambushRole === "ranged" || role === AI_ROLES.artillery) && rangedOnly.length
+    ? rangedOnly : weapons;
   while (canAct(actor) && (!battle.action || battle.action === "attack") && battle.attacksMade < actor.swings) {
     // Imported multiattack can restrict the weapons used for each strike.
     const routine = actor.multiattack?.[battle.attacksMade];
@@ -116,15 +188,26 @@ function enemyTurn(battle, map, actor, heroes, random) {
     if(battle.classReaction) return;
     if (routine && routine.name !== weapon.name) break;
   }
+
+  // Skirmishers with Nimble Escape peel back behind cover after striking.
+  if (role === AI_ROLES.skirmisher && actor.nimbleEscape && !battle.bonusUsed && canAct(actor) &&
+      targets.some((target) => distanceFt(actor, target) <= 5)) {
+    turnAction(battle, actor, "bonus-disengage");
+    roleApproach(battle,map,actor,targets,strikeWeapons,role,{pursue:false});
+    if (battle.movement) return;
+  }
+
   if (!battle.action && canAct(actor)) turnAction(battle,actor,"dodge");
 }
 
 export function runEnemyTurns(battle, map, random = Math.random) {
+  bindAdventureBoard(battle,map);
   const before = battle.log.at(-1);
   let lastEnemy = null;
   // One sweep reaches another playable turn, a reaction, or the end of the encounter.
   const maximum = battle.order.length + battle.actors.length + 1;
   for (let step = 0; battle.round && step < maximum; step++) {
+    resolveHazardTelegraphs(battle, map, random, {round: battle.round, turn: battle.turn});
     if(battle.classReaction) break;
     const reaction = opportunity(battle);
     if (reaction) {
@@ -145,7 +228,14 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       endTurn(battle, random, actor);
       continue;
     }
-    if (!battle.actors.some((actor) => actor.side === "hostile" && battle.order.includes(actor.id) && canAct(actor))) break;
+    // A surrendered creature is neutral but still on the board for loot/parley.
+    // Escaped creatures have already left the fight. Neither should hold initiative.
+    if (actor?.surrendered || actor?.escaped || actor?.side === "neutral") {
+      endTurn(battle, random, actor);
+      continue;
+    }
+    if (!battle.actors.some((actor) => actor.side === "hostile" && !actor.escaped && !actor.surrendered &&
+        battle.order.includes(actor.id) && canAct(actor))) break;
     if (actor?.homunculusOwner) {
       runHomunculusTurn(battle,map,actor,random);
       lastEnemy = actor.name;

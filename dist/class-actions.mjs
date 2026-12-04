@@ -292,14 +292,21 @@ function songOfRest(battle,heroes,random) {
   log(battle,best.bard.name+"’s Song of Rest restores an extra "+roll.total+" HP to the party.");
 }
 
-export function shortRestsLeft(battle){return Math.max(0,2-(battle.rest?.shortUsed??0));}
-export function restParty(battle,long = false,{advance=true,partyId,random=Math.random}={}) {
+export function shortRestsLeft(battle,partyId){
+  const used=partyId && battle.rest?.shortUsedByParty?.[partyId];
+  return Math.max(0,2-(used ?? battle.rest?.shortUsed ?? 0));
+}
+export function restParty(battle,long = false,{advance=true,partyId,sceneKey,random=Math.random,scoped=false}={}) {
   if (battle.round || battle.movement) throw new Error("Finish combat before resting.");
-  if(!long&&!shortRestsLeft(battle))throw new Error('Both short rests are spent. Take a long rest first.');
+  if(!long&&!shortRestsLeft(battle,scoped?partyId:undefined))throw new Error('Both short rests are spent. Take a long rest first.');
   const heroes = battle.actors.filter((actor) => actor.side === "party" && !actor.dead &&
-    (partyId == null || (actor.partyId || 'party-1') === partyId));
+    (partyId == null || (actor.partyId || 'party-1') === partyId) &&
+    (sceneKey == null || (actor.sceneKey ?? sceneKey) === sceneKey));
   if(!heroes.some(actorIsUp))throw new Error('A conscious party member is required to rest.');
-  battle.rest??={};battle.rest.shortUsed=long?0:(battle.rest.shortUsed??0)+1;
+  battle.rest??={};
+  const used=long?0:3-shortRestsLeft(battle,scoped?partyId:undefined);
+  if(scoped&&partyId)(battle.rest.shortUsedByParty??={})[partyId]=used;
+  else battle.rest.shortUsed=used;
   for (const actor of heroes) {
     withActionEvent(battle,actor,{action:long ? "Long rest · 8 hours" : "Short rest · 1 hour",kind:"rest"},()=>{
     if (actor.wildShape && (long || actor.wildShape.expires <= (battle.elapsed ?? 0)+3600)) endWildShape(battle,actor);

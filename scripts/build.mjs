@@ -71,6 +71,7 @@ const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url
 const adventureSchemaCode = await readFile(new URL("../worker/adventure-schema.mjs",import.meta.url),"utf8");
 const parleyCode=await readFile(new URL("../dist/adventure-parley-data.mjs",import.meta.url),"utf8");
 const bundledWorker = sessionCode
+  .replace("../dist/movement-undo.mjs","./movement-undo.mjs")
   .replace("import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';",parleyCode.replace(/export /g,""))
   .replace("import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",
     adventureSchemaCode.replace("import {ruleProblems} from './spell-rule-schema.mjs';","").replace(/export /g,""))
@@ -93,7 +94,8 @@ const bundledWorker = sessionCode
     "import {validRuleSet} from './spell-rule-schema.mjs';",
     spellRuleSchemaCode.replace(/export /g, "")
   );
-await writeFile(new URL("index.js",server),bundledWorker);
+await writeFile(new URL("index.js",server),bundledWorker.replace("./movement-undo.mjs","../client/movement-undo.mjs"));
+await cp(new URL("session-commands.mjs",client),new URL("session-commands.mjs",server));
 await writeFile(new URL("_worker.js",client),bundledWorker);
 await writeFile(new URL("wrangler.json",server),JSON.stringify({
   name:"wayfarer-vtt",main:"index.js",compatibility_date:"2026-05-25",

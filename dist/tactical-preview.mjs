@@ -1,0 +1,211 @@
+import {armorClass,attackMode,canSee,diceTerms,distanceFt,lineClear,moveLeft,previewMovement,
+  hasFeature,rangedBlockedByZone,rollModifiersFor,savingThrowProfile,spellcastingScores,spellSaveOptions,threatensOpportunity,weaponAttackProfile,zoneAlongLine} from './combat.mjs';
+import {actorCells,tokenSize} from './actor-space.mjs';
+import {blockingSegments} from './dynamic-fog.mjs';
+import {segmentEnds,segmentIntersection} from './wall-geometry.mjs';
+import {modsOf} from './conditions.mjs';
+import {customSaveOptions} from './custom-spells.mjs';
+import {martialArtsWeapon} from './attack-scaling.mjs';
+import {weaponProperties} from './weapon-properties.mjs';
+import {superiorityFaces} from './class-core.mjs';
+import {prepareMetamagic} from './metamagic.mjs';
+import {channelMagicOrigin} from './class-companions.mjs';
+
+export function createTacticalCache(limit = 96) {
+  let frame;
+  const entries = new Map();
+  return {
+    read(context, key, evaluate) {
+      if (!frame || frame.length !== context.length || frame.some((value,index) => value !== context[index])) {
+        frame = context;
+        entries.clear();
+      }
+      if (entries.has(key)) return entries.get(key);
+      const result = evaluate();
+      if (entries.size >= limit) entries.delete(entries.keys().next().value);
+      entries.set(key,result);
+      return result;
+    },
+    clear() { frame = undefined; entries.clear(); },
+  };
+}
+
+const convolve=(first,second)=>{
+  const values=new Map();
+  for (const [a,p] of first) for (const [b,q] of second) {
+    values.set(a+b,(values.get(a+b) ?? 0)+p*q);
+  }
+  return values;
+};
+function diceDistribution(formulas) {
+  let result=new Map([[0,1]]);
+  for (const formula of formulas) for (const term of diceTerms(formula) ?? []) {
+    const sides=term.faces ?? 0;
+    if (!sides) result=convolve(result,[[term.sign*term.flat,1]]);
+    else {
+      const die=Array.from({length:sides},(_,i)=>[(i+1)*term.sign,1/sides]);
+      for (let i=0;i<term.count;i++) result=convolve(result,die);
+    }
+  }
+  return result;
+}
+
+export function d20Odds({bonus,threshold,advantage,disadvantage,modifiers=[],attack=false,autoCrit=false,
+  focusedAim=0,precisionFaces=0,seeking=false,mirror=0}) {
+  if (!Number.isFinite(bonus) || !Number.isFinite(threshold)) return null;
+  const adjustments=diceDistribution(modifiers);
+  const mode=Boolean(advantage)===Boolean(disadvantage) ? 0 : advantage ? 1 : -1;
+  const passes=(face,total)=>attack ? face===20 || face!==1 && total>=threshold : total>=threshold;
+  let success=0,crit=0;
+  function tally(face,total,weight) {
+    if (attack && face!==1 && face!==20 && total<threshold) {
+      if (total+focusedAim>=threshold) total=threshold;
+      else if (precisionFaces) {
+        const good=Math.max(0,precisionFaces-Math.ceil(threshold-total)+1);
+        tally(face,threshold,weight*good/precisionFaces);
+        return;
+      }
+    }
+    if (!passes(face,total)) return;
+    const hitWeight=face===20 ? weight : weight*(1-mirror);
+    success+=hitWeight;
+    if (attack && (face===20 || autoCrit)) crit+=hitWeight;
+  }
+  const keep=(a,b)=>mode===1 ? Math.max(a,b) : mode===-1 ? Math.min(a,b) : a;
+  for (let face=1;face<=20;face++) for (const [adjustment,probability] of adjustments) {
+    const total=face+bonus+adjustment;
+    if (seeking && !passes(face,total)) {
+      // Seeking replaces the kept die. The other die remains in the roll.
+      for (let other=1;other<=(mode ? 20 : 1);other++) {
+        if (keep(face,other)!==face) continue;
+        const copies=mode && face!==other ? 2 : 1;
+        for (let reroll=1;reroll<=20;reroll++) {
+          tally(keep(reroll,other),total+reroll-face,probability*copies/(mode ? 8000 : 400));
+        }
+      }
+    } else {
+      const weight=mode===1 ? (2*face-1)/400 : mode===-1 ? (41-2*face)/400 : 1/20;
+      tally(face,total,weight*probability);
+    }
+  }
+  return {success:Math.min(1,Math.max(0,success)),crit:Math.min(1,Math.max(0,crit))};
+}
+
+const coverLabels={none:'No cover',half:'+2 Half cover',threeQuarters:'+5 Three-quarters cover',total:'Total cover'};
+export function tacticalCover(battle,map,from,to,segments=blockingSegments(battle,map),visible) {
+  if (!lineClear(battle,from,to,map)) return 'total';
+  const size=tokenSize(to),start={x:from.x+tokenSize(from)/2,y:from.y+tokenSize(from)/2};
+  const corners=[[.08,.08],[size-.08,.08],[.08,size-.08],[size-.08,size-.08]];
+  const blockers=battle.actors.filter(actor=>(!visible || visible.has(actor.id)) && (actor.sceneKey ?? map.key)===map.key && actor.id!==from.id && actor.id!==to.id &&
+    !actor.dead && actor.x!=null && actor.y!=null).flatMap(actor=>actorCells(actor));
+  const walls=segments.map(segmentEnds);
+  const blocked=corners.filter(([x,y])=>{
+    const end={x:to.x+x,y:to.y+y};
+    return walls.some(([a,b])=>{const hit=segmentIntersection(start,end,a,b);return hit?.t>0.001 && hit.t<.999;}) ||
+      blockers.some(cell=>{
+        const a={x:cell.x+.12,y:cell.y+.12},b={x:cell.x+.88,y:cell.y+.88};
+        return [[a,{x:b.x,y:a.y}],[{x:b.x,y:a.y},b],[b,{x:a.x,y:b.y}],[{x:a.x,y:b.y},a]].some(([p,q])=>{
+          const hit=segmentIntersection(start,end,p,q);
+          return hit?.t>0.001 && hit.t<.999;
+        });
+      });
+  }).length;
+  return blocked>=3 ? 'threeQuarters' : blocked ? 'half' : 'none';
+}
+
+export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
+  const route=previewMovement(battle,actor,x,y,map,{jump});
+  if (!route) return null;
+  const oaThreats=[],difficult=[];
+  let from=actor;
+  for (const step of route.path) {
+    if (step.difficult) difficult.push(step);
+    if (battle.round) for (const foe of battle.actors) {
+      if ((!visible || visible.has(foe.id)) && !oaThreats.some(entry=>entry.enemyId===foe.id) &&
+          threatensOpportunity(battle,actor,foe,from,step,map)) {
+        oaThreats.push({enemyId:foe.id,fromCell:{x:from.x,y:from.y},toCell:{x:step.x,y:step.y}});
+      }
+    }
+    from=step;
+  }
+  const dest={...actor,x,y,absoluteAltitudeFt:route.path.at(-1)?.absolute ?? actor.absoluteAltitudeFt};
+  const enemies=battle.actors.filter(entry=>entry.side==='hostile' && !entry.dead && entry.x!=null && (entry.sceneKey ?? map.key)===map.key && (!visible || visible.has(entry.id)));
+  const segments=enemies.length ? blockingSegments(battle,map) : [];
+  const sightlines=enemies.map(enemy=>({id:enemy.id,visible:canSee(battle,dest,enemy,map),
+    cover:tacticalCover(battle,map,dest,enemy,segments,visible),
+    destinationCover:tacticalCover(battle,map,enemy,dest,segments,visible)}));
+  return {...route,difficult,oaThreats,sightlines,remaining:battle.round ? moveLeft(battle,actor)-route.cost : null};
+}
+
+export function enemyDetails(actor) {
+  const resistances = [...new Set([...(actor.resist ?? []), ...modsOf(actor).resist])];
+  const conditions = [...new Set([...(actor.conditions ?? []).map(entry => entry.name),
+    ...(actor.prone ? ['Prone'] : []), ...(actor.hp === 0 && !actor.dead ? ['Unconscious'] : [])])];
+  return ['AC '+armorClass(actor), actor.hp+'/'+actor.maxHp+' HP',
+    'Resistances '+(resistances.join(', ') || 'none'), 'Conditions '+(conditions.join(', ') || 'none')];
+}
+
+export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cover='',mode:rollMode,visible,
+  area=false,focusedAim=0,maneuver,metamagic,heightenedTarget,carefulTargets,transmuteType,seekingExtra,empoweredExtra}={}) {
+  if (!actor || !target || !visible?.has(target.id)) return null;
+  const custom=Boolean(effect?.custom);
+  let def=custom ? effect.definition : effect;
+  const options={map,mode:rollMode,heightenedTarget,carefulTargets,transmuteType,seekingExtra,empoweredExtra};
+  if (def && spell) {
+    try {
+      def=prepareMetamagic(actor,spell,def,rank ?? spell.level,battle,metamagic,options);
+    } catch (error) { return {pills:[error.message]}; }
+  }
+  const ability=def?.save ?? def?.effects?.find(block=>block.save)?.save;
+  if (weapon) weapon=weaponProperties(martialArtsWeapon(actor,weapon));
+  const type=weapon || def?.attack ? 'attack' : ability ? 'save' : null;
+  if (!type) return null;
+  const delivery=!area && spell && channelMagicOrigin(battle,actor,target,spell,map);
+  const origin=delivery || actor;
+  const tier=tacticalCover(battle,map,origin,target,undefined,visible);
+  const coverApplies=!delivery && (type==='attack' || !custom && ability==='dex' && !def.ignoresCover);
+  const manual=cover==='full' ? 'total' : cover==='2' ? 'half' : cover==='5' ? 'threeQuarters' : 'none';
+  const bonusCover=coverApplies ? Number(cover)||0 : 0;
+  const distance=distanceFt(origin,target);
+  const range=weapon ? weapon.longRange || weapon.normalRange || weapon.reach || 5 : def?.range;
+  const pills=[];
+  if (tier!=='none' && !area && tier!==manual) {
+    pills.push(tier==='total' ? coverLabels.total : coverLabels[tier].replace(/^\+\d /,'')+' available');
+  }
+  if (manual!=='none' && (coverApplies || manual==='total' && !area && !delivery)) pills.push(coverLabels[manual]);
+  if (!area && (tier==='total' || manual==='total' && !delivery ||
+      def?.sight && !canSee(battle,origin,target,map) ||
+      weapon && zoneAlongLine(battle,actor,target,zone=>zone.blocksMovement))) return {pills:[...pills,'Blocked']};
+  if (!area && Number.isFinite(range) && distance>range) return {pills:[...pills,'Out of range']};
+  if (weapon?.normalRange && !weapon.spellAttack && rangedBlockedByZone(battle,actor,target)) return {pills:[...pills,'Projectile deflected']};
+  const {spellDC,spellAttack}=spellcastingScores(actor,spell);
+  const saveOptions=type==='save' ? custom
+    ? customSaveOptions(battle,target,ability,Boolean(def.heightened && heightenedTarget===target.id))
+    : spellSaveOptions(battle,actor,target,def,options,bonusCover) : null;
+  const profile=type==='save' ? savingThrowProfile(target,ability,saveOptions) : weapon
+    ? weaponAttackProfile(battle,actor,target,weapon,options)
+    : {bonus:spellAttack,mode:attackMode(battle,actor,target,options,custom ? def.attack==='ranged' : !delivery,distance)};
+  const modes=profile.mode ?? profile,source=type==='attack' ? actor : target;
+  const mods=rollModifiersFor(source,type);
+  if (source.inspirationArmed && source.inspiration?.faces) mods.push({name:'Bardic Inspiration',formula:'1d'+source.inspiration.faces});
+  else if (source.inspiration?.faces) pills.push('Bardic Inspiration available');
+  if (type==='save' && target.sliver) mods.push({name:'Mind Sliver',formula:'-1d4'});
+  if (modes.advantage) pills.push('Advantage'+(type==='attack' && target.prone && distance<=5 ? ' · Prone' : ''));
+  if (modes.disadvantage) pills.push('Disadvantage'+(type==='attack' && target.prone && distance>5 ? ' · Prone' : ''));
+  pills.push(...mods.map(({name,formula})=>name+' '+(/^[+−–-]/.test(formula)?'':'+')+formula));
+  if (def?.carefulTargets?.includes(target.id)) return {saveFailChance:0,pills:[...pills,'Careful Spell']};
+  if (saveOptions?.autoFail) return {saveFailChance:1,pills:[...pills,'Automatic failure']};
+  const images=(weapon || custom) && (target.conditions ?? []).find(entry=>(entry.mods?.images ?? entry.images)>0);
+  const count=images ? images.mods?.images ?? images.images : 0;
+  if (count) pills.push('Mirror Image');
+  const ki=weapon && hasFeature(actor,'Focused Aim') ? Math.min(3,focusedAim,actor.resources?.ki?.current ?? 0) : 0;
+  const precision=weapon && maneuver==='precision' ? superiorityFaces(actor) : 0;
+  if (ki) pills.push('Focused Aim');
+  if (precision) pills.push('Precision Attack');
+  if (def?.seeking) pills.push('Seeking Spell');
+  const odds=d20Odds({...modes,bonus:profile.bonus,threshold:type==='attack' ? armorClass(target)+bonusCover : spellDC,
+    modifiers:mods.map(mod=>mod.formula),attack:type==='attack',focusedAim:2*ki,precisionFaces:precision,
+    seeking:Boolean(def?.seeking),mirror:count>=3 ? .75 : count===2 ? .65 : count===1 ? .5 : 0});
+  if (!odds) return null;
+  return type==='attack' ? {hitChance:odds.success,critChance:odds.crit,pills} : {saveFailChance:1-odds.success,pills};
+}

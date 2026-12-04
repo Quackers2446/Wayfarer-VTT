@@ -24,7 +24,8 @@ function roomId(map,cell) {
   }
   return grid.cells.get(key);
 }
-const hostile = (actor) => actor?.side === "hostile" && actorIsUp(actor) && occupies(actor);
+const hostile = (actor) => actor?.side === "hostile" && !actor.escaped && !actor.surrendered &&
+  actorIsUp(actor) && occupies(actor);
 
 export function inSight(battle, map, partyMember, target, maxDistance = 30) {
   if (!actorIsUp(partyMember) || !occupies(partyMember)) return false;

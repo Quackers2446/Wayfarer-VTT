@@ -4,6 +4,7 @@ export default {
   scene:'adventure/LMoP/Cragmaw Hideout.webp',
   mapId:'1ab',
   restPolicy:'securedRequired',
+  restEncounter:'wayfarer-cragmaw-patrol',
   lightingMode:'legacy',
   lighting:{ambient:'dark',regions:{'01b':'bright','01e':'dim'}},
   stealth:true,

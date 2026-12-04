@@ -9,6 +9,8 @@
 // The economy merge is three-way. `actor.economyBase` is the last value room and record agreed on,
 // so deltas (gold spent here, loot found there) combine instead of one side overwriting the other.
 import {diceTerms} from "./combat.mjs";
+import {coinValues,copperBalance,spendCopper} from "./coin-purse.mjs";
+import {inventoryKey} from "./magic-inventory.mjs";
 import {ruleKey} from "./rules-library.mjs";
 
 /** Fields every room actor keeps in lockstep with the character record. */
@@ -17,7 +19,7 @@ export const economyFields = Object.freeze(["items", "currency", "xp"]);
 export const roomVitalFields = Object.freeze(["hp", "tempHp", "slots", "resources", "conditions", "successes", "failures", "stable"]);
 
 const number = value => Number.isFinite(Number(value)) ? Number(value) : 0;
-const itemKey = item => String(item?.reference ?? item?.name ?? "").toLowerCase();
+const itemKey = inventoryKey;
 const itemQuantity = item => item?.quantity == null ? 1 : number(item.quantity);
 
 function canonical(value) {
@@ -54,7 +56,8 @@ export function healingItems(items) {
     "potion of supreme healing": "10d4+20", "supreme healing potion": "10d4+20",
   };
   return items.flatMap((item) => {
-    const {name, quantity} = item;
+    const {name, quantity = 1} = item;
+    if (item.unidentified) return [];
     const override = /^healing potions?\s*\(([^)]+)\)$/i.exec(name)?.[1];
     const formula = (item.formula && diceTerms(item.formula) ? item.formula : null)
       ?? (override && diceTerms(override) ? override : null)
@@ -97,12 +100,14 @@ function mergeItems(base, room, record) {
 
 function mergeNumbers(base, room, record) {
   const units = [...new Set([...Object.keys(room), ...Object.keys(record), ...Object.keys(base ?? {})])];
-  return Object.fromEntries(units.map(unit => {
-    const value = base
-      ? Math.max(0, number(room[unit]) + number(record[unit]) - number(base[unit]))
-      : Math.max(number(room[unit]), number(record[unit]));
-    return [unit, value];
-  }).filter(([unit, value]) => value > 0 || unit in room || unit in record));
+  const values = units.map(unit => [unit,base
+    ? number(room[unit])+number(record[unit])-number(base[unit])
+    : Math.max(number(room[unit]),number(record[unit]))]);
+  const result = Object.fromEntries(values.map(([unit,value]) => [unit,Math.max(0,value)]));
+  // A room can spend a coin that the account has already changed into smaller denominations.
+  // Balance the exchange in copper if any individual denomination would otherwise go negative.
+  const deficit = values.reduce((sum,[unit,value]) => sum+(value<0 ? Math.round(-value*(coinValues[unit] ?? 0)) : 0),0);
+  return deficit ? spendCopper(result,Math.min(deficit,copperBalance(result))) : result;
 }
 
 /** Combine two diverged economies. Without a base (legacy rooms) the larger holding wins. */

@@ -606,7 +606,7 @@ document.addEventListener("wayfarer:marker", (event) => {
 function showGameSheet(character, section = "overview") {
   gameSheet = {character,section};
   const subtitle = [character.species,character.characterClass,character.level == null ? "" : "Level " + character.level].filter(Boolean).join(" · ");
-  openDialog(character.name, subtitle, characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:state.characters.some(entry => "party:"+entry.id === character.gameActorId)}), "users", true);
+  openDialog(character.name, subtitle, (character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '')+characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:state.characters.some(entry => "party:"+entry.id === character.gameActorId)}), "users", true);
   dialog.classList.add("game-sheet-dialog");
   fillSheetResults(character,section);
   paintCharacterPortraits(dialog);
@@ -627,7 +627,7 @@ function gameSheetCharacter(actor) {
     ...(actor.thundersmith && isMeelit(actor) ? {characterClass:"Rogue"} : {}),
     abilities:abilities.map((ability) => ({...ability,modifier:actor.ability?.[ability.abbr.toLowerCase()] ?? ability.modifier,
       save:actor.saves?.[ability.abbr.toLowerCase()] ?? ability.save})),
-    ac:actor.ac, speed:String(actor.speed),
+    ac:actor.ac, speed:String(actor.speed),tacticalDetails:actor.tacticalDetails,
     swimSpeed:Number.isFinite(actor.swimSpeed) ? actor.swimSpeed : imported?.swimSpeed,
     flySpeed:Number.isFinite(actor.flySpeed) ? actor.flySpeed : imported?.flySpeed,
     initiative:actor.initiative, tempHp:actor.tempHp,

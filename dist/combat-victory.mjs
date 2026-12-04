@@ -88,6 +88,6 @@ export function clearCombatVictory() {
 export function shouldPlayCombatVictory(previousRound, battle, { partyWiped = false } = {}) {
   if (!(previousRound > 0) || battle?.round || partyWiped) return false;
   return !(battle.actors ?? []).some((actor) =>
-    actor.side === "hostile" && actor.hp > 0 && !actor.dead &&
+    actor.side === "hostile" && !actor.escaped && !actor.surrendered && actor.hp > 0 && !actor.dead &&
     actor.x != null && actor.y != null && !actor.carriedBy && !actor.draggedBy);
 }

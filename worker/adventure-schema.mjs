@@ -102,7 +102,8 @@ function validTriggerAction(action) {
   if (type==='toastStory') return only(action,['type','title','text']) && shortText(action.title,120) && shortText(action.text,800);
   if (type==='fireEffect') {
     const effect={...action,id:'trigger-effect'};
-    return only(action,['type','name','effects','dc','zone']) && shortText(action.name,120) &&
+    return only(action,['type','name','effects','dc','zone','delay']) && shortText(action.name,120) &&
+      (action.delay==null || integer(action.delay,1,10)) &&
       (action.effects==null ? action.zone!=null : validPayload(effect)) &&
       (action.zone==null || validTrapZone(effect));
   }
@@ -127,7 +128,7 @@ function validTrigger(trigger) {
 }
 
 export function adventureProblems(blueprint) {
-  if (!only(blueprint,['version','module','scene','mapId','restPolicy','lightingMode','lighting','stealth','playable','props','hooks','parleys','triggers','sentryFacings']) ||
+  if (!only(blueprint,['version','module','scene','mapId','restPolicy','restSpots','restEncounter','lightingMode','lighting','stealth','playable','props','hooks','parleys','triggers','sentryFacings']) ||
       blueprint.version!==adventureVersion || !sceneId(blueprint.module) || !sceneId(blueprint.scene) || blueprint.mapId!=null && !sceneId(blueprint.mapId)) return ['Invalid scene blueprint identity.'];
   const problems=[];
   if (blueprint.sentryFacings!=null && (!plainRecord(blueprint.sentryFacings) ||
@@ -136,6 +137,9 @@ export function adventureProblems(blueprint) {
   if (blueprint.playable!=null && typeof blueprint.playable!=='boolean') problems.push('Invalid playability setting.');
   if (blueprint.stealth!=null && typeof blueprint.stealth!=='boolean') problems.push('Invalid scene stealth setting.');
   if (blueprint.restPolicy!=null && !['safe','securedRequired','forbidden'].includes(blueprint.restPolicy)) problems.push('Unknown scene rest policy.');
+  if (blueprint.restEncounter!=null && !sceneId(blueprint.restEncounter)) problems.push('Invalid wandering encounter table.');
+  if (blueprint.restSpots!=null && (!Array.isArray(blueprint.restSpots) || blueprint.restSpots.length>32 ||
+      !blueprint.restSpots.every(sceneId))) problems.push('Invalid safe resting spots.');
   if (blueprint.lighting!=null && !validAdventureLighting({...blueprint.lighting,mode:blueprint.lightingMode ?? 'legacy'})) problems.push('Invalid scene lighting.');
   if (blueprint.lightingMode!=null && !['legacy','authored'].includes(blueprint.lightingMode)) problems.push('Unknown scene lighting mode.');
   if (!Array.isArray(blueprint.props) || blueprint.props.length>128) return [...problems,'Use up to 128 props per scene.'];

@@ -201,14 +201,13 @@ export function createCamera(frame, controls, map, saved, onView, onTap, onGestu
     if(event.target.closest?.('.wall-editor-host'))return;
     // 0 left, 1 middle, 2 right — all can pan; touch uses button 0.
     if (![0,1,2].includes(event.button) || pointers.size >= 2 || (pointers.size && event.pointerType !== "touch")) return;
-    // Touch: claim the gesture immediately so the page / browser doesn't steal one-finger pans.
+    // Suppress native scrolling. Capture only after a pan so taps reach the grid.
     if (event.pointerType === "touch") event.preventDefault();
     pointers.set(event.pointerId,event);
     gestureActive = true;
     if (pointers.size === 1) {
       blockClick = false;
       startDrag(event);
-      if (event.pointerType === "touch") capturePointers();
     } else {
       // Second finger: leave one-finger pan and start pinch-zoom.
       drag = null;

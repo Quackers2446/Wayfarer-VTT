@@ -5850,3 +5850,25 @@ body:has(.game-main) {
     transition: none
   }
 }
+
+.tactical-readout {
+  max-inline-size:min(36rem,calc(100vw - 2rem));
+  background:#172820f5;
+  color:#f7ebd0;
+  border:1px solid #7f9272;
+  border-radius:.4rem;
+  padding:.4rem .55rem;
+  font-size:.85rem;
+  line-height:1.2;
+  overflow-wrap:anywhere;
+}
+.tactical-readout strong { display:block; }
+.tactical-pills { display:flex; flex-wrap:wrap; gap:.2rem .35rem; margin-top:.2rem; }
+.tactical-pills span { border-radius:.25rem; background:#30473a; padding:.12rem .3rem; }
+.tactical-controls,.tactical-ping-menu { display:flex; flex-wrap:wrap; gap:.25rem; }
+.tactical-controls button,.tactical-ping-menu button { pointer-events:auto; }
+.tactical-ping-menu { background:#172820f5; border-radius:.4rem; padding:.3rem; }
+.tactical-readout[hidden],.tactical-controls button[hidden],.tactical-ping-menu[hidden] { display:none; }
+.token-name-tooltip[data-actor] { white-space:pre-line; }
+.game-compact .tactical-readout { max-inline-size:min(25rem,calc(100vw - 2rem)); }
+.tactical-inspect-summary { color:var(--theme-text); }

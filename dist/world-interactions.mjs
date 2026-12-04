@@ -1,3 +1,4 @@
+import {inventoryKey,lootItem,itemIdentity} from "./magic-inventory.mjs";
 import {adventurePropsFor} from "./adventure-projection.mjs";
 import {perceivedLight,sightPerceptionPenalty} from "./adventure-lighting.mjs";
 import {discoverAdventureProps,useAdventureProp} from "./adventure-props.mjs";
@@ -17,13 +18,13 @@ function awake(battle,actor){if(!actorIsUp(actor)||incapacitated(actor))fail('Ch
 export function withinReach(battle,actor,object,map){return object && object.x!=null && object.y!=null && distanceFt(actor,object)<=5 && lineClear(battle,actor,object,map);}
 export function syncRewardSheets(battle){for(const actor of battle.actors.filter(a=>a.side==='party')){const sheet=battle.sheets?.[actor.id];if(sheet){if(actor.items)sheet.items=structuredClone(actor.items);if(actor.currency)sheet.currency=structuredClone(actor.currency);if(actor.xp!=null)sheet.xp=actor.xp;}}}
 export function grantInventoryItem(actor,item) {
- const key=(item.reference ?? item.name).toLowerCase(),quantity=item.quantity ?? 1;
+ const key=inventoryKey(item),quantity=item.quantity ?? 1;
  actor.items ??= [];
- const existing=actor.items.find(entry=>(entry.reference ?? entry.name).toLowerCase()===key);
+ const existing=actor.items.find(entry=>inventoryKey(entry)===key);
  if(existing)existing.quantity=(existing.quantity??1)+quantity;
  else actor.items.push({...item,quantity});
  const formula=item.formula ?? potionFormula(item.name);
- if(!formula)return;
+ if(!formula||item.unidentified)return;
  actor.potions ??= [];
  const potion=actor.potions.find(entry=>entry.name.toLowerCase()===item.name.toLowerCase());
  if(potion)potion.quantity+=quantity;
@@ -41,12 +42,20 @@ export function takeLoot(battle,actor,source,map,index=null){
  const coins=index==null?contents.currency:{};if(!items.length&&!Object.keys(coins).length)fail('Nothing remains to take.');
  return withActionEvent(battle,actor,{action:'Loot '+source.name,kind:'loot',target:source.name},()=>{
   spendObjectAction(battle,actor,'loot');
-  for(const item of items){grantInventoryItem(actor,item);item.quantity=0;}
+  const received=[];
+  for(const item of items){
+   const count=item.quantity;
+   const first=lootItem(item,{newTreasure:!source.dropped});
+   if(first.attunement && !item.instanceId){
+    for(let index=0;index<count;index++){const copy=index?lootItem(item,{newTreasure:true}):first;grantInventoryItem(actor,{...copy,quantity:1});}
+   }else grantInventoryItem(actor,first);
+   received.push(first);item.quantity=0;
+  }
   actor.currency ??= {};for(const [unit,amount] of Object.entries(coins)){actor.currency[unit]=(Number(actor.currency[unit])||0)+amount;source.lootCurrency[unit]=0;}
   source.looted=lootContents(source).items.length===0&&!Object.keys(lootContents(source).currency).length;
   if(source.dropped&&source.looted)sweepDroppedBags(battle);
   actor.rewardsRevision=(actor.rewardsRevision??0)+1;syncRewardSheets(battle);
-  log(battle,actor.name+' collects '+[...items.map(item=>item.name),...Object.entries(coins).map(([unit,n])=>n+' '+unit)].join(', ')+' from '+source.name+'.');
+  log(battle,actor.name+' collects '+[...received.map(itemIdentity),...Object.entries(coins).map(([unit,n])=>n+' '+unit)].join(', ')+' from '+source.name+'.');
  });
 }
 export const bodyWeight=body=>Number.isFinite(body.weight)?Math.max(1,body.weight):({T:5,S:40,M:150,L:600,H:2400,G:10000})[creatureSize(body)];

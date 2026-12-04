@@ -350,6 +350,47 @@ export function monsterAttack(action) {
   return [base];
 }
 
+/** Pull rechargeable legendary/breath style actions from a 5etools action list. */
+export function monsterRechargeActions(actions = []) {
+  return actions.flatMap((action) => {
+    const label = String(action.name ?? "");
+    const body = action.entries?.filter((entry) => typeof entry === "string").join(" ") ?? "";
+    const tag = label.match(/\{@recharge(?:\s+(\d)(?:\s*-\s*(\d))?)?\}/i) ||
+      body.match(/\{@recharge(?:\s+(\d)(?:\s*-\s*(\d))?)?\}/i);
+    const field = action.recharge != null ? String(action.recharge) : null;
+    if (!tag && !field && !/recharge/i.test(label)) return [];
+    const min = Number(tag?.[1] ?? field?.match(/(\d)/)?.[1] ?? 5);
+    const max = Number(tag?.[2] ?? 6);
+    const damages = [...body.matchAll(new RegExp("\\{@damage ([^}]+)\\}\\)?\\s+(" + damageTypes + ") damage", "gi"))];
+    const area = body.match(/(\d+)[- ]foot(?:[- ]long)?(?:\s*,\s*(\d+)[- ]foot[- ]wide)?\s*(?:[- ](cone|line|radius|sphere|cylinder)|\{@variantrule (Cone|Line|Sphere|Cylinder))/i);
+    const areaWord = String(area?.[3] ?? area?.[4] ?? "").toLowerCase();
+    const shape = areaWord === "cone" || areaWord === "line" ? areaWord : areaWord ? "radius" : null;
+    const radius = Number(area?.[1]) || 15;
+    const width = Number(area?.[2] ?? body.match(/line (?:that is )?(\d+) feet wide/i)?.[1] ??
+      body.match(/(\d+)-foot-wide line/i)?.[1]) || null;
+    const within = body.match(/within (\d+) feet/i)?.[1];
+    // "within 10 feet of the dragon" / "around itself" bursts are self-centred;
+    // ranged bursts are placed at a point the monster can see within their range.
+    const selfCentred = /\b(?:within|around)\s+(?:\d+[- ]feet?\s+)?of\s+(?:the|this|itself|it)\b/i.test(body) ||
+      /\bcentred on (?:the|itself|it)\b/i.test(body);
+    const range = shape === "radius" ? (selfCentred ? 0 : Number(within ?? radius)) : null;
+    const dc = Number(body.match(/\{@dc (\d+)\}/)?.[1] ?? body.match(/\bDC (\d+)/i)?.[1]) || null;
+    const saveWord = body.match(/\{@actSave (str|dex|con|int|wis|cha)\b/i)?.[1] ??
+      body.match(/\bDC \d+\}?\s+(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\b/i)?.[1];
+    const save = saveWord ? saveWord.slice(0, 3).toLowerCase() : null;
+    const half = /half (?:as much |that |the )?damage/i.test(body);
+    const name = label.replace(/\s*\{@recharge[^}]*\}/gi, "").replace(/\s*\(Recharge[^)]*\)/gi, "").trim() || "Recharge ability";
+    return [{
+      name, recharge: `${min}-${max}`, ready: true, radius,
+      ...(shape ? {shape, ...(shape === "radius" ? {range} : {length: radius})} : {}),
+      ...(width && shape === "line" ? {width} : {}),
+      ...(damages[0] ? {damage: damages[0][1], type: damages[0][2].toLowerCase()} : {}),
+      ...(save && dc ? {save, dc} : {}),
+      ...(half ? {half: true} : {}),
+    }];
+  });
+}
+
 export function repeatedAttacks(actions, attacks) {
   const entry = actions?.find(({name}) => name === "Multiattack")?.entries?.[0];
   if (typeof entry !== "string") return null;
@@ -384,6 +425,7 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     data.hasToken || data.token ? bestiaryTokenPath(data.token ?? data) : null;
   const attacks = disarmed ? [] : data.attacks ?? data.action?.flatMap(monsterAttack) ?? [];
   const multiattack = disarmed ? null : data.multiattack ?? repeatedAttacks(data.action,attacks);
+  const rechargeActions = disarmed ? [] : data.rechargeActions ?? monsterRechargeActions(data.action);
   return makeActor({
     name:nickname || data.name, ac:typeof baseAC === "number" ? baseAC : baseAC.ac,
     hp:currentHp ?? maxHp, maxHp,
@@ -394,13 +436,19 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
     ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),
     ...(Number.isFinite(flySpeed) && flySpeed > 0 ? {flySpeed} : {}),
-    strength:data.str,dex:data.dex, initiative:modifier(data.dex) ?? 0, level:null,
+    strength:data.str,dex:data.dex,intelligence:data.int, initiative:modifier(data.dex) ?? 0, level:null,
     ability:Object.fromEntries(abilities.map((key) => [key,modifier(data[key])])),
     saves:Object.fromEntries(Object.entries(data.save ?? {}).map(([key,value]) => [key,Number(value)])),
     creatureType:typeof data.type === "string" ? data.type : data.type?.type,
     packTactics:data.trait?.some((trait) => trait.name === "Pack Tactics"),
     nimbleEscape:data.trait?.some((trait) => trait.name === "Nimble Escape"),
+    packLeader:data.trait?.some((trait) => /leadership|pack leader/i.test(trait.name)),
+    trait:data.trait, traits:data.trait,
+    ...(data.aiRole ? {aiRole:data.aiRole} : {}),
+    ...(data.spellcasting ? {spellcasting:true} : {}),
     attacks, multiattack, swings:multiattack?.length ?? 1,
+    rechargeActions, ...(rechargeActions.some((action) => action.ready) ?
+      {rechargeReady:rechargeActions.filter((action) => action.ready).map((action) => action.name)} : {}),
     resist:data.resist, immune:data.immune, vulnerable:data.vulnerable, conditionImmune:data.conditionImmune,
   });
 }

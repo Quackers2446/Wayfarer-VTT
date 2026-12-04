@@ -5,13 +5,14 @@
 //  • A trade lives in `battle.trades`. Each side sets what it gives (possibly nothing); the exchange
 //    happens only once both sides have accepted the same offers, and any change un-accepts both.
 import {actorIsUp, canTakeTurn, distanceFt, incapacitated, lineClear, log} from "./combat.mjs";
+import {inventoryKey} from "./magic-inventory.mjs";
 import {healingItems} from "./character-sync.mjs";
 
 export const COIN_UNITS = Object.freeze(["cp", "sp", "ep", "gp", "pp"]);
 export const TRADE_REACH_FT = 5;
 
 const fail = message => { throw new Error(message); };
-export const itemKey = item => String(item?.reference ?? item?.name ?? "").toLowerCase();
+export const itemKey = inventoryKey;
 const quantityOf = item => item?.quantity == null ? 1 : Math.max(0, Math.trunc(Number(item.quantity)) || 0);
 const whole = value => Math.max(0, Math.trunc(Number(value)) || 0);
 
@@ -50,7 +51,10 @@ function removeBundle(actor, bundle) {
       item.quantity = quantityOf(item) - take;
       remaining -= take;
     }
-    taken.push({...structuredClone(template), quantity});
+    const item = {...structuredClone(template), quantity};
+    delete item.attunedBy;
+    delete item.equippedBy;
+    taken.push(item);
   }
   actor.items = actor.items.filter(item => item.quantity == null || item.quantity > 0);
   for (const [unit, amount] of Object.entries(bundle.currency)) actor.currency[unit] = whole(actor.currency[unit]) - amount;

@@ -131,3 +131,19 @@ Movement, attack, spell, and end-turn saves can carry an immutable `command` env
 ## After each phase
 
 Repeat the same scenario and append a column or table per phase. Revisit the targets in the plan only after the baseline exists.
+
+## Tactical previews and co-op pings
+
+Local built-client run on December 3, 2026. Headless Chrome 158 on an Apple M2 with macOS 15.1.1 served `dist/client` over loopback. The fixture placed six party members and one hostile on the fog-enabled practice yard. Both runs traversed the same cells at fit zoom and used the `?perf` counters. The compact viewport used Chrome device emulation. The room transport supplied local WebSocket fixtures, including an AC change and a wall change while the pointer stayed on the target. It also exercised movement and Fireball aim ghosts.
+
+| Measure | Desktop, 1440 × 900, DPR 1 | Compact, 390 × 844, DPR 3 |
+|---|---:|---:|
+| Movement hover samples | 96 | 80 |
+| Hover handler and overlay paint p50 / p95 | 1.8 / 3.7 ms | 1.5 / 5.3 ms |
+| Uncached movement evaluation p50 / p95 | 2.5 / 3.7 ms | 1.8 / 3.8 ms |
+| Attack tap preview p50 / p95 (12 taps) | — | 1.2 / 1.5 ms |
+| Frame gap p95 | 16.8 ms | 16.7 ms |
+| Scenery cache rebuilds during hover | 0 | 0 |
+| HTTP saves during previews and aim updates | 0 | 0 |
+
+`tacticalHover` includes the hover handler and synchronous canvas paint. `tacticalMove` measures evaluation on a cache miss. Both hover runs were below the 20 ms p95 target for this fixture. The browser smoke check also exercised touch confirmation, enemy inspect, long-press pings, and Undo Move. The RoomSync regression used six in-party socket doubles and seats in another party and on another Yawning Portal floor, with D1 access set to fail on any ephemeral call.
