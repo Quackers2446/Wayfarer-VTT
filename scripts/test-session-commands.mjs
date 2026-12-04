@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {parleyScope} from '../dist/adventure-parley-data.mjs';
 /**
  * Phase 4: immutable move command intents, fingerprints, atomic receipts, and
  * Ready/Acting/Done chrome derived from committed battle state.
@@ -6,7 +8,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { readFile, readdir } from 'node:fs/promises';
 import { sessionRequest } from '../worker/session.mjs';
-import { trainingMap, trainingActors } from '../dist/encounters.mjs';
+import { cragmawHideoutMap, trainingMap, trainingActors } from '../dist/encounters.mjs';
 import { newBattle } from '../dist/combat.mjs';
 import { gameScreen } from '../dist/game-screen.mjs';
 import {
@@ -371,3 +373,54 @@ assert.match(play, /newestCommittedSnapshot/);
 assert.match(play, /Keep the same immutable command id\/intent across rebase retries/);
 
 console.log('Session command intents, receipts, deletion cleanup, and Ready/Acting/Done chrome verified.');
+
+const parleyRoom=crypto.randomUUID();
+const parleyPath='/api/sessions/'+parleyRoom;
+const people=['Speaker','Companion'].map(name=>{
+  const id=crypto.randomUUID();
+  const token=Array.from(crypto.getRandomValues(new Uint8Array(32)),byte=>byte.toString(16).padStart(2,'0')).join('');
+  const hash=createHash('sha256').update(token).digest('hex');
+  sqlite.prepare('INSERT INTO account_users (id,google_sub,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?)')
+    .run(id,id,name+'@example.test',name,Date.now(),Date.now());
+  sqlite.prepare('INSERT INTO account_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)')
+    .run(hash,id,Date.now()+60000);
+  return {id,token,name};
+});
+const [initiator,companion]=people;
+const sceneKey=cragmawHideoutMap.key, scope=parleyScope(sceneKey,'party-1');
+const initialParley={
+  currentMap:cragmawHideoutMap,
+  battle:{...newBattle(),controllers:{speaker:initiator.id,companion:companion.id},
+    actors:people.map((person,index)=>({...trainingActors()[0],side:'party',id:index?'companion':'speaker',
+      name:person.name,sceneKey,partyId:'party-1'}))},
+};
+sqlite.prepare('INSERT INTO game_sessions (id,map,state) VALUES (?,?,?)')
+  .run(parleyRoom,JSON.stringify(cragmawHideoutMap),JSON.stringify(initialParley));
+for (const person of people) {
+  sqlite.prepare('INSERT INTO session_players (session_id,controller,username,username_key,joined_at,last_seen) VALUES (?,?,?,?,?,?)')
+    .run(parleyRoom,person.id,person.name,person.name.toLowerCase(),Date.now(),Date.now());
+}
+const opened=structuredClone(initialParley);
+const opening={graph:'yeemik',sceneKey,partyId:'party-1',speaker:initiator.id,actorId:'speaker',node:'opening',history:[]};
+opened.battle.parley={[scope]:opening};
+async function putParley(person,state,revision) {
+  cookies.set('__Host-wayfarer-account',person.token);
+  return api(parleyPath,'PUT',{controller:person.id,revision,state});
+}
+const accepted=await putParley(initiator,opened,0);
+assert.equal(accepted.status,200,await accepted.text());
+const rival=structuredClone(opened);
+rival.battle.parley[scope]={...opening,speaker:companion.id,actorId:'companion'};
+assert.equal((await putParley(companion,rival,0)).status,409,'The earlier revision cannot replace the speaker');
+assert.equal((await putParley(companion,rival,1)).status,409,'A live speaker keeps control');
+const advanced=structuredClone(opened);
+advanced.battle.parley[scope]={...opening,node:'bargain',history:[{node:'opening',choice:'offer',total:null}]};
+assert.equal((await putParley(companion,advanced,1)).status,403);
+const reply=await putParley(initiator,advanced,1);
+assert.equal(reply.status,200,await reply.text());
+sqlite.prepare('UPDATE session_players SET last_seen=? WHERE session_id=? AND controller=?')
+  .run(Date.now()-61000,parleyRoom,initiator.id);
+rival.battle.parley[scope]={...advanced.battle.parley[scope],speaker:companion.id,actorId:'companion'};
+const takeover=await putParley(companion,rival,2);
+assert.equal(takeover.status,200,await takeover.text());
+console.log('Room commits enforce concurrent speaker claims, speaker-only choices, and offline takeover.');

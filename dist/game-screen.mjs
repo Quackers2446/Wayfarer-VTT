@@ -127,7 +127,7 @@ export function gameScreen({
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',hubExpeditionShortcut=false,restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
   defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
-  compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null,
+  compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="",
   yourTurn=false, yourReadyIds=[],
 }) {
   const active = battle.round > 0;
@@ -224,6 +224,7 @@ export function gameScreen({
         </div>
         ${storyOpen ? `<aside class="game-flyout story-flyout" aria-label="Story journal">${storyContent}</aside>` : ""}
         ${tavernConversation ? tavernConversationPanel(tavernConversation,busy) : ""}
+        ${parleyContent}
         ${restOpen ? `<aside class="game-flyout rest-flyout" aria-label="Party rest">${restContent}</aside>` : ""}
         ${toolsVisible ? `<aside class="game-flyout tools-flyout" aria-label="Table tools">${tacticalTools}</aside>` : ""}
         ${partyOpen ? `<aside class="game-flyout tools-flyout party-flyout" aria-label="Party management">${partyContent}</aside>` : ""}
@@ -443,10 +444,13 @@ function patchStage(liveStage, nextStage) {
     placeAfter(liveCues || board, nextMeta);
   }
 
-  for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation")) {
+  const liveParley=liveStage.querySelector(':scope > .game-parley details');
+  const nextParley=nextStage.querySelector(':scope > .game-parley details');
+  if (liveParley && nextParley) nextParley.open=liveParley.open;
+  for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley")) {
     flyout.remove();
   }
-  for (const flyout of [...nextStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation")]) {
+  for (const flyout of [...nextStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley")]) {
     liveStage.append(flyout);
   }
   return true;

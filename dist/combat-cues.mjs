@@ -471,9 +471,10 @@ export function createCombatCues({skipDice = false} = {}) {
         return;
       }
       if(view.feed && feed.parentElement!==view.feed) view.feed.append(feed);
-      if(!feed.childElementCount && latest===cursor) appendFeed(events);
+      const allowed=view.acceptEvent ?? (()=>true);
+      if(!feed.childElementCount && latest===cursor) appendFeed(events.filter(allowed));
       if (latest > cursor) {
-        const fresh=events.filter(({id}) => id > cursor);
+        const fresh=events.filter(event=>event.id>cursor && allowed(event));
         appendFeed(fresh,true);
         const grouped=groupActions(fresh.filter(event=>!movementEvent(event)),view.sight,view.fogEnabled);
         const queued=new Set(grouped.flatMap(event=>(event.partyEvents ?? [event]).map(entry=>entry.id)));

@@ -165,7 +165,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   if(entry.mode==="move") return battle.round && moveLeft(battle,actor)<=0 ? "No movement remains." : "";
   if(entry.mode==="passive") return entry.resource && !entry.toggled && !(actor.resources?.[entry.resource]?.current>=entry.cost) ? "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining." : "";
   if(!battle.round) {
-    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
+    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
     if(entry.mode==="feature" && !entry.data?.outOfCombat) return "Use this class ability during combat.";
   }
   if(entry.mode==="weapon" && stormWeaponReason(actor,entry.data)) return stormWeaponReason(actor,entry.data);
@@ -215,6 +215,8 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   if(entry.mode==="potion" && !entry.usable) return "This item has no uses left.";
   if(entry.mode==="common" && entry.actionId==="stand" && moveLeft(battle,actor)<speedOf(actor)/2) return "Standing requires half your movement speed.";
   if(entry.actionId==="jump" && battle.round && moveLeft(battle,actor)<5) return "Not enough movement left to jump.";
+  if(entry.actionId==="hide" && condition(actor,"Hidden")) return "This character is already hidden.";
+  if(entry.actionId==="hide" && battle.round && battle.action) return "This character has used their action.";
   if(entry.mode==="weapon" && handsOccupied(actor)) return "Dragging occupies your hands. Drop the creature first.";
   if(entry.mode==="weapon" && !entry.usable) return "Complete this weapon’s attack bonus and damage in your sheet.";
   return "";
@@ -228,6 +230,8 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     // mode "move" so explore/combat movement gates match Move; actionId still selects jump aiming.
     {id:"common:jump",actionId:"jump",name:"Jump",mode:"move",tab:"common",timing:"move",instant:false,symbol:"jump",
     description:"Leap up to your Strength score in feet (spends movement). Can cross drop edges; authored edges may make you fall, block the jump, or let you cross safely."}];
+  entries.push({id:"common:hide",actionId:"hide",name:"Hide",mode:"common",tab:"common",timing:"action",
+    instant:true,symbol:"eye",description:"Roll Stealth from outside enemy sight."});
   for(const [index,entry] of list.entries()) {
     if(entry.mode==="custom") continue;
     const data=entry.data;

@@ -1,3 +1,8 @@
+import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
+import {editEncounterPin,sceneDraft} from './encounter-draft.mjs';
+import {gridUnits,normalizedMapPoint} from './adventure-projection.mjs';
+import {validEncounterDraft} from './adventure-schema.mjs';
+import {escape} from './format.mjs';
 import {cleanPoint,samePoint,nearestVertex,nearestWall,moveVertex,splitWall,wallVertices,connectedSegments,segmentEnds,cellsBetweenDropChains} from './wall-geometry.mjs';
 import {gridPosition} from './grid-view.mjs';
 import {DROP_JUMP_OUTCOMES, isDropEdge, normalizeDropEdge, normalizeFloorBands} from './map-walls.mjs';
@@ -9,11 +14,13 @@ export function createWallEditor({state,commit,change}) {
   let mode='',anchor=null,hover=null,drag=null,preview=null,selections=[],busy=false,scope='',undo=[],redo=[];
   // Tap tracking: drawing and erasing place on pointerup (Chromium drops `click` after pointerdown.preventDefault).
   let press=null,tapHandled=false;
+  let encounterTool='secretDoor',encounterId='',encounterMessage='',encounterFieldsDraft=null;
+  let lightMessage='',lightDraft=null;
   let floorPaint={name:'Floor',groundFt:0,passUnder:false,erase:false};
   let floorStroke=null; // {before, cells:Set, erase}
   const data=()=>state().battle.wallData ?? state().map.wallData ?? {manual:true,walls:[],doors:[]};
   const clone=x=>structuredClone(x);
-  function reset(){anchor=hover=drag=preview=press=null;selections=[];tapHandled=false;floorStroke=null;}
+  function reset(){encounterId=encounterMessage=lightMessage='';encounterFieldsDraft=null;lightDraft=null;anchor=hover=drag=preview=press=null;selections=[];tapHandled=false;floorStroke=null;}
   function sync(){const s=state(),key=s.scope;if(scope!==key){scope=key;mode='';reset();undo=[];redo=[];}}
   function setMode(value){sync();mode=value;reset();change();}
   /** Re-arm the placement mode after Done without a full change cycle (safe during panel paint). */
@@ -157,10 +164,66 @@ export function createWallEditor({state,commit,change}) {
     const wall={ x1: from.x, y1: from.y, x2: to.x, y2: to.y };
     return mode === "drop" ? normalizeDropEdge(wall) : wall;
   }
+  function readFields(selector,bar) {
+    const panels=[bar?.querySelector?.(selector),...document.querySelectorAll(selector)].filter(Boolean);
+    const panel=panels.find(node=>node.contains(document.activeElement)) ?? panels[0];
+    if (!panel) return null;
+    return Object.fromEntries([...panel.querySelectorAll('[data-encounter-field],[data-lighting-field]')].map(field=>
+      [field.dataset.encounterField ?? field.dataset.lightingField,field.type==='checkbox' ? field.checked : field.value]));
+  }
+  function encounterForm(bar) {
+    return readFields('.wall-encounter-inspector',bar) ?? (encounterFieldsDraft ? {...encounterFieldsDraft} : null);
+  }
+  async function editEncounter(point,verify=false,bar=null) {
+    const map=state().map,wallData=data();
+    const candidate=sceneDraft(map,wallData).candidates.find(entry=>entry.id===encounterId);
+    const id=encounterId || 'pin-'+crypto.randomUUID().slice(0,12);
+    try {
+      if (!candidate && verify) return;
+      const hit=point && encounterTool!=='trap' ? nearestWall(wallData,point.raw,point.sx,point.sy) : null;
+      const form=verify || encounterTool!=='trap' ? encounterForm(bar) : null;
+      const next=editEncounterPin(map,wallData,{
+        kind:encounterTool,id,point:point ? normalizedMapPoint(map,point.raw.x,point.raw.y) : undefined,
+        segment:hit?.segment,index:hit?.index,bucket:hit?.type,form,
+      });
+      encounterId=encounterTool==='wall' || encounterTool==='door' ? '' : id;
+      encounterFieldsDraft=null;
+      encounterMessage=encounterTool==='trap' && !verify ? 'Trap pin placed. Enter its rules, then verify it.' : 'Encounter placement saved.';
+      await save(next);
+    } catch (error) {
+      encounterMessage=error.message;
+      change();
+    }
+  }
+  function lightingForm(bar) {
+    const live=readFields('.wall-lighting-inspector',bar);
+    return {...lightDraft,...live};
+  }
+  async function editLighting(action,point,bar=null) {
+    const {map,battle}=state(),form=lightingForm(bar),lighting=sceneLighting(battle,map);
+    const changes={mode:form.mode ?? lighting.mode,ambient:form.ambient ?? lighting.ambient};
+    const sources=[...lighting.sources ?? []];
+    if (action==='remove') sources.pop();
+    if (point) sources.push({point:normalizedMapPoint(map,point.raw.x,point.raw.y),
+      bright:Number(form.bright ?? 20),dim:Number(form.dim ?? 40)});
+    const regions={...lighting.regions};
+    if (form.region) {
+      if (form.regionLight) regions[form.region]=form.regionLight;
+      else delete regions[form.region];
+    }
+    try {
+      const next=changeSceneLighting(battle,map,{...changes,regions,sources});
+      lightMessage='Lighting saved for this scene.';
+      lightDraft=null;
+      await save(next);
+    } catch (error) {lightMessage=error.message;change();}
+  }
   async function placeAt(e){
     if(busy || !mode || mode==='edit' || mode==='floor')return;
     const p=position(e); if(!p)return;
     hover=p;
+    if(mode==='encounters') return editEncounter(p);
+    if(mode==='lighting') return editLighting('place',p);
     if(mode==='delete'){
       const found=nearestWall(data(),p.raw,p.sx,p.sy);
       if(found){const next=clone(data());next[found.type].splice(found.index,1);await save(next);}
@@ -250,16 +313,100 @@ export function createWallEditor({state,commit,change}) {
     drag=preview=press=null;change();
   },true);
   document.addEventListener('input',e=>{
-    if(!e.target?.closest?.('[data-wall-floor]')) return;
-    if(mode==='floor' || e.target.closest?.('.wall-floor-between')) readFloorPaintForm();
+    const field=e.target;
+    if (field?.matches?.('[data-encounter-field]')) {
+      const key=field.dataset.encounterField,value=field.type==='checkbox' ? field.checked : field.value;
+      encounterFieldsDraft={...encounterFieldsDraft,[key]:value};
+      for (const copy of document.querySelectorAll(`[data-encounter-field="${key}"]`)) {
+        if (copy===field) continue;
+        if (copy.type==='checkbox') copy.checked=Boolean(value);
+        else copy.value=value;
+      }
+      return;
+    }
+    if (field?.matches?.('[data-lighting-field]')) {
+      const key=field.dataset.lightingField,value=field.value;
+      lightDraft={...lightDraft,[key]:value};
+      for (const copy of document.querySelectorAll(`[data-lighting-field="${key}"]`)) {
+        if (copy!==field) copy.value=value;
+      }
+      return;
+    }
+    if(!field?.closest?.('[data-wall-floor]')) return;
+    if(mode==='floor' || field.closest?.('.wall-floor-between')) readFloorPaintForm();
+  },true);
+  document.addEventListener('change',async event=>{
+    const field=event.target;
+    if (mode==='lighting' && field?.matches?.('[data-lighting-field]')) {
+      const key=field.dataset.lightingField,value=field.value;
+      lightDraft={...lightDraft,[key]:value};
+      if (key==='region') {
+        const {map,battle}=state(),lighting=sceneLighting(battle,map);
+        lightDraft.regionLight=value ? (lighting.regions?.[value] ?? '') : '';
+        for (const copy of document.querySelectorAll('[data-lighting-field="regionLight"]')) copy.value=lightDraft.regionLight;
+      }
+      for (const copy of document.querySelectorAll(`[data-lighting-field="${key}"]`)) {
+        if (copy!==field) copy.value=value;
+      }
+      return;
+    }
+    if (mode!=='encounters') return;
+    if (field?.matches?.('[data-encounter-field]')) {
+      const key=field.dataset.encounterField,value=field.type==='checkbox' ? field.checked : field.value;
+      encounterFieldsDraft={...encounterFieldsDraft,[key]:value};
+      for (const copy of document.querySelectorAll(`[data-encounter-field="${key}"]`)) {
+        if (copy===field) continue;
+        if (copy.type==='checkbox') copy.checked=Boolean(value);
+        else copy.value=value;
+      }
+      return;
+    }
+    if (field.matches?.('[data-encounter-select]')) {
+      encounterId=field.value;
+      encounterFieldsDraft=null;
+      const selected=sceneDraft(state().map,data()).candidates.find(entry=>entry.id===encounterId);
+      if (selected) encounterTool=selected.kind;
+      encounterMessage='';
+      change();
+    }
+    if (field.matches?.('[data-encounter-import]') && field.files?.[0]) {
+      try {
+        if (field.files[0].size>256000) throw Error('The draft is too large.');
+        const draft=JSON.parse(await field.files[0].text());
+        const {map}=state();
+        if (!validEncounterDraft(draft) || draft.scene!==map.key || draft.module!==map.module) {
+          throw Error('Choose a valid draft for this map.');
+        }
+        const current=structuredClone(sceneDraft(map,data()));
+        const ids=new Set(current.candidates.map(candidate=>candidate.id));
+        current.candidates=[...current.candidates,...draft.candidates.filter(candidate=>!ids.has(candidate.id))];
+        if (!validEncounterDraft(current)) throw Error('This map has too many encounter pins.');
+        encounterMessage='Draft imported. Check candidate placements on the map before verifying.';
+        await save({...data(),encounterDraft:current});
+      } catch (error) {
+        encounterMessage=error.message;
+        change();
+      }
+    }
   },true);
   document.addEventListener('click',async e=>{if(!mode || !onGrid(e))return;e.preventDefault();e.stopImmediatePropagation();if(busy || mode==='edit' || mode==='floor' || tapHandled){tapHandled=false;return;}await placeAt(e);},true);
   document.addEventListener('dblclick',e=>{if(mode && onGrid(e)){e.preventDefault();e.stopImmediatePropagation();anchor=null;change();}},true);
   document.addEventListener('contextmenu',e=>{if(mode && onGrid(e)){e.preventDefault();anchor=null;drag=preview=press=null;change();}},true);
   document.addEventListener('keydown',e=>{if(!mode || e.target.closest?.('input,select,textarea,[contenteditable=true]'))return;if(['Escape','Enter','Delete','Backspace'].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();if(e.key==='Delete' || e.key==='Backspace')void action('delete');else {anchor=null;drag=preview=press=null;if(mode==='edit')selections=[];change();}}else if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d'].includes(e.key)){e.stopImmediatePropagation();}},true);
-  async function action(name){
+  async function action(name,bar=null){
     if(busy)return;
-    if(PLACE_MODES.has(name) || ['edit','delete-mode','floor'].includes(name)){
+    if (name.startsWith('enc-kind-')) {
+      encounterTool=name.slice(9);encounterId='';encounterFieldsDraft=null;encounterMessage='';change();return;
+    }
+    if (name==='lighting-save' || name==='lighting-remove') return editLighting(name==='lighting-remove' ? 'remove' : 'save',null,bar);
+    if (name==='enc-verify') return editEncounter(null,true,bar);
+    if (name==='enc-remove') {
+      const draft=structuredClone(sceneDraft(state().map,data()));
+      draft.candidates=draft.candidates.filter(candidate=>candidate.id!==encounterId);
+      encounterId='';encounterFieldsDraft=null;
+      return save({...data(),encounterDraft:draft});
+    }
+    if(PLACE_MODES.has(name) || ['edit','delete-mode','floor','encounters','lighting'].includes(name)){
       setMode(name==='delete-mode'?'delete':name);
       return;
     }
@@ -348,6 +495,8 @@ export function createWallEditor({state,commit,change}) {
       if(selections.length) return `${selections.length} selected · Shift-click adds/removes · Select connected expands the chain · Esc clears.`;
       return 'Drag a vertex. Click a line to select it; Shift-click for multi-select. Select connected grabs the whole chain.';
     }
+    if(mode==='lighting') return 'Select Authored lighting to apply light levels. Click the map to place a light.';
+    if(mode==='encounters') return 'Choose a segment for a door, or place a trap pin on the map.';
     if(mode==='floor') return 'Paint floor cells by dragging. Set name / altitude first. Erase removes cells from that named band. Pass under = bridge deck.';
     if(mode==='delete') return 'Click a segment to erase it.';
     if(mode==='door') return 'Door: click two points. Closed door blocks vision and movement (click in play to open/close).';
@@ -405,6 +554,67 @@ export function createWallEditor({state,commit,change}) {
       </div>` : ''}
     </div>`;
   }
+  function encounterInspector(button) {
+    if (mode!=='encounters') return '';
+    const draft=sceneDraft(state().map,data());
+    const chosen=draft.candidates.find(entry=>entry.id===encounterId);
+    const effect=chosen?.effects?.[0],damage=effect?.damage?.[0];
+    const zoneEffect=chosen?.zone?.effects?.[0],zoneDamage=zoneEffect?.damage?.[0];
+    const f=encounterFieldsDraft ?? {};
+    const val=(key,fallback)=>Object.hasOwn(f,key) ? f[key] : fallback;
+    const control=(name,label,value,type='text')=>`<label>${label}<input data-encounter-field="${name}" type="${type}" value="${escape(String(val(name,value)))}"></label>`;
+    const difficult=Boolean(val('zoneDifficult',chosen?.zone?.difficult ?? false));
+    const trigger=val('zoneTrigger',zoneEffect?.trigger ?? 'enter');
+    return `<div class="wall-encounter-inspector" role="group" aria-label="Encounter pins">
+      <div>${[['wall','Wall'],['door','Door'],['secretDoor','Secret door'],['lockedDoor','Locked door'],['trap','Trap']].map(([kind,label])=>
+        button('enc-kind-'+kind,label,false,encounterTool===kind)).join('')}</div>
+      <label>Import draft<input type="file" data-encounter-import accept=".json,application/json"></label>
+      <label>Candidate <select data-encounter-select><option value="">New pin</option>
+        ${draft.candidates.map(entry=>`<option value="${entry.id}"${entry===chosen?' selected':''}>${escape(entry.name)}
+          · ${entry.placement.verified?'Verified':'Draft'}</option>`).join('')}</select></label>
+      ${encounterTool==='secretDoor' ? control('discoveryDC','Discovery DC',chosen?.discoveryDC ?? 15,'number') : ''}
+      ${encounterTool==='trap' && chosen ? `<div class="wall-encounter-fields">
+        ${control('name','Trap name',chosen.name)}${control('dc','Save DC',chosen.dc ?? 13,'number')}
+        ${control('discoveryDC','Discovery DC',chosen.discoveryDC ?? 13,'number')}
+        ${control('disarmDC','Disarm DC',chosen.disarmDC ?? 13,'number')}
+        ${control('save','Saving throw',effect?.save ?? zoneEffect?.save ?? 'dex')}${control('damage','Damage dice',damage?.formula ?? '')}
+        ${control('type','Damage type',damage?.type ?? zoneDamage?.type ?? '')}
+        ${control('zoneDuration','Zone duration in seconds',chosen.zone?.duration ?? '', 'number')}
+        ${control('zoneRadius','Zone radius in feet',chosen.zone?.radius ?? 5, 'number')}
+        ${control('zoneDamage','Zone damage dice',zoneDamage?.formula ?? '')}
+        <label>Zone triggers<select data-encounter-field="zoneTrigger">${[['enter','On entry'],['start','Start of turn'],['end','End of turn'],['step','Each step']].map(([id,label])=>
+          `<option value="${id}"${trigger===id?' selected':''}>${label}</option>`).join('')}</select></label>
+        <label class="builder-check"><input type="checkbox" data-encounter-field="zoneDifficult"${difficult?' checked':''}> Difficult terrain</label></div>${button('enc-verify','Verify trap')}` : ''}
+      ${chosen ? button('enc-remove','Remove pin') : ''}
+      <small aria-live="polite">${escape(encounterMessage || (draft.candidates.length && draft.candidates.every(entry=>entry.placement.verified) ? "All encounter pins verified." : ""))}</small>
+    </div>`;
+  }
+  function lightingInspector(button) {
+    if (mode!=='lighting') return '';
+    const {map,battle}=state(),lighting=sceneLighting(battle,map);
+    const draft=lightDraft ?? {};
+    const cur=(key,fallback)=>Object.hasOwn(draft,key) ? draft[key] : fallback;
+    const levels=[['bright','Bright'],['dim','Dim'],['dark','Dark']];
+    const options=(list,selected)=>list.map(([id,label])=>
+      `<option value="${escape(id)}"${id===selected?' selected':''}>${escape(label)}</option>`).join('');
+    const regions=(map.regions ?? []).map(region=>{
+      const id=region.key ?? region.id;
+      const existing=lighting.regions?.[id];
+      return [id,(region.entry?.name ?? id)+(existing ? ' · '+existing : '')];
+    });
+    const selectedRegion=cur('region','');
+    const regionLevel=Object.hasOwn(draft,'regionLight') ? draft.regionLight : (selectedRegion ? (lighting.regions?.[selectedRegion] ?? '') : '');
+    return `<div class="wall-lighting-inspector wall-encounter-fields" role="group" aria-label="Scene lighting">
+      <label>Mode<select data-lighting-field="mode">${options([['legacy','Legacy'],['authored','Authored']],cur('mode',lighting.mode))}</select></label>
+      <label>Ambient light<select data-lighting-field="ambient">${options(levels,cur('ambient',lighting.ambient))}</select></label>
+      <label>Map area<select data-lighting-field="region">${options([['','Choose an area'],...regions],selectedRegion)}</select></label>
+      <label>Area light<select data-lighting-field="regionLight">${options([['','Use ambient'],...levels],regionLevel)}</select></label>
+      <label>Bright radius (ft)<input type="number" min="0" max="120" data-lighting-field="bright" value="${escape(String(cur('bright',20)))}"></label>
+      <label>Dim radius (ft)<input type="number" min="5" max="180" data-lighting-field="dim" value="${escape(String(cur('dim',40)))}"></label>
+      ${button('lighting-save','Save lighting')}${button('lighting-remove','Remove last light',!lighting.sources?.length)}
+      <small aria-live="polite">${escape(lightMessage || `${lighting.sources?.length ?? 0} placed light${lighting.sources?.length===1?'':'s'}`)}</small>
+    </div>`;
+  }
   function toolbar(){
     sync();
     refreshSelections();
@@ -413,7 +623,7 @@ export function createWallEditor({state,commit,change}) {
     const hasSelection=selections.length>0;
     const canSplit=selections.length===1 && Boolean(primarySelection()?.point) &&
       !segmentEnds(primarySelection().segment).some((end)=>samePoint(end,primarySelection().point));
-    return `<div class="wall-editor-bar" role="toolbar" aria-label="Wall editor"><strong>Walls &amp; edges</strong><div>${button('draw','Wall')}${button('drop','Drop edge')}${button('door','Door')}${button('window','Window')}${button('floor','Floor area')}${button('edit','Edit')}${button('delete-mode','Erase')}${button('finish','Finish chain',!anchor||mode==='floor')}${button('select-connected','Select connected',!hasSelection)}${button('clear-selection','Clear selection',!hasSelection)}${button('split','Add vertex',!canSplit)}${button('delete','Delete selected',!hasSelection)}${button('undo','Undo',!undo.length)}${button('redo','Redo',!redo.length)}${button('done','Done')}</div><small>${hint()}</small>${floorPaintInspector()}${dropInspector()}</div>`;
+    return `<div class="wall-editor-bar" role="toolbar" aria-label="Wall editor"><strong>Walls &amp; edges</strong><div>${button('draw','Wall')}${button('drop','Drop edge')}${button('door','Door')}${button('window','Window')}${button('floor','Floor area')}${button('edit','Edit')}${button('encounters','Encounters')}${button('lighting','Lighting')}${button('delete-mode','Erase')}${button('finish','Finish chain',!anchor||mode==='floor')}${button('select-connected','Select connected',!hasSelection)}${button('clear-selection','Clear selection',!hasSelection)}${button('split','Add vertex',!canSplit)}${button('delete','Delete selected',!hasSelection)}${button('undo','Undo',!undo.length)}${button('redo','Redo',!redo.length)}${button('done','Done')}</div><small>${hint()}</small>${floorPaintInspector()}${dropInspector()}${encounterInspector(button)}${lightingInspector(button)}</div>`;
   }
   function strokeForDoor(door){
     if(door.state==='window') return '#7ec8e3';
@@ -428,6 +638,18 @@ export function createWallEditor({state,commit,change}) {
     const p=v=>[ox+v.x*cw,oy+v.y*ch];
     c.save();
     const wallData=preview??data();
+    if (mode==='lighting') for (const light of sceneLighting(state().battle,map).sources ?? []) {
+      const [px,py]=p(gridUnits(map,light.point));
+      c.fillStyle='#ffe598';c.beginPath();c.arc(px,py,6/scaleX,0,Math.PI*2);c.fill();
+    }
+    if (mode==='encounters') for (const entry of sceneDraft(map,wallData).candidates) {
+      const pin=entry.placement,point=pin.point ?? pin.from.map((value,i)=>(value+pin.to[i])/2);
+      const [px,py]=p(gridUnits(map,point)),r=7/scaleX;
+      c.fillStyle=entry.id===encounterId ? '#ffe5a2' : pin.verified ? '#75e2df' : '#f5b54c';
+      c.strokeStyle='#172a22';
+      c.lineWidth=2/scaleX;
+      c.beginPath();c.arc(px,py,r,0,Math.PI*2);c.fill();c.stroke();
+    }
     for(const band of wallData.floorBands??[]){
       c.fillStyle=band.passUnder ? 'rgba(120,180,255,0.28)' : 'rgba(255,200,80,0.28)';
       for(const key of band.cells??[]){

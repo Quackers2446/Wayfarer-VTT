@@ -1,3 +1,4 @@
+import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 /** Shared map-template load / save / apply for Map Studio and first-time populate. */
 import { accountRequest, accountState } from "./account-client.mjs";
 import { makeActor, newBattle, placeToken, canStand, keyAt } from "./combat.mjs";
@@ -47,7 +48,7 @@ function finitePoint(value) {
 function validWalls(v) {
   if (v == null) return true;
   if (!v || typeof v !== "object" || Array.isArray(v)) return false;
-  return ["walls", "doors"].every((type) => v[type] == null || (
+  return (v.sceneLighting==null || validAdventureLighting(v.sceneLighting)) && (v.encounterDraft==null || validEncounterDraft(v.encounterDraft)) && ["walls", "doors"].every((type) => v[type] == null || (
     Array.isArray(v[type]) && v[type].length <= 2000 &&
     v[type].every((s) => s && typeof s === "object" &&
       ["x1", "y1", "x2", "y2"].every((k) => finitePoint(s[k])) &&

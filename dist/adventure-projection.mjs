@@ -1,14 +1,15 @@
 import {adventureScene} from './adventure-library/index.mjs';
+import {validEncounterDraft} from './adventure-schema.mjs';
 import {cellAt} from './map-grid.mjs';
 
+const noAuthoredProps=[];
 export const adventureId = id => 'adventure:'+id;
-export const propDiscovered = (prop,delta) => delta.discovered===true ||
-  prop.discoveryDC==null && prop.kind!=='secretDoor';
+export const propDiscovered = (prop,delta) => delta.discovered ?? (prop.discoveryDC==null && prop.kind!=='secretDoor');
 export function propDelta(battle,map,id) {
   return battle?.sceneProps?.[map.key]?.[id] ?? {};
 }
 
-function gridUnits(map,[u,v]) {
+export function gridUnits(map,[u,v]) {
   return {
     x:(u*map.width-(map.offsetX ?? 0))/(map.cellWidth ?? map.size),
     y:(v*map.height-(map.offsetY ?? 0))/(map.cellHeight ?? map.size),
@@ -25,18 +26,39 @@ function pinnedWall(prop,map,walls) {
   });
 }
 
+export function normalizedMapPoint(map,x,y) {
+  const clamp=n=>Math.max(0,Math.min(1,n));
+  return [clamp(((map.offsetX ?? 0)+x*(map.cellWidth ?? map.size))/map.width),
+    clamp(((map.offsetY ?? 0)+y*(map.cellHeight ?? map.size))/map.height)];
+}
+
+const verifiedDrafts=new WeakMap();
+export function adventurePropsFor(map,wallData) {
+  if (!map) return noAuthoredProps;
+  const authored=adventureScene(map)?.props ?? noAuthoredProps;
+  const draft=wallData?.encounterDraft;
+  if (draft?.module!==map.module || draft?.scene!==map.key) return authored;
+  const cached=verifiedDrafts.get(draft);
+  if (cached?.authored===authored) return cached.props;
+  if (!validEncounterDraft(draft)) return authored;
+  const ids=new Set(authored.map(prop=>prop.id));
+  const props=[...authored,...draft.candidates.filter(prop=>prop.placement.verified && !ids.has(prop.id))];
+  verifiedDrafts.set(draft,{authored,props});
+  return props;
+}
+
 const wallViews = new WeakMap();
 export function adventureWallView(map,battle,wallData) {
   if (!wallData?.walls?.length) return wallData;
-  const blueprint=adventureScene(map);
-  if (!blueprint?.props.some(prop=>prop.placement.kind==='wall')) return wallData;
+  const props=adventurePropsFor(map,wallData);
+  if (!props.some(prop=>prop.placement.kind==='wall')) return wallData;
   const delta=battle?.sceneProps?.[map.key];
   const geometry=[map.width,map.height,map.offsetX,map.offsetY,map.cellWidth ?? map.size,map.cellHeight ?? map.size].join(':');
   const cached=wallViews.get(wallData);
-  if (cached?.blueprint===blueprint && cached.delta===delta && cached.geometry===geometry &&
+  if (cached?.props===props && cached.delta===delta && cached.geometry===geometry &&
       cached.revision===battle?.wallRevision) return cached.view;
   const replaced=new Set(),doors=[];
-  for (const prop of blueprint.props) {
+  for (const prop of props) {
     if (prop.placement.kind!=='wall') continue;
     const state=propDelta(battle,map,prop.id);
     if (!propDiscovered(prop,state)) continue;
@@ -48,7 +70,7 @@ export function adventureWallView(map,battle,wallData) {
   }
   const view=doors.length ? {...wallData,walls:wallData.walls.filter(wall=>!replaced.has(wall)),
     doors:[...(wallData.doors ?? []),...doors]} : wallData;
-  wallViews.set(wallData,{blueprint,delta,geometry,revision:battle?.wallRevision,view});
+  wallViews.set(wallData,{props,delta,geometry,revision:battle?.wallRevision,view});
   return view;
 }
 
@@ -69,6 +91,7 @@ export function projectAdventureProp(prop,map,wallData) {
 }
 
 export function inAdventureFootprint(prop,map,x,y) {
+  if (!map?.width || !map.height) return false;
   if (prop.placement.kind==='point') {
     const cell=projectAdventureProp(prop,map);
     return cell?.x===x && cell.y===y;

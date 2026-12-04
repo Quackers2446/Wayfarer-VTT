@@ -1,3 +1,5 @@
+import {adventureBoard,bindAdventureBoard} from './adventure-triggers.mjs';
+import {cellAt} from './map-grid.mjs';
 import {noteKennelAttack} from './kennel-wolves.mjs';
 import {empoweredRerolls,prepareMetamagic,spendMetamagic} from "./metamagic.mjs";
 import {deliverChannelMagic,evasionApplies} from "./class-companions.mjs";
@@ -110,6 +112,39 @@ export function applyEnvironmentEffects(battle,map,target,origin,rule,dc,random)
  const caster={id:null,name:rule.name,x:origin.x,y:origin.y,side:'neutral'};
  const ctx={battle,map,caster,rule,slot:0,dc,level:1,ability:0,random,saves:new Map()};
  for(const block of rule.effects)applyBlock(ctx,[target],block);
+}
+
+// Environmental zones reuse the spell-zone lifecycle without a fake actor in initiative.
+export function addEnvironmentZone(battle,map,point,rule,dc,zone,{triggeredBy,random=Math.random}={}) {
+  const square=cellAt(map,point[0]*map.width,point[1]*map.height);
+  const zoneRule={...rule,shape:zone.radius ? 'circle' : 'point',radius:zone.radius,persistent:true,duration:zone.duration};
+  bindAdventureBoard(battle,map);
+  const cells=[...shapeCells(zoneRule,square,square,map)];
+  if (!cells.length) return null;
+  const previous=battle.spellZones?.find(entry=>entry.environment?.sceneKey===map.key && entry.rule?.reference===rule.reference &&
+    entry.name===rule.name && entry.environment.point.every((value,index)=>value===point[index]));
+  const entry={
+    id:previous?.id ?? crypto.randomUUID(),custom:true,environment:{point,sceneKey:map.key},caster:null,
+    name:rule.name,rule:zoneRule,slot:0,dc,level:1,ability:0,concentration:false,
+    blocksVision:zone.blocksVision===true,difficult:zone.difficult===true,tint:zone.tint ?? '#b07744a6',
+    side:'neutral',cells,square,triggered:previous?.triggered ?? {},
+    createdElapsed:battle.elapsed ?? 0,expires:(battle.elapsed ?? 0)+zone.duration,
+  };
+  battle.spellZones=[...(battle.spellZones ?? []).filter(zone=>zone!==previous),entry];
+  if (triggeredBy && rule.effects.some(effect=>effect.trigger==='enter')) {
+    customZoneTriggers(battle,triggeredBy,'enter',undefined,random,{onlyZone:entry});
+  }
+  return entry;
+}
+
+export function projectEnvironmentZones(battle,map) {
+  for (const zone of battle.spellZones ?? []) {
+    if (zone.environment?.sceneKey!==map.key) continue;
+    const [u,v]=zone.environment.point;
+    const square=cellAt(map,u*map.width,v*map.height);
+    const cells=[...shapeCells(zone.rule,square,square,map)];
+    Object.assign(zone,{square,cells});
+  }
 }
 
 function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',addAbility=false}={}){
@@ -423,22 +458,26 @@ export function expireCustomZones(battle){const before=battle.spellZones?.length
 function zoneContext(battle,zone,caster,random){return {battle,caster,rule:zone.rule,slot:zone.slot,dc:zone.dc,level:zone.level??caster.level??1,ability:zone.ability??caster.spellAbility,random,saves:new Map()};}
 function runZoneBlock(battle,zone,caster,actor,index,label,random,map){
  const block=zone.rule.effects[index];
- withActionEvent(battle,caster,{action:zone.name+' · '+label,kind:'spell',target:actor.name,targetActor:actor.id},()=>applyBlock({...zoneContext(battle,zone,caster,random),map},[actor],block,{entryKey:'zone'+index}));
+ withActionEvent(battle,zone.environment ? actor : caster,{action:zone.name+' · '+label,kind:zone.environment ? 'hazard' : 'spell',target:actor.name,targetActor:actor.id},()=>applyBlock({...zoneContext(battle,zone,caster,random),map},[actor],block,{entryKey:'zone'+index}));
 }
-export function customZoneTriggers(battle,actor,phase,from,random=Math.random){
+export function customZoneTriggers(battle,actor,phase,from,random=Math.random,{onlyZone}={}){
  expireCustomZones(battle);syncZoneStatuses(battle,random);if(!actor||actor.dead||actor.carriedBy||actor.draggedBy)return;
- for(const zone of [...(battle.spellZones??[])]){
-  if(!zone.custom)continue;const caster=battle.actors.find(actor=>actor.id===zone.caster);if(!caster)continue;
+ for(const zone of (onlyZone ? [onlyZone] : [...(battle.spellZones??[])])){
+  if(!zone?.custom)continue;
+  const caster=zone.environment ? {id:null,name:zone.name,...zone.square,side:'neutral'} :
+   battle.actors.find(actor=>actor.id===zone.caster);
+  if(!caster || zone.environment && actor.sceneKey && actor.sceneKey!==zone.environment.sceneKey)continue;
   for(const [i,block] of zone.rule.effects.entries()){
    const trigger=block.trigger??'cast',stepping=phase==='enter'&&trigger==='step';
    if(trigger!==phase&&!stepping)continue;
-   if(!touches(actor,zone.effectCells[i]))continue;
-   if(phase==='enter'&&!stepping&&from&&touches({...actor,...from},zone.effectCells[i]))continue;
+   const cells=zone.environment ? zone.cells : zone.effectCells[i];
+   if(!touches(actor,cells))continue;
+   if(phase==='enter'&&!stepping&&from&&touches({...actor,...from},cells))continue;
    if(!stepping){
     const turn=battle.round?battle.round+':'+battle.order?.[battle.turn]:Math.floor((battle.elapsed??0)/6),stamp=actor.id+':'+phase+':'+i;
     if(zone.triggered[stamp]===turn)continue;zone.triggered[stamp]=turn;
    }
-   runZoneBlock(battle,zone,caster,actor,i,({enter:'entered area',start:'start of turn',end:'end of turn',step:'moved through'}[phase]??phase),random);
+   runZoneBlock(battle,zone,caster,actor,i,({enter:'entered area',start:'start of turn',end:'end of turn',step:'moved through'}[phase]??phase),random,zone.environment ? adventureBoard(battle) : undefined);
   }
  }
  if(phase==='end')battle.spellZones=(battle.spellZones??[]).filter(zone=>!zone.custom||zone.endRound==null||zone.caster!==actor.id||battle.round<zone.endRound);
@@ -503,7 +542,7 @@ export function fireZoneBeam(battle,caster,zoneId,target,map,random=Math.random)
   ...spellVisualEvent(resolveSpellAnimation(zone.name,zone.rule,{distanceFt:distance}),caster,target,{square:target})},()=>{
   if(battle.round)battle.action='spell';
   breakInvisibility(battle,caster);
-  const mode=attackMode(battle,caster,target,{},true,distance);
+  const mode=attackMode(battle,caster,target,{map},true,distance);
   const roll=d20(caster.spellAttack,{...mode,random,label:zone.name+' beam'});
   addInspiration(caster,roll,random);addSpellRollModifiers(caster,roll,'attack',random);
   let hit=roll.kept===20||roll.kept!==1&&roll.total>=armorClass(target);

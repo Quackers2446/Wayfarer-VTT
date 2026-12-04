@@ -1,3 +1,4 @@
+import {actorPartyId} from './parties.mjs';
 import {actorIsUp, distanceFt, lineClear, occupies} from "./combat.mjs";
 import {cellCenter, regionAt} from "./encounters.mjs";
 import {escape} from "./format.mjs";
@@ -44,7 +45,7 @@ export function discoverStory(battle, map, actor) {
 
 export function storyVersion(battle) {
   const story = battle.story;
-  return story ? 1 + story.visited.length + Number(cragmawProgress(battle,"sildar_freed")) + (story.featureFinds?.length ?? 0) : 0;
+  return story ? 1 + (story.visited?.length ?? 0) + (story.discoveries?.length ?? 0) + Number(cragmawProgress(battle,"sildar_freed")) + (story.featureFinds?.length ?? 0) : 0;
 }
 
 export function canRescue(battle, map, actor) {
@@ -52,6 +53,7 @@ export function canRescue(battle, map, actor) {
   const captive = battle.actors.find((entry) => entry.side === "neutral" &&
     /\bsildar\b/i.test(entry.statName ?? entry.name) && actorIsUp(entry) && occupies(entry));
   if (!captive || !occupies(actor) || distanceFt(actor,captive) > SILDAR_REACH_FT || !lineClear(battle,actor,captive,map,{vision:true})) return false;
+  if (battle.flags?.[actorPartyId(actor)+':yeemik_bargain']) return true;
   return !battle.actors.some((enemy) => enemy.side === "hostile" && actorIsUp(enemy) && occupies(enemy) &&
     regionAt(map,...cellCenter(map,enemy))?.id === SILDAR_DEN_REGION);
 }
@@ -70,12 +72,13 @@ function tavernJournalPanel(entries) {
     ${entries.map(({title,text}) => `<h4>${escape(title)}</h4><p>${escape(text)}</p>`).join("")}</section>`;
 }
 
-export function storyPanel(battle, map, tavernEntries = null) {
+export function storyPanel(battle, map, tavernEntries = null, partyId = null) {
   const story = battle.story;
   const findKeys = new Set(story?.featureFinds ?? []);
   const allDiscoveries = story?.discoveries?.slice().reverse() ?? (story?.visited ?? []).slice().reverse().map(id=>map.regions.find(region=>region.id===id)).filter(Boolean).map(region=>({name:region.entry?.name,entries:region.entry?.entries?.find(entry=>entry?.type==='insetReadaloud')?.entries}));
-  const featureDiscoveries = allDiscoveries.filter((entry) => entry.key && findKeys.has(entry.key));
-  const roomDiscoveries = allDiscoveries.filter((entry) => !(entry.key && findKeys.has(entry.key)));
+  const visibleDiscoveries=allDiscoveries.filter(entry=>!entry.partyId || entry.partyId===partyId);
+  const featureDiscoveries = visibleDiscoveries.filter((entry) => entry.key && findKeys.has(entry.key));
+  const roomDiscoveries = visibleDiscoveries.filter((entry) => !(entry.key && findKeys.has(entry.key)));
   return `<div class="story-heading"><h2>Story journal</h2>
     <button type="button" class="game-button" data-play="game-story">Close</button></div>
     <p class="story-journal-note">A record of what the party has already uncovered. New places still announce themselves as you explore.</p>
@@ -119,9 +122,9 @@ export function createStoryToasts() {
     for (const card of [...host.children]) dismiss(card, { immediate });
   }
 
-  function remember(battle) {
+  function remember(battle,partyId) {
     for (const entry of battle?.story?.discoveries ?? []) {
-      if (entry?.key) seen.add(entry.key);
+      if (entry?.key && (!entry.partyId || entry.partyId===partyId)) seen.add(entry.key);
     }
     if (battle && cragmawProgress(battle,"sildar_freed")) seen.add(rescuedPassage.key);
   }
@@ -151,9 +154,9 @@ export function createStoryToasts() {
     return true;
   }
 
-  function reveal(battle) {
+  function reveal(battle,partyId) {
     if (battle?.round) return;
-    for (const entry of battle?.story?.discoveries ?? []) show(entry);
+    for (const entry of battle?.story?.discoveries ?? []) if (!entry.partyId || entry.partyId===partyId) show(entry);
     if (battle && cragmawProgress(battle,"sildar_freed")) show(rescuedPassage, { duration: 11000 });
   }
 

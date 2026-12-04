@@ -1,17 +1,19 @@
+import {perceivedLight,sightPerceptionPenalty} from './adventure-lighting.mjs';
 import {spendStormAttack} from "./thundersmith-play.mjs";
-import {adventureScene} from './adventure-library/index.mjs';
-import {adventureId,inAdventureFootprint,projectAdventureProp,propDelta,propDiscovered} from './adventure-projection.mjs';
-import {environmentRule,setAdventureFlag} from './adventure-schema.mjs';
+import {dispatchAdventureEvent,writeSceneFlag} from './adventure-triggers.mjs';
+import {adventureId,adventurePropsFor,inAdventureFootprint,normalizedMapPoint,projectAdventureProp,propDelta,propDiscovered} from './adventure-projection.mjs';
+import {environmentRule} from './adventure-schema.mjs';
 import {actorIsUp,canSee,canTakeTurn,d20,diceTerms,distanceFt,incapacitated,lineClear,log,rollDice,spendObjectAction,turnView,weaponTurnReason} from './combat.mjs';
 import {actorCells} from './actor-space.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
-import {applyEnvironmentEffects} from './custom-spells.mjs';
+import {addEnvironmentZone,applyEnvironmentEffects} from './custom-spells.mjs';
 import {doorAdjacentCells,doorWithinReach} from './map-walls.mjs';
 import {cellCenter} from './map-grid.mjs';
 import {regionAt} from './encounters.mjs';
 
-const propFor=(map,id)=>adventureScene(map)?.props.find(prop=>adventureId(prop.id)===id);
 const baseWalls=(battle,map)=>battle.wallData ?? map.wallData;
+const propsFor=(battle,map)=>map ? adventurePropsFor(map,baseWalls(battle,map)) : [];
+const propFor=(battle,map,id)=>propsFor(battle,map).find(prop=>adventureId(prop.id)===id);
 function regionOf(map,actor) {
   const region=regionAt(map,...cellCenter(map,actor));
   return region?.key ?? region?.id;
@@ -24,9 +26,7 @@ function sightReach(battle,map,actor,position,feet,{perception=false}={}) {
 }
 
 export function adventureFeatures(battle,map) {
-  const blueprint=adventureScene(map);
-  if (!blueprint) return [];
-  return blueprint.props.flatMap(prop=>{
+  return propsFor(battle,map).flatMap(prop=>{
     const position=projectAdventureProp(prop,map,baseWalls(battle,map));
     const delta=propDelta(battle,map,prop.id);
     if (!position || !propDiscovered(prop,delta)) return [];
@@ -44,18 +44,32 @@ function updateProp(battle,map,prop,changes) {
 }
 
 function followFlag(battle,map,prop,actor) {
-  if (prop.flag) setAdventureFlag(battle,prop.flag.key,prop.flag.value,
-    map.module==='YPHub' ? {partyId:actor.partyId ?? 'party-1'} : undefined);
+  if (prop.flag) writeSceneFlag(battle,map,prop.flag.key,prop.flag.value,{
+    actor,partyId:map.module==='YPHub' ? actor.partyId ?? 'party-1' : null,
+  });
 }
 
 export function discoverAdventureProps(battle,map,actor,perception,{active=false}={}) {
   if (actor.side!=='party' || !actorIsUp(actor)) return [];
   const found=[];
-  for (const prop of adventureScene(map)?.props ?? []) {
-    if (prop.discoveryDC==null || perception<prop.discoveryDC || propDiscovered(prop,propDelta(battle,map,prop.id))) continue;
+  for (const prop of propsFor(battle,map)) {
+    if (prop.discoveryDC==null || propDiscovered(prop,propDelta(battle,map,prop.id))) continue;
     const position=projectAdventureProp(prop,map,baseWalls(battle,map));
-    if (!position || !(position.regionId ? position.regionId===regionOf(map,actor) :
-      sightReach(battle,map,actor,position,active ? 15 : 5,{perception:true}))) continue;
+    if (!position) continue;
+    if (position.wall) {
+      const cells=doorAdjacentCells(position.wall).filter(cell=>canSee(battle,actor,cell,map) &&
+        perceivedLight(battle,map,actor,cell)!=='dark');
+      const penalty=active || !cells.length ? 0 : Math.min(...cells.map(cell=>sightPerceptionPenalty(battle,map,actor,cell)));
+      if (!cells.length || perception-penalty<prop.discoveryDC ||
+          !doorWithinReach(actor,position.wall,active ? 15 : 5)) continue;
+    } else {
+      const litTarget=position.regionId ? actor : position;
+      const penalty=!active && litTarget ? sightPerceptionPenalty(battle,map,actor,litTarget) : 0;
+      if (perception-penalty<prop.discoveryDC ||
+          perceivedLight(battle,map,actor,litTarget)==='dark' ||
+          !(position.regionId ? position.regionId===regionOf(map,actor) :
+        sightReach(battle,map,actor,position,active ? 15 : 5,{perception:true}))) continue;
+    }
     updateProp(battle,map,prop,{discovered:true});
     if (position.wall) battle.wallRevision=(battle.wallRevision ?? 0)+1;
     log(battle,actor.name+' discovers '+prop.name+'.');
@@ -67,7 +81,7 @@ export function discoverAdventureProps(battle,map,actor,perception,{active=false
 export function fireAdventureTraps(battle,map,actor,previous,random=Math.random) {
   if (!actorIsUp(actor) || actor.x==null || actor.y==null || actor.side!=='party') return [];
   const fired=[];
-  for (const prop of adventureScene(map)?.props ?? []) {
+  for (const prop of propsFor(battle,map)) {
     const delta=propDelta(battle,map,prop.id);
     if (prop.kind!=='trap' || delta.state==='disarmed' || (delta.usesLeft ?? prop.uses ?? 1)<=0) continue;
     const cells=actorCells(actor);
@@ -78,7 +92,11 @@ export function fireAdventureTraps(battle,map,actor,previous,random=Math.random)
     const at=projectAdventureProp(prop,map,baseWalls(battle,map));
     withActionEvent(battle,actor,{action:prop.name,kind:'hazard'},()=>{
       log(battle,actor.name+' triggers '+prop.name+'.');
-      applyEnvironmentEffects(battle,map,actor,at ?? previous ?? actor,environmentRule(prop.id,prop.name,prop.effects),prop.dc,random);
+      const triggerPoint=prop.zone ? prop.placement.point ?? normalizedMapPoint(map,actor.x+.5,actor.y+.5) : null;
+      if (prop.effects) applyEnvironmentEffects(battle,map,actor,at ?? previous ?? actor,
+        environmentRule(prop.id,prop.name,prop.effects),prop.dc,random);
+      if (prop.zone) addEnvironmentZone(battle,map,triggerPoint,environmentRule(prop.id,prop.name,prop.zone.effects),
+        prop.dc,prop.zone,{triggeredBy:prop.effects ? null : actor,random});
       followFlag(battle,map,prop,actor);
     });
     fired.push(prop.id);
@@ -88,7 +106,7 @@ export function fireAdventureTraps(battle,map,actor,previous,random=Math.random)
 }
 
 function reachableProp(battle,map,actor,id,feet=5) {
-  const prop=propFor(map,id);
+  const prop=propFor(battle,map,id);
   if (!prop) return null;
   const delta=propDelta(battle,map,prop.id);
   if (!propDiscovered(prop,delta)) throw Error('Search for a way to interact with that first.');
@@ -134,6 +152,7 @@ export function useAdventureProp(battle,map,actor,id,random=Math.random) {
     }
     if (prop.text) log(battle,prop.text);
     followFlag(battle,map,prop,actor);
+    dispatchAdventureEvent("onPropUsed",battle,map,{actor,prop:prop.id,random});
     return {success:true};
   });
 }
@@ -147,11 +166,12 @@ export function toggleAdventureDoor(battle,map,actor,id) {
   const state=old==='open' ? 'closed' : 'open';
   updateProp(battle,map,prop,{state});
   battle.wallRevision=(battle.wallRevision ?? 0)+1;
+  dispatchAdventureEvent("onPropUsed",battle,map,{actor,prop:prop.id});
   return {state};
 }
 
 export function strikeAdventureProp(battle,map,actor,id,weapon,random=Math.random) {
-  const prop=propFor(map,id);
+  const prop=propFor(battle,map,id);
   if (prop?.kind!=='destructible') return null;
   const reach=weapon.longRange ?? weapon.normalRange ?? weapon.reach ?? 5;
   const {delta,position}=reachableProp(battle,map,actor,id,reach);
@@ -175,4 +195,12 @@ export function strikeAdventureProp(battle,map,actor,id,weapon,random=Math.rando
     log(battle,!hp ? prop.name+' breaks.' : actor.name+(hit ? ' hits ' : ' misses ')+prop.name+'.');
     return {hit,hp};
   });
+}
+
+export function setAuthoredPropState(battle,map,id,state) {
+  const prop=propFor(battle,map,adventureId(id));
+  if (!prop) return false;
+  updateProp(battle,map,prop,{state,...(state==='hidden' ? {discovered:false} : {discovered:true})});
+  if (['secretDoor','lockedDoor'].includes(prop.kind)) battle.wallRevision=(battle.wallRevision ?? 0)+1;
+  return true;
 }

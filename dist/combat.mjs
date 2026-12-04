@@ -1,6 +1,8 @@
+import {perceivedLight,sceneLighting} from './adventure-lighting.mjs';
 import {canProvokeKennel, noteKennelAttack} from './kennel-wolves.mjs';
 import './cragmaw-adventure.mjs';
-import {runAdventureHooks} from './adventure-triggers.mjs';
+import './adventure-effects.mjs';
+import {bindAdventureBoard,dispatchAdventureEvent,runAdventureHooks} from './adventure-triggers.mjs';
 import {fireAdventureTraps} from "./adventure-props.mjs";
 import {pullStormCord,silenceBetween,spendStormAttack,stormMoveCost,stormRider,stormWeaponReason,thundermongerReady,validateStormElement} from "./thundersmith-play.mjs";
 import {martialArtsWeapon} from "./attack-scaling.mjs";
@@ -99,12 +101,14 @@ export function rollDice(expression, {doubleDice = false, random = Math.random, 
   return result;
 }
 
-export function d20(modifier, {advantage = false, disadvantage = false, random = Math.random, label = "D20 roll"} = {}) {
+export function d20(modifier, {advantage = false, disadvantage = false, random = Math.random, label = "D20 roll", abilityFloor = 0} = {}) {
   if (!Number.isFinite(modifier)) error("Enter a numeric roll modifier.");
   const rolls = Array.from({length:advantage === disadvantage ? 1 : 2}, () => rollDice("d20", {random,capture:false}).total);
   const kept = advantage && !disadvantage ? Math.max(...rolls) : Math.min(...rolls);
   const bonus = modifier >= 0 ? " + " + modifier : " − " + Math.abs(modifier);
-  const result = {kept, total:kept + modifier, breakdown:rolls.join("/") + bonus};
+  const raised=Math.max(abilityFloor,kept);
+  const result = {kept, total:raised+modifier, breakdown:rolls.join("/") + bonus +
+    (raised>kept ? " + "+(raised-kept)+" Reliable Talent" : "")};
   Object.defineProperty(result,"dice",{value:{rolls,preferHigher:advantage && !disadvantage}});
   let used = false;
   const dice = rolls.map((value) => {
@@ -416,7 +420,8 @@ function rollInitiative(battle,actor,random) {
   return roll;
 }
 
-export function startInitiative(battle, random = Math.random, participantIds = null) {
+export function startInitiative(battle, random = Math.random, participantIds = null, map) {
+  bindAdventureBoard(battle,map);
   if (battle.round) error("Initiative is already running.");
   const ready = battle.actors.filter((actor) => occupies(actor) && actor.side !== "neutral" &&
     (!participantIds || participantIds.has(actor.id)));
@@ -446,6 +451,7 @@ export function startInitiative(battle, random = Math.random, participantIds = n
   battle.combatKind=pcs.length>=2 && !hostiles.length ? 'pvp' : hostiles.length ? 'encounter' : 'pvp';
   resetTurn(battle,random);
   log(battle, "Initiative — " + scores.map((actor) => actor.name + " " + actor.initiativeRoll).join(", ") + ".");
+  dispatchAdventureEvent("onRoundStart",battle,map,{round:1,actor:currentActor(battle),random});
   return currentActor(battle);
 }
 
@@ -551,6 +557,7 @@ export function endTurn(battle, random = Math.random, selected = currentActor(ba
       battle.round += 1;
       delete battle.earlyMovement;delete battle.sharedEnded;delete battle.sharedTurns;
       advanceTime(battle,6);
+      dispatchAdventureEvent("onRoundStart",battle,null,{round:battle.round,actor:currentActor(battle),random});
     }
     const next = currentActor(battle);
     if (next?.dead) {
@@ -833,6 +840,7 @@ export function previewMovement(battle, actor, x, y, board, {jump = false} = {})
 }
 
 export function exploreToken(battle, actor, x, y, board, stopAt) {
+  bindAdventureBoard(battle,board);
   if (battle.round || !actorIsUp(actor) || !occupies(actor)) error("Choose a party member who can explore.");
   const result = previewMovement(battle, actor, x, y, board);
   if (!result) error("That square is blocked or occupied.");
@@ -855,6 +863,7 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
     // A route can cross friendly squares. The token must stop in a free square.
     if (battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor,...step},other))) continue;
     const random=scopedRollRandom();
+    dispatchAdventureEvent('onEnterZone',battle,board,{actor,previous:previousSquare,random});
     const tripped=fireAdventureTraps(battle,board,actor,previousSquare,random).length;
     if (!actorIsUp(actor) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped ||
         stopAt?.(actor,previousSquare)) break;
@@ -969,6 +978,7 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
     if(!actorIsUp(actor))break;
     // Squares crossed mid-leap don't count; a jump is checked where it lands.
     if (!walk.jump) {
+      dispatchAdventureEvent('onEnterZone',battle,board,{actor,previous:previousSquare,random});
       const tripped = fireAdventureTraps(battle, board, actor, previousSquare, random).length > 0;
       if (!actorIsUp(actor) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped) break;
     }
@@ -989,6 +999,7 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
   if (walk.jump && walk.from && actorIsUp(actor)) {
     applyJumpFall(battle, actor, board, walk.from, walk.path);
     if (actorIsUp(actor)) {
+      dispatchAdventureEvent("onEnterZone",battle,board,{actor,previous:walk.from,random});
       fireAdventureTraps(battle, board, actor, walk.from, random);
       if (actorIsUp(actor)) runAdventureHooks('step',battle,board,{actor,random});
     }
@@ -996,6 +1007,7 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
 }
 
 export function moveToken(battle, actor, x, y, board) {
+  bindAdventureBoard(battle,board);
   battle=turnView(battle,actor);
   if (!battle.round) return placeToken(battle, actor, x, y, board);
   if (battle.movement) error("Resolve the opportunity attack before continuing.");
@@ -1042,6 +1054,7 @@ function applyJumpFall(battle, actor, board, from, path) {
 
 /** Jump toward a square — can cross drop edges; applies authored onJump outcomes. */
 export function jumpToken(battle, actor, x, y, board) {
+  bindAdventureBoard(battle,board);
   battle = turnView(battle, actor);
   if (battle.movement) error("Resolve the opportunity attack before continuing.");
   if (battle.classReaction) error("Resolve Deflect Missiles before jumping.");
@@ -1081,6 +1094,7 @@ export function jumpToken(battle, actor, x, y, board) {
     applyJumpFall(battle, actor, board, from, result.path);
     if (actorIsUp(actor)) {
       const random=scopedRollRandom();
+      dispatchAdventureEvent("onEnterZone",battle,board,{actor,previous:from,random});
       fireAdventureTraps(battle,board,actor,from,random);
       if (actorIsUp(actor)) runAdventureHooks('step',battle,board,{actor,random});
     }
@@ -1324,7 +1338,10 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   }
   if((actor.dead || actor.hp===0) && actor.carrying){const body=battle.actors.find(body=>body.id===actor.carrying);if(body){body.carriedBy=null;body.x=actor.x;body.y=actor.y;}actor.carrying=null;}
   if((actor.dead || actor.hp===0) && actor.dragging){const body=battle.actors.find(body=>body.id===actor.dragging);if(body){body.draggedBy=null;body.x=actor.x;body.y=actor.y;}actor.dragging=null;}
-  if (actor.dead && !wasDead) dismissHomunculiOnDeath(battle,actor);
+  if (actor.dead && !wasDead) {
+    dismissHomunculiOnDeath(battle,actor);
+    dispatchAdventureEvent('onActorDefeated',battle,properties.map,{actor:source,target:actor,random});
+  }
   const outcome={damage,absorbed,defeated:actor.dead,unconscious:!actor.dead && actor.hp===0 && before>0};
   captureImpact(battle,actor,{amount:damage,type,critical,defeated:outcome.defeated,absorbed});
   if (damage > 0 && actor.reactions?.length && source && !properties.noReaction) fireReactions(battle,'damaged',{reactor:actor,source,damageType:type,amount:damage,properties,map:properties.map},random);
@@ -1532,7 +1549,7 @@ export function addInspiration(actor,result,random = Math.random,spend = actor.i
 }
 
 export function attackMode(battle, attacker, target, options, ranged, distance) {
-  const obscured = battle.spellZones?.length > 0 && options.map;
+  const obscured = options.map && (battle.spellZones?.length>0 || sceneLighting(battle,options.map).mode==='authored');
   const nearby = ranged && battle.actors.some((other) => other.side !== attacker.side && other.side !== "neutral" &&
     actorIsUp(other) && !incapacitated(other) && !condition(attacker,"Invisible") && occupies(other) && distanceFt(attacker, other) <= 5 &&
     (!obscured || canSee(battle,other,attacker,options.map)));
@@ -1584,10 +1601,11 @@ function obscuredCells(zones) {
   return obscuredSets.get(zones);
 }
 
-export function canSee(battle,from,to,map) {
+export function canSee(battle,from,to,map,{readLight}={}) {
   if (from.id !== to.id && (condition(to,"Invisible") || condition(to,"Hidden") && from.side !== to.side)) return false;
-  if(tokenSize(from)>1 || tokenSize(to)>1) return actorCells(from).some(a=>actorCells(to).some(b=>canSee(battle,{...from,...a,creatureSize:'M'},{...to,...b,creatureSize:'M'},map)));
+  if(tokenSize(from)>1 || tokenSize(to)>1) return actorCells(from).some(a=>actorCells(to).some(b=>canSee(battle,{...from,...a,creatureSize:'M'},{...to,...b,creatureSize:'M'},map,{readLight})));
   if (!lineClear(battle,from,to,map,{vision:true})) return false;
+  if ((from.x!==to.x || from.y!==to.y) && perceivedLight(battle,map,from,to,readLight)==='dark') return false;
   if (!battle.spellZones?.length || from.x === to.x && from.y === to.y) return true;
   const sightZones=battle.spellZones.filter(zone=>zone.blocksVision!==false);
   const zones = (from.astralVisage || hasFeature(from,"Devil's Sight")) && distanceFt(from,to) <= 120 ? sightZones.filter((zone) => zone.name !== "Darkness") : sightZones;

@@ -42,17 +42,40 @@ function validPlacement(prop) {
   return placement.kind==='polygon' && prop.kind==='trap' && only(placement,['kind','points','verified']) &&
     validPolygon(placement.points);
 }
-function validPayload(prop) {
+function validPayload(prop,phases=false) {
   if (!integer(prop.dc,1,40) || !Array.isArray(prop.effects) || !prop.effects.length || prop.effects.length>8) return false;
   const effects=prop.effects;
-  return effects.every(block=>only(block,['kind','save','onSave','damage','condition','conditionDuration','push']) &&
+  return effects.every(block=>only(block,['kind','save','onSave','damage','condition','conditionDuration','push',...(phases ? ['trigger'] : [])]) &&
+    (!phases || ['enter','start','end','step'].includes(block.trigger)) &&
     (block.kind==null || ['damage','effect'].includes(block.kind)) &&
     (block.damage==null || Array.isArray(block.damage) && block.damage.every(component=>only(component,['formula','type']))) &&
     (block.save!=null || block.onSave==null)) &&
-    ruleProblems(environmentRule(prop.id,prop.name,effects)).length===0;
+    ruleProblems({...environmentRule(prop.id,prop.name,effects),
+      ...(phases ? {shape:prop.zone.radius ? 'circle' : 'point',persistent:true,radius:prop.zone.radius,duration:prop.zone.duration} : {})}).length===0;
 }
+function validTrapZone(prop) {
+  const zone=prop.zone;
+  return only(zone,['radius','duration','effects','difficult','blocksVision','tint']) &&
+    integer(zone.radius,0,60) && integer(zone.duration,6,3600) &&
+    (zone.difficult==null || typeof zone.difficult==='boolean') &&
+    (zone.blocksVision==null || typeof zone.blocksVision==='boolean') &&
+    (zone.tint==null || typeof zone.tint==='string' && /^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(zone.tint)) &&
+    validPayload({...prop,effects:zone.effects},true);
+}
+
+const lightLevels=['bright','dim','dark'];
+export function validAdventureLighting(settings) {
+  return only(settings,['mode','ambient','regions','sources']) && ['legacy','authored'].includes(settings.mode) &&
+    (settings.ambient==null || lightLevels.includes(settings.ambient)) &&
+    (settings.regions==null || plainRecord(settings.regions) && Object.entries(settings.regions).length<=128 &&
+      Object.entries(settings.regions).every(([id,level])=>sceneId(id) && lightLevels.includes(level))) &&
+    (settings.sources==null || Array.isArray(settings.sources) && settings.sources.length<=32 && settings.sources.every(light=>
+      only(light,['point','bright','dim']) && unitPoint(light.point) && integer(light.bright,0,120) &&
+      integer(light.dim,light.bright,180) && light.dim>0));
+}
+
 function validProp(prop) {
-  return only(prop,['id','name','kind','placement','text','discoveryDC','disarmDC','requiresItem','uses','dc','effects','hp','ac','flag']) &&
+  return only(prop,['id','name','kind','placement','text','discoveryDC','disarmDC','requiresItem','uses','dc','effects','zone','hp','ac','flag']) &&
     propId(prop.id) && shortText(prop.name,120) && kinds.includes(prop.kind) && validPlacement(prop) &&
     (prop.text==null || shortText(prop.text,800)) &&
     (prop.discoveryDC==null || integer(prop.discoveryDC,1,40)) &&
@@ -60,22 +83,72 @@ function validProp(prop) {
     (prop.kind!=='secretDoor' || prop.discoveryDC!=null) &&
     (prop.requiresItem==null || shortText(prop.requiresItem,120) && ['lockedDoor','secretDoor','lever'].includes(prop.kind)) &&
     (prop.uses==null || ['trap','lever'].includes(prop.kind) && integer(prop.uses,1,50)) &&
-    (prop.kind==='trap' ? validPayload(prop) : prop.effects==null && prop.dc==null) &&
+    (prop.kind==='trap' ? (prop.effects==null ? prop.zone!=null : validPayload(prop)) &&
+      (prop.zone==null || validTrapZone(prop)) : prop.effects==null && prop.zone==null && prop.dc==null) &&
     (prop.kind==='destructible' ? integer(prop.hp,1,1000) && integer(prop.ac,1,40) : prop.hp==null && prop.ac==null) &&
     (prop.flag==null || only(prop.flag,['key','value']) && propId(prop.flag.key) && flagValue(prop.flag.value));
 }
 
+const adventureEvents=['onEnterZone','onPropUsed','onActorDefeated','onFlagChanged','onRoundStart'];
+
+function validTriggerAction(action) {
+  if (!plainRecord(action)) return false;
+  const {type}=action;
+  if (type==='setFlag') return only(action,['type','key','value']) && propId(action.key) && flagValue(action.value);
+  if (type==='spawnReinforcements') return only(action,['type','actorId','point']) &&
+    shortText(action.actorId,120) && unitPoint(action.point);
+  if (type==='openParley') return only(action,['type','graph']) && propId(action.graph);
+  if (type==='setPropState') return only(action,['type','prop','state']) && propId(action.prop) && states.includes(action.state);
+  if (type==='toastStory') return only(action,['type','title','text']) && shortText(action.title,120) && shortText(action.text,800);
+  if (type==='fireEffect') {
+    const effect={...action,id:'trigger-effect'};
+    return only(action,['type','name','effects','dc','zone']) && shortText(action.name,120) &&
+      (action.effects==null ? action.zone!=null : validPayload(effect)) &&
+      (action.zone==null || validTrapZone(effect));
+  }
+  return false;
+}
+
+function validTrigger(trigger) {
+  if (!only(trigger,['id','when','ifFlags','do','once','scope']) || !propId(trigger.id) || trigger.id.length>40 ||
+      !only(trigger.when,['event','prop','actorId','flag','round','zone'])) return false;
+  const when=trigger.when;
+  return adventureEvents.includes(when.event) &&
+    (when.event==='onEnterZone' ? validPolygon(when.zone) : when.zone==null) &&
+    (when.prop==null || when.event==='onPropUsed' && propId(when.prop)) &&
+    (when.actorId==null || when.event==='onActorDefeated' && shortText(when.actorId,120)) &&
+    (when.flag==null || when.event==='onFlagChanged' && propId(when.flag)) &&
+    (when.round==null || when.event==='onRoundStart' && integer(when.round,1,1000)) &&
+    (trigger.scope==null || ['scene','party'].includes(trigger.scope)) &&
+    (trigger.once==null || typeof trigger.once==='boolean') &&
+    (trigger.ifFlags==null || plainRecord(trigger.ifFlags) && Object.entries(trigger.ifFlags).length<=12 &&
+      Object.entries(trigger.ifFlags).every(([id,value])=>propId(id) && flagValue(value))) &&
+    Array.isArray(trigger.do) && trigger.do.length>0 && trigger.do.length<=12 && trigger.do.every(validTriggerAction);
+}
+
 export function adventureProblems(blueprint) {
-  if (!only(blueprint,['version','module','scene','mapId','restPolicy','lightingMode','props','hooks']) ||
+  if (!only(blueprint,['version','module','scene','mapId','restPolicy','lightingMode','lighting','stealth','playable','props','hooks','parleys','triggers','sentryFacings']) ||
       blueprint.version!==adventureVersion || !sceneId(blueprint.module) || !sceneId(blueprint.scene) || blueprint.mapId!=null && !sceneId(blueprint.mapId)) return ['Invalid scene blueprint identity.'];
   const problems=[];
+  if (blueprint.sentryFacings!=null && (!plainRecord(blueprint.sentryFacings) ||
+      Object.entries(blueprint.sentryFacings).length>64 || !Object.entries(blueprint.sentryFacings).every(([id,value])=>
+        sceneId(id) && integer(value,0,359)))) problems.push('Invalid sentry facing.');
+  if (blueprint.playable!=null && typeof blueprint.playable!=='boolean') problems.push('Invalid playability setting.');
+  if (blueprint.stealth!=null && typeof blueprint.stealth!=='boolean') problems.push('Invalid scene stealth setting.');
   if (blueprint.restPolicy!=null && !['safe','securedRequired','forbidden'].includes(blueprint.restPolicy)) problems.push('Unknown scene rest policy.');
+  if (blueprint.lighting!=null && !validAdventureLighting({...blueprint.lighting,mode:blueprint.lightingMode ?? 'legacy'})) problems.push('Invalid scene lighting.');
   if (blueprint.lightingMode!=null && !['legacy','authored'].includes(blueprint.lightingMode)) problems.push('Unknown scene lighting mode.');
   if (!Array.isArray(blueprint.props) || blueprint.props.length>128) return [...problems,'Use up to 128 props per scene.'];
   if (blueprint.hooks!=null && (!Array.isArray(blueprint.hooks) || blueprint.hooks.length>32 ||
       blueprint.hooks.some(hook=>!only(hook,['event','handler']) || !hookEvents.includes(hook.event) || !propId(hook.handler)) ||
       new Set(blueprint.hooks.map(hook=>hook.event+':'+hook.handler)).size!==blueprint.hooks.length)) {
     problems.push('Invalid scene lifecycle hooks.');
+  }
+  if (blueprint.parleys!=null && (!Array.isArray(blueprint.parleys) || blueprint.parleys.length>16 ||
+      !blueprint.parleys.every(propId))) problems.push('Invalid scene parleys.');
+  if (blueprint.triggers!=null && (!Array.isArray(blueprint.triggers) || blueprint.triggers.length>64 ||
+      !blueprint.triggers.every(validTrigger) || new Set(blueprint.triggers.map(trigger=>trigger.id)).size!==blueprint.triggers.length)) {
+    problems.push('Invalid scene triggers.');
   }
   const ids=new Set();
   for (const prop of blueprint.props) {
@@ -84,6 +157,21 @@ export function adventureProblems(blueprint) {
     else ids.add(prop.id);
   }
   return problems;
+}
+
+export function validEncounterDraft(draft) {
+  return only(draft,['version','module','scene','candidates']) && draft.version===1 && sceneId(draft.module) &&
+    sceneId(draft.scene) && Array.isArray(draft.candidates) && draft.candidates.length<=96 &&
+    draft.candidates.every(prop=>{
+      if (!plainRecord(prop) || !['secretDoor','lockedDoor','trap'].includes(prop.kind)) return false;
+      if (prop.placement?.verified===true) return validProp(prop);
+      if (!only(prop,['id','kind','name','text','placement']) || !propId(prop.id) || !shortText(prop.name,120) ||
+          prop.text!=null && !shortText(prop.text,800) || prop.placement?.verified!==false) return false;
+      const pin=prop.placement;
+      return prop.kind==='trap' ? only(pin,['kind','point','verified']) && pin.kind==='point' && unitPoint(pin.point) :
+        only(pin,['kind','from','to','verified']) && pin.kind==='wall' && unitPoint(pin.from) && unitPoint(pin.to) &&
+          pointsDiffer(pin.from,pin.to);
+    }) && new Set(draft.candidates.map(prop=>prop.id)).size===draft.candidates.length;
 }
 
 export function validAdventureDelta(battle) {

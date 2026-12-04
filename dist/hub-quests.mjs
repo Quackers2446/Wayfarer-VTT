@@ -1,3 +1,4 @@
+import {adventureScene} from './adventure-library/index.mjs';
 import {cragmawProgress} from './cragmaw-progress.mjs';
 /** Yawning Portal hub interactions, Missing Expedition quest, and expedition travel helpers. */
 
@@ -926,6 +927,7 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
     if (quest.quest === "none" || quest.quest === "offered") quest.quest = "accepted";
     const lines = [
       "Missing Expedition — Triboar Trail. Gundren Rockseeker and Sildar Hallwinter never reached Phandalin. Reward for news or survivors.",
+      ...(adventureScene({module:"LMoP",id:"1ab"})?.playable ? ["Playable DM-less through Cragmaw Hideout."] : []),
       "A second notice reads: ‘Undermountain inquiries inside. Speak to Durnan at the bar. Rope fare is one dragon each way.’",
     ];
     log(battle, "Quest board: Missing Expedition accepted.");

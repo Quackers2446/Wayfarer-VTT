@@ -69,12 +69,15 @@ const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.u
 const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
 const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");
 const adventureSchemaCode = await readFile(new URL("../worker/adventure-schema.mjs",import.meta.url),"utf8");
+const parleyCode=await readFile(new URL("../dist/adventure-parley-data.mjs",import.meta.url),"utf8");
 const bundledWorker = sessionCode
-  .replace("import {validAdventureDelta} from './adventure-schema.mjs';",
+  .replace("import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';",parleyCode.replace(/export /g,""))
+  .replace("import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",
     adventureSchemaCode.replace("import {ruleProblems} from './spell-rule-schema.mjs';","").replace(/export /g,""))
   .replace("import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';",partiesCode.replace(/export /g,''))
   .replace("import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';",accountsCode
     .replace("import {validRuleSet} from './spell-rule-schema.mjs';",'')
+    .replace("import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",'')
     .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",'')
     .replace(/export /g,''))
   .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",progressionCode.replace(/export /g,''))

@@ -1,3 +1,4 @@
+import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
 
@@ -374,6 +375,11 @@ export const accounts=(()=>{
      const template=input.template??input;
      if(!template||typeof template!=='object'||Array.isArray(template))return response({message:'Send a map template object.'},400);
      if(template.version!=null&&template.version!==1)return response({message:'Unsupported map template version.'},400);
+     const lighting=template.wallData?.sceneLighting;
+     if(lighting!=null&&!validAdventureLighting(lighting))return response({message:'The scene lighting is invalid.'},400);
+     const draft=template.wallData?.encounterDraft;
+     if(draft!=null&&(!validEncounterDraft(draft)||draft.module!==module||draft.scene!==mapKey))
+      return response({message:'The encounter pins do not match this map template.'},400);
      const encoded=JSON.stringify(template);
      if(new TextEncoder().encode(encoded).byteLength>512*1024)return response({message:'This map template exceeds the 512 KB limit.'},400);
      const artworkId=typeof template.artworkId==='string'&&/^[a-f0-9]{64}$/.test(template.artworkId)?template.artworkId:null;

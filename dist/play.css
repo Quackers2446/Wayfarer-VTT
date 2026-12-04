@@ -449,3 +449,7 @@ body:has(.session-entry-dark) {
   .room-setup{padding:clamp(14px,4vw,22px)}
   .room-advanced .play-layout{gap:14px}
 }
+
+.game-parley{position:absolute;z-index:8;left:50%;top:4.4rem;transform:translateX(-50%);width:min(25rem,calc(100% - 8rem));max-height:38%;overflow:auto;padding:.75rem .85rem;border:1px solid #9e8a52;border-radius:.65rem;background:#172a22;color:#f8eed8;box-shadow:0 4px 16px #0006}
+.game-parley summary{cursor:pointer;font-weight:700}.game-parley p{margin:.45rem 0}.game-parley .game-button{display:block;margin-top:.35rem;text-align:left}.game-parley-reply,.game-parley small{color:#dccca6}
+.wall-encounter-inspector{display:grid;gap:.4rem;margin-top:.5rem}.wall-encounter-inspector label{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap}.wall-encounter-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.35rem}.wall-encounter-inspector input,.wall-encounter-inspector select{max-width:100%}

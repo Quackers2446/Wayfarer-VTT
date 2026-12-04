@@ -1,3 +1,6 @@
+import {projectEnvironmentZones} from './custom-spells.mjs';
+import {beginParley,chooseParley,nearbyParleys,parleyForNpc,renderParley,sceneParley,speakerPresent} from './parley-engine.mjs';
+import {alertedEnemyIds,hideAction,observeExplorationStep,scopedSightCones,usesAdventureStealth} from './stealth-engine.mjs';
 import {adventureFeatures,strikeAdventureProp,toggleAdventureDoor} from "./adventure-props.mjs";
 import {stormElements} from "./thundersmith-play.mjs";
 import {applyThundersmith,stormWeapons,syncStormArmory} from "./thundersmith-rules.mjs";
@@ -32,7 +35,7 @@ import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
 import {
   canProvokeKennel, followKennelAllies, pullAlertedDen, pullBefriendedPack, resolveKennelAttack,
 } from "./kennel-wolves.mjs";
-import {runAdventureHooks} from "./adventure-triggers.mjs";
+import {bindAdventureBoard,runAdventureHooks} from "./adventure-triggers.mjs";
 import {takeLedgeResult} from "./western-passage.mjs";
 import {
   ambushActions,
@@ -1022,9 +1025,14 @@ function prefetchHubArtwork() {
   }
 }
 
+let wallEditorHover = false;
 const wallEditor = createWallEditor({
   state: () => ({ battle, map, surface: root()?.querySelector('#play-grid'), scope: (table?.id ?? 'local') + ':' + map.key }),
-  change: () => { paintBoard(); },
+  change: (opts) => {
+    wallEditorHover = Boolean(opts?.hover);
+    paintBoard();
+    wallEditorHover = false;
+  },
   commit: async (before, next) => {
     const scope = (table?.id ?? 'local') + ':' + map.key, expected = JSON.stringify(before);
     return interact(() => { if (JSON.stringify(battle.wallData ?? map.wallData ?? { manual: true, walls: [], doors: [] }) !== expected) throw new Error("Walls changed while you were editing. Try again on the updated map."); battle.wallData = structuredClone(next); battle.wallRevision = (battle.wallRevision ?? 0) + 1; rememberVision(battle, map); saveExplored(battle, map); },
@@ -1057,6 +1065,16 @@ function viewerSceneActor() {
   const selected = selectedActor();
   if (selected?.side === "party" && (!table || canControl(selected))) return selected;
   return owned ?? battle.actors.find((actor) => actor.side === "party" && canControl(actor)) ?? null;
+}
+
+function adventureViewerParty() {
+  return table ? actorPartyId(battle.actors.find(actor=>actor.side==='party' &&
+    battle.controllers?.[actor.id]===controller && onViewerFloor(actor))) : viewerParty();
+}
+
+function adventureEventVisible(event,partyId=adventureViewerParty()) {
+  const scope=event.adventureScope;
+  return !scope || scope.sceneKey===map.key && scope.partyId===partyId;
 }
 
 function onViewerFloor(actor) {
@@ -1353,6 +1371,7 @@ function paintBoard(fog = sampleBoardFog()) {
   const drawingMap = liveAlignment ? { ...map, ...gridGeometry(map, liveAlignment) } : map;
   const liveArtFit = alignmentOpen ? (artFitDraft ?? battle.artworkFit) : battle.artworkFit;
   const previewCursor=cursor?.movement && (tool!=="move" || !["move","interact"].includes(category) || bodyPlacement) ? null : cursor;
+  const coneParty=context.game && usesAdventureStealth(map) && !wallEditor.active ? adventureViewerParty() : null;
   const options = {
     room: context.game && tool !== "room" ? null : room, selected: actor?.id, target: selectedTarget, hovered: context.game ? tokenHover.hovered : undefined, cursor:previewCursor, art,
     roofArt: roofArt || null,
@@ -1360,6 +1379,10 @@ function paintBoard(fog = sampleBoardFog()) {
     roofCutaway,
     tokenPositions: context.game ? tokenMotion.positions : null, movementLabels: context.game ? tokenMotion.labels : null,
     path: pathPreview, visible, fog,
+    sightCones: coneParty ? scopedSightCones(battle,map,{
+      roomId:table?.id ?? "local",sceneKey:map.key,partyId:coneParty,
+      visible:sight,permitted:viewerVision(battle,map,table ? controller : null,coneParty).visible,visibleActors:visible,
+    }) : [],
     wallEditor: wallEditor.active ? wallEditor : null,
     // Hide 5etools room outlines while artwork is loading — show a loader instead of the schematic.
     footprint, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
@@ -1421,7 +1444,7 @@ function paintBoard(fog = sampleBoardFog()) {
     battle.wallRevision ?? 0,
     fit ? [fit.scale, fit.offsetX, fit.offsetY].join(",") : "",
     Object.keys(battle.terrain || {}).length,
-    (battle.spellZones || []).map((zone) => zone.id || zone.name || "").join(","),
+    (battle.spellZones || []).map((zone) => `${zone.id || zone.name || ""}:${zone.square ? `${zone.square.x},${zone.square.y}` : ""}:${zone.cells?.length ?? 0}`).join(","),
     options.markers.map((marker) => [marker.id, marker.x, marker.y, marker.type, marker.kind || "", marker.state || "", marker.hinted ? 1 : 0, marker.revealed ? 1 : 0, marker.looted ? 1 : 0].join(":")).join("|"),
     options.footprint ? [...options.footprint].join(",") : "",
     options.wallEditor ? "walls" : "",
@@ -1437,7 +1460,14 @@ function paintBoard(fog = sampleBoardFog()) {
   camera.paint((canvas, view) => drawGrid(canvas, view, drawingMap, paintState, options));
   syncMapLoadingOverlay();
   const frame = element.querySelector('.board-frame')?.parentElement;
-  if (frame) { let bar = frame.querySelector('.wall-editor-host'); if (wallEditor.active) { if (!bar) { bar = document.createElement('div'); bar.className = 'wall-editor-host'; frame.append(bar); } bar.innerHTML = wallEditor.toolbar(); } else bar?.remove(); }
+  if (frame) {
+    let bar = frame.querySelector('.wall-editor-host');
+    if (wallEditor.active) {
+      const created = !bar;
+      if (!bar) { bar = document.createElement('div'); bar.className = 'wall-editor-host'; frame.append(bar); }
+      if (created || !wallEditorHover) bar.innerHTML = wallEditor.toolbar();
+    } else bar?.remove();
+  }
   tokenHover.sync({
     map: drawingMap,
     battle: { ...battle, actors: battle.actors.filter(onViewerFloor).map(actor => tokenMotion.positions.has(actor.id) && context.game ? { ...displayedActor(actor), ...tokenMotion.positions.get(actor.id) } : displayedActor(actor)) },
@@ -1521,6 +1551,7 @@ function setAlignment(alignment) {
   const geometry = gridGeometry(map, alignment, currentSquareFt());
   if (!fitsCurrentGrid(geometry, battle)) return false;
   Object.assign(map, geometry);
+  projectEnvironmentZones(battle,map);
   return true;
 }
 
@@ -2235,10 +2266,10 @@ function revealStory(previous) {
   // Don't yank the Story journal open — toast new passages so play keeps moving.
   // Loading into an already-filled journal seeds "seen" instead of replaying the trail.
   if (previous === 0 && (battle.story?.discoveries?.length ?? 0) > 1) {
-    storyToasts.remember(battle);
+    storyToasts.remember(battle,adventureViewerParty());
     return;
   }
-  storyToasts.reveal(battle);
+  storyToasts.reveal(battle,adventureViewerParty());
 }
 function mapPoint(square) {
   const [x, y] = cellCenter(map, square);
@@ -2942,7 +2973,7 @@ function approachTavernPatron(patron) {
 }
 
 function roomStoryPanel() {
-  return storyPanel(battle,map,isYpHub(map) ? tavernJournal(battle,selectedActor()) : null);
+  return storyPanel(battle,map,isYpHub(map) ? tavernJournal(battle,selectedActor()) : null,adventureViewerParty());
 }
 
 /** Track first-seen cards so only new deals and the dealer hole-card reveal animate. */
@@ -3191,8 +3222,13 @@ function redraw({ soft = false } = {}) {
   if (isYpHub(map) && toolsOpen) toolsOpen = false;
   const showTools = !isYpHub(map);
   const authoredActions=canControl(hudActor) ? runAdventureHooks('actions',battle,map,{actor:hudActor}).flat() : [];
+  const parleyViewParty=adventureViewerParty();
+  const parleyOnline=table ? onlinePlayerIds(table.players) : null;
+  const parleyActions=(table && battle.controllers?.[hudActor?.id]!==controller ? [] : nearbyParleys(battle,map,hudActor,parleyOnline)).map(id=>({
+    id:'parley:'+id,label:id==='yeemik' ? 'Speak with Yeemik' : 'Parley',
+  }));
   const nearbyStoryActions = canControl(hudActor)
-    ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds()}), ...authoredActions.filter(action=>action.id!=='rescue-sildar'), ...ambushActions(battle,map,hudActor)]
+    ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds()}), ...authoredActions.filter(action=>action.id!=='rescue-sildar'), ...parleyActions, ...ambushActions(battle,map,hudActor)]
     : [];
   const tavernConversation = tavernTalkModel(hudActor);
   const rescueNow = authoredActions.some(action=>action.id==='rescue-sildar');
@@ -3208,6 +3244,7 @@ function redraw({ soft = false } = {}) {
     map, battle, roomName: table?.state?.room?.name, saveStatus: table?.writing ? 'Saving…' : table?.online ? 'Saved' : 'Offline', selected: displayedActor(hudActor), party: battle.actors.filter((actor) => actor.side === "party").map(actor => displayedActor(actor)),
     visibleInitiative: visibleTokens(),
     tavernConversation,
+    parleyContent:renderParley(battle,map,parleyViewParty,table ? controller : 'local',parleyOnline),
     category, actions: roomInspirationPanel() || altitudeControls(hudActor) + gameOptions(hudActor), tacticalTools: showTools ? tableTools() : "", status,
     hotbar: hotbarActorNow ? renderActionBar(barEntries, hotbarActorNow, { tab: hotbarTab, filter: hotbarFilter, query: hotbarSearch, selected: hotbarSelection, expanded: hotbarExpanded || (compact && showActionsSheet), utilitiesOpen: hotbarTools }) : '',
     hubActions: nearbyPromptsOpen ? nearbyStoryActions : [], nearbyActions: tavernConversation ? 0 : nearbyPromptCount, hubActionsOpen: nearbyPromptsOpen,
@@ -3284,7 +3321,9 @@ function redraw({ soft = false } = {}) {
   if (chatSlot && activeChat) {
     activeChat.restoreScroll();
     const eventBattle = table?.state?.battle ?? battle;
-    activeChat.setActivity(inlineActivity,element.querySelector('.game-live-log'),eventBattle.actionEvents ?? eventBattle.monsterEvents ?? []);
+    const eventParty=adventureViewerParty();
+    activeChat.setActivity(inlineActivity,element.querySelector('.game-live-log'),
+      (eventBattle.actionEvents ?? eventBattle.monsterEvents ?? []).filter(event=>adventureEventVisible(event,eventParty)));
   }
   const casinoPanel = element.querySelector('.tavern-casino-panel');
   if (casinoPanel && casinoScroll != null) casinoPanel.scrollTop = casinoScroll;
@@ -3320,7 +3359,9 @@ function redraw({ soft = false } = {}) {
   if (context.game) tokenMotion.sync(table?.id ?? map.key, committedBattle);
   perfCount("cues");
   const endCues = perfBegin("cues");
-  combatCues.sync(table?.id ?? battle, committedBattle.actionEvents ?? committedBattle.monsterEvents ?? [], cueLayer ? {
+  const cueParty=adventureViewerParty();
+  combatCues.sync(table ? JSON.stringify([table.id,map.key,cueParty]) : battle, committedBattle.actionEvents ?? committedBattle.monsterEvents ?? [], cueLayer ? {
+    acceptEvent:event=>adventureEventVisible(event,cueParty),
     onReveal: event => {
       healthPresentation.reveal(event);
       // Giant maps (e.g. Against the Giants) cannot survive a full DOM/camera rebuild per cue.
@@ -3607,7 +3648,7 @@ function advanceCombat() {
 function beginCombat(actor, enemy, noticed) {
   // Ambush goblins only fight once the cart trap springs (or the party attacks after that).
   if (ambushHoldingFire(battle, enemy)) return false;
-  const reason = engageEnemy(battle, map, actor, enemy, noticed);
+  const reason = engageEnemy(battle,map,actor,enemy,noticed,undefined,{awareIds:alertedEnemyIds(battle,map,actor)});
   if (!reason) return false;
   resetActionSelection();
   category = "move";
@@ -3617,7 +3658,17 @@ function beginCombat(actor, enemy, noticed) {
   return true;
 }
 
-function detectNearby(actor) {
+function adventureObserver(actor) {
+  const parley=sceneParley(battle,map,actorPartyId(actor));
+  return observeExplorationStep(battle,map,actor,{ignore:parley?.node.choices &&
+    speakerPresent(battle,map,parley.entry,table ? onlinePlayerIds(table.players) : null) ? parley.graph : null});
+}
+
+function detectNearby(actor,{moved=false}={}) {
+  if (usesAdventureStealth(map)) {
+    const watcher=moved && adventureObserver(actor);
+    return watcher ? beginCombat(actor,watcher,true) : false;
+  }
   const foe = (battle.actors ?? []).find((entry) =>
     noticesEnemy(battle, map, actor, entry) && !ambushHoldingFire(battle, entry));
   return beginCombat(actor, foe, true);
@@ -3694,6 +3745,17 @@ function checkGameCell(x, y, region, token) {
   }
   if (token && (!visibleTokens()?.has(token.id) || token.id === actor?.id && category === "move")) return;
   if (token) {
+    if (!battle.round && ['move','interact'].includes(category) &&
+        (!table || battle.controllers?.[actor?.id]===controller)) {
+      const online=table ? onlinePlayerIds(table.players) : null;
+      const graph=parleyForNpc(battle,map,actor,token,online);
+      if (graph) {
+        beginParley(battle,map,actor,graph,table ? controller : 'local',online);
+        return;
+      }
+      const dialogue=sceneParley(battle,map,actorPartyId(actor));
+      if (dialogue?.node.choices && token.name===dialogue.graph.npc) return;
+    }
     if (!battle.round && token.side === "hostile" && !effect?.exploration &&
         !(canProvokeKennel(actor,token) && ['weapon','spell'].includes(category))) beginCombat(actor, token, false);
     else if (!battle.round && isAttackablePc(actor, token) && ['weapon', 'custom'].includes(category) && !effect?.exploration) {
@@ -3717,7 +3779,7 @@ function checkGameCell(x, y, region, token) {
     status = battle.log.at(-1) ?? "";
     const ledge=takeLedgeResult(battle);
     if (ledge) presentLedgeResult(ledge);
-    else if (!battle.round) presentAdventureApproach(actor);
+    else if (!battle.round && !presentAdventureApproach(actor)) detectNearby(actor,{moved:true});
     resetActionSelection();
     category = "move";
     return;
@@ -3739,13 +3801,14 @@ function checkGameCell(x, y, region, token) {
     for (const entry of featureProximityEvents(battle, moving, { mapKey: map.key })) {
       storyToasts.show(entry, { force: true, duration: 8000 });
     }
+    const watcher=usesAdventureStealth(map) ? adventureObserver(moving) : null;
     if (presentAdventureApproach(moving)) return true;
     const ambush = checkGoblinAmbush(battle, map, moving);
     if (ambush) {
       presentAmbushResult(ambush);
       return true;
     }
-    if (detectNearby(moving)) return true;
+    if (usesAdventureStealth(map) ? (watcher && beginCombat(moving,watcher,true)) : detectNearby(moving)) return true;
     stairs = ypBalconyStep(map, previousSquare, moving);
     return Boolean(stairs);
   });
@@ -3819,7 +3882,7 @@ async function launchGame(hostOptions = null, characters = context.characters) {
     discoverStory(battle, map, selected);
     revealStory(0);
   } else {
-    storyToasts.remember(battle);
+    storyToasts.remember(battle,adventureViewerParty());
   }
   if (!battle.round) battle.actors.filter((entry) => entry.side === "party").some(detectNearby);
   advanceCombat();
@@ -4345,7 +4408,7 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
   void syncViewerArtwork();
   // Remote catch-up: mark existing journal entries seen. Live discoveries still toast via revealStory.
   if (storyBefore === 0) {
-    storyToasts.remember(battle);
+    storyToasts.remember(battle,adventureViewerParty());
     // Hub → campaign depart stashes keys so arrival toasts still fire after the session switch.
     try {
       const keys = JSON.parse(sessionStorage.getItem("wayfarer-arrival-story") || "[]");
@@ -4852,6 +4915,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
   const connection = table;
   if (connection && (!connection.state || connection.writing)) return;
   if (battle.playerInspiration && !cosmetic && !resolveRoll) return;
+  bindAdventureBoard(battle,map);
   let succeeded = true, floorTravel;
   const storyBefore = storyVersion(battle);
   const turnBefore = selectedActor()?.id;
@@ -5536,7 +5600,8 @@ document.addEventListener("click", async (event) => {
     if (entry.instant) {
       interact(() => {
         const actor = selectedActor(); requireControl(actor);
-        if (entry.mode === 'feature') useClassAction(battle, actor, entry.actionId, { map });
+        if (entry.actionId === 'hide') hideAction(battle,actor,map);
+        else if (entry.mode === 'feature') useClassAction(battle, actor, entry.actionId, { map });
         else if (entry.mode === 'passive') {
           const reaction = reactionManeuvers.find(({id})=>entry.actionId==="maneuver-"+id);
           if (reaction) {
@@ -5938,8 +6003,20 @@ document.addEventListener("click", async (event) => {
         requireControl(selectedActor());
         status=runAdventureHooks('use',battle,map,{actor:selectedActor(),action:'rescue-sildar'})[0]?.status ?? status;
         break;
+      case "parley-choice": {
+        const parley=sceneParley(battle,map,viewerParty());
+        const speaker=battle.actors.find(actor=>actor.id===parley?.entry.actorId);
+        requireControl(speaker);
+        chooseParley(battle,map,speaker,id,table ? controller : 'local');
+        break;
+      }
       case "hub-action": {
         requireControl(selectedActor());
+        if (id.startsWith('parley:')) {
+          beginParley(battle,map,selectedActor(),id.slice(7),table ? controller : 'local',
+            table ? onlinePlayerIds(table.players) : null);
+          break;
+        }
         if (id === "listen-winch") {
           status = performTavernChoice(battle,map,selectedActor(),"well","bells-listen","Listen at the winch");
           storyToasts.show(status,{force:true});
@@ -6086,7 +6163,7 @@ document.addEventListener("click", async (event) => {
         break;
       case "start":
         if (!canRollInitiative()) throw new Error("Place a party member and a hostile creature — or two rival parties — to roll initiative.");
-        startInitiative(battle); resetActionSelection(); tool = "move"; break;
+        startInitiative(battle,undefined,null,map); resetActionSelection(); tool = "move"; break;
       case "end-initiative": endInitiative(battle); clearPendingStrike(); combatChoice = ""; targetId = ""; tool = "move"; break;
       case "leave-combat": {
         const actor = selectedActor();
@@ -7149,7 +7226,7 @@ document.addEventListener('click', event => {
   if (!button || !wallEditor.active || !root()?.contains(button)) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  void wallEditor.action(button.dataset.wallEditor);
+  void wallEditor.action(button.dataset.wallEditor, button.closest('.wall-editor-bar'));
 }, true);
 document.addEventListener('change', event => {
   const field = event.target?.closest?.('[data-wall-drop]');

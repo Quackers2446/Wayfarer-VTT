@@ -1,4 +1,5 @@
-import {adventureScene} from "./adventure-library/index.mjs";
+import {adventurePropsFor} from "./adventure-projection.mjs";
+import {perceivedLight,sightPerceptionPenalty} from "./adventure-lighting.mjs";
 import {discoverAdventureProps,useAdventureProp} from "./adventure-props.mjs";
 import {previewingInspiration} from "./inspiration-roll.mjs";
 import {automaticRoom} from './scene-data.mjs';
@@ -277,7 +278,9 @@ export function applyPassiveFeatureHints(battle, map, actor) {
   for (const feature of featuresInRegion(battle, areaKey(region))) {
     if (feature.state !== "hidden") continue;
     const dc = feature.passivePerceptionDC ?? feature.check?.dc;
-    if (!Number.isFinite(dc) || passive < dc) continue;
+    const target=Number.isInteger(feature.x) ? feature : actor;
+    if (!Number.isFinite(dc) || perceivedLight(battle,map,actor,target)==='dark' ||
+        passive-sightPerceptionPenalty(battle,map,actor,target)<dc) continue;
     setFeatureState(feature, "hinted");
     syncMarkerForFeature(battle, feature);
     hinted.push(feature);
@@ -296,8 +299,9 @@ export function searchRegion(battle, actor, map, random = Math.random) {
     spendObjectAction(battle, actor, "search");
     const hinted=applyPassiveFeatureHints(battle, map, actor);
     const found=hinted.filter(entry=>entry.id.startsWith("adventure:"));
-    if (adventureScene(map)?.props.some(prop=>prop.discoveryDC!=null)) {
-      const roll=d20(skillModifier(actor,"perception"),{random,label:"Perception check"});
+    if (adventurePropsFor(map,battle.wallData ?? map.wallData).some(prop=>prop.discoveryDC!=null)) {
+      const roll=d20(skillModifier(actor,"perception"),{random,label:"Perception check",
+        disadvantage:perceivedLight(battle,map,actor,actor)==='dim'});
       addInspiration(actor,roll,random);
       found.push(...discoverAdventureProps(battle,map,actor,roll.total,{active:true}));
     }

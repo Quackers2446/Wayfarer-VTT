@@ -1,3 +1,4 @@
+import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {cellAt, gridGeometry} from './map-grid.mjs';
 import {canStand, placeToken} from './combat.mjs';
 import {startingRegion,regionCells} from './encounters.mjs';
@@ -84,7 +85,9 @@ export function roomBattle(state,map=state.currentMap){
  const key=map.key;
  const fallback=state.currentMap?.key ?? key;
  // Per-floor view: party and NPCs only appear on their sceneKey floor.
- return {...state.battle,actors:actorsOnFloor(state.battle.actors,key,fallback)};
+ const battle={...state.battle,actors:actorsOnFloor(state.battle.actors,key,fallback)};
+ bindAdventureBoard(battle,map);
+ return battle;
 }
 export function normalizeRoomState(state,map){
  if(state.world?.version===1 && state.currentMap){

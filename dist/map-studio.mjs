@@ -775,7 +775,6 @@ export function mountMapStudio(host) {
         <label>Explored opacity %<input type="number" data-edit="fog" data-field="exploredOpacity" min="0" max="100" value="${Math.round((settings.exploredOpacity ?? 0.65) * 100)}"></label>
         <label>Softness<input type="number" data-edit="fog" data-field="softness" min="0" max="5" step="0.1" value="${settings.softness ?? 2}"></label>
         <p class="map-studio-hint">${battle.fogEnabled ? "Fog on" : "Fog off"}${battle.fogCleared ? " · cleared from template" : ""} · ${walls} vision walls</p>
-        ${ensureWallEditor().toolbar()}
         <button type="button" class="button outline" data-studio-action="clear-fog">Remove fog defaults</button>
         <button type="button" class="button outline" data-studio-action="clear-walls">Clear all walls &amp; doors</button>
       `;
@@ -1442,7 +1441,7 @@ export function mountMapStudio(host) {
       return;
     }
     if (button.dataset.wallEditor) {
-      void ensureWallEditor().action(button.dataset.wallEditor);
+      void ensureWallEditor().action(button.dataset.wallEditor, button.closest('.wall-editor-bar'));
       syncWallEditorHost();
       return;
     }

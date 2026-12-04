@@ -1,3 +1,4 @@
+import {darkvisionFromSenses} from './adventure-lighting.mjs';
 import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
@@ -389,6 +390,7 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     side:side ?? (named && data.isNpc ? "neutral" : "hostile"),
     cr:data.cr,rewardXp:Math.floor(xpForCR(data.cr)*(data.restXpMultiplier??1)),loot:disarmed ? [] : (data.attachedItems ?? []).filter(item=>typeof item==='string').map(itemFromReference),lootInitialized:true,rewardsPrepared:true,
     statName:data.name, source:data.source, tokenArt,creatureSize:data.size?.[0],
+    darkvision:darkvisionFromSenses(data.senses),passivePerception:Number.isFinite(data.passive) ? data.passive : undefined,
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
     ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),
     ...(Number.isFinite(flySpeed) && flySpeed > 0 ? {flySpeed} : {}),

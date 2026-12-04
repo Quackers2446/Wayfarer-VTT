@@ -202,6 +202,13 @@ function drawFog(context,map,options) {
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   context.drawImage(texture,x,y,width,height);
+  if (options.dim?.size) {
+    context.fillStyle='rgba(13,16,25,.27)';
+    for (const cell of options.dim) {
+      const [col,row]=cell.split(':').map(Number);
+      context.fillRect(...cellBounds(map,{x:col,y:row}));
+    }
+  }
   context.restore();
 }
 
@@ -715,7 +722,7 @@ function drawCarriedLight(c,map,battle,actor,light,fog) {
   c.restore();
 }
 
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, showWalls = false, backgroundKey,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, showWalls = false, backgroundKey,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -908,6 +915,11 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   }
   const scale=Math.min(mapScaleX,mapScaleY);
   const overToken=cursor&&tokens.some(actor=>(occupies(actor)||defeatedCreature(actor))&&containsCell(actor,cursor.x,cursor.y));
+  for (const cone of sightCones) {
+    c.fillStyle=cone.state==='alerted' ? 'rgba(217,91,76,.24)' :
+      cone.state==='suspicious' ? 'rgba(232,176,83,.23)' : 'rgba(232,212,150,.14)';
+    for (const cell of cone.cells) c.fillRect(...cellBounds(map,cell));
+  }
   if(path?.length || cursor?.movement&&!hovered&&!overToken)drawMovement(c,map,cursor,path,scale,fog);
   const highlight=actor=>actor.id===selected?'#ffe7a6':actor.id===target?'#ffb6a6':actor.id===hovered?'#fff7dc':'';
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.

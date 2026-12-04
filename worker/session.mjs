@@ -1,4 +1,5 @@
-import {validAdventureDelta} from './adventure-schema.mjs';
+import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';
+import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
@@ -239,7 +240,7 @@ function validRoom(room) {
 const optionalRange=(o,k,min,max)=>o[k]==null || Number.isFinite(o[k]) && o[k]>=min && o[k]<=max;
 function validRest(rest){return rest==null||record(rest)&&(rest.shortUsed==null||Number.isInteger(rest.shortUsed)&&rest.shortUsed>=0&&rest.shortUsed<=2)&&(rest.encounterProgress==null||record(rest.encounterProgress)&&Object.keys(rest.encounterProgress).length<=200&&Object.values(rest.encounterProgress).every(n=>Number.isFinite(n)&&n>=0&&n<1e9))&&(rest.tableChoices==null||record(rest.tableChoices)&&Object.keys(rest.tableChoices).length<=200&&Object.values(rest.tableChoices).every(id=>typeof id==='string'&&id.length<=300));}
 function validVision(v){return v==null || record(v) && (v.enabled==null || typeof v.enabled==='boolean') && optionalRange(v,'range',0,300) && optionalRange(v,'angle',1,360) && optionalRange(v,'facing',0,360);}
-function validWalls(v){return v==null || record(v) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret','window'].includes(s.state))));}
+function validWalls(v){return v==null || record(v) && (v.sceneLighting==null || validAdventureLighting(v.sceneLighting)) && (v.encounterDraft==null || validEncounterDraft(v.encounterDraft)) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret','window'].includes(s.state))));}
 function validFogSettings(v){return v==null || record(v) && ['sharedVision','remember','blockMovement'].every(k=>v[k]==null || typeof v[k]==='boolean') && optionalRange(v,'opacity',0,1) && optionalRange(v,'exploredOpacity',0,1) && optionalRange(v,'softness',0,5);}
 
 // Keep in sync with room-state.mjs sceneFields (environment snapshots on map travel).
@@ -271,7 +272,9 @@ function validPlayerInspiration(offer,actors) {
 function validState(state) {
   const battle = state?.battle;
   const alignment = state?.alignment;
-  return record(state) && validAdventureDelta(battle) && validRoom(state?.room) && validRest(battle?.rest) && (battle?.spellRules==null || validRuleSet(battle.spellRules)) && (state.currentMap==null || validMap(state.currentMap)) &&
+  const parleys=battle?.parley;
+  return record(state) && validAdventureDelta(battle) &&
+    (parleys==null || record(parleys) && Object.keys(parleys).length<=32 && Object.entries(parleys).every(([key,entry])=>validParleyRecord(key,entry))) && validRoom(state?.room) && validRest(battle?.rest) && (battle?.spellRules==null || validRuleSet(battle.spellRules)) && (state.currentMap==null || validMap(state.currentMap)) &&
     (state.world==null || state.currentMap && record(state.world) && state.world.version===1 && record(state.world.maps) && Object.keys(state.world.maps).length<=128 && Object.values(state.world.maps).every(scene=>record(scene) && scene.battle==null && scene.actors==null && (scene.map==null || validMap(scene.map)) && (scene.environment==null || record(scene.environment) && Object.keys(scene.environment).every(key=>sceneKeys.has(key)) && validWalls(scene.environment.wallData)))) && record(battle) && Array.isArray(battle.actors) && battle.actors.length <= 500 &&
     battle.actors.every((actor) => record(actor) && typeof actor.id === "string" && typeof actor.name === "string" &&
       validVision(actor.vision) && [actor.hp,actor.maxHp,actor.ac,actor.speed].every(Number.isFinite) && ["party","hostile","neutral"].includes(actor.side) &&
@@ -580,7 +583,7 @@ async function update(request, env, id) {
   if (!Number.isSafeInteger(input?.revision) || input.revision < 0 || !validState(input.state)) {
     return fail(400,"The update was invalid.");
   }
-  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration FROM game_sessions WHERE id=?").bind(id).first();
+  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley FROM game_sessions WHERE id=?").bind(id).first();
   // Reconcile a stale snapshot before semantic/auth checks: those checks compare
   // against current controllers and would otherwise report a misleading 403.
   // Command retries may keep an older observed revision; honor a matching receipt first.
@@ -640,6 +643,45 @@ async function update(request, env, id) {
     }
   }
   const beforeControllers=metadata?.controllers?JSON.parse(metadata.controllers):{},afterControllers=input.state.battle.controllers??{};
+  const previousParley=metadata?.parley ? JSON.parse(metadata.parley) : {};
+  const nextParley=incoming.parley ?? {};
+  const changedParley=[...new Set([...Object.keys(previousParley),...Object.keys(nextParley)])].filter(key=>
+    JSON.stringify(previousParley[key])!==JSON.stringify(nextParley[key]));
+  if (changedParley.length) {
+    if (changedParley.length!==1 || metadata?.round>0) return fail(400,"Commit one conversation choice outside combat.");
+    const key=changedParley[0],before=previousParley[key],after=nextParley[key];
+    const seat=await authorizePlayerSeat(request,env,id,input.controller);
+    if (seat.error) return seat.error;
+    if (!after || after.speaker!==seat.controller || beforeControllers[after.actorId]!==seat.controller ||
+        afterControllers[after.actorId]!==seat.controller) return fail(403,"Only the party speaker can make that choice.");
+    const speaker=incoming.actors.find(actor=>actor.id===after.actorId);
+    const scene=input.state.world?.maps?.[after.sceneKey]?.map ?? input.state.currentMap;
+    const graph=parleyGraphs[after.graph];
+    if (!speaker || speaker.dead || speaker.hp<=0 || actorPartyId(speaker)!==after.partyId ||
+        (speaker.sceneKey ?? input.state.currentMap?.key)!==after.sceneKey ||
+        scene?.key!==after.sceneKey || scene.module!==graph.module || scene.id!==graph.mapId) {
+      return fail(400,"The speaker must be in that scene and party.");
+    }
+    if (!before) {
+      if (after.history.length) return fail(400,"Start the conversation before choosing a reply.");
+    } else {
+      const changedSpeaker=before.speaker!==after.speaker || before.actorId!==after.actorId;
+      if (before.graph!==after.graph || !parleyGraphs[before.graph].nodes[before.node].choices ||
+          after.history.length!==before.history.length+(changedSpeaker ? 0 : 1) ||
+          JSON.stringify(before.history)!==JSON.stringify(after.history.slice(0,before.history.length))) {
+        return fail(400,"That conversation has already advanced.");
+      }
+      if (changedSpeaker) {
+        const former=incoming.actors.find(actor=>actor.id===before.actorId);
+        if (former && !former.dead && former.hp>0 && (former.sceneKey ?? input.state.currentMap?.key)===before.sceneKey &&
+            afterControllers[former.id]===before.speaker) {
+          const live=await env.DB.prepare("SELECT last_seen FROM session_players WHERE session_id=? AND controller=?")
+            .bind(id,before.speaker).first();
+          if (live && live.last_seen>Date.now()-60000) return fail(409,"The current speaker is still present.");
+        }
+      }
+    }
+  }
   const previousRoll = metadata?.playerInspiration ? JSON.parse(metadata.playerInspiration) : null;
   const nextRoll = incoming.playerInspiration ?? null;
   if (JSON.stringify(previousRoll) !== JSON.stringify(nextRoll)) {

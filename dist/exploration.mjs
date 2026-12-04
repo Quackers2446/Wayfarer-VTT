@@ -104,7 +104,7 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
       denySurpriseFrom: options.denySurpriseFrom,
     });
   }
-  startInitiative(battle, random, participants);
+  startInitiative(battle,random,participants,map);
   const base = noticed
     ? enemy.name + " spotted " + actor.name + ". Initiative rolled."
     : actor.name + (pvp ? " attacked " : " engaged ") + enemy.name + ". Initiative rolled.";

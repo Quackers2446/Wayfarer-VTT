@@ -5,7 +5,18 @@ export default {
   mapId:'1ab',
   restPolicy:'securedRequired',
   lightingMode:'legacy',
+  lighting:{ambient:'dark',regions:{'01b':'bright','01e':'dim'}},
+  stealth:true,
+  playable:true,
   props:[],
+  parleys:['yeemik'],
+  sentryFacings:{'01e':110,'029':115,'02f':20,'034':180,'037':290},
+  triggers:[{
+    id:'yeemik_standoff',scope:'party',
+    when:{event:'onEnterZone',zone:[[978,831],[917,665],[486,711],[311,1225],[708,1662],
+      [1388,1782],[1569,1502],[1095,1194]].map(([x,y])=>[x/4937,y/3439])},
+    do:[{type:'openParley',graph:'yeemik'}],
+  }],
   hooks:[
     {event:'ready',handler:'cragmaw-progress'},
     {event:'ready',handler:'cragmaw-flood'},

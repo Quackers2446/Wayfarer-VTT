@@ -1,3 +1,4 @@
+import {hideFromEnemies} from './stealth-engine.mjs';
 import {stormWeapons} from "./thundersmith-rules.mjs";
 import {resolveStormAction,stormActions} from "./thundersmith-play.mjs";
 import {martialArtsWeapon} from "./attack-scaling.mjs";
@@ -136,18 +137,6 @@ function requireAction(battle,actor,definition) {
   }
 }
 
-function hide(battle,actor,map,random) {
-  const threats = battle.actors.filter((enemy) => enemy.side === "hostile" && actorIsUp(enemy) && occupies(enemy));
-  if (threats.some((enemy) => canSee(battle,enemy,actor,map))) throw new Error("Move out of enemy sight before hiding.");
-  const bonus = actor.skillBonuses?.stealth ?? actor.ability.dex ?? 0;
-  const result = d20(bonus,{random});
-  if (hasFeature(actor,"Reliable Talent") && actor.proficientSkills?.includes("stealth") && result.kept < 10) {
-    result.total += 10-result.kept;
-  }
-  addCondition(battle,actor,"Hidden",3600,{stealth:result.total});
-  log(battle,actor.name+" hides with a Stealth check of "+result.total+".");
-}
-
 export function inspirationTarget(actor,target) {
   return target && target.id !== actor.id && sameParty(actor,target) && actorIsUp(target) &&
     occupies(actor) && occupies(target) && distanceFt(actor,target) <= 60 && !condition(target,"Deafened") && !target.inspiration;
@@ -190,7 +179,7 @@ function resolveClassAction(battle,actor,id,options,random) {
   if (id === "stillness" && !condition(actor,"Charmed") && !condition(actor,"Frightened")) {
     throw new Error("This character is neither charmed nor frightened.");
   }
-  if (id === "cunning-hide") hide(battle,actor,options.map,random);
+  if (id === "cunning-hide") hideFromEnemies(battle,actor,options.map,random);
   if (definition.resource) actor.resources[definition.resource].current -= definition.cost;
   if (definition.resource === "ki" && definition.timing === "action") battle.kiAction = true;
   if (definition.timing === "action") battle.action = "feature";

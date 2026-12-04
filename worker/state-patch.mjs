@@ -11,13 +11,13 @@ const ACTOR_FIELDS = [
   "x", "y", "hp", "maxHp", "tempHp", "dead", "prone", "stable", "successes", "failures",
   "conditions", "resources", "concentration", "altitude", "absoluteAltitude", "altitudeFt", "absoluteAltitudeFt", "onDeck", "dragging",
   "carrying", "initiativeRoll", "defeatedAt", "resurrectedAt", "replacedBy", "replacementFor",
-  "kennelAlly", "partyId", "tokenImage", "marker", "sceneKey", "smiteWindow", "arcaneRecoveryReady", "relentlessUses", "maneuverReactions",
+  "kennelAlly", "awareness", "partyId", "tokenImage", "marker", "sceneKey", "smiteWindow", "arcaneRecoveryReady", "relentlessUses", "maneuverReactions",
 ];
 
 const BATTLE_FIELDS = [
   "round", "turn", "order", "movement", "spent", "classReaction", "enemyInspiration", "playerInspiration", "earlyMovement",
   "sharedEnded", "sharedTurns", "controllers", "log", "truceVotes", "fogEnabled",
-  "showDmArtwork", "rest", "story", "flags", "kennelAggro", "sceneProps", "wallRevision", "parties", "spellRules", "fogMemory", "fogMemoryByActor", "explored",
+  "showDmArtwork", "rest", "story", "flags", "parley", "kennelAggro", "sceneProps", "wallRevision", "parties", "spellRules", "spellZones", "fogMemory", "fogMemoryByActor", "explored",
 ];
 
 const ROOM_FIELDS = ["updatedAt"];

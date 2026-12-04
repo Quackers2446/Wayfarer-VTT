@@ -42,7 +42,7 @@ npx wrangler dev --local --config dist/server/wrangler.json
 
 The static server defaults to port 5173. Run the relevant `scripts/test-*.mjs` scripts and explicitly import the built `dist/client/combat.mjs` or open the built site. The source-level suite once passed while the production build omitted `spell-library/`, so the built entry point is a meaningful separate check. For a production release, publish the tested Pages directory and verify through the production URL. Apply required D1 migrations to the intended environment when a release introduces new tables or columns.
 
-```sh
+```shyu89
 node scripts/build.mjs
 node --input-type=module -e "import('./dist/client/combat.mjs')"
 node scripts/test-spell-engine.mjs
