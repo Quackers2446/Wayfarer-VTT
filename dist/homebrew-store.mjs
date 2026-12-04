@@ -4,6 +4,14 @@ import {
 } from './homebrew-schema.mjs';
 
 const storageKey = 'wayfarer-homebrew-v1';
+const weaponPresets = Object.fromEntries([
+  {...blankItem('Vernal Bloom','weapon'),baseWeapon:'Longbow',note:'Suraya’s Verdant Bloom. Spring’s Momentum, Verdant Shot, Bounding Step and Arrow of Renewal.'},
+  {...blankItem('Hestia’s Fury','weapon'),finesse:true,animation:'special:flame-blade',note:'Pebbly’s weapon. Grants fire immunity, Fireball at will and three Wall of Fire casts per long rest.'},
+  {...blankItem('Thunder Sword','weapon'),note:'Meelit’s sword. Set its enhancement and extra thunder damage from the weapon’s description.'},
+  {...blankItem('Azuros’ Naginata','weapon'),baseWeapon:'Glaive',damageRiders:[{formula:'3d8',natural:19}],
+    note:'On a hit with a natural 19 or 20, deals an extra 3d8 weapon damage.'},
+].map(item=>[item.id,item]));
+export const isWeaponPreset = id => Object.hasOwn(weaponPresets,id) && !Object.hasOwn(read().items,id);
 const empty = () => ({version: homebrewVersion, monsters: {}, items: {}, features: {}});
 
 function read() {
@@ -27,15 +35,17 @@ function write(pack) {
 }
 
 export function loadHomebrew() {
-  return structuredClone(read());
+  const pack = read();
+  return structuredClone({...pack,items:{...weaponPresets,...pack.items}});
 }
 
 export function listHomebrew(kind) {
-  return Object.values(read()[kind] ?? {}).sort((a, b) => a.name.localeCompare(b.name));
+  const entries = read()[kind] ?? {};
+  return Object.values(kind === 'items' ? {...weaponPresets,...entries} : entries).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export function getHomebrew(kind, id) {
-  return structuredClone(read()[kind]?.[id] ?? null);
+  return structuredClone(read()[kind]?.[id] ?? (kind === 'items' ? weaponPresets[id] : null) ?? null);
 }
 
 function saveEntry(kind, entry, validate) {

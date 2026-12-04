@@ -933,3 +933,15 @@ dialog:not([open]).sheet-subeditor-dialog { display: none; }
 .subeditor-form .sheet-editor-check input[type=checkbox]:checked::after{content:"";width:10px;height:6px;border-left:2px solid white;border-bottom:2px solid white;transform:translateY(-1px) rotate(-45deg)}
 .subeditor-form .sheet-editor-check input[type=checkbox]:focus-visible{outline:3px solid #a38336;outline-offset:3px}
 @media(forced-colors:active){.subeditor-form .sheet-editor-check input[type=checkbox]{appearance:auto}}
+
+.sheet-level-control { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.sheet-hero .sheet-level-control .button.outline { color:inherit; background:transparent; border-color:currentColor }
+.sheet-hero .sheet-level-control .button.outline:hover { background:rgba(255,255,255,.1) }
+.sheet-level-fields { display:grid; gap:12px }
+.sheet-level-fields fieldset { min-width:0; margin:0; padding:12px; border:1px solid var(--line); border-radius:8px }
+.sheet-level-fields legend { font-weight:700; padding:0 5px }
+.sheet-level-fields label small { font-weight:400 }
+.sheet-level-summary { display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; padding:10px 12px; border-radius:8px; background:var(--soft, #eceee5) }
+@media (max-width: 530px) {
+  .sheet-level-control { grid-column:2 }
+}

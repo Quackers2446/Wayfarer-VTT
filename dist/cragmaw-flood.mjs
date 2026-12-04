@@ -23,52 +23,12 @@ import { setFeatureState, syncMarkerForFeature } from "./room-features.mjs";
 import { spellVisualEvent } from "./spell-animation-library.mjs";
 import { inSight } from "./exploration.mjs";
 
-export const FLOOD_LEVER_ID = "LMoP|1ab|029|flood-lever";
-export const LOOKOUT_REGION = "029";
-/**
- * The surge starts at the twin pools (area 7) and runs the whole main tunnel: out of the pool
- * cave, under the bridge (area 5), down the steep passage (area 4) and the steps to the kennel
- * (area 3), and out the cave mouth (area 1). The tunnel is authored as printed-grid spans
- * `{row: [firstCol, lastCol]}`; the lair's other rooms are not part of it.
- */
-export const FLOOD_POOL_ROWS = Object.freeze({
-  3: [23, 25], 4: [22, 27], 5: [22, 28], 6: [23, 28], 7: [24, 28],
-});
-export const FLOOD_TUNNEL_ROWS = Object.freeze({
-  3: [16, 22], 4: [14, 17], 5: [13, 15], 6: [12, 14], 7: [11, 13], 8: [11, 13], 9: [11, 13],
-  10: [11, 13], 11: [11, 13], 12: [11, 13], 13: [11, 13], 14: [11, 12], 15: [10, 12],
-  16: [10, 12], 17: [10, 11], 18: [10, 11], 19: [10, 11],
-});
-/** Downstream centre line (printed cells), pool outlet to cave mouth. Failed saves ride it. */
-export const FLOOD_SPINE = Object.freeze([
-  [22, 3], [21, 3], [20, 3], [19, 3], [18, 3], [17, 3], [16, 4], [15, 4], [14, 5], [13, 6],
-  [13, 7], [12, 8], [12, 9], [12, 10], [12, 11], [12, 12], [12, 13], [12, 14], [11, 15],
-  [11, 16], [10, 17], [10, 18], [10, 19],
-]);
-/** Anything standing this high (bridge, ledges, climbing the wall) is above the surge. */
-export const FLOOD_SAFE_FT = 10;
-/**
- * Book rules (Flood!, p10). The surge threatens everything in the tunnel. A creature within 10 ft
- * of the disused passage (area 4) or the steps up to the kennel (area 3) can try a DC 10 Dexterity
- * save to get out of the way. One that doesn't, or can't, tries a DC 15 Strength save to hold on.
- * On that failure it is knocked prone and washed down to the cave mouth, taking 1d6 bludgeoning.
- */
-export const FLOOD_DEX_DC = 10;
-export const FLOOD_STR_DC = 15;
-export const FLOOD_DAMAGE = "1d6";
-export const FLOOD_ESCAPE_FT = 10;
-/** Printed cells where a creature can scramble clear: the Western Passage mouth and the kennel steps. */
-export const FLOOD_ESCAPE_CELLS = Object.freeze([[11, 6], [12, 6], [13, 10], [13, 11]]);
-/** Lookout perch overlooks the approach — longer watch than a normal goblin scrap. */
-export const LOOKOUT_SIGHT_FT = 90;
+import {FLOOD_LEVER_ID, LOOKOUT_REGION, FLOOD_POOL_ROWS, FLOOD_TUNNEL_ROWS, FLOOD_SPINE,
+  FLOOD_SAFE_FT, FLOOD_DEX_DC, FLOOD_STR_DC, FLOOD_DAMAGE, FLOOD_ESCAPE_FT, FLOOD_ESCAPE_CELLS,
+  LOOKOUT_SIGHT_FT, FLOOD_VISUAL} from './adventure-library/lmop/cragmaw-hideout.mjs';
+import {cragmawProgress, markCragmawProgress} from './cragmaw-progress.mjs';
 
-const FLOOD_VISUAL = Object.freeze({
-  url: "/assets/animations/blfx-tidal-wave.webm",
-  kind: "burst",
-  scale: 2.2,
-  duration: 2800,
-  diameter: 6,
-});
+export {FLOOD_LEVER_ID, LOOKOUT_REGION, FLOOD_POOL_ROWS, FLOOD_TUNNEL_ROWS, FLOOD_SPINE, LOOKOUT_SIGHT_FT};
 
 export function isCragmawHideout(map) {
   return map?.module === "LMoP" && map?.id === "1ab";
@@ -146,6 +106,17 @@ function paintFloodTerrain(battle, cells) {
   }
 }
 
+/** Rebuild scenery after a board reset without replaying the flood or its damage. */
+export function restoreFloodTerrain(battle, map) {
+  if (!cragmawProgress(battle,"cragmaw_flood_released")) return;
+  paintFloodTerrain(battle,floodCells(map,battle));
+  const lever=battle.features?.find(feature=>feature.id===FLOOD_LEVER_ID);
+  if (lever) {
+    setFeatureState(lever,"triggered");
+    syncMarkerForFeature(battle,lever);
+  }
+}
+
 function actorsInFlood(battle, cells, exempt) {
   const keys = new Set(cells.map((cell) => keyAt(cell.x, cell.y)));
   return (battle.actors ?? []).filter((actor) =>
@@ -164,13 +135,13 @@ function floodToast(text) {
 export function releaseCragmawFlood(battle, map, sourceActor, random = Math.random) {
   if (!isCragmawHideout(map) || !battle) return null;
   const story = floodStory(battle);
-  if (story.released) {
+  if (cragmawProgress(battle,"cragmaw_flood_released")) {
     return { already: true, status: "The passage is already flooded.", toast: null };
   }
   const cells = floodCells(map, battle);
   if (!cells.length) {
     log(battle, "The dam breaks, but no clear passage cells are marked for the flood.");
-    story.released = true;
+    markCragmawProgress(battle,"cragmaw_flood_released");
     story.at = Date.now();
     return { already: false, status: "Flood released, but the corridor could not be painted.", toast: floodToast("The dam gives way.") };
   }
@@ -195,7 +166,7 @@ export function releaseCragmawFlood(battle, map, sourceActor, random = Math.rand
     ...spellVisualEvent(FLOOD_VISUAL, caster, center, { square: center, diameter: 8 }),
   }, () => {
     paintFloodTerrain(battle, cells);
-    story.released = true;
+    markCragmawProgress(battle,"cragmaw_flood_released");
     story.at = Date.now();
     log(battle, "A roar shakes the caves — the twin pools dam bursts and water floods the passage!");
 
@@ -286,14 +257,15 @@ export function lookoutWatchers(battle) {
  * Call during exploration movement (same beat as kennel approach checks).
  */
 export function checkLookoutFlood(battle, map, mover, random = Math.random) {
-  if (!isCragmawHideout(map) || !battle || floodStory(battle).released) return null;
+  if (!isCragmawHideout(map) || !battle || cragmawProgress(battle,"cragmaw_flood_released")) return null;
   if (battle.round) return null;
   const heroes = (battle.actors ?? []).filter((actor) =>
     actor.side === "party" && occupies(actor) && actorIsUp(actor));
   if (!heroes.length) return null;
   const focus = mover && heroes.includes(mover) ? [mover, ...heroes.filter((h) => h !== mover)] : heroes;
-  const lookout = lookoutWatchers(battle).find((watcher) =>
-    focus.some((hero) => lookoutSeesHero(battle, map, watcher, hero)));
+  let spotted;
+  const lookout=lookoutWatchers(battle).find(watcher=>
+    (spotted=focus.find(hero=>lookoutSeesHero(battle,map,watcher,hero))));
   if (!lookout) return null;
 
   if (lookout.side !== "hostile") lookout.side = "hostile";
@@ -301,7 +273,6 @@ export function checkLookoutFlood(battle, map, mover, random = Math.random) {
 
   log(battle, lookout.name + " spots the party and signals the twin pools!");
   const flood = releaseCragmawFlood(battle, map, lookout, random);
-  const spotted = focus.find((hero) => lookoutSeesHero(battle, map, lookout, hero)) ?? mover ?? focus[0];
   return {
     lookout,
     spotted,

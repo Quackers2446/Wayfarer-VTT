@@ -13,6 +13,13 @@ import { lowerGroundAt } from "./elevation.mjs";
 export const PRINTED_SIZE = 165;
 export const PRINTED_OFFSET_X = -7;
 export const PRINTED_OFFSET_Y = -13;
+const REFERENCE_WIDTH = 4937;
+const REFERENCE_HEIGHT = 3439;
+
+function projectPrintedPoint(map,[x,y]) {
+  return [x*(map.width ?? REFERENCE_WIDTH)/REFERENCE_WIDTH,
+    y*(map.height ?? REFERENCE_HEIGHT)/REFERENCE_HEIGHT];
+}
 
 /** Pixel rectangle covering printed cells c0..c1 × r0..r1 (inclusive). */
 export function printedRect(c0, r0, c1, r1) {
@@ -25,11 +32,10 @@ export function printedRect(c0, r0, c1, r1) {
 
 /** Map cell under the centre of a printed cell. */
 export function printedCell(map, col, row) {
-  return cellAt(
-    map,
-    PRINTED_OFFSET_X + PRINTED_SIZE * (col + 0.5),
-    PRINTED_OFFSET_Y + PRINTED_SIZE * (row + 0.5),
-  );
+  return cellAt(map,...projectPrintedPoint(map,[
+    PRINTED_OFFSET_X+PRINTED_SIZE*(col+0.5),
+    PRINTED_OFFSET_Y+PRINTED_SIZE*(row+0.5),
+  ]));
 }
 
 /**
@@ -39,7 +45,8 @@ export function printedCell(map, col, row) {
 export function zoneCells(map, battle, rows, { maxGroundFt = Infinity } = {}) {
   const found = new Map();
   for (const [row, [from, to]] of Object.entries(rows)) {
-    for (const cell of regionCells(map, { points: printedRect(from, Number(row), to, Number(row)) })) {
+    const points=printedRect(from,Number(row),to,Number(row)).map(point=>projectPrintedPoint(map,point));
+    for (const cell of regionCells(map,{points})) {
       const key = keyAt(cell.x, cell.y);
       if (found.has(key)) continue;
       if (!mapFloor(map, cell.x, cell.y, battle) || battle?.terrain?.[key] === "wall") continue;

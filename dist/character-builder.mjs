@@ -1,6 +1,6 @@
 import {loadBuilderData,newBuilderDraft,buildCharacter,builderProblems,availableOrigins,builderId,abilities,title,plain,describeEquipment,abilityIncreaseStep} from './character-builder-rules.mjs';
 import {escape,signed} from './format.mjs';
-import {formatEntries} from './rules-library.mjs';
+import {formatEntries,hasArchive,primeSpell,restoreArchive} from './rules-library.mjs';
 const draftKey='wayfarer-character-builder-v1',steps=['Identity','Origins & class','Ability scores','Training & features','Equipment','Spells','Review'];
 function normalizeDraft(saved){
  if(!saved?.baseScores)return newBuilderDraft();
@@ -113,10 +113,11 @@ function spellChoiceHTML(c){
             </div>
           </label>
           ${o.requires?`<small class="builder-requirement">${escape(o.requires)}</small>`:''}
-          ${o.entries?`<details class="builder-spell-details" data-choice-rules="${escape(c.id)}" data-option-rules="${escape(o.id)}" data-loaded="true">
+          <details class="builder-spell-details" data-choice-rules="${escape(c.id)}" data-option-rules="${escape(o.id)}"
+            data-spell-name="${escape(o.name)}" data-spell-source="${escape(o.source)}"${o.entries?.length?' data-loaded="true"':''}>
             <summary>Read details</summary>
-            <div class="builder-spell-rules-body">${formatEntries(o.entries)}${o.entriesHigherLevel?formatEntries(o.entriesHigherLevel):''}</div>
-          </details>`:''}
+            <div class="builder-spell-rules-body">${o.entries?.length?formatEntries(o.entries)+formatEntries(o.entriesHigherLevel ?? []):''}</div>
+          </details>
         </div>`;
       }).join(''):`<div class="builder-spells-empty"><p>No spells match the active filters for this level.</p>${activeFilters.size>0?`<button type="button" class="button outline small" data-spell-clear-filters="${escape(c.id)}">Reset filters</button>`:''}</div>`}
     </div>
@@ -165,7 +166,54 @@ function update(event){const input=event.target;if(!root?.contains(input))return
 }
 async function action(event){const tabBtn=event.target.closest('[data-spell-tab]');if(tabBtn){activeSpellTabs.set(tabBtn.dataset.spellChoiceId,Number(tabBtn.dataset.spellTab));paint();return;}const tagBtn=event.target.closest('[data-spell-tag]');if(tagBtn){const id=tagBtn.dataset.spellChoiceId,t=tagBtn.dataset.spellTag;if(!activeSpellFilters.has(id))activeSpellFilters.set(id,new Set());const f=activeSpellFilters.get(id);if(f.has(t))f.delete(t);else f.add(t);paint();return;}const clearBtn=event.target.closest('[data-spell-clear-filters]');if(clearBtn){const id=clearBtn.dataset.spellChoiceId||clearBtn.dataset.spellClearFilters;activeSpellFilters.delete(id);searches.delete(id);paint();return;}const button=event.target.closest('[data-builder-action],[data-builder-step]');if(!button||!root?.contains(button))return;event.preventDefault();error='';if(button.dataset.builderStep!=null){draft.step=Number(button.dataset.builderStep);markStepVisited(draft.step);store();paint();return;}switch(button.dataset.builderAction){case'close':store();onClose();return;case'reset':if(confirm('Discard this draft and start a new character?')){draft=newBuilderDraft();activeSpellTabs.clear();activeSpellFilters.clear();searches.clear();store();}break;case'back':draft.step=Math.max(0,draft.step-1);markStepVisited(draft.step);break;case'next':{const issues=builderProblems(draft,buildCharacter(draft,db)).filter(p=>p.step===draft.step);if(issues.length)error=issues.map(p=>p.message).join(' ');else{markStepVisited(draft.step);draft.step=Math.min(6,draft.step+1);markStepVisited(draft.step);}break;}case'create':{const ctx=buildCharacter(draft,db),problems=builderProblems(draft,ctx);if(draft.level>maxLevel){draft.step=0;error='Choose level '+maxLevel+' or lower.';break;}if(problems.length){draft.step=problems[0].step;markStepVisited(draft.step);error=problems[0].message;break;}saving=true;paint();try{if(await onCreate(ctx.raw)===false)throw Error('The character could not be saved. Your draft is still available.');draft=newBuilderDraft();store();}catch(failure){error=failure.message;}finally{saving=false;}break;}}
  store();paint();}
-export async function mountCharacterBuilder(container,{create,close,levelLimit=()=>1,replacement=false}){try{draft=normalizeDraft(JSON.parse(localStorage.getItem(draftKey)));}catch{draft=newBuilderDraft();}root=container;onCreate=create;onClose=close;returnToParty=replacement;error='';if(!root.dataset.builderBound){root.dataset.builderBound='true';root.addEventListener('click',action);root.addEventListener('toggle',event=>{const details=event.target;if(!details.matches?.('[data-choice-rules]')||!details.open||details.dataset.loaded)return;const option=buildCharacter(draft,db).choices.find(c=>c.id===details.dataset.choiceRules)?.options.find(o=>o.id===details.dataset.optionRules);if(option?.entries){details.insertAdjacentHTML('beforeend',formatEntries(option.entries));details.dataset.loaded='true';}},true);root.addEventListener('change',update);root.addEventListener('input',e=>{if(e.target.matches('[data-choice-search],[data-note],[data-build=name],[data-build=player]'))update(e);});}root.innerHTML='<p role="status">Loading character creation rules…</p>';try{
+async function loadChoiceDetails(details) {
+ if(!details.open || details.dataset.loaded || details.dataset.loading)return;
+ if(!details.matches('.builder-spell-details')){
+  const choice=buildCharacter(draft,db).choices.find(entry=>entry.id===details.dataset.choiceRules);
+  const option=choice?.options.find(entry=>entry.id===details.dataset.optionRules);
+  if(option?.entries){
+   details.insertAdjacentHTML('beforeend',formatEntries(option.entries));
+   details.dataset.loaded='true';
+  }
+  return;
+ }
+ const body=details.querySelector('.builder-spell-rules-body');
+ const {spellName:name,spellSource:source}=details.dataset;
+ details.dataset.loading='true';
+ body.setAttribute('aria-busy','true');
+ body.textContent='Loading spell description…';
+ try {
+  if(!hasArchive())await restoreArchive();
+  if(!hasArchive()){
+   body.textContent='Attach your 5etools ZIP in the dashboard to read this spell.';
+   return;
+  }
+  const spell=source && await primeSpell({name,source});
+  if(!spell?.entries?.length){
+   body.textContent='The attached ZIP has no description for '+name+(source?' ('+source+')':'')+'.';
+   return;
+  }
+  body.innerHTML=formatEntries(spell.entries)+formatEntries(spell.entriesHigherLevel ?? []);
+  details.dataset.loaded='true';
+ } catch {
+  body.textContent='Could not read this spell from the attached ZIP. Reattach the archive and try again.';
+ } finally {
+  delete details.dataset.loading;
+  body.removeAttribute('aria-busy');
+ }
+}
+
+if(typeof document!=='undefined'){
+ document.addEventListener('wayfarer:archive',()=>{
+  if(!root?.isConnected)return;
+  for(const panel of root.querySelectorAll('.builder-spell-details[open]:not([data-loaded])'))void loadChoiceDetails(panel);
+ });
+}
+
+export async function mountCharacterBuilder(container,{create,close,levelLimit=()=>1,replacement=false}){try{draft=normalizeDraft(JSON.parse(localStorage.getItem(draftKey)));}catch{draft=newBuilderDraft();}root=container;onCreate=create;onClose=close;returnToParty=replacement;error='';if(!root.dataset.builderBound){root.dataset.builderBound='true';root.addEventListener('click',action);root.addEventListener('toggle',event=>{
+ const details=event.target;
+ if(details.matches?.('[data-choice-rules]'))void loadChoiceDetails(details);
+},true);root.addEventListener('change',update);root.addEventListener('input',e=>{if(e.target.matches('[data-choice-search],[data-note],[data-build=name],[data-build=player]'))update(e);});}root.innerHTML='<p role="status">Loading character creation rules…</p>';try{
  const [rules,limit]=await Promise.all([loadBuilderData(),levelLimit()]);
  if(root!==container || !container.isConnected)return;
  db=rules;maxLevel=Math.max(1,Math.min(10,Number(limit)||1));

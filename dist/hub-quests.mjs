@@ -1,3 +1,4 @@
+import {cragmawProgress} from './cragmaw-progress.mjs';
 /** Yawning Portal hub interactions, Missing Expedition quest, and expedition travel helpers. */
 
 import {gridGeometry} from "./map-grid.mjs";
@@ -864,7 +865,7 @@ export function hubActions(battle, map, actor, { hubSessionId, parties } = {}) {
   }
 
   if (map.module === "LMoP" && map.id === "1ab") {
-    if (battle.story?.rescued) {
+    if (cragmawProgress(battle,"sildar_freed")) {
       actions.push({ id: "return-hub", label: "Return to the Yawning Portal" });
       actions.push({ id: "continue-phandalin", label: "Continue toward Phandalin" });
     } else if (quest.quest === "active" || quest.quest === "accepted") {

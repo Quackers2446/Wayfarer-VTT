@@ -110,7 +110,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   const levels = {};
   const tables = {};
   const pools = {};
-  const grantSources = [...(character.creation?.spellSources ?? [])];
+  const grantSources = (character.creation?.spellSources ?? []).map(source => ({...source,grantLevel:character.level}));
   if(character.creation?.fixedFeats?.length){
     const records=database.feats.filter(f=>character.creation.fixedFeats.includes(idOf(f))).map(f=>{const variant=character.creation.featVariants?.[idOf(f)];return variant?{...f,additionalSpells:f.additionalSpells?.filter(b=>b.name?.toLowerCase().includes(variant))}:f;});
     choices.push({id:'creation|fixed-feats',label:'Origin feats',kind:'options',count:records.length,level:1,options:records.map(f=>({...f,id:idOf(f)})),selected:records.map(idOf),inferred:records.map(idOf)});
@@ -125,7 +125,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   };
   for (const {rules,subclass,level} of classes) {
     const key = classKey(rules);
-    details.push({id:key,name:rules.name,source:rules.source,level,subclass:subclass?.name,
+    details.push({id:key,name:rules.name,source:rules.source,hitDie:rules.hitDie,level,subclass:subclass?.name,
       subclassId:subclass ? subclassKey(subclass) : "",subclassTitle:rules.subclassTitle ?? "Subclass",
       subclassLevel:Math.min(...(rules.subclasses.flatMap(entry=>entry.featureDetails.map(feature=>feature.level)))),
       subclasses:rules.subclasses.map((entry) => ({id:subclassKey(entry),name:entry.name,source:entry.source})),

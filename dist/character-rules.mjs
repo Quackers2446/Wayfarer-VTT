@@ -1,7 +1,10 @@
+import {normalizeThundersmithCharacter,sheetStormAttacks,stormPool,stormSpellCards,thunderJumpPool,thundersmithConfig} from "./thundersmith-rules.mjs";
+import {itemSpellGrants,weaponDamageRiders} from "./weapon-effects.mjs";
 import {hestiaSpells} from './hestias-fury.mjs';
 import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
 import {applySpellChoices, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
+import {abilityModifiers, attackContext, proficiencyFor, scaleAttack} from "./attack-scaling.mjs";
 import {ruleKey} from "./rules-library.mjs";
 
 const skills = {
@@ -149,6 +152,7 @@ function standardPools(classes, verified, edition) {
 }
 
 export function enrichCharacter(record) {
+  record = normalizeThundersmithCharacter(record);
   const raw = sheetOverrides(record);
   const character = {...raw};
   const speciesOptions = candidates(raw.species,library.species);
@@ -171,8 +175,17 @@ export function enrichCharacter(record) {
   };
   if (verified) fill("level",total,"Character level");
   const level = character.level;
-  fill("proficiency",levelNumber(level) ? 2 + Math.floor((level-1)/4) : null,"Proficiency bonus");
+  const levelProficiency = proficiencyFor(level);
+  const originalProficiency = proficiencyFor(record.level);
+  if (raw.sheetEdits?.proficiency == null && raw.sheetEdits?.level != null && Number.isFinite(record.proficiency) &&
+      originalProficiency != null && levelProficiency != null) {
+    character.proficiency = record.proficiency + levelProficiency-originalProficiency;
+  }
+  fill("proficiency",levelProficiency,"Proficiency bonus");
   const pb = character.proficiency;
+  const oldMods = abilityModifiers(record);
+  const oldPb = record.proficiency ?? proficiencyFor(record.level) ?? pb;
+  const pbDelta = Number.isFinite(pb) && Number.isFinite(oldPb) ? pb-oldPb : 0;
   const walk = typeof species?.speed === "number" ? species.speed : species?.speed?.walk;
   if (Number.isFinite(walk)) fill("speed",String(walk),"Walking speed");
   const walkFeet = Number.isFinite(walk) ? walk : Number.parseInt(character.speed, 10);
@@ -193,11 +206,13 @@ export function enrichCharacter(record) {
     const modifier = ability.modifier ?? (Number.isFinite(ability.score) ? Math.floor((ability.score-10)/2) : null);
     if (modifier != null && ability.modifier == null) derived.add("Ability modifiers");
     const proficient = starting?.rules.proficiency?.includes(ability.abbr.toLowerCase());
-    const save = ability.save ?? (modifier != null && starting && (!proficient || Number.isFinite(pb)) ? modifier + (proficient ? pb : 0) : null);
+    const originalSave = ability.save;
+    const save = (Number.isFinite(originalSave) && proficient ? originalSave+pbDelta : originalSave) ?? (modifier != null && starting && (!proficient || Number.isFinite(pb)) ? modifier + (proficient ? pb : 0) : null);
     if (save != null && ability.save == null) derived.add("Saving throws");
     return {...ability,modifier,save};
   });
   const mod = Object.fromEntries(character.abilities.map((ability) => [ability.abbr.toLowerCase(),ability.modifier]));
+  const modifierDelta = (key) => Number.isFinite(mod[key]) && Number.isFinite(oldMods[key]) ? mod[key]-oldMods[key] : 0;
   const wornAC = wornArmorClass(raw.sheetEdits?.armor,mod.dex,raw.sheetEdits?.shield);
   if (raw.sheetEdits?.armor && raw.sheetEdits.ac == null && wornAC !== null) {
     character.ac = wornAC;
@@ -207,6 +222,9 @@ export function enrichCharacter(record) {
     const jack = edition === "2014" && qualified.some(({rules,level}) => rules.name === "Bard" && level >= 2);
     const alert = edition === "2024" && feats.some((name) => normalize(name) === "alert");
     if ((!jack && !alert) || Number.isFinite(pb)) {
+      if (Number.isFinite(raw.initiative) && raw.sheetEdits?.initiative == null) {
+        character.initiative += modifierDelta("dex") + (jack ? Math.floor(pb/2)-Math.floor(oldPb/2) : 0) + (alert ? pbDelta : 0);
+      }
       fill("initiative",mod.dex + (jack ? Math.floor(pb/2) : 0) + (alert ? pb : 0),"Initiative");
     }
   }
@@ -220,7 +238,15 @@ export function enrichCharacter(record) {
     const imported = importedSkills.get(name);
     const base = mod[ability];
     const choice = skillChoices[name];
-    if (choice == null && Number.isFinite(imported?.bonus)) continue;
+    if (choice == null && Number.isFinite(imported?.bonus)) {
+      const oldBase = imported.base ?? oldMods[ability];
+      const rank = Number.isFinite(oldBase) && oldPb > 0
+        ? [2,1].find(rank => imported.bonus-oldBase === rank*oldPb) ?? Number(skillTraining.includes(name))
+        : Number(skillTraining.includes(name));
+      importedSkills.set(name,{...imported,bonus:imported.bonus+modifierDelta(ability)+rank*pbDelta,
+        base:Number.isFinite(imported.base) ? imported.base+modifierDelta(ability) : imported.base});
+      continue;
+    }
     if (choice == null && !Number.isFinite(base) && !skillTraining.includes(name)) continue;
     const rank = choice ?? (skillTraining.includes(name) ? 1 : null);
     const bonus = rank != null && Number.isFinite(base) && (rank === 0 || Number.isFinite(pb)) ? base + (rank ? rank*pb : 0) : null;
@@ -255,6 +281,8 @@ export function enrichCharacter(record) {
   const ability = normalize(character.spellcastingAbility).slice(0,3);
   const castingMod = typeof character.spellcastingAbility === "number" ? character.spellcastingAbility : mod[ability];
   if (Number.isFinite(castingMod) && Number.isFinite(pb)) {
+    if (raw.sheetEdits?.spellDC == null && Number.isFinite(raw.spellDC)) character.spellDC += modifierDelta(ability)+pbDelta;
+    if (raw.sheetEdits?.spellAttack == null && Number.isFinite(raw.spellAttack)) character.spellAttack += modifierDelta(ability)+pbDelta;
     fill("spellDC",8+castingMod+pb,"Spell save DC");
     fill("spellAttack",castingMod+pb,"Spell attack bonus");
   }
@@ -285,11 +313,26 @@ export function enrichCharacter(record) {
       derived.add("Fixed hit point maximum");
     } else if (single && level === 1 && species && background) fill("maxHp",fixedMaximum,"Starting hit point maximum");
   }
+  if (Number.isFinite(mod.con) && levelNumber(level)) {
+    const expectedCon = raw.sheetEdits?.maxHpCon ?? oldMods.con;
+    const currentCon = raw.sheetEdits?.hpCon ?? oldMods.con;
+    const maxDelta = Number.isFinite(expectedCon) ? (mod.con-expectedCon)*level : 0;
+    const hpDelta = Number.isFinite(currentCon) ? (mod.con-currentCon)*level : 0;
+    const followsImportedMaximum = raw.sheetEdits?.maxHp == null || raw.sheetEdits.maxHpCon != null;
+    const fixedByRules = fixedMaximum != null && raw.sheetEdits?.fixedHp && raw.sheetEdits.maxHp == null;
+    if (maxDelta && followsImportedMaximum && !fixedByRules && Number.isFinite(raw.maxHp)) {
+      character.maxHp = Math.max(1,character.maxHp+maxDelta);
+    }
+    if (hpDelta && character.hp > 0 && Number.isFinite(character.maxHp) &&
+        (raw.sheetEdits?.hp == null || raw.sheetEdits.hpCon != null)) {
+      character.hp = Math.min(character.maxHp,Math.max(0,character.hp+hpDelta));
+    }
+  }
   const sourceNames = unique([species,background,...qualified.map(({rules}) => rules)].filter(Boolean).map(({name,source}) => `${name} (${source})`));
   const classTools = (starting?.rules.tools ?? []).filter((value) => typeof value === "string");
   const toolChoice = (value) => /\b(choice|choose)\b/i.test(value);
   character.rulesDetails = {
-    edition,derived:[...derived],sources:sourceNames,wornAC,fixedMaximum,
+    edition,derived:[...derived],sources:sourceNames,wornAC,fixedMaximum,slotCapacity:spellLevels,
     size:raw.creation?.size ? sizeNames[raw.creation.size] : species?.size?.map((size) => sizeNames[size]).filter(Boolean).join(" or ") || "",
     darkvision:species?.darkvision,extraSpeeds,hitDice,
     baseAC:Number.isFinite(mod.dex) ? 10+mod.dex : null,
@@ -380,6 +423,11 @@ export function enrichCharacter(record) {
     if (Number.isFinite(skill.bonus) || !Number.isFinite(skill.base)) continue;
     if (classDetails.traits.includes("Jack of All Trades")) skill.bonus = skill.base+Math.floor(pb/2);
   }
+  if (raw.sheetEdits?.passivePerception == null && Number.isFinite(raw.passivePerception)) {
+    const previous = (record.skills ?? []).find((skill) => normalize(skill.name) === "perception")?.bonus;
+    const current = character.skills.find((skill) => normalize(skill.name) === "perception")?.bonus;
+    character.passivePerception += Number.isFinite(previous) && Number.isFinite(current) ? current-previous : modifierDelta("wis");
+  }
   if (raw.passivePerception == null) {
     const trained = character.skills.find((skill) => normalize(skill.name) === "perception")?.bonus;
     if (Number.isFinite(trained)) character.passivePerception = 10+trained;
@@ -398,8 +446,32 @@ export function enrichCharacter(record) {
       if (grant.castUsage && (!grant.castUsage.ritual || existing.grantedBy)) Object.assign(existing,{castUsage:grant.castUsage,castingAbility:grant.castingAbility,grantedBy:grant.grantedBy});
     }
   }
+  const currentAttacks = attackContext(character);
+  const originalAttacks = attackContext({...record, spellcastingAbility:record.spellcastingAbility ?? character.spellcastingAbility,
+    level:record.level ?? level, classRules:character.classRules});
+  character.attacks = (record.attacks ?? []).map(attack => {
+    const scaled = scaleAttack(attack,originalAttacks,currentAttacks);
+    const riders = weaponDamageRiders(character,scaled);
+    return riders.length ? {...scaled,damageRiders:riders} : scaled;
+  });
   character.spells = hestiaSpells(character);
   character.spells = vernalbloomSpells(character);
   if (hasVernalbloom(character)) character.resources = {...vernalbloomPools(), ...character.resources};
+  character.thundersmith = thundersmithConfig(record);
+  if (character.thundersmith) {
+    character.rulesDetails.tools = unique([...character.rulesDetails.tools,"Tinker’s Tools","Smith’s Tools"]);
+    character.attacks = sheetStormAttacks(character,character.attacks);
+    const attuned=character.stormforgeStocked ? (character.items ?? []).find(item=>item.stormAttunedBy==="party:"+character.id &&
+      item.quantity!==0)?.stormforgedWeapon ?? null : character.thundersmith.weapon;
+    character.spells.push(...stormSpellCards(character.thundersmith,attuned));
+    if (character.thundersmith.upgrades.includes("jump")) {
+      character.resources[thunderJumpPool] = {...stormPool(),current:record.sheetEdits?.resources?.[thunderJumpPool] ?? 1};
+    }
+  }
+  const itemMagic = itemSpellGrants(character);
+  if (itemMagic.spells.length) {
+    character.spells = [...character.spells,...itemMagic.spells];
+    character.resources = {...character.resources,...itemMagic.resources};
+  }
   return character;
 }

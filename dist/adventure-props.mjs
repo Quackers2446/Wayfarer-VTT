@@ -1,0 +1,178 @@
+import {spendStormAttack} from "./thundersmith-play.mjs";
+import {adventureScene} from './adventure-library/index.mjs';
+import {adventureId,inAdventureFootprint,projectAdventureProp,propDelta,propDiscovered} from './adventure-projection.mjs';
+import {environmentRule,setAdventureFlag} from './adventure-schema.mjs';
+import {actorIsUp,canSee,canTakeTurn,d20,diceTerms,distanceFt,incapacitated,lineClear,log,rollDice,spendObjectAction,turnView,weaponTurnReason} from './combat.mjs';
+import {actorCells} from './actor-space.mjs';
+import {recordAction,withActionEvent} from './action-events.mjs';
+import {applyEnvironmentEffects} from './custom-spells.mjs';
+import {doorAdjacentCells,doorWithinReach} from './map-walls.mjs';
+import {cellCenter} from './map-grid.mjs';
+import {regionAt} from './encounters.mjs';
+
+const propFor=(map,id)=>adventureScene(map)?.props.find(prop=>adventureId(prop.id)===id);
+const baseWalls=(battle,map)=>battle.wallData ?? map.wallData;
+function regionOf(map,actor) {
+  const region=regionAt(map,...cellCenter(map,actor));
+  return region?.key ?? region?.id;
+}
+function sightReach(battle,map,actor,position,feet,{perception=false}={}) {
+  if (position.wall) return doorWithinReach(actor,position.wall,feet) &&
+    doorAdjacentCells(position.wall).some(cell=>canSee(battle,actor,cell,map));
+  return distanceFt(actor,position)<=feet &&
+    (perception ? canSee(battle,actor,position,map) : lineClear(battle,actor,position,map));
+}
+
+export function adventureFeatures(battle,map) {
+  const blueprint=adventureScene(map);
+  if (!blueprint) return [];
+  return blueprint.props.flatMap(prop=>{
+    const position=projectAdventureProp(prop,map,baseWalls(battle,map));
+    const delta=propDelta(battle,map,prop.id);
+    if (!position || !propDiscovered(prop,delta)) return [];
+    // Doors already appear on the normal door overlay. Keep their feature card available to Use.
+    const state=['broken','disarmed','used'].includes(delta.state) ? 'resolved' :
+      delta.state==='triggered' ? 'triggered' : 'revealed';
+    return [{...position,id:adventureId(prop.id),adventureKind:prop.kind,kind:prop.kind==='trap' ? 'trap' : 'mechanism',
+      name:prop.name,state,presentAs:position.wall ? 'none' : 'prop',surfaceText:prop.text ?? prop.name,truthText:prop.text ?? prop.name}];
+  });
+}
+
+function updateProp(battle,map,prop,changes) {
+  const entries=battle.sceneProps ??= {};
+  entries[map.key]={...entries[map.key],[prop.id]:{...propDelta(battle,map,prop.id),...changes}};
+}
+
+function followFlag(battle,map,prop,actor) {
+  if (prop.flag) setAdventureFlag(battle,prop.flag.key,prop.flag.value,
+    map.module==='YPHub' ? {partyId:actor.partyId ?? 'party-1'} : undefined);
+}
+
+export function discoverAdventureProps(battle,map,actor,perception,{active=false}={}) {
+  if (actor.side!=='party' || !actorIsUp(actor)) return [];
+  const found=[];
+  for (const prop of adventureScene(map)?.props ?? []) {
+    if (prop.discoveryDC==null || perception<prop.discoveryDC || propDiscovered(prop,propDelta(battle,map,prop.id))) continue;
+    const position=projectAdventureProp(prop,map,baseWalls(battle,map));
+    if (!position || !(position.regionId ? position.regionId===regionOf(map,actor) :
+      sightReach(battle,map,actor,position,active ? 15 : 5,{perception:true}))) continue;
+    updateProp(battle,map,prop,{discovered:true});
+    if (position.wall) battle.wallRevision=(battle.wallRevision ?? 0)+1;
+    log(battle,actor.name+' discovers '+prop.name+'.');
+    found.push({id:adventureId(prop.id),name:prop.name});
+  }
+  return found;
+}
+
+export function fireAdventureTraps(battle,map,actor,previous,random=Math.random) {
+  if (!actorIsUp(actor) || actor.x==null || actor.y==null || actor.side!=='party') return [];
+  const fired=[];
+  for (const prop of adventureScene(map)?.props ?? []) {
+    const delta=propDelta(battle,map,prop.id);
+    if (prop.kind!=='trap' || delta.state==='disarmed' || (delta.usesLeft ?? prop.uses ?? 1)<=0) continue;
+    const cells=actorCells(actor);
+    if (!cells.some(({x,y})=>inAdventureFootprint(prop,map,x,y))) continue;
+    const origin=previous && actorCells({...actor,...previous}).some(({x,y})=>inAdventureFootprint(prop,map,x,y));
+    if (origin) continue;
+    updateProp(battle,map,prop,{discovered:true,state:'triggered',usesLeft:(delta.usesLeft ?? prop.uses ?? 1)-1});
+    const at=projectAdventureProp(prop,map,baseWalls(battle,map));
+    withActionEvent(battle,actor,{action:prop.name,kind:'hazard'},()=>{
+      log(battle,actor.name+' triggers '+prop.name+'.');
+      applyEnvironmentEffects(battle,map,actor,at ?? previous ?? actor,environmentRule(prop.id,prop.name,prop.effects),prop.dc,random);
+      followFlag(battle,map,prop,actor);
+    });
+    fired.push(prop.id);
+    if (!actorIsUp(actor)) break;
+  }
+  return fired;
+}
+
+function reachableProp(battle,map,actor,id,feet=5) {
+  const prop=propFor(map,id);
+  if (!prop) return null;
+  const delta=propDelta(battle,map,prop.id);
+  if (!propDiscovered(prop,delta)) throw Error('Search for a way to interact with that first.');
+  const position=projectAdventureProp(prop,map,baseWalls(battle,map));
+  if (!position || !(position.regionId ? position.regionId===regionOf(map,actor) : sightReach(battle,map,actor,position,feet))) {
+    throw Error('Move within reach of the prop.');
+  }
+  return {prop,delta,position};
+}
+
+function checkProp(battle,actor,skill,dc,random) {
+  const mod=actor.skillBonuses?.[skill] ?? actor.ability?.dex ?? 0;
+  const roll=d20(mod,{random,label:skill+' check'});
+  const success=roll.total>=dc;
+  log(battle,actor.name+' rolls '+roll.total+' vs DC '+dc+(success ? ' and succeeds.' : ' and fails.'));
+  return success;
+}
+
+export function useAdventureProp(battle,map,actor,id,random=Math.random) {
+  const choice=reachableProp(battle,map,actor,id);
+  if (!choice) return null;
+  const {prop,delta,position}=choice;
+  if (['used','broken','disarmed'].includes(delta.state)) throw Error('That prop has already been resolved.');
+  if (position.wall && (delta.state ?? (prop.kind==='lockedDoor'||prop.requiresItem?'locked':'closed'))!=='locked') {
+    return toggleAdventureDoor(battle,map,actor,id);
+  }
+  if (prop.kind==='trap' && (!prop.disarmDC || (delta.usesLeft ?? prop.uses ?? 1)<=0)) throw Error('This trap cannot be disarmed.');
+  if (prop.kind==='destructible') throw Error('Aim a weapon at this object to break it.');
+  const hasItem=(actor.items ?? []).some(item=>item.name?.toLowerCase()===prop.requiresItem?.toLowerCase() && (item.quantity ?? 1)>0);
+  if (prop.requiresItem && !hasItem && !position.wall) throw Error('You need '+prop.requiresItem+'.');
+  return withActionEvent(battle,actor,{action:'Use '+prop.name,kind:'ability'},()=>{
+    spendObjectAction(battle,actor,'adventure-prop');
+    if (position.wall) {
+      if (!hasItem && !checkProp(battle,actor,'sleight of hand',15,random)) return {success:false};
+      updateProp(battle,map,prop,{state:'closed'});
+      battle.wallRevision=(battle.wallRevision ?? 0)+1;
+    } else if (prop.kind==='trap') {
+      if (!checkProp(battle,actor,'sleight of hand',prop.disarmDC,random)) return {success:false};
+      updateProp(battle,map,prop,{state:'disarmed'});
+    } else if (prop.kind==='lever') {
+      const usesLeft=(delta.usesLeft ?? prop.uses ?? 1)-1;
+      updateProp(battle,map,prop,{usesLeft,state:usesLeft ? 'visible' : 'used'});
+    }
+    if (prop.text) log(battle,prop.text);
+    followFlag(battle,map,prop,actor);
+    return {success:true};
+  });
+}
+
+export function toggleAdventureDoor(battle,map,actor,id) {
+  const found=reachableProp(battle,map,actor,id);
+  if (!found?.position.wall) return null;
+  const {prop,delta}=found;
+  const old=delta.state ?? (prop.kind==='lockedDoor'||prop.requiresItem?'locked':'closed');
+  if (old==='locked') throw Error('This door is locked. Use the door’s feature to unlock it.');
+  const state=old==='open' ? 'closed' : 'open';
+  updateProp(battle,map,prop,{state});
+  battle.wallRevision=(battle.wallRevision ?? 0)+1;
+  return {state};
+}
+
+export function strikeAdventureProp(battle,map,actor,id,weapon,random=Math.random) {
+  const prop=propFor(map,id);
+  if (prop?.kind!=='destructible') return null;
+  const reach=weapon.longRange ?? weapon.normalRange ?? weapon.reach ?? 5;
+  const {delta,position}=reachableProp(battle,map,actor,id,reach);
+  if (delta.state==='broken') throw Error('That object is already broken.');
+  if (!actorIsUp(actor) || incapacitated(actor) || actor.dragging || !Number.isFinite(weapon.bonus) || !diceTerms(weapon.damage)) {
+    throw Error('Choose a conscious character with a free hand and a usable weapon.');
+  }
+  const turn=turnView(battle,actor);
+  if (battle.round && (!canTakeTurn(battle,actor) || battle.movement || battle.classReaction)) throw Error('Wait for this character’s turn.');
+  const blocked=battle.round && weaponTurnReason(turn,actor,weapon);
+  if (blocked) throw Error(blocked);
+  return withActionEvent(battle,actor,{action:weapon.name,kind:'attack',target:prop.name},()=>{
+    spendStormAttack(actor,weapon);
+    if (battle.round) {turn.action='attack';turn.attacksMade+=1;}
+    const roll=d20(weapon.bonus,{random,disadvantage:Boolean(weapon.normalRange && distanceFt(actor,position)>weapon.normalRange),label:weapon.name});
+    const hit=roll.kept===20 || roll.kept!==1 && roll.total>=prop.ac;
+    const hp=hit ? Math.max(0,(delta.hp ?? prop.hp)-rollDice(weapon.damage,{random,doubleDice:roll.kept===20}).total) : delta.hp ?? prop.hp;
+    if (hit) updateProp(battle,map,prop,{hp,...(!hp ? {state:'broken'} : {})});
+    if (!hp) followFlag(battle,map,prop,actor);
+    recordAction(battle,actor,{outcome:!hp?'Broken':hit?'Hit':'Miss',roll:roll.breakdown,total:roll.total});
+    log(battle,!hp ? prop.name+' breaks.' : actor.name+(hit ? ' hits ' : ' misses ')+prop.name+'.');
+    return {hit,hp};
+  });
+}

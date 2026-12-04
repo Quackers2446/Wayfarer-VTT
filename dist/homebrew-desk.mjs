@@ -1,3 +1,5 @@
+import {attackAnimationCatalog} from "./attack-visuals.mjs";
+import {loadRules,spellKey} from "./rules-library.mjs";
 import {escape} from './format.mjs';
 import {icon} from './icons.mjs';
 import {damageTypes} from './spell-rule-schema.mjs';
@@ -9,7 +11,7 @@ import {
 } from './homebrew-schema.mjs';
 import {
   loadHomebrew, listHomebrew, saveHomebrewMonster, saveHomebrewItem, saveHomebrewFeature,
-  removeHomebrew, importHomebrewPack, exportHomebrewPack,
+  removeHomebrew, importHomebrewPack, exportHomebrewPack,isWeaponPreset,
 } from './homebrew-store.mjs';
 import {loadSpellRules} from './spell-rule-store.mjs';
 
@@ -38,7 +40,10 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
   let selectedId = null;
   let draft = null;
   let statusText = '';
+  void loadRules().then(data=>{catalog=data;if(host.isConnected && tab==='items'){const form=host.querySelector('[data-homebrew-form]');if(form)draft=readForm(form);render();}}).catch(()=>{});
   let query = '';
+  let catalog;
+  const animations = attackAnimationCatalog();
 
   const setStatus = (text) => { statusText = text; };
 
@@ -111,14 +116,30 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         note: String(data.get('note') || ''),
       };
       if (kind === 'potion') item.formula = String(data.get('formula') || '').trim();
+      const radius = Number(data.get('lightRadius'));
+      if (radius) item.light = {radius,color:String(data.get('lightColor'))};
+      item.spellGrants = Array.from({length:4},(_,i) => ({
+        reference:String(data.get('spell-'+i) ?? '').trim().toLowerCase(),
+        uses:Number(data.get('uses-'+i)),rest:String(data.get('rest-'+i) ?? 'long'),
+        ability:String(data.get('ability-'+i) ?? 'int'),
+      })).filter(grant=>grant.reference);
       if (kind === 'weapon') {
-        item.bonus = Number(data.get('bonus'));
-        item.damage = String(data.get('damage') || '').trim();
-        item.damageType = String(data.get('damageType') || 'slashing');
-        item.finesse = data.get('finesse') === 'on';
-        item.reach = Number(data.get('reach')) || 5;
-        const range = Number(data.get('normalRange'));
-        if (Number.isFinite(range) && range > 0) item.normalRange = range;
+        if (data.get('bonus')) item.bonus = Number(data.get('bonus'));
+        item.baseWeapon = String(data.get('baseWeapon') ?? '');
+        const dice = String(data.get('damage') ?? '').trim();
+        if (dice) item.damage = dice;
+        const damageType = String(data.get('damageType') ?? '');
+        if (damageType) item.damageType = damageType;
+        if (data.get('finesse') === 'on') item.finesse = true;
+        if (data.get('reach')) item.reach = Number(data.get('reach'));
+        if (data.get('normalRange')) item.normalRange = Number(data.get('normalRange'));
+        if (data.get('longRange')) item.longRange = Number(data.get('longRange'));
+        if (item.baseWeapon || data.get('enhancement')) item.enhancement = Number(data.get('enhancement'));
+        item.animation = String(data.get('animation') ?? '');
+        item.damageRiders = Array.from({length:4},(_,i) => ({
+          formula:String(data.get('damage-'+i) ?? '').trim(),
+          type:String(data.get('type-'+i) ?? ''),natural:Number(data.get('natural-'+i)) || undefined,
+        })).filter(rider=>rider.formula);
       }
       if (kind === 'gear') {
         const formula = String(data.get('formula') || '').trim();
@@ -183,6 +204,7 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
   }
 
   function itemForm(item) {
+    const baseWeapons = [...new Set([...(catalog?.weapons ?? []).map(weapon=>weapon.name),item.baseWeapon].filter(Boolean))];
     return `<form class="homebrew-form" data-homebrew-form>
       <div class="homebrew-fields">
         ${field('Item name', 'name', item.name, 'required maxlength="140"')}
@@ -190,19 +212,46 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         ${field('Weight (lbs)', 'weight', item.weight ?? 0, 'type="number" min="0" max="99999" step="0.1"')}
       </div>
       ${item.kind === 'potion' || item.kind === 'gear' ? field('Healing / dice formula', 'formula', item.formula ?? '', 'placeholder="2d4+2"') : ''}
-      ${item.kind === 'weapon' ? `<div class="homebrew-fields">
-        ${field('Attack bonus', 'bonus', item.bonus ?? 3, 'type="number" min="-10" max="40"')}
-        ${field('Damage dice', 'damage', item.damage ?? '1d8+1', 'placeholder="1d8+3"')}
-        ${select('Damage type', 'damageType', item.damageType ?? 'slashing', damageTypes.map((type) => [type, type]))}
-        ${field('Reach (ft)', 'reach', item.reach ?? 5, 'type="number" min="5" max="30" step="5"')}
-        ${field('Ranged limit (ft)', 'normalRange', item.normalRange ?? '', 'type="number" min="5" max="600" step="5" placeholder="Melee"')}
-        <label class="homebrew-check"><input type="checkbox" name="finesse"${item.finesse ? ' checked' : ''}> Finesse</label>
-      </div>` : ''}
+      ${item.kind === 'weapon' ? `<fieldset><legend>Weapon</legend><div class="homebrew-fields">
+        ${select('Base weapon','baseWeapon',item.baseWeapon ?? '',[['','Custom weapon'],...baseWeapons.map(name=>[name,name])])}
+        ${select('Magic enhancement','enhancement',item.enhancement ?? '',[['','None'],[1,'+1'],[2,'+2'],[3,'+3']])}
+        ${field('Attack total override','bonus',item.bonus,'type="number" min="-10" max="40" placeholder="Automatic"')}
+        ${field('Base damage dice override','damage',item.damage,'placeholder="From base weapon"')}
+        ${select('Base damage type','damageType',item.damageType ?? '',[['','From base weapon'],...damageTypes.map(type=>[type,type])])}
+        ${field('Reach override (ft)','reach',item.reach,'type="number" min="5" max="30"')}
+        ${field('Normal range override (ft)','normalRange',item.normalRange,'type="number" min="5" max="600"')}
+        ${field('Long range override (ft)','longRange',item.longRange,'type="number" min="5" max="1200"')}
+        <label class="homebrew-check"><input type="checkbox" name="finesse"${item.finesse ? ' checked' : ''}> Add finesse</label>
+        ${select('Attack animation','animation',item.animation ?? '',[['','Automatic'],['none','None'],...animations.map(entry=>[entry.clipKey,entry.name])])}
+      </div></fieldset>
+      <details${item.damageRiders?.length ? ' open' : ''}><summary>Extra damage on hit</summary>
+        <div class="homebrew-fields">${Array.from({length:4},(_,i)=>`
+          ${field('Damage '+(i+1),'damage-'+i,item.damageRiders?.[i]?.formula,'placeholder="e.g. 2d6"')}
+          ${select('Damage type','type-'+i,item.damageRiders?.[i]?.type ?? '',[['','Weapon damage type'],...damageTypes.map(type=>[type,type])])}
+          ${select('Natural roll','natural-'+i,item.damageRiders?.[i]?.natural ?? '',[['','Any hit'],...Array.from({length:19},(_,n)=>[n+2,n===18?'20 only':(n+2)+' or higher'])])}`).join('')}</div>
+      </details>` : ''}
+      <details${item.spellGrants?.length ? ' open' : ''}><summary>Granted spells</summary>
+        <p class="homebrew-hint">Choose a spell and its casting ability. Enter 0 uses for at-will casting.</p>
+        <datalist id="item-spell-catalog">${[
+          ...(catalog?.spells ?? []).filter(spell=>spell.edition==='2014').map(spell=>[spellKey(spell),spell.name]),
+          ...Object.values(loadSpellRules()).filter(rule=>rule.reference.startsWith('hb|')).map(rule=>[rule.reference,rule.name]),
+        ].map(([id,name])=>`<option value="${escape(id)}">${escape(name)}</option>`).join('')}</datalist>
+        <div class="homebrew-fields">${Array.from({length:4},(_,i)=>`
+          ${field('Spell '+(i+1),'spell-'+i,item.spellGrants?.[i]?.reference,'list="item-spell-catalog" placeholder="Search spells"')}
+          ${field('Uses','uses-'+i,item.spellGrants?.[i]?.uses ?? 0,'type="number" min="0" max="20"')}
+          ${select('Recharge','rest-'+i,item.spellGrants?.[i]?.rest ?? 'long',[['short','Short rest'],['long','Long rest']])}
+          ${select('Casting ability','ability-'+i,item.spellGrants?.[i]?.ability ?? 'int',
+          [['str','Strength'],['dex','Dexterity'],['con','Constitution'],['int','Intelligence'],['wis','Wisdom'],['cha','Charisma']])}`).join('')}</div>
+      </details>
+      <details${item.light ? ' open' : ''}><summary>Carried light</summary><div class="homebrew-fields">
+        ${field('Glow radius (ft)','lightRadius',item.light?.radius,'type="number" min="5" max="120" placeholder="Off"')}
+        ${field('Light color','lightColor',item.light?.color ?? '#ffbc69','type="color"')}
+      </div></details>
       ${area('Notes', 'note', item.note, 'rows="3" maxlength="2000"')}
       ${validation(itemProblems(item))}
       <div class="homebrew-actions">
         <button class="button primary" type="submit">Save item</button>
-        ${selectedId ? '<button class="button outline" type="button" data-homebrew-action="delete">Delete</button>' : ''}
+        ${selectedId && !isWeaponPreset(selectedId) ? '<button class="button outline" type="button" data-homebrew-action="delete">Delete</button>' : ''}
         <button class="button outline" type="button" data-homebrew-action="copy-item">Copy for a sheet</button>
       </div>
       <p class="homebrew-hint">Potions with a formula appear under Use item in play. Weapons can also add an attack entry when copied to a sheet.</p>
@@ -262,7 +311,7 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
 
   function listPanel() {
     const entries = listHomebrew(tab).filter((entry) =>
-      !query || (entry.name + ' ' + (entry.note ?? '') + ' ' + (entry.className ?? '')).toLowerCase().includes(query.toLowerCase()));
+      !query || (entry.name + ' ' + (entry.note ?? '') + ' ' + (entry.className ?? '')+' '+(entry.baseWeapon ?? '')).toLowerCase().includes(query.toLowerCase()));
     const kind = tab === 'monsters' ? 'monster' : tab.slice(0, -1);
     return `<div class="homebrew-workspace-tools">
       <label class="search-field homebrew-search-field">${icon('search', 16)}<span class="sr-only">Search homebrew</span>
@@ -427,6 +476,8 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
       draft = blankItem(current.name || 'Custom Item', event.target.value);
       if (current.note) draft.note = current.note;
       if (current.weight != null) draft.weight = current.weight;
+      if (current.light) draft.light = current.light;
+      if (current.spellGrants?.length) draft.spellGrants = current.spellGrants;
       render();
     }
   });

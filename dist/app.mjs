@@ -1,3 +1,6 @@
+import {isMeelit} from "./thundersmith-rules.mjs";
+import {attackContext} from "./attack-scaling.mjs";
+import {openLevelUp} from "./level-up-view.mjs";
 import {characterLevelLimit} from "./multiplayer.mjs";
 import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountState,captureBetaInvite} from './account-client.mjs';
 import {accountBadge,mountAccountProfile,mountClosedBetaGate} from './account-view.mjs';
@@ -6,11 +9,11 @@ applyTheme();
 import {dismissOnBackdrop} from './modal-dismiss.mjs';
 import './site-search.mjs';
 import './custom-select.mjs';
-import {registerSuggestions} from './search-suggestions.mjs';
+import {attachSuggestions, registerSuggestions} from './search-suggestions.mjs';
 import {mountSpellRuleEditor} from './spell-rule-editor.mjs?v=spell-lib-layout';
 import {mountHomebrewDesk} from './homebrew-desk.mjs';
 import {mountMapStudio} from './map-studio.mjs?v=studio-stair-sync-1';
-import {listHomebrew} from './homebrew-store.mjs';
+import {getHomebrew,listHomebrew} from './homebrew-store.mjs';
 import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs';
 import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
@@ -145,20 +148,26 @@ function openHomebrewPicker({kind, title, onPick}) {
   openDialog(title, "Choose a saved homebrew entry for this sheet.", `
     <form id="homebrew-pick-form" class="import-form">
       <label>Entry
-        <select name="id" required>
-          ${entries.map((entry) => `<option value="${escape(entry.id)}">${escape(entry.name)}</option>`).join("")}
-        </select>
+        <input name="entry" type="search" placeholder="Search saved homebrew" required autocomplete="off">
       </label>
+      <p class="sheet-editor-note" role="status"></p>
       <div class="dialog-actions">
         <button class="button outline" type="button" data-action="close">Cancel</button>
         <button class="button primary" type="submit">Add to sheet</button>
       </div>
     </form>`);
-  dialog.querySelector("#homebrew-pick-form")?.addEventListener("submit", (event) => {
+  const picker = dialog.querySelector("#homebrew-pick-form");
+  attachSuggestions(picker.elements.entry,{options:()=>entries.map(entry=>({
+    label:entry.name,detail:[entry.kind,entry.baseWeapon].filter(Boolean).join(" · "),search:entry.note,
+  }))});
+  picker.addEventListener("submit", (event) => {
     event.preventDefault();
-    const id = new FormData(event.target).get("id");
-    const entry = entries.find((item) => item.id === id);
-    if (!entry) return;
+    const name = String(new FormData(event.target).get("entry") ?? "").trim().toLowerCase();
+    const entry = entries.find(item=>item.name.toLowerCase() === name);
+    if (!entry) {
+      picker.querySelector("[role=status]").textContent = "Choose a result from the saved homebrew.";
+      return;
+    }
     try {
       onPick(entry);
       dialog.close();
@@ -597,7 +606,7 @@ document.addEventListener("wayfarer:marker", (event) => {
 function showGameSheet(character, section = "overview") {
   gameSheet = {character,section};
   const subtitle = [character.species,character.characterClass,character.level == null ? "" : "Level " + character.level].filter(Boolean).join(" · ");
-  openDialog(character.name, subtitle, characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId)}), "users", true);
+  openDialog(character.name, subtitle, characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:state.characters.some(entry => "party:"+entry.id === character.gameActorId)}), "users", true);
   dialog.classList.add("game-sheet-dialog");
   fillSheetResults(character,section);
   paintCharacterPortraits(dialog);
@@ -614,6 +623,8 @@ function gameSheetCharacter(actor) {
   return {
     sourceName:"Game token", characterClass:"", species:"", skills:[], items:[], spells:actor.spells ?? [], level:actor.level,
     ...imported, id:imported?.id ?? actor.id, name:actor.name, hp:actor.hp, maxHp:actor.maxHp,
+    thundersmith:actor.thundersmith ?? imported?.thundersmith,
+    ...(actor.thundersmith && isMeelit(actor) ? {characterClass:"Rogue"} : {}),
     abilities:abilities.map((ability) => ({...ability,modifier:actor.ability?.[ability.abbr.toLowerCase()] ?? ability.modifier,
       save:actor.saves?.[ability.abbr.toLowerCase()] ?? ability.save})),
     ac:actor.ac, speed:String(actor.speed),
@@ -899,6 +910,7 @@ document.addEventListener("submit", (event) => {
       const edits = readSheetEdits(new FormData(event.target),sheetSkills,character);
       validateSheetEdits(enrichCharacter({...raw,sheetEdits:edits}));
       raw.sheetEdits = edits;
+      raw.sheetUpdatedAt = Date.now();
       touchCharacter(raw);
       arrangeCharacters();
       const saved = save();
@@ -948,7 +960,8 @@ document.addEventListener("wayfarer:character-economy", (event) => {
   if (!record || !actor) return;
   const result = syncActorEconomy(actor, record, {dryRun});
   event.detail.changed = result.actorChanged;
-  if (!dryRun && result.recordChanged) {
+  if (!dryRun && (result.recordChanged || actor.stormforgeStocked && !record.stormforgeStocked)) {
+    if (actor.stormforgeStocked) record.stormforgeStocked=true;
     touchCharacter(record);
     save();
   }
@@ -969,6 +982,7 @@ function updateActiveCharacter(targetElement, mutator) {
   const {character, raw, isGame} = active;
   if (raw) {
     mutator(raw);
+    raw.sheetUpdatedAt = Date.now();
     touchCharacter(raw);
     arrangeCharacters();
     save();
@@ -994,13 +1008,24 @@ document.addEventListener("click", async (event) => {
   if (!control) return;
   const {action, id, index} = control.dataset;
   switch (action) {
+    case "level-up": {
+      const active = getActiveCharacterView(control);
+      if (!active?.raw) break;
+      openLevelUp(active.raw, ({edits,after}) => {
+        updateActiveCharacter(control, character => { character.sheetEdits = edits; });
+        notice(after.name + " reached level " + after.level + ".");
+      });
+      break;
+    }
     case "edit-attack": {
       const active = getActiveCharacterView(control);
       if (!active) break;
       const idx = Number.parseInt(index ?? id, 10);
+      const displayIndex = active.character.attacks.findIndex((attack,i)=>(attack.sheetIndex ?? i)===idx && !attack.stormWeapon && !attack.stormHarpoon);
+      if (displayIndex<0) break;
       openAttackEditor({
         character: active.character,
-        attackIndex: idx,
+        attackIndex: displayIndex,
         onSave: (attackData) => {
           updateActiveCharacter(control, (char) => {
             char.attacks = char.attacks || [];
@@ -1020,6 +1045,10 @@ document.addEventListener("click", async (event) => {
           updateActiveCharacter(control, (char) => {
             char.attacks = char.attacks || [];
             char.attacks.push(attackData);
+            if (attackData.homebrewId && !(char.items ?? []).some(item=>item.homebrewId===attackData.homebrewId)) {
+              const item = getHomebrew("items",attackData.homebrewId);
+              if (item) (char.items ??= []).push(itemToSheetEntry(item));
+            }
           });
         }
       });
@@ -1092,7 +1121,7 @@ document.addEventListener("click", async (event) => {
             char.items.push(itemData);
             if (itemData.addAttack && itemData.attack) {
               char.attacks = char.attacks || [];
-              char.attacks.push(itemData.attack);
+              char.attacks.push({...itemData.attack,attackBaseline:attackContext(active.character)});
             }
           });
         }
@@ -1110,10 +1139,15 @@ document.addEventListener("click", async (event) => {
           const attack = itemToAttack(entry);
           updateActiveCharacter(control, (char) => {
             char.items = char.items || [];
-            char.items.push(itemData);
-            if (attack && window.confirm("Also add " + entry.name + " as an attack on this sheet?")) {
-              char.attacks = char.attacks || [];
-              char.attacks.push(attack);
+            const known = char.items.findIndex(item=>item.homebrewId===itemData.homebrewId);
+            if (known < 0) char.items.push(itemData);
+            else char.items[known] = {...itemData,quantity:char.items[known].quantity};
+            if (attack) {
+              char.attacks ??= [];
+              const index = char.attacks.findIndex(existing=>existing.homebrewId===attack.homebrewId || existing.name===attack.name);
+              const saved = {...attack,attackBaseline:attackContext(active.character)};
+              if (index < 0) char.attacks.push(saved);
+              else char.attacks[index] = saved;
             }
           });
           notice(entry.name + " added to inventory.");
@@ -1195,18 +1229,25 @@ document.addEventListener("click", async (event) => {
           }
           updateActiveCharacter(control, (char) => {
             char.sheetEdits = char.sheetEdits || {};
-            if (vitals.hp != null && !roomActorId) { char.hp = vitals.hp; char.sheetEdits.hp = vitals.hp; }
-            if (vitals.maxHp != null) { char.maxHp = vitals.maxHp; char.sheetEdits.maxHp = vitals.maxHp; }
+            const con = active.character.abilities.find(ability => ability.abbr?.toLowerCase() === "con")?.modifier;
+            if (vitals.hp != null && !roomActorId && vitals.hp !== active.character.hp) {
+              char.sheetEdits.hp = vitals.hp;
+              if (Number.isFinite(con)) char.sheetEdits.hpCon = con;
+            }
+            if (vitals.maxHp != null && vitals.maxHp !== active.character.maxHp) {
+              char.sheetEdits.maxHp = vitals.maxHp;
+              if (Number.isFinite(con)) char.sheetEdits.maxHpCon = con;
+            }
             if (vitals.tempHp != null && !roomActorId) { char.tempHp = vitals.tempHp; char.sheetEdits.tempHp = vitals.tempHp; }
             if (vitals.ac != null) { char.ac = vitals.ac; char.sheetEdits.ac = vitals.ac; }
-            if (vitals.initiative != null) { char.initiative = vitals.initiative; char.sheetEdits.initiative = vitals.initiative; }
+            if (vitals.initiative != null && vitals.initiative !== active.character.initiative) { char.initiative = vitals.initiative; char.sheetEdits.initiative = vitals.initiative; }
             if (vitals.speed != null) { char.speed = String(vitals.speed); char.sheetEdits.speed = String(vitals.speed); }
             if (vitals.swimSpeed != null) { char.swimSpeed = vitals.swimSpeed; char.sheetEdits.swimSpeed = vitals.swimSpeed; }
             else { delete char.swimSpeed; if (char.sheetEdits) delete char.sheetEdits.swimSpeed; }
             if (vitals.flySpeed != null) { char.flySpeed = vitals.flySpeed; char.sheetEdits.flySpeed = vitals.flySpeed; }
             else { delete char.flySpeed; if (char.sheetEdits) delete char.sheetEdits.flySpeed; }
-            if (vitals.proficiency != null) { char.proficiency = vitals.proficiency; char.sheetEdits.proficiency = vitals.proficiency; }
-            if (vitals.passivePerception != null) { char.passivePerception = vitals.passivePerception; char.sheetEdits.passivePerception = vitals.passivePerception; }
+            if (vitals.proficiency != null && vitals.proficiency !== active.character.proficiency) char.sheetEdits.proficiency = vitals.proficiency;
+            if (vitals.passivePerception != null && vitals.passivePerception !== active.character.passivePerception) { char.passivePerception = vitals.passivePerception; char.sheetEdits.passivePerception = vitals.passivePerception; }
           });
         }
       });
@@ -1238,7 +1279,7 @@ document.addEventListener("click", async (event) => {
             char.sheetEdits.name = details.name;
             if (details.characterClass) { char.characterClass = details.characterClass; char.sheetEdits.characterClass = details.characterClass; }
             if (details.species) { char.species = details.species; char.sheetEdits.species = details.species; }
-            if (details.level != null) { char.level = details.level; char.sheetEdits.level = details.level; }
+            if (details.level != null && details.level !== active.character.level) char.sheetEdits.level = details.level;
             if (details.background) { char.background = details.background; char.sheetEdits.background = details.background; }
             if (details.alignment) { char.alignment = details.alignment; char.sheetEdits.alignment = details.alignment; }
             if (details.player) { char.player = details.player; char.sheetEdits.player = details.player; }

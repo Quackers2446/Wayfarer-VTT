@@ -1,7 +1,8 @@
+import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {xpForCR,itemFromReference} from "./encounter-rewards.mjs";
-import {weaponProperties} from './weapon-properties.mjs';
+import {catalogWeapon,monkWeapon,weaponProperties} from './weapon-properties.mjs';
 import {cellAt, cellCenter, gridGeometry, legacyGeometry, sourceGrid, validGeometry} from "./map-grid.mjs";
 import {diceTerms, makeActor, modifier} from "./combat.mjs";
 import {enrichCharacter} from "./character-rules.mjs";
@@ -128,7 +129,7 @@ const pilotRooms = {
 };
 
 export const roomNotes = {
-  "021":"Wolves start chained to the pole. Calm (Animal Handling), free, or befriend them. Failure alerts the eastern den.",
+  "021":"Wolves start chained to the pole. Calm them with Animal Handling, free them, or befriend them. The first failed check alerts the eastern den. A second failure breaks the ropes.",
   "025":"Western Passage: rubble and steep escarpments make it difficult terrain. The ledge between the escarpments is fragile — more than 100 lb on it sends the mass tumbling east (DC 10 Dex save, 2d6 bludgeoning, prone on a failure).",
   "029":"Goblin lookout on the bridge, out of the water. If he sees the party, he signals the twin pools and a flood surges down the whole tunnel from the pools to the cave mouth (DC 10 Dex to get clear near the passage or kennel steps, then DC 15 Str to hold on; failure is prone, 1d6 bludgeoning, washed to the cave mouth).",
   "02f":"Sildar starts bound, unarmed, and at 1 hit point.",
@@ -231,14 +232,15 @@ function attackFromSheet(item) {
   const name = item.name;
   const bonus = typeof item.bonus === "number" ? item.bonus :
     /^[+-]?\d+$/.test(String(item.bonus ?? "")) ? Number(item.bonus) : null;
-  const weapon = matchWeapon(name);
+  const weapon = catalogWeapon(item);
   const range = weapon?.range?.split("/").map(Number) ?? [];
   const suffix = String(item.damage || "").match(new RegExp("\\s+(" + damageTypes + ")$", "i"));
   const damage = suffix ? item.damage.slice(0, suffix.index) : item.damage;
   const unarmed = /^unarmed strike\b/i.test(name);
   const result = {name,baseName:weapon?.name,magical:Boolean(item.magical || /\+[123]\b/.test(name)),bonus, damage, type:suffix?.[1]?.toLowerCase() ?? (unarmed ? "bludgeoning" : diceTerms(damage) ? types[weapon?.dmgType] : undefined),
-    reach:weapon?.property?.includes("R") ? 10 : 5,finesse:Boolean(item.finesse || weapon?.property?.includes("F")),monkWeapon:weapon?.type === "M" &&
-      (!weapon.property?.includes("H") && !weapon.property?.includes("2H") && weapon.weaponCategory === "simple" || /shortsword/i.test(weapon.name))};
+    reach:weapon?.property?.includes("R") ? 10 : 5,finesse:Boolean(item.finesse || weapon?.property?.includes("F")),
+    monkWeapon:monkWeapon(item,weapon),archeryIncluded:item.archeryIncluded,attackAbility:item.attackAbility,
+    bonusOverride:item.bonusOverride,damageOverride:item.damageOverride,animation:item.animation,sheetIndex:item.sheetIndex,damageRiders:item.damageRiders,homebrewId:item.homebrewId,stormWeapon:item.stormWeapon,stormHarpoon:item.stormHarpoon};
   if (unarmed) {result.unarmed=true;result.monkWeapon=true;}
   if (weapon?.type === "R") {
     result.normalRange = range[0];
@@ -263,7 +265,7 @@ export function partyActor(record) {
       if (!resources[key]) resources[key] = structuredClone(feature.resource);
     }
   }
-  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy}) => {
+  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy,reference,timing,stormPower}) => {
     const bare = name.split(" (")[0];
     const sourceCode = source == null ? "" : String(source);
     const homebrewSource = /^HB$/i.test(sourceCode) || /^hb\|/i.test(sourceCode);
@@ -274,7 +276,7 @@ export function partyActor(record) {
     const keyed = sourceCode && spellByKey((homebrewSource ? homebrewRef : sourceCode.toLowerCase()+"|"+ruleKey(bare)));
     const spell = keyed || (homebrewSource ? null : matchSpell(name));
     const note = spell && ruleKey(name) !== ruleKey(spell.name) ? name : "";
-    const customUse = (!spell && !homebrewRef) || Boolean(!castUsage && /without rolling|no spell slot|charges|unlimited|on snakes|infinite cast/i.test(note));
+    const customUse = (!spell && !homebrewRef && !reference) || Boolean(!castUsage && /without rolling|no spell slot|charges|unlimited|on snakes|infinite cast/i.test(note));
     const resource = castUsage?.resource ?? (castUsage?.resourceKey ? Object.keys(resources).find(key=>ruleKey(resources[key].name)===castUsage.resourceKey) ?? "missing:"+castUsage.resourceKey :
       castUsage?.maximum ? "spell:"+(castUsage.poolKey ? castUsage.poolKey+(castUsage.each ? ":"+spellKey(spell) : "") : spellKey(spell)) : null);
     if (resource && castUsage.maximum && !castUsage.itemOnly && !resources[resource]) resources[resource] = {
@@ -282,8 +284,8 @@ export function partyActor(record) {
       maximum:castUsage.maximum,current:castUsage.maximum,rest:castUsage.rest};
     return {name:spell?.name ?? bare, key:ruleKey(spell?.name ?? bare),
       edition:spell?.edition ?? "2014", level:spell?.level ?? level, note, customUse:customUse || Boolean(castUsage?.ritual), prepared,
-      reference:spell ? spellKey(spell) : homebrewRef, timing:spell?.time?.[0]?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
-      castingAbility,grantedBy,components:spell?.components};
+      reference:reference ?? (spell ? spellKey(spell) : homebrewRef), timing:timing ?? spell?.time?.[0]?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
+      castingAbility,grantedBy,stormPower,components:spell?.components};
   });
   const scores = Object.fromEntries(character.abilities.map(({abbr, score, modifier:mod}) => [abbr.toLowerCase(),mod ?? modifier(score)]));
   const saves = Object.fromEntries(character.abilities.map(({abbr, save}) => [abbr.toLowerCase(),save]));
@@ -303,8 +305,8 @@ export function partyActor(record) {
     });
   }
   // `economyBase` is the last items/gold/XP this room and the account record agreed on (see character-sync.mjs).
-  return applyVernalbloom(applyHestiasFury(makeActor({
-    economyBase:economyOf(character),
+  return applyThundersmith(applyVernalbloom(applyHestiasFury(makeActor({
+    economyBase:economyOf(character),sheetUpdatedAt:record.sheetUpdatedAt ?? 0,thundersmith:character.thundersmith,stormforgeStocked:character.stormforgeStocked,
     strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp:character.xp ?? 0,
     id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name, ac:character.ac, tokenImage:character.tokenImage,
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
@@ -318,11 +320,12 @@ export function partyActor(record) {
     skillBonuses:Object.fromEntries(character.skills.map((skill) => [ruleKey(skill.name),skill.bonus ?? skill.base])),
     proficientSkills:character.rulesDetails.skillTraining.map(ruleKey),
     creatureType:"humanoid",sleepImmune:/\b(?:elf|half-elf|eladrin|shadar-kai|drow)\b/i.test(character.species ?? ""),
-    spells:[...new Map(spells.map((spell) => [spell.key,spell])).values()],
-    slots:{...Object.fromEntries(spells.filter((spell) => spell.level).map((spell) =>
+    spells:[...new Map(spells.map(spell => [spell.stormPower ? spell.key+":"+spell.stormPower :
+      spell.castUsage?.itemId ? spell.key+":"+spell.castUsage.itemId : spell.key,spell])).values()],
+    slots:{...Object.fromEntries(spells.filter(spell => spell.level && !spell.stormPower && !spell.castUsage?.itemOnly).map((spell) =>
       [spell.level,{current:null,maximum:null}])), ...structuredClone(character.spellSlots ?? {})},
     spellAbility, spellDC:character.spellDC, spellAttack:character.spellAttack, level:character.level,
-  })));
+  }))));
 }
 
 export function monsterAttack(action) {

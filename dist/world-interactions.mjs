@@ -1,3 +1,5 @@
+import {adventureScene} from "./adventure-library/index.mjs";
+import {discoverAdventureProps,useAdventureProp} from "./adventure-props.mjs";
 import {previewingInspiration} from "./inspiration-roll.mjs";
 import {automaticRoom} from './scene-data.mjs';
 import {cellCenter, creatureActor, regionAt, regionCells} from './encounters.mjs';
@@ -268,10 +270,10 @@ function ruleName(actor) {
 export function applyPassiveFeatureHints(battle, map, actor) {
   if (!actor || actor.side !== "party") return [];
   const region = regionAt(map, ...cellCenter(map, actor));
-  if (!region) return [];
   const passive = Number.isFinite(actor.passivePerception) ? actor.passivePerception
     : 10 + skillModifier(actor, "perception");
-  const hinted = [];
+  const hinted = discoverAdventureProps(battle,map,actor,passive);
+  if (!region) return hinted;
   for (const feature of featuresInRegion(battle, areaKey(region))) {
     if (feature.state !== "hidden") continue;
     const dc = feature.passivePerceptionDC ?? feature.check?.dc;
@@ -292,14 +294,20 @@ export function searchRegion(battle, actor, map, random = Math.random) {
   if (!region) fail("Move into a mapped room before searching.");
   return withActionEvent(battle, actor, { action: "Search", kind: "check", target: region.entry?.name || region.id }, () => {
     spendObjectAction(battle, actor, "search");
-    applyPassiveFeatureHints(battle, map, actor);
+    const hinted=applyPassiveFeatureHints(battle, map, actor);
+    const found=hinted.filter(entry=>entry.id.startsWith("adventure:"));
+    if (adventureScene(map)?.props.some(prop=>prop.discoveryDC!=null)) {
+      const roll=d20(skillModifier(actor,"perception"),{random,label:"Perception check"});
+      addInspiration(actor,roll,random);
+      found.push(...discoverAdventureProps(battle,map,actor,roll.total,{active:true}));
+    }
     const regionFeatures = featuresInRegion(battle, areaKey(region))
       .filter((feature) => feature.state === "hidden" || feature.state === "hinted");
     if (!regionFeatures.length) {
+      if (found.length) return {found,empty:false};
       log(battle, actor.name + " searches " + (region.entry?.name || "the area") + " and finds nothing of note.");
       return { found: [], empty: true };
     }
-    const found = [];
     for (const feature of regionFeatures) {
       const check = rollFeatureCheck(battle, actor, feature, random);
       if (check.success) {
@@ -352,6 +360,7 @@ export function investigateFeature(battle, actor, feature, map, random = Math.ra
 export function useFeature(battle, actor, feature, map, random = Math.random) {
   awake(battle, actor);
   if (!feature) fail("Choose something to use.");
+  if (feature.adventureKind) return useAdventureProp(battle,map,actor,feature.id,random);
   if (feature.state !== "revealed" && feature.state !== "triggered") {
     fail("Reveal this fully before using it. Search or Investigate first.");
   }

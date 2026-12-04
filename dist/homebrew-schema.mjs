@@ -70,13 +70,34 @@ export function itemProblems(item) {
   if (item.kind === 'potion') {
     if (!formulaValid(String(item.formula ?? ''))) problems.push('Potions need a healing formula such as 2d4+2.');
   }
+  if (item.light != null && (!int(item.light.radius,5,120) || !/^#[a-f\d]{6}$/i.test(item.light.color))) problems.push('Light needs a radius of 5–120 ft and a hex color.');
+  if (item.spellGrants != null) {
+    if (!Array.isArray(item.spellGrants) || item.spellGrants.length > 4) problems.push('Use up to four spells per item.');
+    else for (const grant of item.spellGrants) {
+      if (!grant || !/^[a-z0-9]+\|[a-z0-9 ]{1,100}$/.test(grant.reference) || !int(grant.uses,0,20) ||
+          !['short','long'].includes(grant.rest) || !['str','dex','con','int','wis','cha'].includes(grant.ability)) {
+        problems.push('Each granted spell needs a spell reference, a casting ability, and uses from 0 to 20.');
+      }
+    }
+    if (Array.isArray(item.spellGrants) && new Set(item.spellGrants.map(grant=>grant?.reference)).size !== item.spellGrants.length) {
+      problems.push('Choose each granted spell once.');
+    }
+  }
   if (item.kind === 'weapon') {
+    if (item.enhancement != null && !int(item.enhancement,0,3)) problems.push('Enhancement must be +0 through +3.');
+    if (!optionalText(item.baseWeapon,80) || !optionalText(item.animation,100)) problems.push('Choose a valid base weapon and animation.');
+    if (item.damageRiders != null && (!Array.isArray(item.damageRiders) || item.damageRiders.length > 4 ||
+        item.damageRiders.some(rider => !rider || !formulaValid(rider.formula) || rider.type && !damageTypes.includes(rider.type) ||
+          rider.natural != null && !int(rider.natural,2,20)))) problems.push('Each extra damage effect needs valid dice, a damage type, and an optional natural roll.');
     if (item.bonus != null && !int(item.bonus, -10, 40)) problems.push('Weapon attack bonus must be −10 to 40.');
-    if (!formulaValid(String(item.damage ?? ''))) problems.push('Weapons need a damage formula such as 1d8+3.');
-    if (!damageTypes.includes(item.damageType)) problems.push('Weapons need a damage type.');
+    if ((!item.baseWeapon || item.damage) && !formulaValid(String(item.damage ?? ''))) problems.push('Choose a base weapon or enter a valid damage formula.');
+    if ((!item.baseWeapon || item.damageType) && !damageTypes.includes(item.damageType)) problems.push('Choose a damage type for a custom weapon.');
     if (item.finesse != null && typeof item.finesse !== 'boolean') problems.push('Finesse must be a checkbox.');
     if (item.reach != null && !int(item.reach, 5, 30)) problems.push('Reach must be 5–30 ft.');
     if (item.normalRange != null && !int(item.normalRange, 5, 600)) problems.push('Range must be 5–600 ft.');
+    if (item.longRange != null && (!int(item.longRange,5,1200) || item.longRange < (item.normalRange ?? 0))) {
+      problems.push('Long range must be at least normal range and at most 1,200 ft.');
+    }
   }
   if (item.kind === 'gear' && item.formula != null && item.formula !== '' && !formulaValid(String(item.formula))) {
     problems.push('Optional gear formula must be valid dice.');
@@ -118,7 +139,7 @@ export function blankMonster(name = 'Custom Creature') {
 export function blankItem(name = 'Custom Item', kind = 'gear') {
   const item = {id: homebrewId(name), name, kind, weight: 0, note: ''};
   if (kind === 'potion') item.formula = '2d4+2';
-  if (kind === 'weapon') Object.assign(item, {bonus: 3, damage: '1d8+1', damageType: 'slashing', finesse: false, reach: 5});
+  if (kind === 'weapon') Object.assign(item, {baseWeapon:'Longsword',enhancement:0});
   return item;
 }
 
@@ -170,16 +191,11 @@ export function itemToSheetEntry(item, quantity = 1) {
     note: item.note ?? '',
     homebrewId: item.id,
     kind: item.kind,
+    ...(item.spellGrants?.length ? {spellGrants:structuredClone(item.spellGrants)} : {}),
+    ...(item.light ? {light:{...item.light}} : {}),
   };
   if (item.kind === 'potion' || item.formula) entry.formula = item.formula;
-  if (item.kind === 'weapon') {
-    entry.bonus = item.bonus;
-    entry.damage = item.damage + (item.damageType ? ' ' + item.damageType : '');
-    entry.finesse = Boolean(item.finesse);
-    entry.reach = item.reach;
-    entry.normalRange = item.normalRange ?? null;
-    entry.weapon = true;
-  }
+  if (item.kind === 'weapon') Object.assign(entry,itemToAttack(item),{weapon:true});
   return entry;
 }
 
@@ -187,16 +203,18 @@ export function itemToAttack(item) {
   if (item.kind !== 'weapon') return null;
   const problems = itemProblems(item);
   if (problems.length) throw Error(problems.join(' '));
+  const autoWeapon = Boolean(item.baseWeapon || item.enhancement != null || item.bonus == null);
   return {
-    name: item.name,
-    bonus: item.bonus ?? null,
-    damage: item.damage + (item.damageType ? ' ' + item.damageType : ''),
-    finesse: Boolean(item.finesse),
-    note: item.note ?? '',
-    weaponPropertiesEdited: true,
-    rangedWeapon: Boolean(item.normalRange),
-    reach: item.reach ?? 5,
-    ...(item.normalRange ? {normalRange: item.normalRange, longRange: item.longRange ?? item.normalRange} : {}),
+    name:item.name,homebrewId:item.id,baseWeapon:item.baseWeapon,autoWeapon,
+    bonus:item.bonus ?? null,bonusOverride:item.bonus != null,
+    damage:autoWeapon ? '' : item.damage + (item.damageType ? ' ' + item.damageType : ''),
+    ...(autoWeapon ? {weaponDice:item.damage,damageType:item.damageType} : {}),
+    finesse:item.finesse,note:item.note ?? '',
+    weaponPropertiesEdited:!item.baseWeapon,
+    rangedWeapon:item.normalRange ? true : undefined,reach:item.reach,
+    ...(item.normalRange ? {normalRange:item.normalRange,longRange:item.longRange ?? item.normalRange} : {}),
+    enhancement:item.enhancement,damageRiders:structuredClone(item.damageRiders ?? []),animation:item.animation,
+    magical:Boolean(item.enhancement || item.damageRiders?.length || item.spellGrants?.length),
   };
 }
 

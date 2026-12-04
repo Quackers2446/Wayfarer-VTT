@@ -1,3 +1,4 @@
+import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {normalizeRoomState} from './room-state.mjs';
@@ -6,6 +7,7 @@ import {normalizeRoomState} from './room-state.mjs';
 const migrations = [
   (state) => { state.battle.actors.forEach(applyHestiasFury); },
   (state) => { state.battle.actors.forEach(applyVernalbloom); },
+  (state) => { state.battle.actors.forEach(actor=>applyThundersmith(actor)); },
 ];
 
 export function upgradeRoomState(state, map, {hasArtwork = false} = {}) {

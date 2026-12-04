@@ -5,6 +5,7 @@ import {fileURLToPath} from "node:url";
 
 // One shared, data-only validator is used by browser editing and room saves.
 await cp(new URL('../dist/spell-rule-schema.mjs',import.meta.url),new URL('../worker/spell-rule-schema.mjs',import.meta.url));
+await cp(new URL('../dist/adventure-schema.mjs',import.meta.url),new URL('../worker/adventure-schema.mjs',import.meta.url));
 await cp(new URL('../dist/state-patch.mjs',import.meta.url),new URL('../worker/state-patch.mjs',import.meta.url));
 await cp(new URL('../dist/session-commands.mjs',import.meta.url),new URL('../worker/session-commands.mjs',import.meta.url));
 const dist = new URL("../dist/",import.meta.url);
@@ -51,9 +52,9 @@ const localOnly = new Set([
   "fixtures",
 ]);
 for (const name of await readdir(dist)) {
-  // Copy top-level client assets and the spell-library package the engine imports at runtime.
+  // Copy the client assets and the data packages the engines import at runtime.
   if (localOnly.has(name)) continue;
-  if (name === "assets" || name === "spell-library" || name === "compiled-features" || /\.(html|css|mjs|json)$/.test(name)) {
+  if (name === "assets" || name === "spell-library" || name === "adventure-library" || name === "compiled-features" || /\.(html|css|mjs|json)$/.test(name)) {
     await cp(new URL(name,dist),new URL(name,client),{
       recursive:true,
       filter: path => !localAnimationOutput(relative(fileURLToPath(dist),path).split(sep).join('/')),
@@ -67,7 +68,10 @@ const spellRuleSchemaCode = await readFile(new URL("../worker/spell-rule-schema.
 const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.url),"utf8");
 const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
 const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");
+const adventureSchemaCode = await readFile(new URL("../worker/adventure-schema.mjs",import.meta.url),"utf8");
 const bundledWorker = sessionCode
+  .replace("import {validAdventureDelta} from './adventure-schema.mjs';",
+    adventureSchemaCode.replace("import {ruleProblems} from './spell-rule-schema.mjs';","").replace(/export /g,""))
   .replace("import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';",partiesCode.replace(/export /g,''))
   .replace("import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';",accountsCode
     .replace("import {validRuleSet} from './spell-rule-schema.mjs';",'')

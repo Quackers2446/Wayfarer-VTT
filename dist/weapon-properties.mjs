@@ -1,6 +1,20 @@
 import {matchWeapon,ruleKey} from './rules-library.mjs';
+export function catalogWeapon(attack) {
+ const name=ruleKey(attack.name);
+ const alias=/\bnaginata\b/.test(name) ? 'Glaive' : /^vernal\s*bloom\b/.test(name) || /^verdant bloom\b/.test(name) ? 'Longbow' : '';
+ return matchWeapon(attack.baseWeapon||attack.baseName||alias||attack.name);
+}
+
+export function monkWeapon(attack,weapon=catalogWeapon(attack),dedicatedWeapon) {
+ return Boolean(attack.unarmed || /^unarmed strike\b/i.test(attack.name) || weapon && (
+  dedicatedWeapon && ruleKey(weapon.name)===ruleKey(dedicatedWeapon) ||
+  weapon.type==='M' && !weapon.property?.some(property=>property==='H'||property==='2H') &&
+  (weapon.weaponCategory==='simple'||weapon.name==='Shortsword')
+ ));
+}
+
 export function weaponProperties(attack){
- const weapon=matchWeapon(attack.baseWeapon||attack.baseName||attack.name),manual=attack.weaponPropertiesEdited;
+ const weapon=catalogWeapon(attack),manual=attack.weaponPropertiesEdited;
  const notes=String(attack.note??attack.name??'');
  return {...attack,baseName:weapon?.name??attack.baseName,
   finesse:manual?Boolean(attack.finesse):Boolean(attack.finesse||weapon?.property?.includes('F')||/^hestias fury\b/.test(ruleKey(attack.name))||/\bfinesse\b/i.test(notes)&&!/(?:not|no|without) finesse/i.test(notes)),

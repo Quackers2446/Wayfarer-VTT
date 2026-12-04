@@ -1,7 +1,10 @@
+import {getHomebrew,homebrewId} from "./homebrew-store.mjs";
+import {itemToAttack,itemToSheetEntry} from "./homebrew-schema.mjs";
+import {attackContext} from "./attack-scaling.mjs";
 import {dismissOnBackdrop} from './modal-dismiss.mjs';
 import {initSheetSuggestions} from './sheet-suggestions.mjs';
 import {loadRules, matchWeapon} from './rules-library.mjs';
-import {weaponKindFields, weaponProperties} from './weapon-properties.mjs';
+import {catalogWeapon, weaponKindFields, weaponProperties} from './weapon-properties.mjs';
 import {escape, signed, text} from "./format.mjs";
 import {icon} from "./icons.mjs";
 
@@ -97,7 +100,7 @@ export function openAttackEditor({character, attackIndex = -1, onSave}) {
     }
   }
 
-  const bonusValue = attack.bonus != null && attack.bonus !== "" ? (typeof attack.bonus === "number" ? signed(attack.bonus) : attack.bonus) : "";
+  const bonusValue = attack.autoWeapon && !attack.bonusOverride ? "" : attack.bonus != null && attack.bonus !== "" ? (typeof attack.bonus === "number" ? signed(attack.bonus) : attack.bonus) : "";
   const properties=weaponProperties(attack);
   const currentKind = attack.baseWeapon || attack.baseName || properties.baseName || "";
   const currentRecord = currentKind ? matchWeapon(currentKind) : null;
@@ -112,11 +115,11 @@ export function openAttackEditor({character, attackIndex = -1, onSave}) {
     <div class="subeditor-grid">
       <label>
         Attack bonus
-        <input type="text" name="bonus" value="${escape(bonusValue)}" placeholder="+5, +7, or 0">
+        <input type="text" name="bonus" value="${escape(bonusValue)}" placeholder="Automatic for weapons">
       </label>
       <label>
         Damage formula &amp; type
-        <input type="text" name="damage" value="${escape(attack.damage || "")}" placeholder="e.g. 1d8+3 slashing, 1d10 fire">
+        <input type="text" name="damage" value="${escape(attack.autoWeapon && !attack.damageOverride ? "" : attack.damage || "")}" placeholder="Automatic for catalog weapons">
       </label>
     </div>
     <label>
@@ -129,6 +132,17 @@ export function openAttackEditor({character, attackIndex = -1, onSave}) {
       </select>
       <span class="sheet-editor-detail">The kind drives finesse, melee/ranged and range (shown below); the name above can stay custom. Changing it updates those for you.</span>
     </label>
+    <div class="subeditor-grid">
+      <label>Attack ability<select name="attackAbility">
+        ${[["auto","Automatic"],["fixed","Fixed totals"],["spell","Spellcasting"],...abilitiesList].map(([key,label]) =>
+          `<option value="${key}"${(attack.attackAbility ?? "auto") === key ? " selected" : ""}>${label}</option>`).join("")}
+      </select></label>
+      <label>Weapon proficiency<select name="attackProficient">
+        <option value=""${attack.attackProficient == null ? " selected" : ""}>Automatic</option>
+        <option value="yes"${attack.attackProficient === true ? " selected" : ""}>Proficient</option>
+        <option value="no"${attack.attackProficient === false ? " selected" : ""}>Untrained</option>
+      </select></label>
+    </div>
     <label class="sheet-editor-check"><input type="checkbox" name="finesse"${properties.finesse?' checked':''}> Finesse weapon (eligible for Sneak Attack)</label>
     <label>
       Notes / Properties
@@ -156,13 +170,26 @@ export function openAttackEditor({character, attackIndex = -1, onSave}) {
       const formattedName = note ? `${name} (${note})` : name;
       // Weapon kind: drives baseWeapon, ranged/melee and range. The Finesse box (already synced
       // live when the kind changes) stays the manual override for finesse itself.
+      const kind = data.get("kind")?.trim() || "";
+      const homebrew = getHomebrew("items",homebrewId(name));
+      const preset = homebrew?.kind === "weapon" ? itemToAttack(homebrew) : null;
+      const weapon = catalogWeapon({name,baseWeapon:kind});
+      const autoWeapon = Boolean(preset?.autoWeapon || weapon && (!bonusStr || !damage || attack.autoWeapon));
       const saved = {
+        ...(preset ?? {}),
         name: formattedName,
-        bonus,
-        damage,
+        bonus:preset && !bonusStr ? preset.bonus : bonus,
+        damage:preset && !damage ? preset.damage : damage,
+        autoWeapon,bonusOverride:Boolean(bonusStr),damageOverride:Boolean(damage),
+        attackAbility:data.get("attackAbility"),
+        attackProficient:data.get("attackProficient") ? data.get("attackProficient") === "yes" : null,
+        attackBaseline:attackContext(character),
         finesse:data.has('finesse'),weaponPropertiesEdited:true,rangedWeapon:properties.rangedWeapon,
         note,
-        ...weaponKindFields(data.get("kind")?.trim() || "", attack, properties)
+        ...weaponKindFields(kind || preset?.baseWeapon || weapon?.name || "", attack, properties),
+        ...(preset ? {weaponPropertiesEdited:preset.weaponPropertiesEdited, finesse:preset.finesse,
+          rangedWeapon:preset.rangedWeapon} : {weaponPropertiesEdited:!weapon || data.has("finesse")}),
+        ...(!weapon && !preset ? {} : {baseWeapon:kind || preset?.baseWeapon || weapon?.name})
       };
       return onSave(saved);
     }
@@ -244,12 +271,12 @@ export function openItemEditor({character, itemIndex = -1, onSave}) {
         <input type="text" name="formula" value="${escape(item.formula || "")}" placeholder="2d4+2 for potions">
       </label>
       <label>
-        Attack bonus
-        <input type="number" name="bonus" value="${item.bonus != null ? item.bonus : ""}" min="-10" max="40" placeholder="Weapons">
+        Attack bonus override
+        <input type="number" name="bonus" value="${item.bonus != null ? item.bonus : ""}" min="-10" max="40" placeholder="Automatic for catalog weapons">
       </label>
       <label>
         Damage dice
-        <input type="text" name="damage" value="${escape(damageMatch?.[1] || "")}" placeholder="1d8+3">
+        <input type="text" name="damage" value="${escape(damageMatch?.[1] || "")}" placeholder="Automatic for catalog weapons">
       </label>
       <label>
         Damage type
@@ -260,7 +287,7 @@ export function openItemEditor({character, itemIndex = -1, onSave}) {
         </select>
       </label>
     </div>
-    ${isEdit ? "" : `<label class="sheet-editor-check"><input type="checkbox" name="addAttack"> Also add as an attack when this is a weapon</label>`}
+    ${isEdit ? "" : `<label class="sheet-editor-check"><input type="checkbox" name="addAttack" checked> Add weapons to Actions</label>`}
     <label>
       Notes &amp; Details
       <textarea name="note" placeholder="Description, charges, magical properties…">${escape(rawNote)}</textarea>
@@ -280,32 +307,40 @@ export function openItemEditor({character, itemIndex = -1, onSave}) {
       const weightStr = data.get("weight")?.trim();
       const weight = weightStr ? Number.parseFloat(weightStr) : null;
       const note = data.get("note")?.trim() || "";
-      const kindValue = data.get("kind") || "gear";
+      const homebrew = getHomebrew("items",homebrewId(name));
+      const weapon = catalogWeapon({name});
+      const kindValue = homebrew?.kind ?? (weapon?.name.toLowerCase() === name.toLowerCase() && data.get("kind") === "gear"
+        ? "weapon" : data.get("kind") || "gear");
       const formula = data.get("formula")?.trim() || "";
       const bonusStr = data.get("bonus")?.trim();
       const damage = data.get("damage")?.trim() || "";
       const damageType = data.get("damageType")?.trim() || "";
       const result = {
-        name: note && !isEdit ? `${name} (${note})` : name,
+        ...(homebrew ? itemToSheetEntry(homebrew,quantity) : {}),
+        name: note && !isEdit && !homebrew ? `${name} (${note})` : name,
         quantity,
-        weight,
-        note,
+        weight:weight ?? homebrew?.weight ?? null,
+        note:note || homebrew?.note || "",
         kind: kindValue,
       };
       if (formula) result.formula = formula;
       if (kindValue === "weapon") {
         result.weapon = true;
-        if (bonusStr !== "") result.bonus = Number.parseInt(bonusStr, 10);
+        if (weapon && !result.baseWeapon) result.baseWeapon = weapon.name;
+        if (bonusStr) result.bonus = Number.parseInt(bonusStr, 10);
         if (damage) result.damage = damage + (damageType ? " " + damageType : "");
       }
-      if (kindValue === "potion" && !formula) throw new Error("Potions need a healing formula such as 2d4+2.");
+      if (kindValue === "potion" && !result.formula) throw new Error("Potions need a healing formula such as 2d4+2.");
       if (!isEdit && data.has("addAttack") && kindValue === "weapon") {
         result.addAttack = true;
-        result.attack = {
-          name,
-          bonus: bonusStr !== "" ? Number.parseInt(bonusStr, 10) : null,
-          damage: damage + (damageType ? " " + damageType : ""),
-          note,
+        const preset = homebrew ? itemToAttack(homebrew) : null;
+        result.attack = {...preset,name,note,
+          baseWeapon:preset?.baseWeapon ?? weapon?.name,
+          autoWeapon:preset?.autoWeapon ?? Boolean(weapon),
+          bonus:bonusStr ? Number.parseInt(bonusStr,10) : preset?.bonus ?? null,
+          bonusOverride:Boolean(bonusStr) || preset?.bonusOverride,
+          damage:damage ? damage+(damageType ? " "+damageType : "") : preset?.damage ?? "",
+          damageOverride:Boolean(damage) || preset?.damageOverride,
         };
       }
       return onSave(result);

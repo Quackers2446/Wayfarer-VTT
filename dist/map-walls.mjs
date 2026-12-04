@@ -1,3 +1,4 @@
+import {adventureWallView} from "./adventure-projection.mjs";
 import {segmentsBlock} from './wall-geometry.mjs';
 // Calibrated against the 30 × 21 printed grid in both Cragmaw Hideout images.
 // Each row lists inclusive spans of walkable columns, in source-grid coordinates.
@@ -27,7 +28,7 @@ export function mapWalls(map, battle) {
 }
 
 export function getWallData(map, battle) {
-  return battle?.wallData ?? map?.wallData ?? null;
+  return adventureWallView(map,battle,battle?.wallData ?? map?.wallData ?? null);
 }
 
 export function linesIntersect(ax,ay,bx,by,cx,cy,dx,dy) {

@@ -1,3 +1,10 @@
+import {canProvokeKennel, noteKennelAttack} from './kennel-wolves.mjs';
+import './cragmaw-adventure.mjs';
+import {runAdventureHooks} from './adventure-triggers.mjs';
+import {fireAdventureTraps} from "./adventure-props.mjs";
+import {pullStormCord,silenceBetween,spendStormAttack,stormMoveCost,stormRider,stormWeaponReason,thundermongerReady,validateStormElement} from "./thundersmith-play.mjs";
+import {martialArtsWeapon} from "./attack-scaling.mjs";
+import {carriesSpellItem,weaponDamageRiders} from "./weapon-effects.mjs";
 import {inspirationSpendChoice,scopedRollRandom} from "./inspiration-roll.mjs";
 import {attackVisual} from './attack-visuals.mjs';
 import {hasHestiasFury,hestiaName} from './hestias-fury.mjs';
@@ -359,6 +366,7 @@ export function repeatConditionSaves(battle,actor,when,random = Math.random) {
 }
 
 function resetActorTurn(battle,actor,random = Math.random) {
+  delete actor.thundermongerSpent;
   delete actor.stepOfTheWind;
   actor.dodging=false;actor.disengaged=false;actor.reactionUsed=false;actor.steadyAim=false;
   arrowOfRenewalStart(battle,actor,random);
@@ -704,7 +712,9 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
           const terrain=battle.terrain[keyAt(c.x,c.y)];
           return terrain==='difficult'||terrain==='water'||battle.spellZones?.some(zone=>zone.difficult&&(zone.difficultFor!=='enemies'||actor.side!==zone.side)&&zone.cells.includes(keyAt(c.x,c.y)));
         }) || crossed.length>0;
-        const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0));
+        const tether=stormMoveCost(battle,actor,{...actor,x:cell.x,y:cell.y},{...actor,x:col,y:row},board);
+        if (!Number.isFinite(tether)) continue;
+        const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0))*tether;
         const nextDeck = deckAt(battle, col, row);
         const nextLower = lowerGroundAt(battle, col, row);
         const nextAbsolute = canFly(actor) && flyingAbs(cell) > toSurface
@@ -721,8 +731,8 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   return score ? trace(best) : null;
 }
 
-export function approachPath(battle, actor, board, goal) {
-  return findPath(battle,actor,null,null,board,false,{goal,budget:Math.max(90,moveLeft(battle,actor)+speedOf(actor))});
+export function approachPath(battle, actor, board, goal, {budget = Math.max(90,moveLeft(battle,actor)+speedOf(actor))} = {}) {
+  return findPath(battle,actor,null,null,board,false,{goal,budget});
 }
 
 /** Preferred attack range (melee reach or normal ranged). */
@@ -832,7 +842,7 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
     advanceTime(battle,30/Math.max(5,speedOf(actor)));
     const previousSquare={x:actor.x,y:actor.y};
     const prevAbsolute=absoluteAltitude(battle,actor);
-    actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor,previousSquare);
+    actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor,previousSquare);pullStormCord(battle,actor,board);
     resolveElevationAfterMove(battle, board, actor, {
       prevAbsolute,
       falling: true,
@@ -844,7 +854,10 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
     customZoneTriggers(battle,actor,'enter',previousSquare);refreshFollowZones(battle,actor,board);if(!actorIsUp(actor))break;
     // A route can cross friendly squares. The token must stop in a free square.
     if (battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor,...step},other))) continue;
-    if (stopAt(actor, previousSquare)) break;
+    const random=scopedRollRandom();
+    const tripped=fireAdventureTraps(battle,board,actor,previousSquare,random).length;
+    if (!actorIsUp(actor) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped ||
+        stopAt?.(actor,previousSquare)) break;
   }
   if (distance) {
     // Keep move events for token motion; only spam the activity log in combat.
@@ -940,7 +953,7 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
       preferDeck: Boolean(next.onDeck) || (walk.jump && deckAt(battle, next.x, next.y) != null),
       fall: (b, a, height, opts) => fallingDamage(b, a, height, opts, random),
     });
-    customZoneTriggers(battle,actor,'enter',previousSquare,random);syncCarriedBody(battle,actor,previousSquare);refreshFollowZones(battle,actor,board);
+    customZoneTriggers(battle,actor,'enter',previousSquare,random);syncCarriedBody(battle,actor,previousSquare);pullStormCord(battle,actor,board);refreshFollowZones(battle,actor,board);
     walk.index += 1;
     walk.passed = [];
     checkSpellTethers(battle,board);
@@ -955,7 +968,10 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
     }
     if(!actorIsUp(actor))break;
     // Squares crossed mid-leap don't count; a jump is checked where it lands.
-    if(!walk.jump && runStepHooks(battle,actor,board))break;
+    if (!walk.jump) {
+      const tripped = fireAdventureTraps(battle, board, actor, previousSquare, random).length > 0;
+      if (!actorIsUp(actor) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped) break;
+    }
   }
   const distance = walk.path[walk.index-1]?.cost ?? 0;
   if (distance) {
@@ -972,20 +988,11 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
   // drop edges, the landing height, and anything that cares where a creature came down.
   if (walk.jump && walk.from && actorIsUp(actor)) {
     applyJumpFall(battle, actor, board, walk.from, walk.path);
-    if (actorIsUp(actor)) runStepHooks(battle, actor, board);
+    if (actorIsUp(actor)) {
+      fireAdventureTraps(battle, board, actor, walk.from, random);
+      if (actorIsUp(actor)) runAdventureHooks('step',battle,board,{actor,random});
+    }
   }
-}
-
-/**
- * Rules that care about every square a creature enters (a fragile ledge, say) register here instead
- * of combat importing them. A hook returns true when it disrupted the move, which ends it.
- */
-const stepHooks = new Set();
-export function registerStepHook(hook) { stepHooks.add(hook); }
-function runStepHooks(battle, actor, board) {
-  let disrupted = false;
-  for (const hook of stepHooks) if (hook(battle, actor, board)) disrupted = true;
-  return disrupted;
 }
 
 export function moveToken(battle, actor, x, y, board) {
@@ -1072,7 +1079,11 @@ export function jumpToken(battle, actor, x, y, board) {
   }
   if (!battle.round && actorIsUp(actor)) {
     applyJumpFall(battle, actor, board, from, result.path);
-    if (actorIsUp(actor)) runStepHooks(battle, actor, board);
+    if (actorIsUp(actor)) {
+      const random=scopedRollRandom();
+      fireAdventureTraps(battle,board,actor,from,random);
+      if (actorIsUp(actor)) runAdventureHooks('step',battle,board,{actor,random});
+    }
   }
 }
 
@@ -1188,11 +1199,24 @@ function relentlessRage(battle,actor,random) {
 
 export function applyDamage(battle, actor, rawDamage, type, critical = false, random = Math.random, source, properties = {}) {
   const wasDead = actor.dead;
-  let damage = Math.max(0, rawDamage);
-  // A reaction such as Absorb Elements may change the creature's resistances before the damage lands.
-  if (damage > 0 && actor.reactions?.length && !properties.noReaction) fireReactions(battle,'damage',{reactor:actor,source,damageType:type,amount:damage,properties,map:properties.map},random);
+  const parts = properties.damageParts ?? [{type,amount:rawDamage}];
+  const amounts = new Map();
+  for (const entry of parts) {
+    const damageType = entry.type ?? type;
+    const amount = damageType === "thunder" && silenceBetween(battle,source,actor) ? 0 : Math.max(0,entry.amount);
+    amounts.set(damageType,(amounts.get(damageType) ?? 0)+amount);
+  }
+  // One attack can deal several damage types. Each type checks its own defenses,
+  // while the combined hit causes only one HP loss, concentration save and death-save failure.
+  if (actor.reactions?.length && !properties.noReaction) for (const [damageType,amount] of amounts) {
+    if (amount > 0) fireReactions(battle,'damage',{reactor:actor,source,damageType,amount,properties,map:properties.map},random);
+  }
   const mods = modsOf(actor);
-  if (type && (damageTrait(actor.immune,type,properties) || mods.immune.includes(type) || String(type).toLowerCase() === "fire" && actor.side === "party" && hasHestiasFury(actor))) damage = 0;
+  for (const damageType of amounts.keys()) {
+    if (damageType && (damageTrait(actor.immune,damageType,properties) || mods.immune.includes(damageType) ||
+        damageType === 'fire' && actor.side === 'party' && hasHestiasFury(actor))) amounts.set(damageType,0);
+  }
+  let damage = [...amounts.values()].reduce((sum,amount)=>sum+amount,0);
   if (damage > 0 && canReact(actor) && !properties.noReaction) {
     let reduced = 0;
     if (battle.round && source && source.id!==actor.id && properties.meleeAttack && armedManeuver(actor,"parry","Parry")) {
@@ -1217,11 +1241,21 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
         log(battle,actor.name+" uses Song of Defense and a level "+slot.rank+" slot to reduce damage by "+reduced+".");
       }
     }
-    if (reduced) {actor.reactionUsed=true;damage-=reduced;}
+    if (reduced) {
+      actor.reactionUsed=true;
+      for (const [damageType,amount] of amounts) {
+        const blocked = Math.min(reduced,amount);
+        amounts.set(damageType,amount-blocked);
+        reduced -= blocked;
+      }
+    }
   }
-  if (type && damage > 0) {
-    if (damageTrait(actor.resist,type,properties) || mods.resist.includes(type) || mods.resistAll) damage = Math.floor(damage / 2);
-    if (damageTrait(actor.vulnerable,type,properties) || mods.vulnerable.includes(type)) damage *= 2;
+  damage = 0;
+  for (const [damageType,amount] of amounts) {
+    let applied = amount;
+    if (damageType && (damageTrait(actor.resist,damageType,properties) || mods.resist.includes(damageType) || mods.resistAll)) applied = Math.floor(applied/2);
+    if (damageType && (damageTrait(actor.vulnerable,damageType,properties) || mods.vulnerable.includes(damageType))) applied *= 2;
+    damage += applied;
   }
   const absorbed = Math.min(actor.tempHp, damage);
   actor.tempHp -= absorbed;
@@ -1294,10 +1328,7 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   const outcome={damage,absorbed,defeated:actor.dead,unconscious:!actor.dead && actor.hp===0 && before>0};
   captureImpact(battle,actor,{amount:damage,type,critical,defeated:outcome.defeated,absorbed});
   if (damage > 0 && actor.reactions?.length && source && !properties.noReaction) fireReactions(battle,'damaged',{reactor:actor,source,damageType:type,amount:damage,properties,map:properties.map},random);
-  // Party harm to a befriended kennel wolf — play layer resolves the pack betrayal.
-  if (damage > 0 && actor.kennelAlly && source?.side === "party" && !source.kennelAlly) {
-    battle.kennelBetrayal = { attackerId: source.id, victimId: actor.id };
-  }
+  if (damage > 0) noteKennelAttack(battle,source,actor);
   return outcome;
 }
 
@@ -1622,9 +1653,12 @@ export function attacksLeft(battle,actor) {
 }
 
 export function weaponTurnReason(battle,actor,weapon) {
+  const stormReason=stormWeaponReason(actor,weapon ?? {});
+  if (stormReason) return stormReason;
   const budget = turnView(battle,actor);
   if (budget.action && budget.action !== "attack") return "This token has used its action.";
   if (!attacksLeft(budget,actor)) return "No attacks remain this turn.";
+  if (weapon?.stormcharged && budget.attacksMade) return "A Stormcharged weapon must be the only attack of this action.";
   if (awakenedAstral(actor) && budget.attacksMade >= actor.swings && !isAstralArm(weapon)) return "The extra Astral Barrage strike requires Astral Arms.";
   const required = budget.beastMultiattack && actor.beastMultiattack?.[budget.attacksMade];
   if (required && weapon.name !== required) return "Next Multiattack strike: "+required+".";
@@ -1632,14 +1666,21 @@ export function weaponTurnReason(battle,actor,weapon) {
 }
 
 export function rollStrike(battle, attacker, target, weapon, options = {}, random = Math.random) {
+  weapon = martialArtsWeapon(attacker,weapon);
   battle=turnView(battle,attacker);
-  assertTurn(battle, attacker);
+  const opening=!battle.round && actorIsUp(attacker) && !incapacitated(attacker) &&
+    !target?.dead && canProvokeKennel(attacker,target) && !options.bonusStrike;
+  if (!opening) assertTurn(battle,attacker);
   validTarget(attacker, target);
   if (attacker.id === target.id) error("Choose a different target.");
   if (charmedBy(attacker,target)) error("This character is charmed by the target.");
   if (handsOccupied(attacker)) error("Dragging occupies your hands. Weapon attacks need a free hand — Drop the creature first.");
   if (!Number.isFinite(weapon.bonus) || !diceTerms(weapon.damage)) error("This action needs a numeric attack bonus and a damage formula.");
+  validateStormElement(attacker,weapon,options.stormElement);
+  const stormReason = stormWeaponReason(attacker,weapon);
+  if (stormReason) error(stormReason);
   const bonusStrike = options.bonusStrike;
+  let stormExtra = 0;
   if (bonusStrike) {
     if (options.kiFueled) {
       if(!hasFeature(attacker,"Ki-Fueled Attack") || !battle.kiAction) error("Spend ki as part of your action before using Ki-Fueled Attack.");
@@ -1650,7 +1691,7 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
       if (!battle.flurry && (!attacker.classRules?.unarmoredMonk || !battle.martialAttack)) error("Use the Attack action with a monk weapon first.");
     }
     if (!battle.flurry && battle.bonusUsed) error("This token has used its bonus action.");
-  } else {
+  } else if (!opening) {
     if (battle.action && battle.action !== "attack") error("This token has used its action.");
     if (!attacksLeft(battle,attacker)) error("This token has used its attacks.");
     const blocked = weaponTurnReason(battle,attacker,weapon);
@@ -1675,9 +1716,10 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   if (bonusStrike) {
     if (battle.flurry && !options.kiFueled) battle.flurry -= 1;
     else battle.bonusUsed = true;
-  } else {
+  } else if (!opening) {
     battle.action = "attack";
-    battle.attacksMade += 1;
+    stormExtra = weapon.stormcharged ? Math.max(0,attacksLeft(battle,attacker)-1) : 0;
+    battle.attacksMade += 1+stormExtra;
     if (!isAstralArm(weapon)) battle.astralOnly = false;
     if (weapon.monkWeapon || weapon.unarmed) battle.martialAttack = true;
   }
@@ -1685,11 +1727,13 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
     delete attacker.bladesong;
     log(battle,attacker.name+"’s Bladesong ends after using a weapon with two hands.");
   }
-  return resolveWeaponRoll(battle,attacker,target,weapon,options,random);
+  return resolveWeaponRoll(battle,attacker,target,weapon,{...options,stormExtra},random);
 }
 
 function resolveWeaponRoll(battle, attacker, target, weapon, options, random) {
-  weapon=weaponProperties(weapon);
+  weapon=martialArtsWeapon(attacker,weaponProperties(weapon));
+  spendStormAttack(attacker,weapon);
+  if (weapon.stormLoud && !silenceBetween(battle,attacker,attacker)) log(battle,weapon.name+" booms audibly within 300 ft.");
   if(attacker.classRules?.unarmoredMonk && (weapon.monkWeapon || weapon.unarmed)) {
     const dice=diceTerms(weapon.damage)?.filter(term=>term.faces);
     if(dice?.length===1 && dice[0].count===1 && dice[0].sign===1 && attacker.classRules.martialDie>dice[0].faces) {
@@ -1734,6 +1778,7 @@ export function applyAttackRiders(battle,attacker,target,{weapon,ranged=false,sp
 }
 
 function weaponRoll(battle, attacker, target, weapon, options, random) {
+  noteKennelAttack(battle,attacker,target);
   weapon = weaponProperties(weapon);
   const distance = distanceFt(attacker,target);
   const ranged = Boolean(weapon.normalRange);
@@ -1759,7 +1804,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   if (recklessMark?.round === battle.round && !options.reaction && !ranged && usesStrength(attacker,weapon)) mode.advantage = true;
   mode.disadvantage ||= ranged && distance > weapon.normalRange;
   // Archery applies to ranged weapons, not to thrown melee weapons used at range.
-  const attackBonus = weapon.bonus + (weapon.rangedWeapon && hasFeature(attacker,"Archery") ? 2 : 0);
+  const attackBonus = weapon.bonus + (weapon.rangedWeapon && !weapon.archeryIncluded && hasFeature(attacker,"Archery") ? 2 : 0);
   const roll = d20(attackBonus, {...mode, random,label:"Attack roll"});
   // Rage upkeep: attacking a hostile creature counts whether or not the attack lands.
   const rageMark = rageEntry(attacker);
@@ -1814,13 +1859,50 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   let prone;
   log(battle, attacker.name + " · " + weapon.name + " vs " + target.name + " — " + roll.breakdown + " = " + roll.total +
     (critical ? ", critical hit." : hit ? ", hit." : ", miss."));
+  const storm = stormRider(battle,attacker,target,weapon,{hit,critical,blocked:diverted,element:options.stormElement,random});
+  if (!hit && storm) {
+    const parts=[storm];
+    let breakdown=storm.breakdown;
+    if (distance<=30 && attacker.thundersmith.upgrades.includes("blast-radius")) {
+      const base=rollDice(weapon.damage,{random,label:"Blast Radius"});
+      parts.push({type:weapon.type,amount:Math.floor(base.total/2)});
+      breakdown+=" + Blast Radius "+base.breakdown+" halved";
+      for (const rider of weapon.damageRiders ?? []) {
+        const extra=rollDice(rider.formula,{random,label:"Blast Radius"});
+        parts.push({type:rider.type ?? weapon.type,amount:Math.floor(extra.total/2)});
+      }
+    }
+    damage=recordDamage(battle,target,parts.reduce((sum,part)=>sum+part.amount,0),parts.length===1 ? storm.type : null,
+      breakdown,false,random,attacker,{damageParts:parts,attack:true,magical:true,map:options.map});
+  }
   if (hit) {
+    if (weapon.stormHarpoon && !Object.hasOwn(attacker.stormHarpoon ?? {},"target")) {
+      attacker.stormHarpoon={target:target.id};
+      log(battle,target.name+" is caught by the harpoon.");
+    }
     const retaliation = !ranged && target.tempHp > 0 ? target.agathys : null;
     // Great Weapon Fighting rerolls 1s and 2s on the weapon's own damage dice, never on riders.
     const greatWeapon = !ranged && !weapon.spellAttack && (weapon.twoHanded || weapon.versatile) && hasFeature(attacker,"Great Weapon Fighting");
     const raw = rollDice(weapon.damage,{doubleDice:critical,random,label:"Damage",rerollLow:greatWeapon ? 2 : 0});
     let totalDamage = raw.total;
     let breakdown = raw.breakdown;
+    const extraTypes = [];
+    if (storm) {
+      extraTypes.push({type:storm.type,amount:storm.amount});
+      breakdown += " + "+storm.breakdown;
+    }
+    if (options.stormExtra) {
+      const extra=rollDice(3*options.stormExtra+"d6",{doubleDice:critical,random,label:"Stormcharged"});
+      extraTypes.push({type:weapon.stormDamageType,amount:extra.total});
+      breakdown+=" + "+extra.breakdown;
+    }
+    for (const rider of weaponDamageRiders(attacker,weapon)) {
+      if (roll.kept < (rider.natural ?? 1) || !diceTerms(rider.formula)) continue;
+      const extra = rollDice(rider.formula,{doubleDice:critical,random,label:weapon.name+" · extra damage"});
+      if (rider.type && rider.type !== weapon.type) extraTypes.push({type:rider.type,amount:extra.total});
+      else totalDamage += extra.total;
+      breakdown += " + "+extra.breakdown+(rider.type ? " "+rider.type : "");
+    }
     const rider = options.maneuver !== "precision" && weaponManeuvers(attacker).find(({id})=>id===options.maneuver);
     if (options.reactionManeuver) {
       const extra = rollDice("1d"+superiorityFaces(attacker),{doubleDice:critical,random,label:options.reactionManeuver});
@@ -1888,6 +1970,8 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
         breakdown += " + Rage "+rageBonus;
       }
     }
+    const damageParts = extraTypes.length ? [{type:weapon.type,amount:totalDamage},...extraTypes] : null;
+    if (damageParts) totalDamage = damageParts.reduce((sum,part)=>sum+part.amount,0);
     if (ranged && !weapon.spellAttack && hasFeature(target,"Deflect Missiles") && !target.reactionUsed && !incapacitated(target)) {
       const bonus=(target.ability.dex ?? 0)+(target.classRules.levels.Monk ?? 0);
       const reduction = rollDice("1d10"+(bonus>=0 ? "+" : "")+bonus,{random,label:"Deflect Missiles"}).total;
@@ -1903,8 +1987,18 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       target.reactionUsed = true;
       log(battle,target.name+" uses Uncanny Dodge to halve the attack’s damage.");
     }
-    damage = recordDamage(battle,target,totalDamage,weapon.type,breakdown,critical,random,attacker,
-      {attack:true,meleeAttack:!ranged,magical:weapon.magical || weapon.spellAttack || weapon.unarmed && hasFeature(attacker,"Ki-Empowered Strikes"),silvered:weapon.silvered,adamantine:weapon.adamantine,map:options.map});
+    if (damageParts) {
+      const rolled = damageParts.reduce((sum,part)=>sum+part.amount,0);
+      let cumulative = 0, accounted = 0;
+      for (const part of damageParts) {
+        cumulative += part.amount;
+        const share = rolled ? Math.floor(cumulative*totalDamage/rolled) : 0;
+        part.amount = share-accounted;
+        accounted = share;
+      }
+    }
+    damage = recordDamage(battle,target,totalDamage,damageParts ? null : weapon.type,breakdown,critical,random,attacker,
+      {damageParts,attack:true,meleeAttack:!ranged,magical:weapon.magical || weapon.spellAttack || weapon.unarmed && hasFeature(attacker,"Ki-Empowered Strikes"),silvered:weapon.silvered,adamantine:weapon.adamantine,map:options.map});
     if (weapon.poisonSave && actorIsUp(target)) {
       const {dc,damage:expression} = weapon.poisonSave;
       const save = savingThrow(target,"con",{battle,random});
@@ -1977,7 +2071,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   }
   recordAction(battle,attacker,{
     action:weapon.name, target:target.name, roll:roll.breakdown, total:roll.total,blocked:!hit && armorClass(target)>=16,
-    outcome:critical ? "Critical hit" : hit ? "Hit" : "Miss", damage, type:weapon.type, prone, reaction:options.reaction,
+    outcome:critical ? "Critical hit" : hit ? "Hit" : storm ? "Miss · Devastating Blasts" : "Miss", damage, type:!hit && storm ? storm.type : weapon.type, prone, reaction:options.reaction,
   });
   if (!hit && !ranged && !diverted) considerRiposte(battle,target,attacker,options.map,random);
   return {roll, hit, critical};
@@ -2056,7 +2150,17 @@ export function spendCast(battle,caster,level,slotLevel,timing,usage,slotPool) {
   else if (level && !usage) castingPool(caster,slotLevel,slotPool).current -= 1;
 }
 
+function requireSpellItem(caster,spell,slotLevel) {
+  const itemOwner=spell.castUsage?.itemOnly;
+  const itemId = spell.castUsage?.itemId;
+  if(itemOwner && (slotLevel!==0 || !(itemId ? carriesSpellItem(caster,itemId) :
+      itemOwner==='vernalbloom' ? hasVernalbloom(caster) : hasHestiasFury(caster)))) {
+    error("Cast this spell through "+(spell.grantedBy ?? (itemOwner==='vernalbloom' ? vernalbloomName : hestiaName))+".");
+  }
+}
+
 export function recordSpell(battle,caster,spell,slotLevel,options={}) {
+  requireSpellItem(caster,spell,slotLevel);
   battle=turnView(battle,caster);
   if (!spell.reference || spell.edition !== "2014" || spell.customUse) error("Use the table ruling for this custom or revised spell.");
   if (!["action","bonus","reaction"].includes(spell.timing)) error("Resolve the longer casting time at the table.");
@@ -2119,6 +2223,7 @@ export function seekSpellAttack(battle,caster,result,armor,attempt,random) {
 }
 
 function rangedSpellAttack(battle,caster,target,effect,expression,options,random) {
+  noteKennelAttack(battle,caster,target);
   const distance = distanceFt(options.delivery ?? caster,target);
   const mode = attackMode(battle,caster,target,options,!options.delivery,distance);
   const result = d20(caster.spellAttack,{...mode,random,label:"Spell attack"});
@@ -2298,10 +2403,35 @@ function exhaleBreath(battle,caster,options,random) {
 }
 
 export function castSpell(battle,caster,target,spell,slotLevel,options = {},random = Math.random) {
+  let passenger, passengerSpot;
+  if (spell.stormPower) {
+    const config = caster.thundersmith;
+    if (!caster.stormforge?.attuned || caster.wildShape || !config?.upgrades.includes(spell.stormPower)) error("Attune a Stormforged Weapon with this upgrade.");
+    if (spell.stormPower==="silencer" && slotLevel!==2) error("Silencer requires a 2nd-level spell slot.");
+    if (spell.stormPower==="jump") {
+      if (slotLevel!==0 || battle.round && !thundermongerReady(caster)) error("Thunder Jump requires a ready Thundermonger charge.");
+      if (!options.square || !canSee(battle,caster,options.square,options.map)) error("Choose a destination you can see.");
+      if (options.jumpPassenger) {
+        passenger=battle.actors.find(actor=>actor.id===options.jumpPassenger && actor!==caster && sameParty(actor,caster) &&
+          actorIsUp(actor) && occupies(actor) && distanceFt(actor,caster)<=5 && sizeRank(actor)<=sizeRank(caster));
+        if (!passenger) error("Choose an adjacent ally of your size or smaller.");
+        const destination={...caster,...options.square};
+        const arrived={...battle,actors:battle.actors.map(actor=>actor===caster ? destination : actor)};
+        const step=tokenSize(caster);
+        const reach=step+tokenSize(passenger);
+        for (let y=destination.y-reach; y<destination.y+reach && !passengerSpot; y++) {
+          for (let x=destination.x-reach; x<destination.x+reach; x++) {
+            const square={...passenger,x,y};
+            if (distanceFt(square,destination)<=5 && canStand(arrived,passenger,x,y,options.map)) {passengerSpot={x,y};break;}
+          }
+        }
+        if (!passengerSpot) error("Leave an open space beside the destination for your ally.");
+      }
+    }
+  }
   const shapeReason = spell.key === "exhale dragons breath" && condition(caster,"Dragon’s Breath") ? "" : wildShapeCastReason(caster,spell);
   if (shapeReason) error(shapeReason);
-  const itemOwner=spell.castUsage?.itemOnly;
-  if(itemOwner && (slotLevel!==0 || !(itemOwner==='vernalbloom' ? hasVernalbloom(caster) : hasHestiasFury(caster)))) error("Cast this spell through "+(itemOwner==='vernalbloom' ? vernalbloomName : hestiaName)+".");
+  requireSpellItem(caster,spell,slotLevel);
   if (handsOccupied(caster) && spellNeedsHands(spell) && !(options.metamagic === "subtle" && spell.components && !spell.components.m)) error("Dragging occupies your hands. Spells with Somatic or Material components cannot be cast — verbal-only spells still work.");
   battle=turnView(battle,caster);
   const usage = spell.castUsage && slotLevel === 0 ? spell.castUsage : undefined;
@@ -2334,12 +2464,37 @@ export function castSpell(battle,caster,target,spell,slotLevel,options = {},rand
     const count=runtime?spellTargetCount(runtime,caster.level,rank):1;
     const targets=[...new Set((options.targets??[]).filter(Boolean))].filter(entry=>entry!==target).slice(0,count-1);
     const wallEnd=shaped&&needsEndpoint(shaped)?options.end:undefined;
+    const departure = spell.stormPower==="jump" ? {...caster} : null;
+    const jumpUses = departure ? caster.resources?.[usage?.resource]?.current : null;
     return withActionEvent(battle,caster,{action:runtime?.exhale?"Exhale Dragon’s Breath":spell.name,kind:"spell",target:target?.name,targetActor:target?.id,
       spellLevel:usage ? spell.level : slotLevel,spellReference:spell.reference || spell.key,
       ...spellVisualEvent(visual,origin,target,{square:runtime?.self?null:options.square,end:wallEnd,length,diameter,targets}),
       ...(Number.isFinite(shotFeet)?{attackDistance:shotFeet}:{}),
       ...(runtime?.teleport&&visual?.url?{visualDeparture:{x:caster.x,y:caster.y,creatureSize:creatureSize(caster)}}:{})},
-      () => resolveSpell(battle,caster,target,spell,usage ? spell.level : slotLevel,options,random,usage));
+      () => {
+        const result=resolveSpell(battle,caster,target,spell,usage ? spell.level : slotLevel,options,random,usage);
+        if (departure && caster.resources?.[usage?.resource]?.current < jumpUses) {
+          if (battle.round) caster.thundermongerSpent=true;
+          if (caster.x!==departure.x || caster.y!==departure.y) {
+            if (passengerSpot) {
+              placeToken(battle,passenger,passengerSpot.x,passengerSpot.y,options.map);
+              log(battle,passenger.name+" comes along on Thunder Jump.");
+            }
+            const nearby=battle.actors.filter(entry=>entry!==caster && actorIsUp(entry) && occupies(entry) &&
+              distanceFt(departure,entry)<=10 && !silenceBetween(battle,departure,entry));
+            if (nearby.length) {
+              const damage=rollDice("3d10",{random,label:"Thunder Jump · departure"});
+              for (const entry of nearby) {
+                const save=savingThrow(entry,"con",{battle,random});
+                log(battle,entry.name+" Constitution save "+save.total+" vs DC "+caster.spellDC+".");
+                recordDamage(battle,entry,save.total>=caster.spellDC ? Math.floor(damage.total/2) : damage.total,
+                  "thunder",damage.breakdown,false,random,departure,{spell:true,magical:true,map:options.map});
+              }
+            }
+          }
+        }
+        return result;
+      });
   } finally {Object.assign(caster,original);}
 }
 

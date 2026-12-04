@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {
-  applyDamage, canTakeTurn, currentActor, endTurn, makeActor, movementGroup, newBattle,
+  applyDamage, canTakeTurn, castSpell, currentActor, endTurn, makeActor, movementGroup, newBattle, rollStrike,
   sharedTurnGroup, speedOf, startInitiative, turnView,
 } from "../dist/combat.mjs";
 import { runEnemyTurns } from "../dist/enemy-turn.mjs";
@@ -12,10 +12,10 @@ import {
   MEAT_COST_SP,
   MEAT_NAME,
   POLE_ID,
-  betrayKennelPack,
+  provokeKennelPack,
+  resolveKennelAttack,
   buyScrapMeat,
   calmKennelWolves,
-  checkKennelApproach,
   followKennelAllies,
   freeKennelWolves,
   hasScrapMeat,
@@ -93,23 +93,64 @@ assert.ok(actions.some((entry) => entry.id === "kennel-free"));
 assert.ok(!actions.some((entry) => entry.id === "kennel-pet"));
 
 // Fail calm → alert den + agitate + action event with dice
+const scoutStart={x:goblin.x,y:goblin.y};
 const fail = calmKennelWolves(battle, map, hero, { random: () => 0 });
 assert.equal(fail.success, false);
 assert.equal(battle.story.kennel.agitated, true);
 assert.equal(battle.story.kennel.alerted, true);
 assert.equal(goblin.side, "hostile");
-assert.match(fail.status, /fail/i);
+assert.match(fail.status, /one attempt remains/i);
+assert.equal(battle.flags.cragmaw_wolves_failed_checks,1);
+assert.equal(battle.round,0,"The first failure leaves time to retry");
+assert.ok(wolves.every(wolf=>wolf.chained && wolf.side==="neutral"));
+assert.notDeepEqual({x:goblin.x,y:goblin.y},scoutStart,"A scout walks toward the kennel");
+assert.ok(battle.actionEvents.some(event=>event.actor===goblin.id && event.kind==="move" && event.path.length));
 assert.ok(fail.toast?.name);
 assert.ok(battle.actionEvents?.some((event) =>
   event.action === "Animal Handling" && event.outcome === "Fail" && event.rolls?.length),
   "failed calm records visible roll event");
 
-// Approach while agitated starts a fight
-hero.x = wolves[0].x; hero.y = wolves[0].y;
-const engaged = checkKennelApproach(battle, map, hero, () => 0.5);
-assert.ok(engaged, "agitated approach engages");
-assert.ok(battle.round, "initiative starts");
-assert.ok(wolves.every((wolf) => wolf.side === "hostile" || wolf.kennelAlly));
+// Reloading or switching characters keeps the single retry, including for pre-counter saves.
+for (const legacy of [false, true]) {
+  const reopened=JSON.parse(JSON.stringify(battle));
+  if (legacy) {
+    delete reopened.flags;
+    delete reopened.story.kennel.failedChecks;
+  }
+  const ally=makeActor({id:"other-hero",name:"Other hero",side:"party",hp:20,x:hero.x,y:hero.y+1,
+    items:[{name:MEAT_NAME,quantity:1}]});
+  reopened.actors.push(ally);
+  const retry=kennelActions(reopened,map,ally).find(action=>action.id==="kennel-calm");
+  assert.match(retry.label,/last chance/i);
+  assert.ok(kennelActions(reopened,map,ally).some(action=>action.id==="kennel-calm-meat"));
+  const breakout=calmKennelWolves(reopened,map,ally,{useMeat:true,random:()=>0});
+  assert.equal(breakout.success,false);
+  assert.equal(breakout.engage,true);
+  assert.match(breakout.status,/snap their ropes/i);
+  assert.equal(reopened.flags.cragmaw_wolves_failed_checks,2);
+  assert.ok(reopened.actors.filter(actor=>actor.kennelWolf).every(wolf=>!wolf.chained && wolf.side==="hostile" && reopened.order.includes(wolf.id)));
+  assert.ok(reopened.order.includes(goblin.id),"The alerted scout joins initiative");
+  assert.equal(ally.items.length,0);
+  reopened.round=0;
+  assert.ok(!kennelActions(reopened,map,ally).some(action=>action.id.startsWith("kennel-calm")));
+  assert.throws(()=>calmKennelWolves(reopened,map,ally,{random:()=>assert.fail("A third attempt rolled")}),/no longer tethered|both attempts/);
+}
+
+// An alert carries through the cave, but reinforcements still need a route.
+const blocked=setup();
+blocked.battle.wallData.walls.push({x1:8,y1:0,x2:8,y2:blocked.map.rows});
+const blockedStart={x:blocked.goblin.x,y:blocked.goblin.y};
+calmKennelWolves(blocked.battle,blocked.map,blocked.hero,{random:()=>0});
+assert.equal(blocked.goblin.alerted,true);
+assert.deepEqual({x:blocked.goblin.x,y:blocked.goblin.y},blockedStart);
+
+// Success on the second try calms the wolves. The goblins still heard the first failure.
+const retrySetup=setup();
+calmKennelWolves(retrySetup.battle,retrySetup.map,retrySetup.hero,{random:()=>0});
+const recovered=calmKennelWolves(retrySetup.battle,retrySetup.map,retrySetup.hero,{random:()=>.99});
+assert.equal(recovered.success,true);
+assert.equal(retrySetup.battle.story.kennel.alerted,true);
+assert.ok(retrySetup.wolves.every(wolf=>wolf.chained && wolf.side==="neutral"));
 
 // Reset for success path
 const calmSetup = setup();
@@ -151,7 +192,7 @@ assert.ok(
 );
 
 // Betraying one wolf turns the whole pack hostile
-const betrayal = betrayKennelPack(calmSetup.battle, calmSetup.map, calmSetup.hero, calmSetup.wolves[0], () => 0.5);
+const betrayal = provokeKennelPack(calmSetup.battle, calmSetup.map, calmSetup.hero, calmSetup.wolves[0], () => 0.5);
 assert.ok(betrayal);
 assert.equal(calmSetup.battle.story.kennel.betrayed, true);
 assert.equal(calmSetup.battle.story.kennel.befriended, false);
@@ -164,6 +205,50 @@ calmKennelWolves(flagSetup.battle, flagSetup.map, flagSetup.hero, { random: () =
 petKennelWolves(flagSetup.battle, flagSetup.map, flagSetup.hero);
 applyDamage(flagSetup.battle, flagSetup.wolves[1], 3, "slashing", false, Math.random, flagSetup.hero);
 assert.equal(flagSetup.battle.kennelBetrayal?.victimId, flagSetup.wolves[1].id);
+
+// Committing a miss against a neutral wolf starts combat and focuses the whole pack on the attacker.
+const missPack=setup();
+const target=missPack.wolves[0];
+const archer={name:"Shortbow",bonus:0,damage:"1d6",normalRange:80};
+const missed=rollStrike(missPack.battle,missPack.hero,target,archer,{map:missPack.map},()=>0);
+assert.equal(missed.hit,false);
+assert.equal(target.hp,target.maxHp);
+resolveKennelAttack(missPack.battle,missPack.map,()=>0);
+assert.equal(missPack.battle.kennelAggro,missPack.hero.id);
+assert.ok(missPack.battle.round);
+assert.ok(missPack.wolves.every(wolf=>!wolf.chained && wolf.side==="hostile" && missPack.battle.order.includes(wolf.id)));
+assert.equal(missPack.battle.story.kennel.alerted,true);
+
+// A missed attack spell also breaks a bond, with no HP change required.
+const spellPack=setup();
+calmKennelWolves(spellPack.battle,spellPack.map,spellPack.hero,{random:()=>.99});
+petKennelWolves(spellPack.battle,spellPack.map,spellPack.hero);
+spellPack.hero.spellAttack=0;
+const spellWolf=spellPack.wolves[0];
+castSpell(spellPack.battle,spellPack.hero,spellWolf,{name:"Fire Bolt",key:"fire bolt",level:0,edition:"2014"},0,{map:spellPack.map},()=>0);
+assert.equal(spellWolf.hp,spellWolf.maxHp);
+assert.ok(spellPack.battle.actionEvents.some(event=>event.targetActor===spellWolf.id && event.outcome==="Miss"));
+resolveKennelAttack(spellPack.battle,spellPack.map,()=>0);
+assert.ok(spellPack.wolves.every(wolf=>!wolf.kennelAlly && wolf.side==="hostile"));
+
+// Invalid attacks cannot provoke the pack.
+const blockedStrike=setup();
+assert.throws(()=>rollStrike(blockedStrike.battle,blockedStrike.hero,blockedStrike.wolves[0],archer,
+  {map:blockedStrike.map,cover:"full"},()=>0),/Full cover/);
+assert.equal(resolveKennelAttack(blockedStrike.battle,blockedStrike.map),null);
+assert.equal(blockedStrike.battle.round,0);
+
+// On their turn wolves pursue the attacker even when another living hero is closer.
+const focused=setup();
+const hunter=focused.wolves[0];
+Object.assign(hunter,{x:5,y:5,initiative:40});
+Object.assign(focused.hero,{x:8,y:5,initiative:10});
+const bystander=makeActor({id:"closer",name:"Closer hero",side:"party",hp:30,maxHp:30,x:5,y:6,initiative:0});
+focused.battle.actors=[focused.hero,hunter,bystander];
+provokeKennelPack(focused.battle,focused.map,focused.hero,hunter,()=>0);
+runEnemyTurns(focused.battle,focused.map,()=>.9);
+assert.ok(focused.battle.actionEvents.some(event=>event.actor===hunter.id && event.targetActor===focused.hero.id));
+assert.equal(bystander.hp,30);
 
 const freeCalm = setup();
 calmKennelWolves(freeCalm.battle, freeCalm.map, freeCalm.hero, { random: () => 0.99 });

@@ -1,33 +1,22 @@
 /** Cragmaw kennel (area 021): tether rock, Animal Handling, free / befriend, alert east den. */
 
-import { addInspiration, actorIsUp, canStand, d20, distanceFt, joinInitiative, log, occupies, keyAt, previewMovement } from "./combat.mjs";
+import { addInspiration, actorIsUp, approachPath, canStand, d20, distanceFt, exploreToken, joinInitiative, log, occupies, keyAt, previewMovement, speedOf } from "./combat.mjs";
 import { actorCells } from "./actor-space.mjs";
 import { regionCells } from "./encounters.mjs";
 import { mapFloor } from "./map-walls.mjs";
 import { syncRewardSheets } from "./world-interactions.mjs";
 import { normalizeFeature, markerFromFeature, setFeatureState, syncMarkerForFeature } from "./room-features.mjs";
-import { actorPartyId } from "./parties.mjs";
-import { engageEnemy } from "./exploration.mjs";
+import { actorPartyId, isPlayerCharacter } from "./parties.mjs";
+import { engageEnemy, noticesEnemy } from "./exploration.mjs";
 import { withActionEvent, recordAction } from "./action-events.mjs";
 
-export const KENNEL_REGION = "021";
-export const ALERT_REGION = "034"; // Goblin den east of the kennel
-/** Stable id kept for saves; visual is the tether rock. */
-export const POLE_ID = "LMoP|1ab|021|chain-pole";
+import {KENNEL_REGION, ALERT_REGION, POLE_ID, KENNEL_LAYOUT, CALM_DC, MEAT_NAME,
+  MEAT_COST_SP, FOLLOW_DISTANCE_FT} from './adventure-library/lmop/cragmaw-hideout.mjs';
+import {cragmawProgress, markCragmawProgress} from './cragmaw-progress.mjs';
+export {KENNEL_REGION, ALERT_REGION, POLE_ID, KENNEL_LAYOUT, CALM_DC, MEAT_NAME, MEAT_COST_SP, FOLLOW_DISTANCE_FT};
 export const ROCK_ASSET = "assets/kennel/tether-rock.png";
-/**
- * Board layout stamp.
- * 1 = one square west of rock-art (old intended).
- * 2 = mistaken second west shift — corrected in 3.
- * 3 = back to the one-west cell.
- * 4 = one square east of that (rope/wolves on the adventure rock-art cell).
- */
-export const KENNEL_LAYOUT = 4;
-export const CALM_DC = 15;
-export const MEAT_NAME = "Scrap meat";
-export const MEAT_COST_SP = 2;
-export const FOLLOW_DISTANCE_FT = 15;
 
+const CALM_ATTEMPTS = 2;
 const fail = (message) => { throw new Error(message); };
 
 export function isCragmawHideout(map) {
@@ -46,6 +35,13 @@ export function kennelStory(battle) {
     layout: 0,
   };
   return battle.story.kennel;
+}
+
+function failedCalmChecks(battle) {
+  const stored=battle.flags?.cragmaw_wolves_failed_checks ?? battle.story?.kennel?.failedChecks;
+  if (Number.isInteger(stored)) return stored;
+  // Existing saves used agitation as the outcome of a single failed check.
+  return cragmawProgress(battle,"cragmaw_wolves_agitated") ? 1 : 0;
 }
 
 function canSeatKennel(map, battle, x, y, occupied = null) {
@@ -148,6 +144,7 @@ function markWolvesChained(battle) {
   for (const wolf of kennelWolves(battle)) {
     wolf.kennelWolf = true;
     wolf.origin ??= KENNEL_REGION;
+    if (wolf.dead || wolf.hp<=0) continue;
     if (wolf.side === "party" || wolf.kennelAlly) continue;
     if (!kennelStory(battle).freed) {
       wolf.chained = true;
@@ -234,13 +231,16 @@ function rockVisualFields(target = {}) {
 
 /** Seed invisible tether + chain state after the hideout scene populates. */
 export function seedKennelWolves(map, battle) {
-  if (!isCragmawHideout(map)) return;
-  kennelStory(battle);
-  markWolvesChained(battle);
+  if (!isCragmawHideout(map) || !map.regions?.some(region=>region.id===KENNEL_REGION)) return;
+  const story=kennelStory(battle);
+  const newWolves=kennelWolves(battle).some(wolf=>actorIsUp(wolf) && (!wolf.kennelWolf || !Object.hasOwn(wolf,'chained')));
+  if (newWolves) markWolvesChained(battle);
   battle.features ??= [];
   battle.markers ??= [];
   const existingPole = battle.features.find((feature) => feature.id === POLE_ID);
   if (existingPole) {
+    const needsLayout=(story.layout ?? 0)<KENNEL_LAYOUT || !Number.isInteger(existingPole.x) || newWolves;
+    if (!needsLayout) return;
     rockVisualFields(existingPole);
     if (!Number.isInteger(existingPole.x)) {
       const cell = placePoleInKennel(map, battle);
@@ -283,7 +283,7 @@ function syncPoleMarker(battle) {
     feature.truthText = "The pack is free and loyal.";
   } else if (story.freed) {
     feature.surfaceText = "An empty rock. The ropes hang loose.";
-    feature.truthText = "The kennel ropes have been opened.";
+    feature.truthText = failedCalmChecks(battle)>=CALM_ATTEMPTS ? "The wolves tore through their ropes." : "The kennel ropes are loose.";
     setFeatureState(feature, "resolved");
   } else if (story.befriended) {
     feature.surfaceText = "The wolves wait by the rock, watching the party.";
@@ -293,7 +293,7 @@ function syncPoleMarker(battle) {
     feature.truthText = "The pack is calm. You could free them or try to befriend them.";
   } else if (story.agitated) {
     feature.surfaceText = "The wolves snarl at the ropes, ready to lunge.";
-    feature.truthText = "The pack is agitated. Getting close may provoke an attack.";
+    feature.truthText = "One chance remains to calm the pack. Another failure will break the ropes.";
   } else {
     feature.surfaceText = "A scarred rock anchors short ropes. Three wolves strain against the rings.";
     feature.truthText = "The kennel rock holds the pack. Calm them, free them, or leave them tethered.";
@@ -330,8 +330,10 @@ export function kennelActions(battle, map, actor) {
   const wolves = kennelWolves(battle);
   if (!wolves.length && story.freed) return [];
   const actions = [];
-  if (!story.calmed && !story.freed && !story.betrayed && wolves.some((wolf) => wolf.chained)) {
-    actions.push({ id: "kennel-calm", label: "Calm the wolves (Animal Handling)" });
+  if (!story.calmed && !story.freed && !story.betrayed &&
+      failedCalmChecks(battle)<CALM_ATTEMPTS && wolves.some((wolf) => wolf.chained)) {
+    const retry=failedCalmChecks(battle)>0;
+    actions.push({ id: "kennel-calm", label: retry ? "Last chance to calm the wolves" : "Calm the wolves (Animal Handling)" });
     if (hasScrapMeat(actor)) {
       actions.push({ id: "kennel-calm-meat", label: "Offer scrap meat (adv. Animal Handling)" });
     }
@@ -345,20 +347,33 @@ export function kennelActions(battle, map, actor) {
   return actions;
 }
 
-export function alertEastDen(battle, map) {
+export function alertEastDen(battle, map, investigatorTarget = null) {
+  if (!isCragmawHideout(map)) return false;
   const story = kennelStory(battle);
   if (story.alerted) return;
-  story.alerted = true;
-  let counted = 0;
-  for (const goblin of battle.actors.filter((actor) =>
-    actor.origin === ALERT_REGION && actor.side !== "party" && !actor.dead && actor.hp > 0)) {
+  markCragmawProgress(battle,"cragmaw_wolves_alerted",true);
+  const goblins=battle.actors.filter(actor=>
+    actor.origin===ALERT_REGION && actor.side!=="party" && actorIsUp(actor) && occupies(actor));
+  for (const goblin of goblins) {
     goblin.side = "hostile";
     goblin.alerted = true;
-    counted += 1;
   }
-  log(battle, counted
-    ? "Barking echoes east. Goblins in the den shout and take up weapons."
-    : "The wolves' barking carries into the eastern chamber.");
+  log(battle,goblins.length
+    ? "Barking echoes east. Goblins shout and take up weapons."
+    : "The wolves’ barking echoes through the cave.");
+  if (!investigatorTarget || battle.round) return false;
+  // One scout takes a normal move down a usable route, leaving time for the retry.
+  for (const goblin of goblins) {
+    const route=approachPath(battle,goblin,map,cell=>distanceFt(cell,investigatorTarget)<=10,{budget:Infinity});
+    const step=route?.path.findLast(cell=>cell.cost<=speedOf(goblin) &&
+      canStand(battle,goblin,cell.x,cell.y,map) &&
+      !noticesEnemy(battle,map,investigatorTarget,{...goblin,x:cell.x,y:cell.y}));
+    if (!step) continue;
+    exploreToken(battle,goblin,step.x,step.y,map);
+    log(battle,"Footsteps hurry from the eastern den toward the kennel.");
+    return true;
+  }
+  return false;
 }
 
 function setWolvesHostile(battle) {
@@ -392,23 +407,26 @@ function befriendWolves(battle, actor) {
     delete wolf.resolveDeath;
     if (battle.controllers) delete battle.controllers[wolf.id];
   }
-  kennelStory(battle).befriended = true;
-  kennelStory(battle).calmed = true;
+  markCragmawProgress(battle,"cragmaw_wolves_befriended",true);
+  markCragmawProgress(battle,"cragmaw_wolves_calmed",true);
   log(battle, actor.name + " wins the pack's trust. The wolves follow and fight beside the party.");
 }
 
 /**
  * Animal Handling to calm the pack. Meat grants advantage and is consumed on the attempt.
- * Failure agitates the wolves and alerts the goblin den to the east (034).
+ * The first failure alerts the den. The second breaks the ropes and starts combat.
  * Always records a visible action/dice event like combat checks.
  */
 export function calmKennelWolves(battle, map, actor, { useMeat = false, random = Math.random } = {}) {
+  if (battle.round) fail("You can only try to calm the wolves outside combat.");
   if (!nearKennel(actor, battle, map)) fail("Move closer to the kennel first.");
   const story = kennelStory(battle);
   if (story.calmed) fail("The wolves are already calm.");
   if (story.freed) fail("The wolves are no longer tethered here.");
   if (story.betrayed) fail("The pack will not trust you again.");
-  const wolves = kennelWolves(battle).filter((wolf) => wolf.chained);
+  const failures=failedCalmChecks(battle);
+  if (failures>=CALM_ATTEMPTS) fail("The party has used both attempts to calm the wolves.");
+  const wolves = kennelWolves(battle).filter(wolf=>wolf.chained && actorIsUp(wolf) && occupies(wolf));
   if (!wolves.length) fail("There are no tethered wolves left to calm.");
 
   return withActionEvent(battle, actor, {
@@ -430,8 +448,8 @@ export function calmKennelWolves(battle, map, actor, { useMeat = false, random =
       + " — " + roll.breakdown + " = " + roll.total + ".");
 
     if (roll.total >= CALM_DC) {
-      story.calmed = true;
-      story.agitated = false;
+      markCragmawProgress(battle,"cragmaw_wolves_calmed",true);
+      markCragmawProgress(battle,"cragmaw_wolves_agitated",false);
       for (const wolf of wolves) {
         wolf.side = "neutral";
         wolf.calmed = true;
@@ -453,24 +471,28 @@ export function calmKennelWolves(battle, map, actor, { useMeat = false, random =
       };
     }
 
-    story.agitated = true;
-    alertEastDen(battle, map);
+    const failedChecks=failures+1;
+    const brokeFree=failedChecks>=CALM_ATTEMPTS;
+    markCragmawProgress(battle,"cragmaw_wolves_failed_checks",failedChecks);
+    markCragmawProgress(battle,"cragmaw_wolves_agitated");
+    const scout=alertEastDen(battle,map,brokeFree ? null : actor);
+    let engage=false;
+    if (brokeFree) {
+      markCragmawProgress(battle,"cragmaw_wolves_freed");
+      for (const wolf of wolves) wolf.chained=false;
+      setWolvesHostile(battle);
+      const foe=wolves.find(wolf=>actorIsUp(wolf) && occupies(wolf));
+      engage=Boolean(foe && engageEnemy(battle,map,actor,foe,true,random,{surprise:false}));
+    }
     syncPoleMarker(battle);
-    const status = "Fail — the wolves snap and howl! Barking carries east — the den is alerted.";
-    log(battle, status);
-    recordAction(battle, actor, {
-      outcome: "Fail",
-      total: roll.total,
-      dc: CALM_DC,
-      messages: [status],
-    });
-    return {
-      success: false,
-      status,
-      toast: kennelToast("kennel-calm-fail", "Pack agitated", status),
-      roll,
-      engage: false,
-    };
+    const status=brokeFree
+      ? "The wolves snap their ropes and lunge at the party!"
+      : "The wolves howl and strain against the ropes. Their barking carries to the eastern den. " +
+        (scout ? "Footsteps are closing in. " : "") + "One attempt remains.";
+    log(battle,status);
+    recordAction(battle,actor,{outcome:"Fail",total:roll.total,dc:CALM_DC,messages:[status]});
+    return {success:false,status,toast:kennelToast(brokeFree ? "kennel-breakout" : "kennel-calm-fail",
+      brokeFree ? "The pack breaks free" : "Pack agitated",status),roll,engage};
   });
 }
 
@@ -479,7 +501,7 @@ export function freeKennelWolves(battle, map, actor, random = Math.random) {
   if (!nearKennel(actor, battle, map, 5)) fail("Move within 5 feet of the rock or wolves to free them.");
   const story = kennelStory(battle);
   if (story.freed) fail("The ropes are already open.");
-  const wolves = kennelWolves(battle).filter((wolf) => wolf.chained);
+  const wolves = kennelWolves(battle).filter(wolf=>wolf.chained && actorIsUp(wolf) && occupies(wolf));
   if (!wolves.length) fail("No wolves remain on the ropes.");
 
   return withActionEvent(battle, actor, {
@@ -487,7 +509,7 @@ export function freeKennelWolves(battle, map, actor, random = Math.random) {
     kind: "ability",
     target: "Kennel rock",
   }, () => {
-    story.freed = true;
+    markCragmawProgress(battle,"cragmaw_wolves_freed",true);
     for (const wolf of wolves) wolf.chained = false;
     syncPoleMarker(battle);
 
@@ -505,7 +527,7 @@ export function freeKennelWolves(battle, map, actor, random = Math.random) {
       return { status, toast: kennelToast("kennel-free-flee", "Wolves flee", status), engage: false };
     }
 
-    story.agitated = true;
+    markCragmawProgress(battle,"cragmaw_wolves_agitated",true);
     setWolvesHostile(battle);
     alertEastDen(battle, map);
     log(battle, actor.name + " frees the snarling pack — they turn on the party!");
@@ -547,46 +569,59 @@ export function petKennelWolves(battle, map, actor) {
   });
 }
 
-/**
- * Party damage against a befriended wolf permanently breaks the bond.
- * The whole pack turns hostile and attacks.
- */
-export function betrayKennelPack(battle, map, attacker, victim, random = Math.random) {
-  if (!victim?.kennelAlly || !isKennelWolf(victim)) return null;
-  if (!attacker || attacker.side !== "party" || attacker.kennelAlly) return null;
-  const story = kennelStory(battle);
-  if (story.betrayed) return null;
+export function canProvokeKennel(attacker, target) {
+  return isPlayerCharacter(attacker) && isKennelWolf(target) && !target.fled && attacker.id!==target.id;
+}
 
-  story.betrayed = true;
-  story.befriended = false;
-  story.calmed = false;
-  story.agitated = true;
-  const pack = kennelWolves(battle);
+// Record a committed attack before resolving hit or damage. Apply the pack's
+// response after the action so initiative never interrupts a weapon or spell roll.
+export function noteKennelAttack(battle, attacker, target) {
+  if (canProvokeKennel(attacker,target)) {
+    battle.kennelBetrayal={attackerId:attacker.id,victimId:target.id};
+  }
+}
+
+export function resolveKennelAttack(battle, map, random) {
+  const pending=battle.kennelBetrayal;
+  if (!pending) return null;
+  delete battle.kennelBetrayal;
+  const attacker=battle.actors.find(actor=>actor.id===pending.attackerId);
+  const target=battle.actors.find(actor=>actor.id===pending.victimId);
+  return provokeKennelPack(battle,map,attacker,target,random);
+}
+
+export function provokeKennelPack(battle, map, attacker, victim, random = Math.random) {
+  if (!canProvokeKennel(attacker,victim)) return null;
+  const pack=kennelWolves(battle).filter(wolf=>!wolf.fled);
+  const previousTarget=battle.kennelAggro;
+  const alreadyHostile=pack.every(wolf=>wolf.side==="hostile");
+  battle.kennelAggro=attacker.id;
+  if (alreadyHostile && previousTarget===attacker.id && battle.round) return null;
+  const wasBonded=kennelStory(battle).befriended;
+  if (wasBonded) markCragmawProgress(battle,"cragmaw_wolves_betrayed");
+  markCragmawProgress(battle,"cragmaw_wolves_befriended",false);
+  markCragmawProgress(battle,"cragmaw_wolves_calmed",false);
+  markCragmawProgress(battle,"cragmaw_wolves_agitated");
+  markCragmawProgress(battle,"cragmaw_wolves_freed");
   for (const wolf of pack) {
-    wolf.kennelAlly = false;
-    wolf.chained = false;
-    wolf.side = "hostile";
+    wolf.kennelAlly=false;
+    wolf.chained=false;
+    wolf.side="hostile";
     delete wolf.partyId;
+    delete wolf.calmed;
     if (battle.controllers) delete battle.controllers[wolf.id];
   }
-  alertEastDen(battle, map);
+  alertEastDen(battle,map);
   syncPoleMarker(battle);
-  const status = "The pack's trust is broken! The wolves snarl and turn on the party.";
-  log(battle, status);
-  const foe = pack.find((wolf) => occupies(wolf)) ?? victim;
-  let engaged = false;
-  if (!battle.round && occupies(attacker) && occupies(foe)) {
-    engaged = Boolean(engageEnemy(battle, map, attacker, foe, true, random));
-  } else if (battle.round) {
-    for (const wolf of pack.filter((entry) => occupies(entry) && actorIsUp(entry))) {
-      joinInitiative(battle, wolf, random);
-    }
+  const foe=pack.find(wolf=>actorIsUp(wolf) && occupies(wolf));
+  if (!battle.round && foe) engageEnemy(battle,map,attacker,foe,true,random);
+  if (battle.round) {
+    for (const wolf of pack) joinInitiative(battle,wolf,random);
+    pullAlertedDen(battle,map,random);
   }
-  return {
-    status,
-    toast: kennelToast("kennel-betray", "Bond broken", status),
-    engage: engaged,
-  };
+  const status=(wasBonded ? "The pack's trust is broken! " : "")+"The wolves turn on "+attacker.name+".";
+  log(battle,status);
+  return {status,toast:kennelToast("kennel-provoked","Pack provoked",status)};
 }
 
 /**
@@ -658,25 +693,9 @@ export function buyScrapMeat(battle, actor) {
   return { status: "Bought scrap meat (" + MEAT_COST_SP + " sp). Useful for calming animals." };
 }
 
-/**
- * If the pack is agitated and a hero steps close, the wolves attack (still on ropes).
- * @returns {string|false} engage reason
- */
-export function checkKennelApproach(battle, map, actor, random = Math.random) {
-  if (!isCragmawHideout(map) || !actor || actor.side !== "party" || actor.kennelAlly || battle.round) return false;
-  const story = kennelStory(battle);
-  if (!story.agitated || story.calmed || story.befriended) return false;
-  const wolves = kennelWolves(battle).filter((wolf) => occupies(wolf) && !wolf.kennelAlly);
-  const near = wolves.find((wolf) => distanceFt(actor, wolf) <= 10);
-  if (!near) return false;
-  setWolvesHostile(battle);
-  alertEastDen(battle, map);
-  return engageEnemy(battle, map, actor, near, true, random);
-}
-
 /** Pull alerted den goblins into an open fight. */
 export function pullAlertedDen(battle, map, random = Math.random) {
-  if (!kennelStory(battle).alerted || !battle.round) return;
+  if (!isCragmawHideout(map) || !kennelStory(battle).alerted || !battle.round) return;
   for (const goblin of battle.actors.filter((actor) =>
     actor.origin === ALERT_REGION && actor.side === "hostile" && actorIsUp(actor) && occupies(actor))) {
     joinInitiative(battle, goblin, random);

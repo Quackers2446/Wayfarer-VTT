@@ -17,7 +17,7 @@ const ACTOR_FIELDS = [
 const BATTLE_FIELDS = [
   "round", "turn", "order", "movement", "spent", "classReaction", "enemyInspiration", "playerInspiration", "earlyMovement",
   "sharedEnded", "sharedTurns", "controllers", "log", "truceVotes", "fogEnabled",
-  "showDmArtwork", "rest", "story", "parties", "spellRules", "fogMemory", "fogMemoryByActor", "explored",
+  "showDmArtwork", "rest", "story", "flags", "kennelAggro", "sceneProps", "wallRevision", "parties", "spellRules", "fogMemory", "fogMemoryByActor", "explored",
 ];
 
 const ROOM_FIELDS = ["updatedAt"];

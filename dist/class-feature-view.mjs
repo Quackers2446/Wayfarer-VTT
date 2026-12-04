@@ -32,10 +32,15 @@ export function featureChoiceEditor(character) {
         <label>${escape(cls.name)} level<input type="number" name="class-level-${escape(cls.id)}" min="1" max="20" value="${escape(cls.level)}"></label>
         <label>${escape(cls.subclassTitle)}<select name="class-subclass-${escape(cls.id)}" aria-label="${escape(cls.subclassTitle)}">
           ${option("","Choose a subclass",!cls.subclassId)}
-          ${cls.subclasses.map((entry) => option(entry.id,entry.name+" ("+entry.source+")",entry.id === cls.subclassId)).join("")}
+          ${(cls.subclasses ?? []).map((entry) => option(entry.id,entry.name+" ("+entry.source+")",entry.id === cls.subclassId)).join("")}
         </select></label>
       </div></div>`).join("")}
-    ${details.choices.map((choice) => `<details class="feature-choice"${(choice.remaining || choice.over || choice.invalid?.length) && !choice.optional ? " open" : ""}>
+    ${details.choices.filter(choice => choice.options).map(featureChoiceFields).join("")}
+  </fieldset>`;
+}
+
+export function featureChoiceFields(choice) {
+  return `<details class="feature-choice"${(choice.remaining || choice.over || choice.invalid?.length) && !choice.optional ? " open" : ""}>
       <summary>${escape(choice.label)} <span>${choice.selected.length} / ${choice.count}${choice.minimum ? "+" : ""}${choice.optional ? " optional" : ""}</span></summary>
       ${choice.over ? '<p class="sheet-rules-note">Choose '+choice.count+' options. The imported sheet currently lists '+choice.selected.length+'.</p>' : ""}
       ${choice.invalid?.length ? '<p class="sheet-rules-note">A selected option no longer meets its prerequisites. Remove it or complete the required choices.</p>' : ""}
@@ -55,8 +60,7 @@ export function featureChoiceEditor(character) {
       ${choice.kind === "advancement" || choice.kind === "record" ? `<label>${choice.kind === "advancement" ? "Recorded improvement or feat details" : "Your choice"}
         <input name="feature-note-${escape(choice.id)}" maxlength="300" value="${escape(choice.note)}"
         placeholder="${choice.kind === "advancement" ? "For example, +2 Dexterity, included in the sheet" : "Record the choice described in this feature"}"></label>` : ""}
-    </details>`).join("")}
-  </fieldset>`;
+    </details>`;
 }
 
 export function featureRules(character) {

@@ -1,3 +1,5 @@
+import {stormUpgrades,stormWeapons,thundermongerDice} from "./thundersmith-rules.mjs";
+import {levelUpClasses} from "./character-level-up.mjs";
 import {hasHestiasFury,hestiaName} from './hestias-fury.mjs';
 import {escape, plural, signed, text} from "./format.mjs";
 import {icon} from "./icons.mjs";
@@ -125,17 +127,20 @@ function attackList(attacks) {
   }
   return `<ul class="attack-list">${attacks.map((attack, index) => {
     const description = describe(attack.name);
+    const sourceIndex = attack.sheetIndex ?? index;
     return `<li data-attack-index="${index}">
       <div class="attack-list-item-header">
         <h3>${escape(description.name)}</h3>
-        <div class="attack-list-controls">
-          <button type="button" class="icon-button-small" data-action="edit-attack" data-index="${index}" aria-label="Edit ${escape(description.name)}" title="Edit action">${icon("edit", 14)}</button>
-          <button type="button" class="icon-button-small delete-btn" data-action="delete-attack" data-index="${index}" aria-label="Delete ${escape(description.name)}" title="Delete action">${icon("trash", 14)}</button>
-        </div>
+        ${attack.stormWeapon || attack.stormHarpoon ? "" : `<div class="attack-list-controls">
+          <button type="button" class="icon-button-small" data-action="edit-attack" data-index="${sourceIndex}" aria-label="Edit ${escape(description.name)}" title="Edit action">${icon("edit", 14)}</button>
+          <button type="button" class="icon-button-small delete-btn" data-action="delete-attack" data-index="${sourceIndex}" aria-label="Delete ${escape(description.name)}" title="Delete action">${icon("trash", 14)}</button>
+        </div>`}
       </div>
       ${[attack.bonus, attack.damage].some((value) => value != null && value !== "") ? `<dl>
         ${attack.bonus != null && attack.bonus !== "" ? `<div><dt>Attack</dt><dd>${signed(attack.bonus)}</dd></div>` : ""}
         ${attack.damage ? `<div><dt>Damage</dt><dd>${text(attack.damage)}</dd></div>` : ""}
+        ${(attack.damageRiders ?? []).map(rider=>`<div><dt>Extra damage${rider.natural ? " · natural "+text(rider.natural)+(rider.natural<20 ? "+" : "") : ""}</dt>
+          <dd>${text(rider.formula)}${rider.type ? " "+text(rider.type) : ""}</dd></div>`).join("")}
       </dl>` : ""}
       ${notes(description)}
     </li>`;
@@ -325,7 +330,7 @@ export function fillSheetResults(character, section) {
         const bareName = spell.name.split(" (")[0];
         const homebrewSource = spell.source && (/^HB$/i.test(String(spell.source)) || /^hb\|/i.test(String(spell.source)));
         const keyed = spell.source && spellByKey(String(spell.source).toLowerCase()+"|"+ruleKey(bareName));
-        const reference = keyed || (homebrewSource ? null : matchSpell(spell.name));
+        const reference = spellByKey(spell.reference) || keyed || (homebrewSource ? null : matchSpell(spell.name));
         const spellName = reference ? `<button type="button" class="spell-link" data-action="spell" data-id="${escape(spellKey(reference))}"
             aria-label="View 5e spell ${escape(reference.name)}">${text(description.name)}</button>` : text(description.name);
         const sourceLabel = reference ? reference.source : (homebrewSource ? "HB" : "");
@@ -342,7 +347,21 @@ export function fillSheetResults(character, section) {
     </section>`).join("")}</div>` : '<p class="sheet-empty">No matching spells. Click "Add spell" to add one.</p>');
 }
 
-export function characterPage(character, requestedSection, {embedded = false, tokenEditable = !embedded} = {}) {
+function thundersmithPanel(config) {
+  if (!config) return "";
+  const dice=thundermongerDice(config.level);
+  return `<section class="sheet-box"><header class="sheet-box-heading">
+    <h2>Thundersmith · Level ${config.level}</h2></header>
+    <p>${escape(stormWeapons[config.weapon].name)} · Tinker’s tools and smith’s tools proficiency</p>
+    ${dice ? `<p>Thundermonger · ${dice}d6 once until the start of your next turn.</p>` : ""}
+    ${config.level>=5 ? "<p>Devastating Blasts · Roll Thundermonger and halve the result on a miss.</p>" : ""}
+    <p>Upgrades selected · ${config.upgrades.length} / ${dice}</p>
+    <ul>${stormUpgrades.filter(([id])=>config.upgrades.includes(id)).map(([,name])=>`<li>${escape(name)}</li>`).join("")}</ul>
+    <p>Forge ammunition and change attunement during a long rest. Forging a new weapon takes three days and 200 gp.</p>
+    <p class="sheet-editor-detail">Manage the specialization and its upgrades in Edit sheet.</p>
+  </section>`;
+}
+export function characterPage(character, requestedSection, {embedded = false, tokenEditable = !embedded, levelEditable = !embedded} = {}) {
   const nav = sections(character,embedded);
   const profile = characterProfile(character);
   const section = nav.some(([key]) => key === requestedSection) ? requestedSection : "overview";
@@ -354,13 +373,15 @@ export function characterPage(character, requestedSection, {embedded = false, to
         <button class="button small outline" type="button" data-action="add-attack">${icon("plus", 14)} Add action</button>
       </header>
       ${attackList(character.attacks)}
-      </section>${homebrewFeaturePanel(character)}${featureRules(character)}`,
+      </section>${thundersmithPanel(character.thundersmith)}${homebrewFeaturePanel(character)}${featureRules(character)}`,
     skills: () => skillContent(character),
     inventory: inventoryContent,
     spells: () => spellContent(character),
     rules: () => rulesContent(character,embedded),
     edit: () => sheetEditor(character,sheetSkills),
   };
+  const levelUp = levelEditable && levelUpClasses(character).length ?
+    '<button class="button small outline" type="button" data-action="level-up">'+icon("plus",14)+' Level up</button>' : "";
   const portrait = `<div class="sheet-avatar${character.tokenImage ? " has-photo" : ""}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession)}</div>`;
   const tokenControls = tokenEditable ? `<div class="sheet-token-controls">
     <button type="button" class="game-button" data-action="pick-token">${character.tokenImage ? "Replace token" : "Upload token"}</button>
@@ -370,13 +391,13 @@ export function characterPage(character, requestedSection, {embedded = false, to
     <p class="sheet-token-status" role="status"></p>
   </div>` : "";
   return `<article class="character-sheet">
-    ${embedded ? tokenEditable ? `<div class="sheet-token-bar">${portrait}${tokenControls}</div>` : "" : `<header class="sheet-hero">
+    ${embedded ? tokenEditable ? `<div class="sheet-token-bar">${portrait}${tokenControls}${levelUp}</div>` : "" : `<header class="sheet-hero">
       ${portrait}
       <div><h1>${escape(character.name)}</h1>
         ${profile ? `<p>${profile}</p>` : ""}
         ${tokenControls}
       </div>
-      ${character.level != null ? `<span class="level-badge">Level ${text(character.level)}</span>` : ""}
+      ${character.level != null ? `<div class="sheet-level-control"><span class="level-badge">Level ${text(character.level)}</span>${levelUp}</div>` : ""}
     </header>`}
     ${vitals(character)}
     <nav class="sheet-nav" aria-label="Character sheet sections">

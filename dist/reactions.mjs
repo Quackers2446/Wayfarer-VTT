@@ -1,3 +1,4 @@
+import {carriesSpellItem} from "./weapon-effects.mjs";
 // Reaction framework.  A creature "arms" reaction spells (`actor.reactions = [{reference, slot?}]`, serializable); the engine
 // calls fireReactions(...) at trigger points inside attack / damage / fall resolution.  This is the same pattern the
 // app already uses for Cutting Words: no blocking prompt, the armed reaction is spent automatically when it is useful.
@@ -31,7 +32,12 @@ export function reactionSpells(actor, rules) {
   return (actor.spells ?? []).map(spell => ({spell, rule: customSpellRule(spell.reference || spell.key, rules)})).filter(({rule}) => rule?.timing === 'reaction');
 }
 
-const pickSlot = (reactor, rule, armed = {}) => {
+const pickSlot = (reactor, rule, armed = {}, spell) => {
+  const usage = spell?.castUsage;
+  if (usage?.itemId) {
+    return carriesSpellItem(reactor,usage.itemId) &&
+      (usage.atWill || reactor.resources?.[usage.resource]?.current >= (usage.cost ?? 1)) ? 0 : undefined;
+  }
   if (!rule.level) return 0;
   const preferred = Number(armed.slot);
   if (preferred >= rule.level && reactor.slots[preferred]?.current > 0) return preferred;
@@ -44,9 +50,16 @@ const acGain = rule => rule.effects.reduce((sum, block) => {
   return sum + (applies ? block.status?.acBonus ?? 0 : 0);
 }, 0);
 
-const spellCard = (reactor, rule, reference) =>
-  reactor.spells?.find(entry => (entry.reference || entry.key) === reference) ??
-  {name: rule.name, key: ruleKey(rule.name), reference: rule.reference, edition: rule.edition, level: rule.level, timing: 'reaction'};
+const spellCards = (reactor, rule, reference) => {
+  const known = reactor.spells?.filter(entry => (entry.reference || entry.key) === reference) ?? [];
+  return known.length ? known : [
+    {name:rule.name,key:ruleKey(rule.name),reference:rule.reference,edition:rule.edition,level:rule.level,timing:'reaction'},
+  ];
+};
+function armedCast(reactor,rule,armed) {
+  return spellCards(reactor,rule,armed.reference).map(spell=>({spell,slot:pickSlot(reactor,rule,armed,spell)}))
+    .find(entry=>entry.slot !== undefined);
+}
 
 /** Triggers that make sense for a committed action-event while the dice theatre is up. */
 export function eventReactionTriggers(event) {
@@ -121,7 +134,7 @@ export function manualReactionOptions(battle, event, {canControl = () => false, 
     if (!canControl(reactor) || !canManualReact(battle, reactor, event)) continue;
     for (const {spell, rule} of reactionSpells(reactor, battle.spellRules)) {
       const reference = spell.reference || spell.key || rule.reference;
-      const slot = pickSlot(reactor, rule);
+      const slot = pickSlot(reactor, rule,{},spell);
       if (slot === undefined) continue;
       const context = {
         reactor, source, map, damageType, attackTotal: event.total, cover: 0,
@@ -133,11 +146,11 @@ export function manualReactionOptions(battle, event, {canControl = () => false, 
       if (['hit', 'damage', 'damaged', 'magicMissile'].includes(matched) && target && reactor.id !== target.id && rule.shape === 'self') continue;
       if (matched === 'damaged' && rule.shape === 'creature' && target && reactor.id !== target.id) continue;
       options.push({
-        id: reactor.id + ':' + reference + ':' + matched,
+        id: reactor.id + ':' + reference + ':' + (spell.castUsage?.itemId ?? '') + ':' + matched,
         actorId: reactor.id,
         actorName: reactor.name,
-        reference,
-        name: rule.name,
+        reference,itemId:spell.castUsage?.itemId,
+        name: spell.grantedBy ? rule.name+" · "+spell.grantedBy : rule.name,
         level: rule.level,
         slot,
         trigger: matched,
@@ -207,18 +220,19 @@ export function resolveManualReaction(battle, choice, event, {map, random = Math
   if (!canManualReact(battle, reactor, event)) throw new Error('That reaction is no longer available.');
   const rule = customSpellRule(choice.reference, battle.spellRules);
   if (!rule || rule.timing !== 'reaction') throw new Error('That reaction spell is not available.');
-  const slot = choice.slot ?? pickSlot(reactor, rule);
-  if (slot === undefined) throw new Error('No spell slot remains for that reaction.');
-  const spell = spellCard(reactor, rule, choice.reference);
+  const spell = spellCards(reactor,rule,choice.reference).find(entry=>entry.castUsage?.itemId === choice.itemId);
+  if (!spell) throw new Error('That source for the reaction spell is unavailable.');
+  const slot = pickSlot(reactor,rule,{slot:choice.slot},spell);
+  if (slot === undefined) throw new Error('No spell slot or item use remains for that reaction.');
   const source = eventCaster(battle, event);
   const hitTarget = eventTarget(battle, event);
   const damageType = event.type || event.impacts?.find(impact => impact.type && !impact.healing)?.type;
 
   if (choice.trigger === 'spellCast') {
     const spellLevel = Number.isFinite(event.spellLevel) ? event.spellLevel : Math.max(0, ...Object.keys(source?.slots ?? {}).map(Number));
-    let cancelled = slot >= spellLevel;
+    let cancelled = (spell.castUsage?.itemId ? spell.level : slot) >= spellLevel;
     if (!cancelled) {
-      const mod = Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0;
+      const mod = reactor.ability?.[spell.castingAbility] ?? (Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0);
       const check = d20(mod, {random, label: 'Counterspell check'});
       addInspiration(reactor, check, random);
       cancelled = check.total >= 10 + spellLevel;
@@ -290,9 +304,9 @@ export function fireReactions(battle, trigger, context, random = Math.random) {
     if (trigger === 'hit' && context.attackTotal != null && !(context.attackTotal < armorClass(reactor) + context.cover + acGain(rule))) continue;
     if (trigger === 'damaged' && (!context.source || context.source.id === reactor.id || context.source.dead)) continue;
     if (trigger === 'magicMissile' && modsOf(reactor).blockMagicMissile) continue;
-    const slot = pickSlot(reactor, rule, armed);
-    if (slot === undefined) continue;
-    const spell = reactor.spells.find(entry => (entry.reference || entry.key) === armed.reference) ?? {name: rule.name, key: ruleKey(rule.name), reference: rule.reference, edition: rule.edition, level: rule.level, timing: 'reaction'};
+    const cast = armedCast(reactor,rule,armed);
+    if (!cast) continue;
+    const {spell,slot} = cast;
     running.add(reactor);
     try {
       castSpell(battle, reactor, rule.shape === 'creature' ? context.source : null, spell, slot, {map: context.map, reaction: {trigger, source: context.source, damageType: context.damageType, amount: context.amount, height: context.height}}, random);
@@ -314,18 +328,18 @@ export function tryCounterspell(battle, caster, rule, spellLevel, map, random = 
     for (const armed of [...reactor.reactions]) {
       const counter = customSpellRule(armed.reference, battle.spellRules);
       if (!counter || counter.timing !== 'reaction' || counter.reactionTrigger !== 'spellCast') continue;
-      const slot = pickSlot(reactor, counter, armed);
-      if (slot === undefined) continue;
-      let cancelled = slot >= spellLevel;
+      const cast = armedCast(reactor,counter,armed);
+      if (!cast) continue;
+      const {spell,slot} = cast;
+      let cancelled = (spell.castUsage?.itemId ? spell.level : slot) >= spellLevel;
       if (!cancelled) {
-        const mod = Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0;
+        const mod = reactor.ability?.[spell.castingAbility] ?? (Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0);
         const check = d20(mod, {random, label: 'Counterspell check'});
         addInspiration(reactor, check, random);
         cancelled = check.total >= 10 + spellLevel;
         log(battle, reactor.name + ' Counterspell check — ' + check.breakdown + ' = ' + check.total + ' vs DC ' + (10 + spellLevel) + (cancelled ? ', succeeds.' : ', fails.'));
       }
       // The reaction and slot are spent whether or not the check succeeds (PHB Counterspell).
-      const spell = reactor.spells?.find(entry => (entry.reference || entry.key) === armed.reference) ?? {name: counter.name, key: ruleKey(counter.name), reference: counter.reference, edition: counter.edition, level: counter.level, timing: 'reaction'};
       running.add(reactor);
       try {
         castSpell(battle, reactor, caster, spell, slot, {map, reaction: {trigger: 'spellCast', source: caster, spellLevel}}, random);

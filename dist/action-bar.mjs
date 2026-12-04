@@ -1,3 +1,6 @@
+import {stormAmmoCount,stormWeaponReason,thundermongerReady} from "./thundersmith-play.mjs";
+import {thundermongerDice} from "./thundersmith-rules.mjs";
+import {carriesSpellItem} from "./weapon-effects.mjs";
 import {reactionManeuvers} from "./class-core.mjs";
 import {canQuicken} from "./metamagic.mjs";
 import {wildShapeCastReason} from "./wild-shape.mjs";
@@ -165,6 +168,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
     if(entry.mode==="feature" && !entry.data?.outOfCombat) return "Use this class ability during combat.";
   }
+  if(entry.mode==="weapon" && stormWeaponReason(actor,entry.data)) return stormWeaponReason(actor,entry.data);
   if(entry.mode==="weapon" && battle.round) {
     const reason=weaponTurnReason(battle,actor,entry.data);
     if(reason) return reason;
@@ -190,10 +194,15 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     const shapeReason=wildShapeCastReason(actor,spell);
     if(shapeReason && spell.key !== "exhale dragons breath") return shapeReason;
     if(spell.prepared===false) return "This spell is not prepared.";
+    if(spell.castUsage?.itemId && !carriesSpellItem(actor,spell.castUsage.itemId)) return "This spell needs "+spell.grantedBy+".";
     if(!entry.usable) return entry.manual ? "This spell currently requires a manual ruling. See its rules in your character sheet." : "This spell’s effect is not automated yet. See its rules in your character sheet.";
     if(handsOccupied(actor) && spellNeedsHands(spell)) return "Dragging occupies your hands. Only verbal-only spells can be cast.";
     if(battle.round && entry.timing==="bonus" && !spell.castUsage?.itemPower && (battle.cast?.level || battle.cast?.bonus || battle.cast?.reaction)) return "Another spell has restricted bonus-action casting this turn.";
     if(battle.round && spell.level>0 && entry.timing!=="bonus" && battle.cast?.bonus) return "After a bonus-action spell, your action can only cast a cantrip.";
+    if(spell.stormPower==="jump" && battle.round && !thundermongerReady(actor)) return "Thundermonger has already discharged.";
+    if(spell.stormPower==="silencer" && !actor.slots?.[2]?.current && !(actor.resources?.pactMagic?.slotLevel===2 && actor.resources.pactMagic.current)) {
+      return "Silencer requires an available 2nd-level spell slot.";
+    }
     if(spell.level>0) {
       const usage=spell.castUsage;
       const feature=usage && (usage.atWill || usage.resource && actor.resources?.[usage.resource]?.current >= (usage.cost ?? 1));
@@ -223,13 +232,17 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     if(entry.mode==="custom") continue;
     const data=entry.data;
     const timing=entry.mode==="spell" ? data.timing ?? (supportedSpell(data.reference || data.key)?.bonus ? "bonus" : "action") : "action";
-    const id=entry.mode+":"+(entry.mode==="spell" ? data.reference || data.key : data.name+(entry.thrown ? ":throw" : ""));
+    const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(data.castUsage?.itemId ? ":"+data.castUsage.itemId : "") : data.name+(entry.thrown ? ":throw" : ""));
     const source=entry.mode==="spell" ? resolveSpellSource(data) : null;
     const definition=entry.mode==="spell" ? supportedSpell(data.reference || data.key)?.definition : null;
     const stats=entry.mode==="weapon" ? [data.damage+(data.type ? " "+data.type : "")+" damage",
-      "Attack "+(data.bonus>=0 ? "+" : "")+data.bonus,data.normalRange ? "Range "+data.normalRange+"/"+(data.longRange || data.normalRange)+" ft" : "Reach "+(data.reach || 5)+" ft"] :
+      "Attack "+(data.bonus>=0 ? "+" : "")+data.bonus,
+      ...(data.damageRiders ?? []).map(rider=>"+"+rider.formula+(rider.type ? " "+rider.type : "")+
+        (rider.natural ? " on natural "+rider.natural+(rider.natural<20 ? "+" : "") : "")),
+      ...(data.stormAmmo ? [stormAmmoCount(actor)+" rounds"] : []),
+      data.normalRange ? "Range "+data.normalRange+"/"+(data.longRange || data.normalRange)+" ft" : "Reach "+(data.reach || 5)+" ft"] :
       entry.mode==="potion" ? [data.formula+" healing",...(entry.thrown ? ["Range 30 ft"] : []),data.quantity+" remaining"] :
-      entry.mode==="spell" ? spellHotbarFacts(data, source, definition) : [];
+      entry.mode==="spell" ? [...spellHotbarFacts(data, source, definition),...(data.castUsage?.itemId ? [data.grantedBy] : [])] : [];
     entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.name,tab:entry.mode,timing,symbol:symbol(data.name,entry.mode),stats,
       description:entry.mode==="spell" ? spellHotbarDescription(source, definition) : entry.mode==="potion" ? entry.thrown ? "Use your action to throw this potion to a creature within 30 feet along a clear path. Consumes one potion and rolls its normal healing." : "Restore hit points with this item." : "Select this attack, then choose a target on the map.",
       resource:data.castUsage?.resource,cost:data.castUsage?.cost ?? (data.castUsage?.maximum ? 1 : undefined),
@@ -260,7 +273,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   for(const action of classActions(actor,battle)) entries.push({id:"feature:"+action.id,name:action.name,actionId:action.id,mode:"feature",tab:"feature",
     timing:action.timing,resource:action.resource,cost:action.cost,symbol:symbol(action.name,"feature"),data:action,
     description:featureText(features,action.feature),contextual:action.timing==="flurry",stats:action.timing==="flurry" ? [battle.flurry+" unarmed strikes remaining"] : [],
-    instant:!action.attack && !action.target && !action.area && !action.fields});
+    instant:!action.attack && !action.target && !action.point && !action.area && !action.fields});
   for(const [id,name,description] of [["dash","Dash","Gain another movement allowance equal to your speed. This uses your action."],
     ["dodge","Dodge","Focus on avoiding attacks until your next turn."],["disengage","Disengage","Avoid opportunity attacks for the rest of this turn."]]) {
     entries.push({id:"common:"+id,actionId:id,name,mode:"common",tab:"common",timing:"action",instant:true,symbol:symbol(name,"common"),description});
@@ -296,7 +309,8 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   }
   if(hasFeature(actor,"Deflect Missiles")) entries.push({id:"passive:deflect-hand",actionId:"deflect-hand",name:"Free hand",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.freeHand),symbol:"fist",description:"Keep a hand free to catch a missile reduced to zero damage by Deflect Missiles."});
   if(hasFeature(actor,"Cutting Words")) entries.push({id:"passive:cutting-words",actionId:"cutting-words",name:"Cutting Words",mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.cuttingWords),symbol:"award",description:"Toggle automatic Cutting Words reactions. Each use spends one Bardic Inspiration die and your reaction."});
-  for(const {rule} of reactionSpells(actor,battle.spellRules)) {
+  const reactionRules = new Map(reactionSpells(actor,battle.spellRules).map(({rule})=>[rule.reference,rule]));
+  for(const rule of reactionRules.values()) {
     const ref=rule.reference,armed=isArmed(actor,ref);
     entries.push({id:"passive:reaction:"+ref,actionId:armed?"disarm-reaction":"arm-reaction",reactionRef:ref,name:rule.name,mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:armed,symbol:"shield",description:"Arm this reaction spell so it fires automatically when its trigger happens (Shield on a hit, Absorb Elements on elemental damage, Counterspell when a foe casts, and so on)."});
   }
@@ -307,6 +321,12 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   }
   if(hasFeature(actor,"Deflect Energy")) entries.push({id:"passive:deflect-energy",actionId:"deflect-energy",name:"Deflect Energy",mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.deflectEnergyArmed),symbol:"shield",description:"Use your reaction to reduce eligible elemental damage while Astral Body is active."});
   if(hasFeature(actor,"Song of Defense")) entries.push({id:"passive:song-defense",actionId:"song-defense",name:"Song of Defense",mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.songDefenseArmed),symbol:"shield",description:"While Bladesong is active, use your reaction and the smallest slot that can absorb the damage. If none can, use the largest available."});
+  if(actor.thundersmith?.level>=3) entries.push({id:"passive:thundermonger",actionId:"arm-thundermonger",
+    name:"Thundermonger",mode:"passive",tab:"passive",timing:"hit",instant:true,toggled:actor.thundermongerArmed!==false,symbol:"sparkles",
+    description:thundermongerDice(actor.thundersmith.level)+"d6 once before the start of your next turn. Toggle off to save the charge."});
+  if(actor.thundersmith?.level>=5) entries.push({id:"passive:devastating-blasts",actionId:"arm-devastating",
+    name:"Devastating Blasts",mode:"passive",tab:"passive",timing:"hit",instant:true,toggled:actor.devastatingBlastsArmed!==false,
+    symbol:"sparkles",description:"On a miss, spend the Thundermonger charge to deal half its rolled damage."});
   if(actor.inspiration) entries.push({id:"passive:arm-inspiration",actionId:"arm-inspiration",name:"Use Inspiration",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.inspirationArmed),symbol:"award",description:"Add your Bardic Inspiration die to your next supported attack, save, or skill check."});
   entries.push({id:"reference:features",name:"Feature rules",mode:"reference",tab:"passive",timing:"free",symbol:"book",inspect:true,description:"Open your character sheet to read all unlocked features and any choices still to record."});
   const filters=parseHotbarFilters(filter);

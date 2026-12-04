@@ -21,7 +21,6 @@ import {
   log,
   occupies,
   placeToken,
-  registerStepHook,
   rollDice,
   savingThrow,
 } from "./combat.mjs";
@@ -30,23 +29,15 @@ import { withActionEvent } from "./action-events.mjs";
 import { altitudeOf } from "./elevation.mjs";
 import { bodyWeight } from "./world-interactions.mjs";
 import { isCragmawHideout } from "./cragmaw-flood.mjs";
+import {WESTERN_PASSAGE_REGION, LEDGE_ROWS, LEDGE_LANDING, LEDGE_LIMIT_LB,
+  LEDGE_SAVE_DC, LEDGE_DAMAGE, OFF_THE_LEDGE_FT} from './adventure-library/lmop/cragmaw-hideout.mjs';
+import {cragmawProgress, markCragmawProgress} from './cragmaw-progress.mjs';
 import { printedCell, zoneCells } from "./cragmaw-geometry.mjs";
 
 /** The latest collapse, waiting for the UI to announce it (see takeLedgeResult). */
-let pendingResult = null;
+const pendingResults = new WeakMap();
 
-export const WESTERN_PASSAGE_REGION = "025";
-/** Ledge between the two escarpments, as printed-grid spans `{row: [firstCol, lastCol]}`. */
-export const LEDGE_ROWS = Object.freeze({ 6: [9, 11] });
-/** Where the tumbling mass lands: the first free square east of the ledge, nearest first. */
-export const LEDGE_LANDING = Object.freeze([
-  [12, 6], [12, 7], [13, 6], [13, 7], [12, 5], [13, 5], [12, 8], [13, 8],
-]);
-export const LEDGE_LIMIT_LB = 100;
-export const LEDGE_SAVE_DC = 10;
-export const LEDGE_DAMAGE = "2d6";
-/** Flyers and climbers this far off the stone are not standing on the ledge. */
-const OFF_THE_LEDGE_FT = 5;
+export {LEDGE_LIMIT_LB};
 
 export function westernPassageStory(battle) {
   battle.story ??= { visited: [], rescued: false };
@@ -59,12 +50,12 @@ export function westernPassageRegion(map) {
 }
 
 /** Rubble and escarpments: every square of the passage is difficult terrain (set once per room). */
-export function seedWesternPassage(map, battle) {
+export function seedWesternPassage(map, battle, {reset = false} = {}) {
   if (!isCragmawHideout(map) || !battle) return false;
   const region = westernPassageRegion(map);
   if (!region) return false; // The archive map owns the region; the one-room stub cannot place it.
   const story = westernPassageStory(battle);
-  if (story.seeded) return false;
+  if (story.seeded && !reset) return false;
   battle.terrain ??= {};
   for (const cell of regionCells(map, region)) {
     const key = keyAt(cell.x, cell.y);
@@ -111,7 +102,7 @@ function land(battle, map, actor, taken) {
 /** The mass lets go: everyone on it rides it down east, saves, and is bruised (and maybe prone). */
 export function collapseWesternLedge(battle, map, trigger, random = Math.random) {
   const story = westernPassageStory(battle);
-  if (story.collapsed) return null;
+  if (cragmawProgress(battle,"cragmaw_ledge_collapsed")) return null;
   const victims = actorsOnLedge(battle, map);
   const caster = trigger ?? victims[0] ?? battle.actors?.find(occupies);
   return withActionEvent(battle, caster, {
@@ -119,7 +110,7 @@ export function collapseWesternLedge(battle, map, trigger, random = Math.random)
     kind: "hazard",
     target: "Western Passage",
   }, () => {
-    story.collapsed = true;
+    markCragmawProgress(battle,"cragmaw_ledge_collapsed");
     story.at = Date.now();
     log(battle, "The fragile ledge loosens and the whole mass tumbles down to the east!");
 
@@ -149,7 +140,7 @@ export function collapseWesternLedge(battle, map, trigger, random = Math.random)
     log(battle, status);
     // Held for the UI: a collapse can happen mid-walk, after a reaction, or on an enemy turn.
     const result = { collapsed: true, status, toast: ledgeToast(status), victims: victims.map((actor) => actor.name), hurt, dodged };
-    if (!previewingInspiration(battle)) pendingResult = result;
+    if (!previewingInspiration(battle)) pendingResults.set(battle.actors,result);
     return result;
   });
 }
@@ -160,7 +151,7 @@ export function collapseWesternLedge(battle, map, trigger, random = Math.random)
  */
 export function checkWesternLedge(battle, map, mover, random = Math.random) {
   if (!isCragmawHideout(map) || !battle || !westernPassageRegion(map)) return null;
-  if (westernPassageStory(battle).collapsed) return null;
+  if (cragmawProgress(battle,"cragmaw_ledge_collapsed")) return null;
   const onLedge = actorsOnLedge(battle, map);
   if (!onLedge.length) return null;
   const load = onLedge.reduce((total, actor) => total + weightOnLedge(battle, actor), 0);
@@ -168,13 +159,9 @@ export function checkWesternLedge(battle, map, mover, random = Math.random) {
   return collapseWesternLedge(battle, map, onLedge.includes(mover) ? mover : onLedge[0], random);
 }
 
-// Weight is judged on every square a creature walks onto, and where a jump lands, so a heavy
-// creature can't stride across the ledge before anyone checks.
-registerStepHook((battle, actor, board) => Boolean(checkWesternLedge(battle, board, actor)));
-
-/** The collapse a step hook just caused, if the UI hasn't shown it yet. */
-export function takeLedgeResult() {
-  const result = pendingResult;
-  pendingResult = null;
+/** The collapse a step hook caused on this board, if the UI hasn't shown it yet. */
+export function takeLedgeResult(battle) {
+  const result=pendingResults.get(battle.actors) ?? null;
+  pendingResults.delete(battle.actors);
   return result;
 }

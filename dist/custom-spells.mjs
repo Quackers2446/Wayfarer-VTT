@@ -1,3 +1,4 @@
+import {noteKennelAttack} from './kennel-wolves.mjs';
 import {empoweredRerolls,prepareMetamagic,spendMetamagic} from "./metamagic.mjs";
 import {deliverChannelMagic,evasionApplies} from "./class-companions.mjs";
 // Data-driven spell engine (rule schema v2).  Pure: no DOM, randomness is injected, all state lives in `battle` (JSON).
@@ -105,6 +106,12 @@ function eldritchBlastRiders(battle,caster,target,{map,random}={}){
   log(battle,caster.name+' uses Lance of Lethargy: '+target.name+"'s speed drops by 10 ft.");
  }
 }
+export function applyEnvironmentEffects(battle,map,target,origin,rule,dc,random) {
+ const caster={id:null,name:rule.name,x:origin.x,y:origin.y,side:'neutral'};
+ const ctx={battle,map,caster,rule,slot:0,dc,level:1,ability:0,random,saves:new Map()};
+ for(const block of rule.effects)applyBlock(ctx,[target],block);
+}
+
 function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',addAbility=false}={}){
  const {battle,caster,rule,slot,dc,random}=ctx,kind=block.kind??'damage',healing=kind==='healing',recipient=block.to??'targets';
  if(recipient==='self')targets=[caster];else if(recipient==='source')targets=ctx.reaction?.source?[ctx.reaction.source]:[];
@@ -139,7 +146,7 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
   for(const {component,result} of rolls){
    if(healing){const restored=heal(target,Math.max(0,result.total));captureImpact(battle,target,{amount:restored,healing:true});log(battle,target.name+' regains '+restored+' HP ('+result.breakdown+').');continue;}
    const base=Math.max(0,result.total)*multiplier,evasion=block.save==='dex'&&block.onSave==='half'&&evasionApplies(target),amount=evasion?(saved?0:Math.floor(base/2)):saved?(block.onSave==='half'?Math.floor(base/2):0):base;
-   const outcome=applyDamage(battle,target,amount,component.type,critical,random,caster,{spell:true,magical:true,meleeAttack:ctx.meleeTarget===target.id,map:ctx.map});dealt+=outcome.damage;log(battle,target.name+' takes '+outcome.damage+' '+component.type+' damage ('+(multiplier>1?multiplier+' × ':'')+result.breakdown+').');
+   const outcome=applyDamage(battle,target,amount,component.type,critical,random,caster,{spell:caster.id!=null,magical:caster.id!=null,meleeAttack:ctx.meleeTarget===target.id,map:ctx.map});dealt+=outcome.damage;log(battle,target.name+' takes '+outcome.damage+' '+component.type+' damage ('+(multiplier>1?multiplier+' × ':'')+result.breakdown+').');
   }
   if(block.cure?.length&&!saved){
    const names=block.cure.map(name=>name.toLowerCase()),ended=(target.conditions??[]).filter(entry=>names.includes(String(entry.name).toLowerCase()));
@@ -317,6 +324,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
    if(creature.dead)continue;
    let critical=false,hit=true,diverted=false;
    if(rule.attack){
+    noteKennelAttack(battle,caster,creature);
     const distance=distanceFt(options.delivery??caster,creature),mode=attackMode(battle,caster,creature,options,rule.attack==='ranged',distance);
     const roll=d20(caster.spellAttack,{...mode,random,label:rule.name+' attack'});addInspiration(caster,roll,random);addSpellRollModifiers(caster,roll,'attack',random);
     if(creature.helped?.side===caster.side)delete creature.helped;

@@ -90,6 +90,10 @@ function polygonFor(actor,segments) {
   });
   return half<Math.PI ? [origin,...points] : points;
 }
+export function itemLightPolygon(battle,map,actor,radius) {
+  return polygonFor({...actor,vision:{range:radius,angle:360,facing:0}},
+    visionData(battle,map).segments);
+}
 function inside(point,polygon) {
   let result=false;for(let i=0,j=polygon.length-1;i<polygon.length;j=i++) {const a=polygon[i],b=polygon[j];if((a.y>point.y)!==(b.y>point.y) && point.x<(b.x-a.x)*(point.y-a.y)/(b.y-a.y)+a.x)result=!result;}return result;
 }

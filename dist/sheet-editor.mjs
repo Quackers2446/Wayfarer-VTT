@@ -1,3 +1,4 @@
+import {readThundersmith,stormUpgrades,stormWeapons,thundermongerDice} from "./thundersmith-rules.mjs";
 import {escape, text} from "./format.mjs";
 import {featureChoiceEditor} from "./class-feature-view.mjs";
 
@@ -75,23 +76,34 @@ export function readSheetEdits(data, skills, character) {
   }
   for (const [key,label,min,max] of numbers) {
     const number = readNumber(data,key,label,min,max);
-    if (number !== undefined) result[key] = number;
+    if (number === undefined) continue;
+    const original = character?.sheetEdits?.[key];
+    if (number === character?.[key] && ["hp","maxHp"].includes(key) && original != null) result[key] = original;
+    else if (original != null || character?.[key] == null || number !== Number(character[key])) result[key] = number;
   }
   const worn = data.get("armor");
   if (has(armor,worn)) result.armor = worn;
   if (data.has("shield")) {
-    if (!result.armor && result.ac == null) throw new Error("Choose worn armor or enter Armor Class to record a shield.");
+    if (!result.armor && result.ac == null && character?.ac == null) throw new Error("Choose worn armor or enter Armor Class to record a shield.");
     result.shield = true;
   }
   if (data.has("fixedHp")) result.fixedHp = true;
   const castingAbility = data.get("spellcastingAbility");
-  if (abilities.some(([key]) => key === castingAbility)) result.spellcastingAbility = castingAbility;
+  if (abilities.some(([key]) => key === castingAbility) && (character?.sheetEdits?.spellcastingAbility ||
+      castingAbility !== String(character?.spellcastingAbility ?? "").slice(0,3).toLowerCase())) result.spellcastingAbility = castingAbility;
   const scores = {};
   for (const [key,label] of abilities) {
     const score = readNumber(data,"score-"+key,label,1,30);
     if (score !== undefined) scores[key] = score;
   }
   if (Object.keys(scores).length) result.scores = scores;
+  const constitution = Number.isFinite(scores.con) ? Math.floor((scores.con-10)/2) :
+    character?.abilities?.find(ability => ability.abbr.toLowerCase() === "con")?.modifier;
+  for (const [key,anchor] of [["maxHp","maxHpCon"],["hp","hpCon"]]) {
+    if (result[key] == null) continue;
+    const reference = Number(data.get(key)) === character?.[key] ? character?.sheetEdits?.[anchor] : constitution;
+    if (Number.isFinite(reference)) result[anchor] = reference;
+  }
   const training = {};
   for (const [name] of skills) {
     const rank = data.get("skill-"+name);
@@ -152,6 +164,8 @@ export function readSheetEdits(data, skills, character) {
     if (current !== undefined) resources[key] = current;
   }
   if (Object.keys(resources).length) result.resources = resources;
+  const storm=readThundersmith(data,character);
+  if (storm!=null) result.thundersmith=storm;
   return result;
 }
 
@@ -211,13 +225,28 @@ export function sheetEditor(character, skills) {
       ${numberField(numbers[0],character.level,edits)}
     </div></fieldset>
     <fieldset><legend>Combat stats</legend><div class="sheet-editor-grid">
-      ${combat.map((field) => numberField(field,combatValue(field[0]),edits)).join("")}
+      ${combat.map((field) => numberField(field,combatValue(field[0]),["maxHp","hp"].includes(field[0]) ? {} : edits)).join("")}
       <label>Worn armor<select name="armor" aria-label="Worn armor">${selectOption("","Use sheet AC",edits.armor)}
         ${Object.entries(armor).map(([key,[label]]) => selectOption(key,label,edits.armor)).join("")}</select></label>
       <label class="sheet-editor-check"><input type="checkbox" name="shield"${edits.shield ? " checked" : ""}> Wear a shield</label>
       <label class="sheet-editor-check"><input type="checkbox" name="fixedHp"${edits.fixedHp ? " checked" : ""}> Use fixed HP by class level</label>
     </div><p class="sheet-editor-detail">Direct AC and maximum HP entries take priority. Use them for magic gear, special defenses, or rolled HP.</p></fieldset>
     ${featureChoiceEditor(character)}
+    <fieldset><legend>Homebrew · Thundersmith</legend>
+      <input type="hidden" name="thundersmith-present" value="1">
+      <p class="sheet-editor-detail">Advance this specialization independently of your class levels. Leave its level blank to remove it.</p>
+      <div class="sheet-editor-grid">
+        <label>Specialization level<input type="number" name="thundersmith-level" min="1" max="20" value="${escape(character.thundersmith?.level ?? "")}"></label>
+        <label>Starting Stormforged Weapon<select name="thundersmith-weapon">
+          ${Object.entries(stormWeapons).map(([id,weapon])=>selectOption(id,weapon.name,character.thundersmith?.weapon ?? "charged-blade")).join("")}</select></label>
+        <label>Thundermonger damage type<select name="thundersmith-damage">
+          ${[["","By weapon"],["thunder","Thunder"],["lightning","Lightning"]].map(([id,label])=>selectOption(id,label,character.thundersmith?.damageType)).join("")}</select></label>
+      </div>
+      <p class="sheet-editor-detail">Upgrades</p>
+      ${stormUpgrades.map(([id,label,level])=>`<label class="sheet-editor-check"><input type="checkbox" name="thundersmith-upgrade"
+        value="${id}"${character.thundersmith?.upgrades.includes(id) ? " checked" : ""}> ${label} · level ${level}</label>`).join("")}
+      ${character.thundersmith?.level>=3 ? `<p class="sheet-editor-detail">Thundermonger · ${thundermongerDice(character.thundersmith.level)}d6</p>` : ""}
+    </fieldset>
     ${Object.keys(character.resources ?? {}).length ? `<fieldset><legend>Class resources</legend><div class="sheet-editor-grid">
       ${Object.entries(character.resources).map(([key,pool]) => numberField(["resource-"+key,pool.name+" remaining / "+pool.maximum,0,pool.maximum],
         pool.current,{["resource-"+key]:edits.resources?.[key] ?? pool.current})).join("")}</div></fieldset>` : ""}

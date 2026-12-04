@@ -1,3 +1,5 @@
+import {isKennelWolf} from './kennel-wolves.mjs';
+import {useClassAction} from "./class-actions.mjs";
 import {
   actorIsUp, approachPath, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, lineClear,
   log, moveLeft, moveToken, occupies, opportunity, resolveOpportunity, rollStrike, speedOf, turnAction,
@@ -5,7 +7,6 @@ import {
 import {ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
 import {overlaps} from './actor-space.mjs';
-import {checkWesternLedge} from "./western-passage.mjs";
 
 const canAct = (actor) => actorIsUp(actor) && occupies(actor);
 const weaponRange = (weapon) => weapon.normalRange || weapon.reach || 5;
@@ -48,7 +49,8 @@ function approach(battle, map, actor, targets, weapons) {
   if (!moveLeft(battle,actor) || !targets.length || !weapons.length) return;
   const path = approachPath(battle,actor,map,(cell) =>
     targets.some((target) => weapons.some((weapon) =>
-      distanceFt(cell,target) <= weaponRange(weapon) && lineClear(battle,cell,target,map))));
+      distanceFt(cell,target) <= weaponRange(weapon) && lineClear(battle,cell,target,map))),
+    actor.alerted ? {budget:Infinity} : undefined);
   if (!path?.cost) return;
 
   const canDash = !battle.action && speedOf(actor) > 0;
@@ -83,8 +85,14 @@ function enemyTurn(battle, map, actor, heroes, random) {
   const rangedOnly = actor.ambushRole === "ranged"
     ? weapons.filter((weapon) => weapon.normalRange)
     : weapons;
-  const targets = heroes.filter((target) => canAct(target) && !charmedBy(actor,target)).sort((a,b) => distanceFt(actor,a)-distanceFt(actor,b));
+  const available=heroes.filter(target=>canAct(target) && !charmedBy(actor,target));
+  const provoker=isKennelWolf(actor) && actor.side==="hostile" && available.find(target=>target.id===battle.kennelAggro);
+  const targets=provoker ? [provoker] : available.sort((a,b)=>distanceFt(actor,a)-distanceFt(actor,b));
   const nearest = targets[0];
+  const tether=battle.actors.find(entry=>entry.stormHarpoon?.target===actor.id && occupies(entry));
+  if (!battle.action && actor.hp>6 && tether && distanceFt(actor,tether)>=50 && !attackTarget(battle,map,actor,targets,weapons)) {
+    useClassAction(battle,actor,"storm-remove",{map},random);
+  }
   if (actor.ambushRole === "ranged" && nearest && distanceFt(actor, nearest) <= 5 && actor.nimbleEscape && !battle.bonusUsed) {
     // Step off the party before shooting when possible.
     turnAction(battle, actor, "bonus-disengage");
@@ -160,7 +168,6 @@ export function runEnemyTurns(battle, map, random = Math.random) {
     }
     if (actor?.side === "hostile") {
       enemyTurn(battle,map,actor,heroes,random);
-      checkWesternLedge(battle,map,actor,random);
       lastEnemy = actor.name;
       if (battle.movement || battle.classReaction) break;
     } else if (!incapacitated(actor) && (!actor?.stable || actorIsUp(actor))) break;

@@ -1,3 +1,6 @@
+import {stormWeapons} from "./thundersmith-rules.mjs";
+import {resolveStormAction,stormActions} from "./thundersmith-play.mjs";
+import {martialArtsWeapon} from "./attack-scaling.mjs";
 import {
   turnView, canTakeTurn, actorIsUp, addCondition, addInspiration, advanceTime, canSee, condition, currentActor, d20, distanceFt, endWildShape, hasFeature, heal, incapacitated,
   log, occupies, rollDice, savingThrow, speedOf, applyDamage,
@@ -38,7 +41,7 @@ export function migrateSubclassResources(actor) {
 
 export function classWeapons(actor,battle) {
   battle=turnView(battle,actor);
-  const attacks = actor.attacks.map(weaponProperties);
+  const attacks = actor.attacks.map(weapon=>martialArtsWeapon(actor,weaponProperties(weapon)));
   if (!actor.wildShape && actor.astralArms && hasFeature(actor,"Arms of the Astral Self")) {
     const wisdom = actor.ability.wis ?? 0;
     attacks.push({name:"Astral Arms",bonus:wisdom+(actor.proficiency ?? 0),
@@ -103,7 +106,7 @@ const definitions = [
 
 export function classActions(actor,battle) {
   battle=turnView(battle,actor);
-  return [...definitions,...abilityDefinitions].filter((entry) => hasFeature(actor,entry.feature) &&
+  const available = [...definitions,...abilityDefinitions].filter((entry) => hasFeature(actor,entry.feature) &&
     (!abilityIds.has(entry.id) || abilityVisible(actor,entry)) &&
     (entry.id !== "martial-arts" || actor.classRules.unarmoredMonk) &&
     (entry.id !== "flurry-strike" || battle.flurry > 0)).map(entry=>({...entry,
@@ -111,6 +114,7 @@ export function classActions(actor,battle) {
       timing:entry.id === "wild-shape" && hasClassTrait(actor,"Combat Wild Shape") ? "bonus" : entry.timing,
       cost:entry.id === "astral-both" ? (actor.classRules?.featureCosts?.["Arms of the Astral Self"]?.cost ?? 1)+(actor.classRules?.featureCosts?.["Visage of the Astral Self"]?.cost ?? 1) :
         actor.classRules?.featureCosts?.[entry.feature]?.cost ?? entry.cost}));
+  return [...available,...stormActions(actor,battle)];
 }
 
 function requireAction(battle,actor,definition) {
@@ -163,7 +167,7 @@ function resolveClassAction(battle,actor,id,options,random) {
     abilityDefinitions.find((entry) => entry.id === id && hasFeature(actor,entry.feature));
   if (!definition) throw new Error("This character does not have that feature.");
   requireAction(battle,actor,definition);
-  if (resolveAbility(battle,actor,definition,options,random)) return;
+  if (resolveStormAction(battle,actor,definition,options,random) || resolveAbility(battle,actor,definition,options,random)) return;
   if (definition.attack) throw new Error("Choose a target for the unarmed strike.");
   const target = options.target;
   if (id === "flurry" && !battle.attacksMade) throw new Error("Take the Attack action first.");
@@ -321,6 +325,11 @@ export function restParty(battle,long = false,{advance=true,partyId,random=Math.
       } else if (long || pool.rest === "short") pool.current = pool.maximum;
     }
     if (long) {
+      if (actor.stormforge && actor.thundersmith) {
+        actor.stormforge.restCraft=actor.attacks.some(attack=>attack.stormAmmo) ||
+          actor.stormforge.owned.some(id=>stormWeapons[id]?.range) ? 50 : 0;
+        actor.stormforge.restAttune=true;
+      }
       heal(actor,actor.maxHp);
       if (hasClassTrait(actor,"Homunculus Servant")) actor.homunculusInfusionReady = true;
       actor.tempHp=0;
@@ -342,6 +351,7 @@ export function restParty(battle,long = false,{advance=true,partyId,random=Math.
     delete actor.astralEmpoweredTurn;
     delete actor.bladesong;
     delete actor.sneakTurn;
+    delete actor.thundermongerSpent;
     delete actor.relentlessUses;
     delete actor.stepOfTheWind;
     delete actor.smiteWindow;

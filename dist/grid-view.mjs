@@ -1,3 +1,5 @@
+import {carriedLights} from "./weapon-effects.mjs";
+import {itemLightPolygon} from "./dynamic-fog.mjs";
 import {drawTokenHealth} from './token-health.mjs';
 import {elevationLabel} from './elevation.mjs';
 import {drawMonsterArtwork} from "./monster-art.mjs";
@@ -694,6 +696,25 @@ function drawVisionCutRoof(c, map, battle, roofArt, fog) {
   c.restore();
 }
 
+function drawCarriedLight(c,map,battle,actor,light,fog) {
+  if (!/^#[0-9a-f]{6}$/i.test(light.color) || light.radius > 120 || light.radius < 5) return;
+  const points = itemLightPolygon(battle,map,actor,light.radius);
+  if (!points.length || fog && !fog.visible.has(keyAt(Math.round(actor.x),Math.round(actor.y)))) return;
+  const [x,y] = cellCenter(map,actor);
+  const radius = light.radius/5*map.size;
+  c.save();
+  polygon(c,points.map(point=>[map.offsetX+point.x*(map.cellWidth ?? map.size),map.offsetY+point.y*(map.cellHeight ?? map.size)]));
+  c.clip();
+  c.globalCompositeOperation = 'screen';
+  const glow = c.createRadialGradient(x,y,0,x,y,radius);
+  glow.addColorStop(0,light.color+'5c');
+  glow.addColorStop(.45,light.color+'2e');
+  glow.addColorStop(1,light.color+'00');
+  c.fillStyle = glow;
+  c.fillRect(x-radius,y-radius,radius*2,radius*2);
+  c.restore();
+}
+
 export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, showWalls = false, backgroundKey,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
@@ -876,12 +897,15 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.imageSmoothingEnabled = true;
     drawVisionCutRoof(c, map, battle, roofArt, fog);
   }
-  if (fog && layered) {
-    c.imageSmoothingEnabled = true;
-    drawFog(c, map, fog);
-  }
   // Carried bodies are held (hidden); dragged bodies stay visible on the ground behind the mover.
   const tokens = (visible ? battle.actors.filter((actor) => visible.has(actor.id)) : battle.actors).filter(actor=>!actor.carriedBy).map(actor=>tokenPositions?.has(actor.id) ? {...actor,...tokenPositions.get(actor.id)} : actor);
+  if (layered || !fog) {
+    for (const actor of tokens.filter(occupies)) for (const light of carriedLights(actor)) drawCarriedLight(c,map,battle,actor,light,fog);
+  }
+  if (fog && layered) {
+    c.imageSmoothingEnabled = true;
+    drawFog(c,map,fog);
+  }
   const scale=Math.min(mapScaleX,mapScaleY);
   const overToken=cursor&&tokens.some(actor=>(occupies(actor)||defeatedCreature(actor))&&containsCell(actor,cursor.x,cursor.y));
   if(path?.length || cursor?.movement&&!hovered&&!overToken)drawMovement(c,map,cursor,path,scale,fog);

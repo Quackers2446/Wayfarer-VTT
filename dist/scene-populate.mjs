@@ -11,8 +11,7 @@ import {
   normalizeFeature,
   stripSourceExcerpts,
 } from "./room-features.mjs";
-import { seedKennelWolves } from "./kennel-wolves.mjs";
-import { seedWesternPassage } from "./western-passage.mjs";
+import {runAdventureHooks} from "./adventure-triggers.mjs";
 import { applyMapTemplate, loadMapTemplate } from "./map-templates.mjs";
 
 export const areaKey = (region) => region?.key ?? region?.id;
@@ -79,7 +78,7 @@ function alreadyPresent(battle, map, region, record) {
   const source = record.source.toLowerCase();
   const names = [ruleKey(record.name),ruleKey(record.nickname || record.name)];
   return battle.actors.filter((actor) => {
-    if (actor.side==="party") return false;
+    if (actor.side==="party" && !actor.kennelAlly) return false;
     let existingRoom = actor.origin;
     if (!existingRoom && occupies(actor)) existingRoom = areaKey(regionAt(map,...cellCenter(map,actor)));
     const actorName = ruleKey(actor.name.replace(/\s\d+$/, ""));
@@ -243,6 +242,5 @@ export async function populateScene(map, battle, random = Math.random) {
     }
   }
   battle.sceneReady = true;
-  seedKennelWolves(map, battle);
-  seedWesternPassage(map, battle);
+  runAdventureHooks('ready',battle,map);
 }

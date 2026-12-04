@@ -146,7 +146,6 @@ const hero = (name, map, col, row, extra = {}) => place(map, makeActor({
 
 
 // In combat the ledge is judged on every square walked, not just where the move ends.
-takeLedgeResult(); // drop collapses announced by the cases above
 {
   const { map, battle } = setup();
   const walker = hero("Walker", map, 8, 6);
@@ -156,7 +155,7 @@ takeLedgeResult(); // drop collapses announced by the cases above
   assert.ok(battle.round, "combat is running");
   // 8,6 → 13,6 crosses all three ledge squares and ends on firm ground.
   moveToken(battle, walker, 13, 6, map);
-  const result = takeLedgeResult();
+  const result = takeLedgeResult(battle);
   assert.ok(result?.collapsed, "the ledge gives way as the heavy creature steps onto it");
   assert.equal(westernPassageStory(battle).collapsed, true);
   assert.ok(walker.x < at(map, 13, 6).x, "the move ended at the collapse instead of striding across");
@@ -166,14 +165,13 @@ takeLedgeResult(); // drop collapses announced by the cases above
 
 // A jump is judged where it lands: leaping clear is safe, landing on the ledge is not.
 {
-  takeLedgeResult();
   const over = setup();
   const leaper = hero("Leaper", over.map, 8, 6, { ability: { ...stats, str: 30 } });
   const foe = place(over.map, makeActor({ name: "Goblin", side: "hostile", hp: 7, maxHp: 7, ac: 15, initiative: 1, weight: 40 }), 3, 14);
   over.battle.actors.push(leaper, foe);
   startInitiative(over.battle, () => 0.5);
   jumpToken(over.battle, leaper, 12, 6, over.map);
-  assert.equal(takeLedgeResult(), null, "sailing over the ledge doesn't touch it");
+  assert.equal(takeLedgeResult(over.battle), null, "sailing over the ledge doesn't touch it");
   assert.equal(westernPassageStory(over.battle).collapsed, false);
 
   const onto = setup();
@@ -182,7 +180,7 @@ takeLedgeResult(); // drop collapses announced by the cases above
   onto.battle.actors.push(lander, foe2);
   startInitiative(onto.battle, () => 0.5);
   jumpToken(onto.battle, lander, 10, 6, onto.map);
-  assert.ok(takeLedgeResult()?.collapsed, "landing on the ledge with 150 lb brings it down");
+  assert.ok(takeLedgeResult(onto.battle)?.collapsed, "landing on the ledge with 150 lb brings it down");
 }
 
 
@@ -202,7 +200,7 @@ takeLedgeResult(); // drop collapses announced by the cases above
   assert.equal(westernPassageStory(battle).collapsed, false, "the jump hasn't landed while it is paused");
   assert.equal(lander.x, at(map, 8, 6).x, "the jumper is still at the start of the leap");
   resolveOpportunity(battle, null, () => 0, map); // pass on the attack
-  assert.ok(takeLedgeResult()?.collapsed, "landing on the ledge after the reaction brings it down");
+  assert.ok(takeLedgeResult(battle)?.collapsed, "landing on the ledge after the reaction brings it down");
   assert.equal(westernPassageStory(battle).collapsed, true);
 }
 

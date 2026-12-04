@@ -15,7 +15,7 @@ export const vernalbloomResources = {
 };
 export const verdantShotMaximum = 3;
 
-const named = entry => /^vernal\s*bloom\b/.test(ruleKey(entry?.name ?? ''));
+const named = entry => /^(vernal\s*bloom|verdant bloom)\b/.test(ruleKey(entry?.name ?? ''));
 
 export function hasVernalbloom(record) {
   return Boolean(record) && !record.wildShape && [record.attacks, record.items].some(entries => entries?.some(entry => entry.quantity !== 0 && named(entry)));

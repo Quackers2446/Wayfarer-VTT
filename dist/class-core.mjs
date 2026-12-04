@@ -26,7 +26,7 @@ export function rageDamageBonus(actor) {
 export function usesStrength(actor,weapon) {
   if (!weapon || weapon.spellAttack) return false;
   if (weapon.rangedWeapon) return false;
-  if (weapon.finesse && (actor.ability?.dex ?? 0) > (actor.ability?.str ?? 0)) return false;
+  if ((weapon.finesse || actor.classRules?.unarmoredMonk && (weapon.monkWeapon || weapon.unarmed)) && (actor.ability?.dex ?? 0) > (actor.ability?.str ?? 0)) return false;
   return true;
 }
 

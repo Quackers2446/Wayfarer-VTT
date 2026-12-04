@@ -49,7 +49,7 @@ import { monsterStatBlock } from "./homebrew-schema.mjs";
 import { fogSettings } from "./dynamic-fog.mjs";
 import { populateScene } from "./scene-populate.mjs";
 import { applyBakedWalls } from "./baked-walls.mjs";
-import { seedKennelWolves } from "./kennel-wolves.mjs";
+import {runAdventureHooks} from "./adventure-triggers.mjs";
 import { isGoblinAmbush, seedGoblinAmbush, triboarAmbushMap } from "./goblin-ambush.mjs";
 import { seedYpHubScene, syncYpStairsToSiblingTemplates } from "./hub-quests.mjs";
 import { monsterArtwork } from "./monster-art.mjs";
@@ -286,7 +286,7 @@ export function mountMapStudio(host) {
       populateScene(forMap, forBattle),
     ]);
     if (forMap.module === "YPHub") seedYpHubScene(forMap, forBattle);
-    if (forMap.module === "LMoP" && forMap.id === "1ab") seedKennelWolves(forMap, forBattle);
+    runAdventureHooks('ready',forBattle,forMap);
     if (isGoblinAmbush(forMap)) seedGoblinAmbush(forMap, forBattle);
   }
 

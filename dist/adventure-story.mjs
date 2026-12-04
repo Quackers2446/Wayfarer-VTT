@@ -2,6 +2,8 @@ import {actorIsUp, distanceFt, lineClear, occupies} from "./combat.mjs";
 import {cellCenter, regionAt} from "./encounters.mjs";
 import {escape} from "./format.mjs";
 import {formatEntries} from "./rules-library.mjs";
+import {cragmawProgress, markCragmawProgress} from './cragmaw-progress.mjs';
+import {rescuedPassage, SILDAR_DEN_REGION, SILDAR_REACH_FT} from './adventure-library/lmop/cragmaw-hideout.mjs';
 
 const hideout = (map) => map.module === "LMoP" && map.id === "1ab";
 const practice = (map) => map.module === "training";
@@ -14,11 +16,6 @@ const intro = (map) => hideout(map)
       ? "The street noticeboard has work on the Triboar Trail. For Undermountain leads, ask Durnan about the well and speak to the guests upstairs. The kitchen stairs lead to the cellar."
       : "Explore the map with your party. New places announce themselves as you enter; this journal keeps the record.";
 
-const rescuedPassage = {
-  key: "rescued:sildar",
-  name: "Sildar is free",
-  entries: ["Between breaths, Sildar tells you he believes the goblins took Gundren and his map to Cragmaw Castle. He asks you to see him safely to Phandalin, where someone might know the way to the castle."],
-};
 
 /** Plain text for toasts / cues from journal entry bodies. */
 export function storyEntryText(entries) {
@@ -47,22 +44,22 @@ export function discoverStory(battle, map, actor) {
 
 export function storyVersion(battle) {
   const story = battle.story;
-  return story ? 1 + story.visited.length + Number(story.rescued) + (story.featureFinds?.length ?? 0) : 0;
+  return story ? 1 + story.visited.length + Number(cragmawProgress(battle,"sildar_freed")) + (story.featureFinds?.length ?? 0) : 0;
 }
 
 export function canRescue(battle, map, actor) {
-  if (!hideout(map) || battle.round || battle.story?.rescued || !actorIsUp(actor) || actor.side !== "party") return false;
+  if (!hideout(map) || battle.round || cragmawProgress(battle,"sildar_freed") || !actorIsUp(actor) || actor.side !== "party") return false;
   const captive = battle.actors.find((entry) => entry.side === "neutral" &&
     /\bsildar\b/i.test(entry.statName ?? entry.name) && actorIsUp(entry) && occupies(entry));
-  if (!captive || !occupies(actor) || distanceFt(actor,captive) > 5 || !lineClear(battle,actor,captive,map,{vision:true})) return false;
+  if (!captive || !occupies(actor) || distanceFt(actor,captive) > SILDAR_REACH_FT || !lineClear(battle,actor,captive,map,{vision:true})) return false;
   return !battle.actors.some((enemy) => enemy.side === "hostile" && actorIsUp(enemy) && occupies(enemy) &&
-    regionAt(map,...cellCenter(map,enemy))?.id === "02f");
+    regionAt(map,...cellCenter(map,enemy))?.id === SILDAR_DEN_REGION);
 }
 
 export function rescueSildar(battle, map, actor) {
   if (!canRescue(battle,map,actor)) throw new Error("Clear the goblin den and move next to Sildar to free him.");
   discoverStory(battle,map,actor);
-  battle.story.rescued = true;
+  markCragmawProgress(battle,"sildar_freed");
 }
 
 function tavernJournalPanel(entries) {
@@ -83,7 +80,7 @@ export function storyPanel(battle, map, tavernEntries = null) {
     <button type="button" class="game-button" data-play="game-story">Close</button></div>
     <p class="story-journal-note">A record of what the party has already uncovered. New places still announce themselves as you explore.</p>
   ${tavernJournalPanel(tavernEntries)}
-    ${story?.rescued ? "<section><h3>Sildar is free</h3><p>Between breaths, Sildar tells you he believes the goblins took Gundren and his map to Cragmaw Castle. He asks you to see him safely to Phandalin, where someone might know the way to the castle.</p></section>" : ""}
+    ${cragmawProgress(battle,"sildar_freed") ? `<section><h3>${escape(rescuedPassage.name)}</h3><p>${escape(rescuedPassage.entries[0])}</p></section>` : ""}
     ${featureDiscoveries.length ? `<section><h3>Secrets &amp; finds</h3>${featureDiscoveries.map((entry) =>
       `<article class="story-find"><strong>${escape(entry.name ?? "Discovery")}</strong>${
         Array.isArray(entry.entries) ? entry.entries.map((line) => typeof line === "string" ? `<p>${escape(line)}</p>` : "").join("") : ""
@@ -126,7 +123,7 @@ export function createStoryToasts() {
     for (const entry of battle?.story?.discoveries ?? []) {
       if (entry?.key) seen.add(entry.key);
     }
-    if (battle?.story?.rescued) seen.add(rescuedPassage.key);
+    if (battle && cragmawProgress(battle,"sildar_freed")) seen.add(rescuedPassage.key);
   }
 
   function show(entry, { duration = 9000, force = false } = {}) {
@@ -157,7 +154,7 @@ export function createStoryToasts() {
   function reveal(battle) {
     if (battle?.round) return;
     for (const entry of battle?.story?.discoveries ?? []) show(entry);
-    if (battle?.story?.rescued) show(rescuedPassage, { duration: 11000 });
+    if (battle && cragmawProgress(battle,"sildar_freed")) show(rescuedPassage, { duration: 11000 });
   }
 
   return {

@@ -50,11 +50,14 @@ function clipFor(weapon, distance) {
 }
 
 export function attackVisual(weapon, attacker, target, distance) {
-  const clip = clipFor(weapon, distance);
+  if (weapon.animation === 'none') return {};
+  const chosen = weapon.animation && attackAnimationCatalog().find(entry=>entry.clipKey===weapon.animation);
+  const clip = chosen && {url:chosen.url,motion:chosen.motion,range:chosen.range,family:chosen.family,drawn:chosen.drawn} ||
+    clipFor(weapon, distance);
   if (!clip || ![attacker.x,attacker.y,target.x,target.y].every(Number.isFinite)) return {};
   const point = actor => ({x:actor.x,y:actor.y,creatureSize:creatureSize(actor)});
   return {
-    visual:{url:clip.name?asset(clip.name):'',kind:'burst',scale:1,
+    visual:{url:clip.url || (clip.name ? asset(clip.name) : ''),kind:'burst',scale:1,
       duration:clip.motion==='impact'?1450:clip.motion==='projectile'?2300:1300},
     attackMotion:clip.motion,attackRange:clip.range,attackFamily:clip.family,
     attackDistance:distance,attackProjectile:clip.drawn,attackFire:clip.fire,

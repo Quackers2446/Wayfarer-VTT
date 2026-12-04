@@ -36,7 +36,8 @@ const weapon = blankItem('Starblade', 'weapon');
 assert.deepEqual(itemProblems(weapon), []);
 const attack = itemToAttack(weapon);
 assert.equal(attack.name, 'Starblade');
-assert.match(attack.damage, /slashing/);
+assert.equal(attack.baseWeapon, 'Longsword');
+assert.equal(attack.autoWeapon,true);
 assert.ok(itemProblems({...weapon, damage: 'explode()'}).some((message) => /damage formula/i.test(message)));
 assert.equal(formulaValid('2d4+2'), true);
 

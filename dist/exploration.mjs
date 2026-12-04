@@ -1,3 +1,4 @@
+import {ALERT_REGION} from './adventure-library/lmop/cragmaw-hideout.mjs';
 import {visionData,rememberDynamicVision} from './dynamic-fog.mjs';
 import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, startInitiative} from "./combat.mjs";
 import {cellCenter, regionAt} from "./encounters.mjs";
@@ -77,7 +78,8 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
     const openField = !segmented && (map.module === "training" || !map.regions.length);
     for (const entry of battle.actors.filter(hostile)) {
       const sameArea = (enemyRoom && roomId(map,entry) === enemyRoom) || (enemy.origin && enemy.origin === entry.origin);
-      const kennelAlert = battle.story?.kennel?.alerted && entry.origin === "034";
+      const kennelAlert = battle.story?.kennel?.alerted && entry.origin===ALERT_REGION &&
+        (enemy.kennelWolf || enemy.origin===ALERT_REGION);
       const nearby = openField && (distanceFt(entry, enemy) <= 60 || distanceFt(entry, actor) <= 60);
       // Keep hidden ambush groups together. Dungeon rooms join through visibility, a shared roster, or an alert.
       if (entry.id === enemy.id || noticesEnemy(battle,map,actor,entry) || kennelAlert ||

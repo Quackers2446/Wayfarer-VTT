@@ -1,3 +1,8 @@
+import {adventureFeatures,strikeAdventureProp,toggleAdventureDoor} from "./adventure-props.mjs";
+import {stormElements} from "./thundersmith-play.mjs";
+import {applyThundersmith,stormWeapons,syncStormArmory} from "./thundersmith-rules.mjs";
+import {syncItemSpells} from "./weapon-effects.mjs";
+import {remainingAfterIncrease} from "./character-level-up.mjs";
 import {answerPlayerInspiration,executePlayerRoll,hasRemoteInspiration,playerRollRecipe,startPlayerInspiration} from "./player-inspiration.mjs";
 import {advanceEnemyInspiration} from "./enemy-inspiration.mjs";
 import {createInspirationReplay} from "./inspiration-roll.mjs";
@@ -25,10 +30,10 @@ import { applyReturnedTavernSupplies, hasTavernConversation, performTavernChoice
 import { ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubDepartureActions, hubPartyQuest, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
 import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
 import {
-  betrayKennelPack, checkKennelApproach, followKennelAllies, kennelActions, pullAlertedDen, pullBefriendedPack, runKennelAction, seedKennelWolves,
+  canProvokeKennel, followKennelAllies, pullAlertedDen, pullBefriendedPack, resolveKennelAttack,
 } from "./kennel-wolves.mjs";
-import { checkLookoutFlood } from "./cragmaw-flood.mjs";
-import { checkWesternLedge, seedWesternPassage, takeLedgeResult } from "./western-passage.mjs";
+import {runAdventureHooks} from "./adventure-triggers.mjs";
+import {takeLedgeResult} from "./western-passage.mjs";
 import {
   ambushActions,
   ambushHoldingFire,
@@ -50,10 +55,10 @@ import { createMovingFog, fogSettings, visionActors, visionSettings, viewerVisio
 try { clearApiKey(); } catch { /* ignore */ }
 import { knownRooms, forgetRoom, rememberRoom, rememberRooms, roomList, roomActivityLabel } from './adventure-rooms.mjs';
 import { attacksLeft, turnView, canTakeTurn, sharedTurnGroup, turnBudgetStamp } from './combat.mjs';
-import { creatureSize, tokenSize, actorCells, containsCell, touchesArea } from './actor-space.mjs';
+import { creatureSize, tokenSize, sizeRank, actorCells, containsCell, touchesArea } from './actor-space.mjs';
 import { drawMonsterArtwork, monsterArtwork } from "./monster-art.mjs";
 import { characterTokenArtwork, localTokenBlob, paintCharacterPortraits, sharedTokenBlob, tokenPortrait, uploadSessionToken } from "./character-token.mjs";
-import { enrichCharacter } from "./character-rules.mjs";
+import { enrichCharacter, loadCharacterRules } from "./character-rules.mjs";
 import { characterProfile, initials } from "./character-view.mjs";
 import { alignArtwork, artworkFitIsDefault, defaultSquareFeet, fitsCurrentGrid, gridGeometry, migrateGridState, normalizeArtworkFit } from "./map-grid.mjs";
 import { areaKey, populateScene, rosterTokens } from "./scene-populate.mjs";
@@ -76,7 +81,7 @@ import { fogOfWarEnabled, readGameSettings } from "./game-settings.mjs";
 import { buildActionBar, entryReason, hotbarDetailModel, renderActionBar, renderActionResources, toggleHotbarFilter, parseHotbarFilters } from "./action-bar.mjs";
 import { classActions, classSkillCheck, classWeapons, inspirationTarget, migrateDruidResources, migratePactResources, migrateSubclassResources, rollClassSkillCheck, shortRestsLeft, syncClassResources, useClassAction } from "./class-actions.mjs";
 import { abilityFields, layOnHandsTarget, readAbilityOptions } from "./class-abilities.mjs";
-import { canRescue, createStoryToasts, discoverStory, rescueSildar, storyPanel, storyVersion } from "./adventure-story.mjs";
+import { createStoryToasts, discoverStory, storyPanel, storyVersion } from "./adventure-story.mjs";
 import { followHomunculi } from "./class-companions.mjs";
 import { enemyTurnPending } from "./enemy-turn.mjs";
 import { DOMINATE_ORDERS, issueDominateCommand, seizeDominateControl } from "./dominate.mjs";
@@ -89,7 +94,7 @@ import { exploredCells, hasExplored, saveExplored, forgetExploration } from "./f
 import { addDoor, addWall, doorAt, doorInVision, doorWithinReach, getWallData, interactableDoorAt, mapFloor, mapWalls, pointToSegmentDistance, removeDoor, removeWall, segKey, toggleDoor } from "./map-walls.mjs";
 import { escape, plural, signed, text } from "./format.mjs";
 import { icon, iconCursor } from "./icons.mjs";
-import { attachArchive, archiveName, formatEntries, hasArchive, hostedMapImage, mapImage, monsterRecord } from "./rules-library.mjs";
+import { attachArchive, archiveName, formatEntries, hasArchive, hostedMapImage, loadRules, mapImage, monsterRecord } from "./rules-library.mjs";
 import { applySceneFogDefault, cellCenter, creatureActor, isBuiltinModule, moduleMaps, moduleMapsOrBuiltin, partyActor, regionAt, regionCells, resolveExpeditionMap, roomNotes, roomRoster, startingRegion, trainingActors, trainingMap } from "./encounters.mjs";
 import { cellsNearSpawn, createSpawnMarker, defaultSpawn, findSpawn, removeSpawnMarker, resolveSpawn, spawnMarkers } from "./spawn-points.mjs";
 import { listHomebrew } from "./homebrew-store.mjs";
@@ -1079,9 +1084,13 @@ function visibleMarkers(sight = context?.game ? displayVision() : null) {
   return sight ? entries.filter((marker) => (!marker.hidden || marker.revealed) && (!fogActive() || sight.has(keyAt(marker.x, marker.y)))) : entries;
 }
 
+function sceneFeatures(state=battle,entry=map) {
+  return [...(state.features ?? []),...adventureFeatures(state,entry)];
+}
+
 function boardFeatureMarkers(sight = context?.game ? displayVision() : null) {
   const dm = !table || table.role === "dm" || !fogActive();
-  const pips = visibleFeaturePips(battle, { dm, sight, fogOn: fogActive() });
+  const pips = visibleFeaturePips({features:sceneFeatures()}, { dm, sight, fogOn: fogActive() });
   return pips.map((feature) => {
     const kind = feature.kind || "object";
     const type = feature.state === "hinted" ? "hint"
@@ -1138,31 +1147,48 @@ function reconcileControlledEconomy(options) {
   return changed;
 }
 
+function characterSheetIsNewer(actor, character) {
+  if (!character || actor.wildShape || actor.kennelAlly || !canControl(actor)) return false;
+  return (character.sheetUpdatedAt ?? 0) > (actor.sheetUpdatedAt ?? -1) &&
+    (character.sheetUpdatedAt != null || character.sheetEdits?.scores != null);
+}
+
+function reconcileCharacterSheets({dryRun = false} = {}) {
+  let changed = false;
+  for (const actor of battle.actors) {
+    const character = importedCharacter(actor);
+    if (!characterSheetIsNewer(actor,character)) continue;
+    if (dryRun) return true;
+    try {
+      refreshPartyToken(actor,character);
+      if (battle.sheets) battle.sheets[actor.id] = sharedSheet(character);
+      changed = true;
+    } catch { /* An incomplete sheet can still be edited while the room keeps its last valid token. */ }
+  }
+  return changed;
+}
+
 let economySyncAttempt = "";
-/** A room opened with items/gold out of step with the record commits one reconciling write. */
+/** A room with stale character data commits one reconciling write. */
 function scheduleEconomySync(connection) {
   const attempt = connection.id + ":" + connection.revision;
-  if (!context?.game || economySyncAttempt === attempt || !reconcileControlledEconomy({ dryRun: true })) return;
+  if (!context?.game || !connection.state || connection.writing || economySyncAttempt === attempt ||
+      !(reconcileCharacterSheets({dryRun:true}) || reconcileControlledEconomy({dryRun:true}))) return;
   economySyncAttempt = attempt;
-  setTimeout(() => {
+  setTimeout(async () => {
+    if (reconcileCharacterSheets({dryRun:true})) await Promise.allSettled([loadCharacterRules(),loadRules()]);
     if (table === connection && !connection.writing && context?.game) void interact(() => {}, { quietError: true });
   }, 0);
 }
 
-// Sheet edits mirror onto the room token, so edits in the character sheet reach the in-room character.
-// Items, gold and XP follow the character everywhere; HP, slots and rests stay with this room.
 document.addEventListener("wayfarer:character-sheet-updated", (event) => {
-  const characterId = event?.detail?.characterId;
-  if (!characterId || !context?.game) return;
-  const actor = battle.actors.find((entry) => entry.id === "party:" + characterId);
-  const character = actor ? importedCharacter(actor) : null;
-  if (!actor || actor.side !== "party" || actor.kennelAlly || !character || !canControl(actor)) return;
-  if (battle.round && !reconcileActorEconomy(actor, { dryRun: true })) return;
-  void interact(() => {
-    if (battle.round) return;
-    refreshPartyToken(actor, character);
-    if (battle.sheets) battle.sheets[actor.id] = sharedSheet(character);
-  });
+  if (!event.detail?.characterId || !context?.game || !reconcileCharacterSheets({dryRun:true})) return;
+  if (table) {
+    economySyncAttempt = "";
+    scheduleEconomySync(table);
+  } else {
+    void interact(() => {});
+  }
 });
 
 // Manual HP / spell-slot edits made from the in-room sheet change this room's character only.
@@ -1231,6 +1257,7 @@ async function prepareExpeditionScene(destination, active) {
   // Fresh scenes default fog on (hub + expeditions). Saved per-map overrides stay.
   applySceneFogDefault(destination, active);
   ensureElevationDefaults(active, destination);
+  runAdventureHooks('ready',active,destination);
 }
 
 function ensureScene(entry = map, state = battle) {
@@ -1240,7 +1267,7 @@ function ensureScene(entry = map, state = battle) {
     seedYpHubScene(entry, state);
     return Promise.resolve();
   }
-  if (entry.module === "LMoP" && entry.id === "1ab" && state.sceneReady) { seedKennelWolves(entry, state); seedWesternPassage(entry, state); }
+  if (state.sceneReady) runAdventureHooks('ready',state,entry);
   if (isGoblinAmbush(entry) && state.sceneReady) {
     seedGoblinAmbush(entry, state);
     const notice = checkGoblinAmbush(state, entry, state.actors.find((actor) => actor.side === "party"));
@@ -1267,7 +1294,7 @@ function ensureScene(entry = map, state = battle) {
     // Fresh scenes default fog on (hub + expeditions). Saved template overrides stay.
     applySceneFogDefault(entry, state);
     ensureElevationDefaults(state, entry);
-    if (entry.module === "LMoP" && entry.id === "1ab") { seedKennelWolves(entry, state); seedWesternPassage(entry, state); }
+    runAdventureHooks('ready',state,entry);
     if (isGoblinAmbush(entry)) seedGoblinAmbush(entry, state);
     if (baked && map === entry && battle === state) rememberVision(state, entry);
     if ((baked || fresh) && !table && battle===state && map.key===entry.key) saveBattle(entry,state);
@@ -1964,7 +1991,7 @@ function useMap(entry,{fresh=false}={}) {
   else if(!fresh && !previewState && battles[entry.key])saved=structuredClone(battles[entry.key]);
   else previewState=null;
   battle=saved ?? newBattle();battle.spellRules=loadSpellRules();
-  battle.actors.forEach(applyHestiasFury);battle.actors.forEach(applyVernalbloom);
+  battle.actors.forEach(applyHestiasFury);battle.actors.forEach(applyVernalbloom);battle.actors.forEach(actor=>applyThundersmith(actor));battle.actors.forEach(syncItemSpells);
   const migrated = map.sourceGrid && saved && !saved.alignedGrid;
   if (map.sourceGrid) {
     Object.assign(map, gridGeometry(map));
@@ -2029,24 +2056,17 @@ function requireControl(actor) {
   if (actor?.kennelAlly || actor?.homunculusOwner) throw new Error(actor.name + " follows the party on their own.");
   if (!canControl(actor)) throw new Error("Wait for " + (actor?.name ?? "the active character") + " to act.");
 }
-function resolveKennelBetrayal() {
-  const pending = battle.kennelBetrayal;
-  if (!pending) return null;
-  delete battle.kennelBetrayal;
-  const attacker = battle.actors.find((actor) => actor.id === pending.attackerId);
-  const victim = battle.actors.find((actor) => actor.id === pending.victimId);
-  const result = betrayKennelPack(battle, map, attacker, victim);
-  if (!result) return null;
-  if (result.status) status = result.status;
-  if (result.toast) storyToasts.show(result.toast, { force: true, duration: 11000 });
-  if (result.engage) pullAlertedDen(battle, map);
-  return result;
-}
 function presentKennelResult(result) {
   if (!result) return;
   if (result.status) status = result.status;
   if (result.toast) storyToasts.show(result.toast, { force: true, duration: 10000 });
   if (result.engage) pullAlertedDen(battle, map);
+}
+function presentAdventureApproach(actor) {
+  const [event]=runAdventureHooks('approach',battle,map,{actor});
+  if (!event) return false;
+  if (event.kind==='flood') presentFloodResult(event.result);
+  return true;
 }
 function presentFloodResult(result) {
   if (!result) return;
@@ -2435,10 +2455,11 @@ function playOptions(actor) {
   const usage = choice?.mode === "spell" && choice.data.castUsage;
   const featurePool = usage?.resource && actor.resources?.[usage.resource];
   const pact = actor.resources?.pactMagic;
+  const eligibleRank = rank => choice.data.stormPower==="silencer" ? Number(rank)===2 : Number(rank)>=choice.data.level;
   const slotOptions = choice?.mode === "spell" && choice.data.level
     ? [...(usage && (usage.atWill || featurePool?.current >= (usage.cost ?? 1)) ? [["0", { feature: true, current: featurePool?.current }]] : []),
-    ...(usage?.itemOnly ? [] : Object.entries(actor.slots).filter(([level, pool]) => Number(level) >= choice.data.level && pool.current > 0)),
-    ...(!usage?.itemOnly && pact?.current > 0 && pact.slotLevel >= choice.data.level ? [["pact:" + pact.slotLevel, pact]] : [])]
+    ...(usage?.itemOnly ? [] : Object.entries(actor.slots).filter(([level, pool]) => eligibleRank(level) && pool.current > 0)),
+    ...(!usage?.itemOnly && pact?.current > 0 && eligibleRank(pact.slotLevel) ? [["pact:" + pact.slotLevel, pact]] : [])]
     : [];
   const selectedRank = slotRank(castSlot || slotOptions[0]?.[0] || 0);
   const rank = selectedRank || (usage ? choice.data.level : 0);
@@ -2472,6 +2493,11 @@ function playOptions(actor) {
     ${pickArea ? `<p class="game-spell-note">${spellSquare ? "Selected square " + (spellSquare.x + 1) + ", " + (spellSquare.y + 1) + (spellEnd ? " → " + (spellEnd.x + 1) + ", " + (spellEnd.y + 1) : "") :
       effect.custom&&needsEndpoint(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined))?'Choose a start point, then the wall endpoint.':effect.custom&&directional(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined))||effect.cone?'Choose the direction of the effect on the map.':effect.teleport ? "Choose an unoccupied destination on the map." :
         "Choose a point on the map. The square can be empty."}</p>` : ""}
+    ${choice?.data?.stormWeapon && actor.thundersmith?.upgrades.includes("elemental") ? field("Thundermonger element","storm-element",
+      [option("","Weapon default"),...stormElements.map(type=>option(type,type+(type==="radiant"?" · holy water":"")))]) : ""}
+    ${choice?.data?.stormPower==="jump" ? field("Bring an ally","storm-jump-passenger",[option("","Travel alone"),
+      ...targets.filter(entry=>entry!==actor && sameParty(actor,entry) && canControl(entry) && distanceFt(actor,entry)<=5 && sizeRank(entry)<=sizeRank(actor))
+        .map(entry=>option(entry.id,entry.name))]) : ""}
     ${pickTarget ? field("Target", "target-select", [option("", "Choose target", !target),
         ...spellTargets.map((entry) => {
           const tag = entry.side === 'party' && actor && !sameParty(actor, entry) ? ' · ' + partyLabel(actorPartyId(entry)) :
@@ -2569,6 +2595,11 @@ function featureOptions(actor) {
     entry?.id === "inspire" ? targets.filter((target) => inspirationTarget(actor,target)) :
     entry?.target === "ally" ? targets.filter((target) => target.side === actor.side && target !== actor) :
     entry?.target === "ally-or-self" ? targets.filter((target) => target.side === actor.side && (target === actor || distanceFt(actor, target) <= 5)) : enemies;
+  const stormControls = entry?.fields==="storm-ammo" ? field("Rounds","storm-rounds",
+    [10,20,30,40,50].filter(rounds=>rounds<=actor.stormforge.restCraft).map(rounds=>option(rounds,rounds+" · "+rounds/10+" gp"))) :
+    entry?.fields==="storm-forge" || entry?.fields==="storm-attune" ? field("Stormforged Weapon","storm-weapon",
+      Object.entries(stormWeapons).filter(([id])=>entry.fields==="storm-forge" ? !actor.stormforge.owned.includes(id) :
+        actor.stormforge.owned.includes(id) && actor.stormforge.attuned!==id).map(([id,weapon])=>option(id,weapon.name))) : "";
   const abilityControls = entry?.fields ? abilityFields(actor, battle, entry).map((control) => control.type === "select" ?
     field(control.label, control.id, control.options.length ? control.options.map((choice, index) => option(choice.value, choice.label, index === 0)) : [option("", "None available")]) :
     input(control.label, control.id, control.value, "number", 'min="' + control.min + '" max="' + control.max + '" step="1"')).join("") : "";
@@ -2580,7 +2611,8 @@ function featureOptions(actor) {
     (action.resource ? " · " + action.cost + " " + actor.resources[action.resource].name : ""), action.id === entry.id)))}
     ${entry.target || entry.attack ? field("Target", "feature-target", targetList.map((target, index) =>
       option(target.id, target.name, index === 0))) : ""}
-    ${abilityControls}
+    ${abilityControls}${stormControls}
+    ${entry.point ? '<p>Choose a surface or object on the map within 60 ft.</p>' : ""}
     ${entry.attack ? field(entry.monkWeapon ? "Monk weapon or unarmed strike" : "Unarmed strike", "feature-unarmed", unarmed.map((weapon, index) => option(index, weapon.name, index === 0))) : ""}
     ${entry?.id === "flurry-strike" && hasFeature(actor,"Open Hand Technique") ? field("Open Hand Technique","feature-open-hand",[
       option("","None",true),option("prone","Knock prone · Dexterity save"),option("push","Push 15 ft · Strength save"),option("reactions","Prevent reactions")
@@ -2588,7 +2620,7 @@ function featureOptions(actor) {
     ${entry.area ? `<fieldset class="feature-burst-targets"><legend>Astral Arms targets within 10 ft</legend>${targets.filter((target) =>
         target !== actor && distanceFt(actor, target) <= 10).map((target) => `<label><input type="checkbox" name="burst-target"
       value="${escape(target.id)}"${target.side === "hostile" ? " checked" : ""}> ${escape(target.name)}</label>`).join("")}</fieldset>` : ""}
-    <button class="button primary small" type="submit"${used || (entry.target || entry.attack) && entry.id !== "homunculus-order" && !targetList.length ? " disabled" : ""}>Use ability</button>
+    <button class="button primary small" type="submit"${used || entry.point || (entry.target || entry.attack) && entry.id !== "homunculus-order" && !targetList.length ? " disabled" : ""}>Use ability</button>
   </form>` : "<p>Open the character’s Actions tab to read its class features.</p>") +
     '<details class="hotbar-utilities"><summary>More class controls</summary><div class="play-action-row">' + (battle.round ? "" : actionButton("Rest · "+shortRestsLeft(battle)+" short rests left", "game-rest")) + actionButton("Feature rules", "inspect", { id: actor.id }) + inspiration + cuttingWords + freeHand + reactionArm + "</div>" + checks + '</details>';
 }
@@ -2614,7 +2646,7 @@ function setupControls() {
 
 function sceneMarkers(region) {
   const markers = (battle.markers ?? []).filter((marker) => marker.origin === areaKey(region));
-  const features = featuresInRegion(battle, areaKey(region));
+  const features = featuresInRegion({features:sceneFeatures()}, areaKey(region));
   if (!markers.length && !features.length) return "";
   return '<ul class="scene-markers">' + markers.map((marker) => `<li>
     ${actionButton(marker.name, "inspect-marker", { id: marker.id })}
@@ -3158,11 +3190,12 @@ function redraw({ soft = false } = {}) {
   // Tavern hub: no table Tools (fog/walls/grid) — keep the Yawning Portal loop simple.
   if (isYpHub(map) && toolsOpen) toolsOpen = false;
   const showTools = !isYpHub(map);
+  const authoredActions=canControl(hudActor) ? runAdventureHooks('actions',battle,map,{actor:hudActor}).flat() : [];
   const nearbyStoryActions = canControl(hudActor)
-    ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds()}), ...kennelActions(battle,map,hudActor), ...ambushActions(battle,map,hudActor)]
+    ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds()}), ...authoredActions.filter(action=>action.id!=='rescue-sildar'), ...ambushActions(battle,map,hudActor)]
     : [];
   const tavernConversation = tavernTalkModel(hudActor);
-  const rescueNow = canControl(hudActor) && canRescue(battle, map, hudActor);
+  const rescueNow = authoredActions.some(action=>action.id==='rescue-sildar');
   const hubActionSignatureNow = `${map.key}|rescue:${rescueNow ? 1 : 0}|${nearbyStoryActions.map(action => action.id).join("|")}`;
   if (hubActionsHiddenSignature && hubActionsHiddenSignature !== hubActionSignatureNow) hubActionsHiddenSignature = "";
   hubActionSignature = hubActionSignatureNow;
@@ -3539,7 +3572,8 @@ function advanceCombat() {
     answerPlayerInspiration(battle,map);
     if (battle.playerInspiration) return;
   }
-  resolveKennelBetrayal();
+  presentKennelResult(resolveKennelAttack(battle,map));
+  presentLedgeResult(takeLedgeResult(battle));
   if (!battle.round) {followHomunculi(battle,map);return;}
   // Befriended pack members that missed the opening roll still join and fight.
   pullBefriendedPack(battle, map);
@@ -3548,7 +3582,7 @@ function advanceCombat() {
   checkSpellTethers(battle, map);
   const message = advanceEnemyInspiration(battle,map);
   // A hostile reaction can resume a party walk onto the ledge; announce any collapse the turns caused.
-  presentLedgeResult(takeLedgeResult());
+  presentLedgeResult(takeLedgeResult(battle));
   // Sync motion before redraw so hostile walks (ambush rushes, etc.) animate like party moves.
   if (context?.game) tokenMotion.sync(table?.id ?? map.key, battle);
   if (message && !status && (!context.game || !battle.round)) status = message;
@@ -3634,6 +3668,14 @@ function checkGameCell(x, y, region, token) {
   const effect = choice?.mode === "spell" && choice.usable ? supportedSpell(choice.data.reference || choice.data.key) : null;
   pathPreview = null;
   previewMessage = "";
+  if (category==="weapon" && choice?.mode==="weapon" && !token && (!fogActive() || displayVision().has(keyAt(x,y)))) {
+    const prop=adventureFeatures(battle,map).find(feature=>feature.adventureKind==="destructible" && feature.x===x && feature.y===y);
+    if (prop) {
+      strikeAdventureProp(battle,map,actor,prop.id,choice.data);
+      status=battle.log.at(-1);
+      return;
+    }
+  }
   if(category==='spell'&&effect?.custom&&needsEndpoint(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined))){
     if(!spellSquare||spellEnd){spellSquare={x,y};spellEnd=null;status='Choose the wall endpoint.';}
     else{spellEnd={x,y};if(hotbarSelection)executeCombatSelection(root().querySelector('#combat-form'));}
@@ -3644,9 +3686,16 @@ function checkGameCell(x, y, region, token) {
     if (hotbarSelection) executeCombatSelection(root().querySelector('#combat-form'));
     return;
   }
+  if (category==="feature" && hotbarSelection && classActions(actor,battle).some(entry=>entry.id===featureChoice && entry.point)) {
+    if (fogActive() && !displayVision().has(keyAt(x,y))) throw Error("Choose a visible surface.");
+    if (token && occupies(token)) throw Error("Use the Harpoon attack to target a creature.");
+    executeClassSelection(root().querySelector('#class-action-form'),undefined,{x,y});
+    return;
+  }
   if (token && (!visibleTokens()?.has(token.id) || token.id === actor?.id && category === "move")) return;
   if (token) {
-    if (!battle.round && token.side === "hostile" && !effect?.exploration) beginCombat(actor, token, false);
+    if (!battle.round && token.side === "hostile" && !effect?.exploration &&
+        !(canProvokeKennel(actor,token) && ['weapon','spell'].includes(category))) beginCombat(actor, token, false);
     else if (!battle.round && isAttackablePc(actor, token) && ['weapon', 'custom'].includes(category) && !effect?.exploration) {
       targetId = token.id;
       if (!beginCombat(actor, token, false)) throw new Error("Could not start combat with that character.");
@@ -3666,7 +3715,9 @@ function checkGameCell(x, y, region, token) {
   if (category === "jump") {
     jumpToken(battle, actor, x, y, map);
     status = battle.log.at(-1) ?? "";
-    presentLedgeResult(takeLedgeResult());
+    const ledge=takeLedgeResult(battle);
+    if (ledge) presentLedgeResult(ledge);
+    else if (!battle.round) presentAdventureApproach(actor);
     resetActionSelection();
     category = "move";
     return;
@@ -3674,8 +3725,7 @@ function checkGameCell(x, y, region, token) {
   let stairs;
   if (battle.round) {
     moveToken(battle, actor, x, y, map);
-    checkWesternLedge(battle, map, actor);
-    presentLedgeResult(takeLedgeResult());
+    presentLedgeResult(takeLedgeResult(battle));
   } else exploreToken(battle, actor, x, y, map, (moving, previousSquare) => {
     rememberVision(battle, map);
     discoverStory(battle, map, moving);
@@ -3689,24 +3739,7 @@ function checkGameCell(x, y, region, token) {
     for (const entry of featureProximityEvents(battle, moving, { mapKey: map.key })) {
       storyToasts.show(entry, { force: true, duration: 8000 });
     }
-    const kennel = checkKennelApproach(battle, map, moving);
-    if (kennel) {
-      status = kennel;
-      log(battle, kennel);
-      pullAlertedDen(battle, map);
-      return true;
-    }
-    const floodWatch = checkLookoutFlood(battle, map, moving);
-    if (floodWatch) {
-      presentFloodResult(floodWatch);
-      return true;
-    }
-    checkWesternLedge(battle, map, moving);
-    const ledge = takeLedgeResult();
-    if (ledge) {
-      presentLedgeResult(ledge);
-      return true;
-    }
+    if (presentAdventureApproach(moving)) return true;
     const ambush = checkGoblinAmbush(battle, map, moving);
     if (ambush) {
       presentAmbushResult(ambush);
@@ -3716,6 +3749,7 @@ function checkGameCell(x, y, region, token) {
     stairs = ypBalconyStep(map, previousSquare, moving);
     return Boolean(stairs);
   });
+  presentLedgeResult(takeLedgeResult(battle));
   if (stairs) return completeYpFloorTravel(actor, stairs, { walking: true });
   followKennelAllies(battle, map, actor);
   if (actor.hubSitting) {
@@ -3749,6 +3783,11 @@ async function launchGame(hostOptions = null, characters = context.characters) {
     const character = importedCharacter(actor);
     if (!character) continue;
     const imported = partyActor(character);
+    if (characterSheetIsNewer(actor,character)) {
+      refreshPartyToken(actor,character,imported);
+      if (battle.sheets) battle.sheets[actor.id] = sharedSheet(character);
+      continue;
+    }
     syncClassResources(actor, imported);
     actor.spells = imported.spells;
     actor.slots ??= {};
@@ -3793,25 +3832,33 @@ async function launchGame(hostOptions = null, characters = context.characters) {
   location.hash = "game";
 }
 
-function refreshPartyToken(actor, character) {
-  const sheet = partyActor(character);
+function refreshPartyToken(actor, character, sheet = partyActor(character)) {
+  const previousResources = actor.resources;
+  const oldMaximum = actor.maxHp;
   syncClassResources(actor, sheet);
   if (actor.wildShape) return;
-  for (const key of ["name", "ac", "speed", "darkvision", "initiative", "dex", "ability", "saves", "resist", "level", "attacks", "spells", "spellDC", "spellAttack", "spellAbility"]) {
+  actor.thundersmith=sheet.thundersmith ?? false;
+  for (const key of ["name", "ac", "speed", "darkvision", "initiative", "dex", "strength", "ability", "saves", "resist", "level", "attacks", "spells", "spellDC", "spellAttack", "spellAbility", "sheetUpdatedAt"]) {
     actor[key] = sheet[key];
   }
+  if (actor.thundersmith) applyThundersmith(actor,actor.thundersmith);
   if (Number.isFinite(sheet.swimSpeed) && sheet.swimSpeed > 0) actor.swimSpeed = sheet.swimSpeed;
   else delete actor.swimSpeed;
   if (Number.isFinite(sheet.flySpeed) && sheet.flySpeed > 0) actor.flySpeed = sheet.flySpeed;
   else delete actor.flySpeed;
   actor.maxHp = sheet.maxHp + (actor.aid ?? 0);
-  actor.hp = Math.min(actor.hp, actor.maxHp);
+  actor.hp = Math.min(actor.hp + (actor.hp > 0 ? Math.max(0,actor.maxHp-oldMaximum) : 0),actor.maxHp);
   actor.slots ??= {};
   for (const [rank, slot] of Object.entries(sheet.slots)) {
     const existing = actor.slots[rank];
     const maximum = slot.maximum ?? existing?.maximum ?? null;
-    const remaining = existing?.current ?? slot.current ?? null;
-    actor.slots[rank] = { maximum, current: remaining == null || maximum == null ? remaining : Math.min(remaining, maximum) };
+    const current = maximum == null ? existing?.current ?? slot.current ?? null :
+      remainingAfterIncrease(existing,{...slot,maximum});
+    actor.slots[rank] = { maximum, current };
+  }
+  for (const [key,pool] of Object.entries(actor.resources)) {
+    const previous = previousResources?.[key];
+    if (previous && pool.maximum > previous.maximum) pool.current = remainingAfterIncrease(previous,pool);
   }
 }
 
@@ -4009,7 +4056,7 @@ async function loadFile(file, name) {
 function sharedSheet(record) {
   const character = enrichCharacter(record);
   const fields = ["id", "species", "characterClass", "level", "abilities", "skills", "items", "spells", "attacks", "proficiency", "passivePerception",
-    "background", "alignment", "rulesDetails", "classRules", "resources"];
+    "background", "alignment", "rulesDetails", "classRules", "resources", "thundersmith"];
   const sheet = Object.fromEntries(fields.filter((key) => character[key] != null).map((key) => [key, character[key]]));
   const details = sheet.rulesDetails?.classDetails;
   if (details) {
@@ -4279,7 +4326,7 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
     migratePactResources(actor);
     migrateDruidResources(actor);
     migrateSubclassResources(actor);
-    if (!actor.wildShape) {applyHestiasFury(actor);applyVernalbloom(actor);}
+    if (!actor.wildShape) {applyHestiasFury(actor);applyVernalbloom(actor);applyThundersmith(actor);syncItemSpells(actor);}
     if (!actor.sceneKey) actor.sceneKey = snapshot.state.currentMap?.key ?? map.key;
   }
   scheduleEconomySync(connection);
@@ -4335,7 +4382,9 @@ function scheduleTablePoll(connection) {
   clearTimeout(connection.timer);
   // Live WebSocket owns updates while connected; HTTP poll is fallback only.
   if (connection.live?.connected) return;
-  connection.timer = setTimeout(() => pollTable(connection), Math.max(document.hidden ? 15000 : 5000,(connection.storageRetryAt ?? 0)-Date.now()));
+  const waitingForRoll = connection.state?.battle?.playerInspiration || connection.state?.battle?.enemyInspiration;
+  const interval = waitingForRoll ? 2000 : document.hidden ? 15000 : 5000;
+  connection.timer = setTimeout(() => pollTable(connection), Math.max(interval,(connection.storageRetryAt ?? 0)-Date.now()));
 }
 
 function schedulePlayerPoll(connection) {
@@ -4760,6 +4809,11 @@ export function showPlay(data) {
     return;
   }
   if (!data.game) { rooms = knownRooms(); refreshRooms(); }
+  if (data.game && reconcileCharacterSheets({dryRun:true})) {
+    void Promise.allSettled([loadCharacterRules(),loadRules()]).then(() => {
+      if (context?.game && !table && reconcileCharacterSheets()) { saveBattle(); redraw(); }
+    });
+  }
   redraw();
   if (hasArchive() && lastAdventure !== context.activeAdventure) {
     lastAdventure = context.activeAdventure;
@@ -4838,7 +4892,13 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
     }
     if (!floorTravel) {
       if (context?.game && connection && battle.actionEvents?.some(event => event.id > movementCursor && event.kind === 'move')) { tokenMotion.sync(connection.id, battle); paintBoard(); }
-      if (!cosmetic && context?.game) { reconcileControlledEconomy(); pruneTrades(battle, map); }
+      if (!cosmetic && context?.game) {
+        reconcileCharacterSheets(); reconcileControlledEconomy();
+        for (const actor of battle.actors.filter(actor=>actor.side==="party")) {
+          syncItemSpells(actor);syncStormArmory(actor);
+        }
+        pruneTrades(battle, map);
+      }
       syncRewardSheets(battle);
       if (connection !== table) return;
       if (!cosmetic && context?.game && battle.round) {
@@ -4998,6 +5058,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
       if (context?.game && table === connection && map.key === move.map && battle.round === move.round && ['move', 'interact'].includes(category) && selectedActor()?.id === move.actor) interactCell(move.x, move.y, regionAt(map, ...cellCenter(map, move)), { step: move.step });
     }, 0);
   }
+  if (succeeded && connection && table === connection) scheduleEconomySync(connection);
   return succeeded;
 }
 
@@ -5489,6 +5550,8 @@ document.addEventListener("click", async (event) => {
           if (entry.actionId === 'arm-inspiration') actor.inspirationArmed = !actor.inspirationArmed;
           if (entry.actionId === 'arm-stun') actor.stunArmed = !actor.stunArmed;
           if (entry.actionId === 'arm-verdant') actor.verdantArmed = !actor.verdantArmed;
+          if (entry.actionId === 'arm-thundermonger') actor.thundermongerArmed = actor.thundermongerArmed === false;
+          if (entry.actionId === 'arm-devastating') actor.devastatingBlastsArmed = actor.devastatingBlastsArmed === false;
           if (entry.actionId === 'arm-reaction' && entry.reactionRef) armReaction(actor, entry.reactionRef);
           if (entry.actionId === 'disarm-reaction' && entry.reactionRef) disarmReaction(actor, entry.reactionRef);
         }         else if (entry.actionId === 'help-up') helpUp(battle, actor, battle.actors.find(target => target.id === entry.targetId), map);
@@ -5672,7 +5735,7 @@ document.addEventListener("click", async (event) => {
     void interact(() => {
       const actor = selectedActor();
       requireControl(actor);
-      const feature = (battle.features ?? []).find((entry) => entry.id === featureTargetId);
+      const feature = sceneFeatures().find((entry) => entry.id === featureTargetId);
       if (!feature) throw new Error("Choose something to interact with.");
       const inReach = featureReachCheck(feature, kind);
       if (approachThenAct(actor, inReach, { kind, featureId: feature.id })) return;
@@ -5814,7 +5877,7 @@ document.addEventListener("click", async (event) => {
         if (marker) {
           marker.revealed = true;
           marker.hidden = false;
-          const feature = (battle.features ?? []).find((entry) => entry.id === marker.id || entry.id === marker.featureId);
+          const feature = sceneFeatures().find((entry) => entry.id === marker.id || entry.id === marker.featureId);
           if (feature) {
             setFeatureState(feature, "revealed");
             syncMarkerForFeature(battle, feature);
@@ -5825,7 +5888,7 @@ document.addEventListener("click", async (event) => {
         break;
       }
       case "reveal-feature": {
-        const feature = (battle.features ?? []).find((entry) => entry.id === id);
+        const feature = sceneFeatures().find((entry) => entry.id === id);
         if (feature) {
           setFeatureState(feature, "revealed");
           syncMarkerForFeature(battle, feature);
@@ -5873,7 +5936,7 @@ document.addEventListener("click", async (event) => {
       }
       case "rescue-sildar":
         requireControl(selectedActor());
-        rescueSildar(battle, map, selectedActor());
+        status=runAdventureHooks('use',battle,map,{actor:selectedActor(),action:'rescue-sildar'})[0]?.status ?? status;
         break;
       case "hub-action": {
         requireControl(selectedActor());
@@ -5884,11 +5947,12 @@ document.addEventListener("click", async (event) => {
         }
         if (id==="kennel-calm" || id==="kennel-calm-meat") {
           const actor=selectedActor();
-          resolveInspiredAction(actor,(state,random)=>runKennelAction(id,state,map,
-            state.actors.find(entry=>entry.id===actor.id),random),presentKennelResult);
+          resolveInspiredAction(actor,(state,random)=>runAdventureHooks('use',state,map,{
+            action:id,actor:state.actors.find(entry=>entry.id===actor.id),random,
+          })[0],presentKennelResult);
           break;
         }
-        const kennel = runKennelAction(id, battle, map, selectedActor());
+        const [kennel]=runAdventureHooks('use',battle,map,{action:id,actor:selectedActor()});
         if (kennel) {
           presentKennelResult(kennel);
           break;
@@ -5930,7 +5994,6 @@ document.addEventListener("click", async (event) => {
           const active = roomBattle(moved, destination);
           await prepareExpeditionScene(destination, active);
           if (isGoblinAmbush(destination)) seedGoblinAmbush(destination, active);
-          if (destination.module === "LMoP" && destination.id === "1ab") seedKennelWolves(destination, active);
           if (destination.module === "LMoP" && destination.id === "1ab") {
             const hostiles = active.actors.filter((actor) => actor.side === "hostile" || actor.side === "neutral");
             if (!hostiles.length) {
@@ -6048,6 +6111,13 @@ document.addEventListener("click", async (event) => {
         resolveInspiredAction(actor,(state,random) => deathSave(state,state.actors.find(entry=>entry.id===actor.id),random));
         break;
       }
+      case "arm-thundermonger": {
+        const actor=selectedActor();requireControl(actor);
+        if (!actor.thundersmith) break;
+        actor.thundermongerArmed=actor.thundermongerArmed===false;
+        status=actor.thundermongerArmed ? "Thundermonger armed." : "Thundermonger held.";
+        break;
+      }
       case "arm-inspiration": {
         const actor = selectedActor();
         requireControl(actor);
@@ -6080,7 +6150,7 @@ document.addEventListener("click", async (event) => {
       case "short-rest": case "long-rest": {const actor=selectedActor();requireControl(actor);if(actor?.side!=='party')throw Error('Select a party member to rest.');await takeDungeonRest(battle,map,play==='long-rest',{leaderId:actor.id});status=battle.log.at(-1);break;}
       case "witch-bolt": requireControl(selectedActor()); sustainWitchBolt(battle, selectedActor(), map); break;
       case "wake": requireControl(selectedActor()); wakeCreature(battle, selectedActor(), battle.actors.find((actor) => actor.id === id)); break;
-      case "pass-reaction": requireControl(opportunity(battle)?.foe); resolveOpportunity(battle, null, undefined, map); presentLedgeResult(takeLedgeResult()); break;
+      case "pass-reaction": requireControl(opportunity(battle)?.foe); resolveOpportunity(battle, null, undefined, map); presentLedgeResult(takeLedgeResult(battle)); break;
       case "dash": case "dodge": case "disengage": case "bonus-disengage": case "stand":
         requireControl(selectedActor()); turnAction(battle, selectedActor(), play); break;
       case "reset":
@@ -6478,7 +6548,7 @@ function executeCombatSelection(form) {
     mode: rollMode, cover, square: spellSquare, map, metamagic: value("spell-metamagic") || undefined,
     empoweredExtra:form.querySelector("#metamagic-empower")?.checked,seekingExtra:form.querySelector("#metamagic-seek")?.checked,
     transmuteType:value("metamagic-type")||undefined,heightenedTarget:value("metamagic-heightened")||undefined,carefulTargets:[...(form.querySelector("#metamagic-careful")?.selectedOptions ?? [])].map(entry=>entry.value),
-    damageType: breathType,end:spellEnd,hotSide:spellHotSide,
+    damageType: breathType,end:spellEnd,hotSide:spellHotSide,jumpPassenger:value("storm-jump-passenger") || undefined,stormElement:value("storm-element") || undefined,
     form: effect?.custom&&allowsWallRing(effect.definition)?spellWallForm:undefined,
     slotPool: (value("cast-slot") ?? "").startsWith("pact:") ? "pact" : slotRank(value("cast-slot")) > 0 ? "spellcasting" : undefined,
     focusedAim: Number(value("focused-aim")) || 0,
@@ -6497,7 +6567,7 @@ function executeCombatSelection(form) {
     }
     return;
   }
-  if (!battle.round && (choice.mode === "weapon" || choice.mode === "custom" ||
+  if (!battle.round && !canProvokeKennel(actor,target) && (choice.mode === "weapon" || choice.mode === "custom" ||
     (choice.mode === "spell" && !effect?.exploration && target && isCombatFoe(actor, target)))) {
     const enemy = target && isCombatFoe(actor, target) ? target : (effect?.area || effect?.cone) && spellSquare
       ? battle.actors.find((entry) => entry.side === "hostile" && actorIsUp(entry) && noticesEnemy(battle, map, actor, entry)) : null;
@@ -6551,7 +6621,7 @@ function queuePendingStrike(actor, target, weapon, options) {
       maneuver: options.maneuver,
       bonusStrike: options.bonusStrike,
       kiFueled: options.kiFueled,
-      openHand:options.openHand,
+      openHand:options.openHand,stormElement:options.stormElement,
     },
     mapKey: map.key,
     round: battle.round,
@@ -6579,6 +6649,7 @@ function queuePendingInteract(job) {
 /** Reach check for investigate (≤10 ft) vs use (adjacent). */
 function featureReachCheck(feature, kind) {
   return (who) => {
+    if (feature?.wall) return doorWithinReach(who,feature.wall,kind==='investigate' ? 10 : 5);
     if (!feature || !Number.isInteger(feature.x)) return true;
     if (withinReach(battle, who, feature, map)) return true;
     if (kind === "investigate" && distanceFt(who, feature) <= 10) return true;
@@ -6602,18 +6673,20 @@ function approachThenAct(actor, inReach, job) {
   return false;
 }
 
-function applyDoorToggle(doorId, knownDoor = null) {
+function applyDoorToggle(doorId, actor) {
   const wallData = getWallData(map, battle);
-  const target = knownDoor || wallData?.doors?.find((door) => door.id === doorId);
+  const target = wallData?.doors?.find((door) => door.id === doorId);
   if (!target) throw new Error("That door is gone.");
   if (fogActive()) {
     const sight = displayVision();
     if (!doorInVision(target, sight, true)) throw new Error("You can’t see that door.");
   }
-  if (!battle.wallData) battle.wallData = structuredClone(wallData);
-  const door = toggleDoor(battle.wallData, target.id);
+  const authored=target.id.startsWith("adventure:");
+  if (authored) requireControl(actor);
+  if (!authored && !battle.wallData) battle.wallData = structuredClone(map.wallData ?? wallData);
+  const door = authored ? toggleAdventureDoor(battle,map,actor,target.id) : toggleDoor(battle.wallData,target.id);
   if (!door) return;
-  battle.wallRevision = (battle.wallRevision ?? 0) + 1;
+  if (!authored) battle.wallRevision = (battle.wallRevision ?? 0) + 1;
   rememberVision(battle, map);
   saveExplored(battle, map);
   const verb = door.state === "open" ? "opened" : door.state === "locked" ? "locked" : "closed";
@@ -6638,14 +6711,14 @@ function performDoorToggle(doorId, knownDoor = null) {
       const inReach = (who) => doorWithinReach(who, target, 5);
       if (approachThenAct(actor, inReach, { kind: "door", doorId: target.id })) return;
     }
-    applyDoorToggle(target.id, target);
+    applyDoorToggle(target.id, actor);
   }, { cosmetic: !needMove || !battle.round });
 }
 
 function resolveFeatureInteraction(actor,feature,kind) {
   return resolveInspiredAction(actor,(state,random)=>{
     const who=state.actors.find(entry=>entry.id===actor.id);
-    const found=state.features?.find(entry=>entry.id===feature.id);
+    const found=sceneFeatures(state,map).find(entry=>entry.id===feature.id);
     return (kind==="investigate" ? investigateFeature : useFeature)(state,who,found,map,random);
   });
 }
@@ -6662,11 +6735,11 @@ function resumePendingInteract() {
   }
   try {
     if (job.kind === "door") {
-      applyDoorToggle(job.doorId);
+      applyDoorToggle(job.doorId, actor);
       return true;
     }
     if (job.kind === "investigate" || job.kind === "use-feature") {
-      const feature = (battle.features ?? []).find((entry) => entry.id === job.featureId);
+      const feature = sceneFeatures().find((entry) => entry.id === job.featureId);
       if (!feature) throw new Error("That is no longer here.");
       if (!featureReachCheck(feature, job.kind)(actor)) throw new Error("Still out of reach.");
       if (!resolveFeatureInteraction(actor,feature,job.kind)) return false;
@@ -6733,7 +6806,7 @@ function resumePendingStrike() {
   }
 }
 
-function executeClassSelection(form, targetOverride) {
+function executeClassSelection(form, targetOverride, square) {
   const value = id => form?.querySelector("#" + id)?.value;
 
   const actor = selectedActor();
@@ -6754,7 +6827,7 @@ function executeClassSelection(form, targetOverride) {
     });
   } else {
     const ids = [...form.querySelectorAll('[name="burst-target"]:checked')].map((input) => input.value);
-    const recipe=playerRollRecipe("class",actor,target,id,{map,targets:battle.actors.filter(entry=>ids.includes(entry.id)),
+    const recipe=playerRollRecipe("class",actor,target,id,{map,square,stormRounds:value("storm-rounds"),stormWeapon:value("storm-weapon"),targets:battle.actors.filter(entry=>ids.includes(entry.id)),
       ...readAbilityOptions(action,field=>value(field))});
     if (!resolveInspiredAction(actor,(state,random)=>executePlayerRoll(state,map,recipe,random),undefined,{recipe})) return;
     if (["wild-shape","homunculus-gem","homunculus-order"].includes(action?.fields)) {
@@ -7048,7 +7121,7 @@ document.addEventListener("submit", (event) => {
       case "reaction-form":
         requireControl(opportunity(battle)?.foe);
         resolveOpportunity(battle, Number(value("reaction-attack")), undefined, map);
-        presentLedgeResult(takeLedgeResult());
+        presentLedgeResult(takeLedgeResult(battle));
         break;
       case "manual-hp-form": {
         if (battle.movement) throw new Error("Resolve the opportunity attack first.");
@@ -7138,8 +7211,10 @@ function nearbyInteractableDoors(actor) {
 function featureExplorationPanel(actor, mode) {
   const region = regionAt(map, ...cellCenter(map, actor));
   const regionId = region ? areaKey(region) : null;
-  const candidates = (battle.features ?? []).filter((feature) => {
-    if (regionId && feature.regionId !== regionId && feature.origin !== regionId) return false;
+  const candidates = sceneFeatures().filter((feature) => {
+    if (feature.adventureKind) {
+      if (feature.regionId ? feature.regionId !== regionId : !featureReachCheck(feature,mode)(actor)) return false;
+    } else if (regionId && feature.regionId !== regionId && feature.origin !== regionId) return false;
     // Hidden features stay off the card list until Search / passive Perception notices them.
     if (mode === 'investigate') return feature.state === 'hinted' || feature.state === 'revealed';
     return feature.state === 'revealed' || feature.state === 'triggered';
