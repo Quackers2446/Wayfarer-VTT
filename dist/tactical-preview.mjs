@@ -1,3 +1,6 @@
+import {sceneLighting,sceneLightReader,perceivedLight} from './adventure-lighting.mjs';
+import {carriedLights} from './weapon-effects.mjs';
+import {activeHandLight} from './carried-light.mjs';
 import {armorClass,attackMode,canSee,diceTerms,distanceFt,lineClear,moveLeft,previewMovement,
   hasFeature,rangedBlockedByZone,rollModifiersFor,savingThrowProfile,spellcastingScores,spellSaveOptions,threatensOpportunity,weaponAttackProfile,zoneAlongLine} from './combat.mjs';
 import {actorCells,tokenSize} from './actor-space.mjs';
@@ -129,12 +132,17 @@ export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
     from=step;
   }
   const dest={...actor,x,y,absoluteAltitudeFt:route.path.at(-1)?.absolute ?? actor.absoluteAltitudeFt};
+  const authored=sceneLighting(battle,map).mode==='authored';
+  const movesLight=authored&&(activeHandLight(actor,battle)||actor.spellLights?.length||carriedLights(actor).length);
+  const projected=movesLight?{...battle,actors:battle.actors.map(entry=>entry.id===actor.id?dest:entry)}:battle;
+  const read=authored?sceneLightReader(projected,map):undefined;
+  const light=authored?perceivedLight(projected,map,dest,dest,read):null;
   const enemies=battle.actors.filter(entry=>entry.side==='hostile' && !entry.dead && entry.x!=null && (entry.sceneKey ?? map.key)===map.key && (!visible || visible.has(entry.id)));
   const segments=enemies.length ? blockingSegments(battle,map) : [];
-  const sightlines=enemies.map(enemy=>({id:enemy.id,visible:canSee(battle,dest,enemy,map),
+  const sightlines=enemies.map(enemy=>({id:enemy.id,visible:canSee(projected,dest,enemy,map,{readLight:read}),
     cover:tacticalCover(battle,map,dest,enemy,segments,visible),
     destinationCover:tacticalCover(battle,map,enemy,dest,segments,visible)}));
-  return {...route,difficult,oaThreats,sightlines,remaining:battle.round ? moveLeft(battle,actor)-route.cost : null};
+  return {...route,difficult,oaThreats,sightlines,light,remaining:battle.round ? moveLeft(battle,actor)-route.cost : null};
 }
 
 export function enemyDetails(actor) {
@@ -169,6 +177,12 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   const distance=distanceFt(origin,target);
   const range=weapon ? weapon.longRange || weapon.normalRange || weapon.reach || 5 : def?.range;
   const pills=[];
+  if(sceneLighting(battle,map).mode==='authored'){
+    const light=perceivedLight(battle,map,origin,target);
+    if(light==='dim')pills.push('Dim light · sight Perception disadvantage');
+    if(light==='dark')pills.push('Darkness · target unseen');
+  }
+  if(weapon?.twoHanded&&activeHandLight(actor,battle))return {pills:[...pills,'Set down your light to use both hands']};
   if (tier!=='none' && !area && tier!==manual) {
     pills.push(tier==='total' ? coverLabels.total : coverLabels[tier].replace(/^\+\d /,'')+' available');
   }

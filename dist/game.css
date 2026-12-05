@@ -5872,3 +5872,23 @@ body:has(.game-main) {
 .token-name-tooltip[data-actor] { white-space:pre-line; }
 .game-compact .tactical-readout { max-inline-size:min(25rem,calc(100vw - 2rem)); }
 .tactical-inspect-summary { color:var(--theme-text); }
+.level-up-badge { margin:0 0 .35rem; border:1px solid var(--game-line); background:#3d3420; color:var(--game-text); border-radius:.35rem; font:600 .72rem/1 Spectral, serif; padding:.2rem .4rem; }
+.shop-flyout { width:min(440px, calc(100% - 24px)); }
+.shop-list { list-style:none; margin:0; padding:0; display:grid; gap:.45rem; }
+.shop-row { display:flex; justify-content:space-between; gap:.6rem; align-items:center; }
+.shop-row small { display:block; color:var(--game-muted); }
+.shop-row-trade { display:flex; gap:.35rem; align-items:center; }
+.shop-qty { width:3.2rem; }
+.session-chronicle { position:absolute; z-index:5; top:12px; left:12px; width:min(360px, calc(100% - 24px)); max-height:calc(100% - 24px); overflow:auto; padding:14px 16px; background:#f3e6c8; color:#2a2116; border:1px solid #8c6a3a; box-shadow:0 12px 30px #0006; }
+.session-chronicle header { display:flex; gap:.6rem; align-items:flex-start; justify-content:space-between; }
+.session-chronicle h2, .session-chronicle h3 { font-family:Spectral, serif; margin:.2rem 0; }
+.session-chronicle p, .session-chronicle li { font-size:.9rem; }
+.attunement-tracker { margin:0 0 12px; padding:10px 12px; border:1px solid var(--sheet-border, var(--game-line)); }
+.attunement-tracker h3 { margin:.1rem 0 .3rem; font-family:Spectral, serif; }
+
+.game-audio { position:relative; }
+.audio-controls { position:absolute; z-index:20; right:0; top:calc(100% + .35rem); width:min(240px,80vw);
+  padding:.75rem; border:1px solid var(--game-line); background:#211e1a; color:#fff4de; box-shadow:0 8px 24px #0009; }
+.audio-controls label { display:flex; align-items:center; gap:.6rem; justify-content:space-between; padding:.25rem; }
+.audio-controls input[type=range] { width:7rem; accent-color:#d3a867; }
+.game-top-menu-panel .audio-controls { position:static; box-shadow:none; }

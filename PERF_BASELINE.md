@@ -147,3 +147,17 @@ Local built-client run on December 3, 2026. Headless Chrome 158 on an Apple M2 w
 | HTTP saves during previews and aim updates | 0 | 0 |
 
 `tacticalHover` includes the hover handler and synchronous canvas paint. `tacticalMove` measures evaluation on a cache miss. Both hover runs were below the 20 ms p95 target for this fixture. The browser smoke check also exercised touch confirmation, enemy inspect, long-press pings, and Undo Move. The RoomSync regression used six in-party socket doubles and seats in another party and on another Yawning Portal floor, with D1 access set to fail on any ephemeral call.
+
+## Sensory polish and dynamic lighting
+
+The built client ran the same six-character practice-yard fixture and compact Chrome 158 emulation (390 × 844, DPR 3). The authored run enabled fog, a wall-clipped light source, and a bright ambient level so the same combat and targeting sequence remained playable. Samples come from the instrumented hover pass and 12 attack taps.
+
+| Measure | Legacy lighting | Authored lighting |
+|---|---:|---:|
+| Hover handler and overlay paint p95 | 3.2 ms | 3.7 ms |
+| Attack tap preview p95 | 1.3 ms | 1.4 ms |
+| Frame gap p95 | 16.7 ms | 16.8 ms |
+| Scenery cache rebuilds during hover | 0 | 0 |
+| HTTP saves during previews | 0 | 0 |
+
+The authored run recorded one frame gap of 33.3 ms. This was an emulated 60 Hz run on an Apple M2. Compact touch devices skip idle flicker redraws while motion and input frames still render the lighting. Separate built-browser checks exercised Cragmaw torch lighting and dropping, Yawning Portal fixtures, lazy ambience, volume persistence, and dice collision samples.

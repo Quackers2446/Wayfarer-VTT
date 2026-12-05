@@ -23,12 +23,13 @@ export function adjacentCampDoors(battle, map, actor) {
 
 export function sceneRestStatus(battle, map, actor) {
   const blueprint = adventureScene(map);
-  const policy = blueprint?.restPolicy ?? (map.module === 'YPHub' || map.module === 'training' ? 'safe' : 'legacy');
+  const policy = blueprint?.restPolicy ?? map?.restPolicy ?? (map.module === 'YPHub' || map.module === 'training' ? 'safe' : 'legacy');
+  const spots = blueprint?.restSpots ?? map?.restSpots ?? [];
   if (policy === 'forbidden') return {policy, blocked:'Resting is forbidden in this area.'};
   if (policy === 'safe') return {policy, safe:true, reason:'This area is safe to rest in.'};
   if (policy === 'legacy') return {policy};
-  const room = actor && occupies(actor) && regionAt(map, ...cellCenter(map, actor));
-  if (room && blueprint.restSpots?.includes(room.id)) return {policy, safe:true, reason:'The party is at an authored safe resting spot.'};
+  const room = actor && occupies(actor) && map.regions && regionAt(map, ...cellCenter(map, actor));
+  if (room && spots.includes(room.id)) return {policy, safe:true, reason:'The party is at an authored safe resting spot.'};
   const doors = adjacentCampDoors(battle, map, actor);
   const secured = doors.length > 0 && doors.every(door => doorBlocksMovement(door) &&
     battle.rest?.barricades?.[campKey(map, actor)]?.includes(door.id));

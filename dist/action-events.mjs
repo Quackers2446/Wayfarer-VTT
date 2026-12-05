@@ -2,6 +2,15 @@
 // by the rules engine; every connected browser displays those same results.
 import {creatureSize} from './actor-space.mjs';
 let capture;
+const presentationListeners=new Set();
+export function subscribeActionEvents(listener){
+  presentationListeners.add(listener);
+  return ()=>presentationListeners.delete(listener);
+}
+export function presentActionEvent(event,phase){
+  for(const listener of presentationListeners)listener(event,phase);
+}
+
 function presentationDice(dice,limit=24) {
   const chosen=new Set(),types=new Set();
   for(let i=0;i<dice.length && chosen.size<limit;i++) {const key=dice[i].faces+':'+dice[i].sign;if(!types.has(key)) {types.add(key);chosen.add(i);}}

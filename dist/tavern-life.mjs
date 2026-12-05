@@ -3,6 +3,7 @@ import { actorPartyId } from "./parties.mjs";
 import { withActionEvent } from "./action-events.mjs";
 import { grantInventoryItem, skillModifier, syncRewardSheets } from "./world-interactions.mjs";
 import { buyScrapMeat, MEAT_COST_SP, MEAT_NAME } from "./kennel-wolves.mjs";
+import {inventoryKey,itemIdentity,manageMagicItem} from "./magic-inventory.mjs";
 
 const first = "yp-first";
 const second = "yp-second";
@@ -169,6 +170,7 @@ export function tavernConversation(battle,map,actor,place) {
         choice("well-history","Ask who built Undermountain"),
         choice("well-advice","Ask what to bring below"),
         choice("durnan-board","Ask about work aboveground"),
+        choice("quartermaster","Browse the quartermaster’s stores","Buy and sell at the listed prices"),
         choice("buy-rations","Buy a packed meal","5 sp · one day of rations"),
         choice("buy-oil","Buy lamp oil","1 sp"),
         choice("buy-scrap","Buy scrap meat",MEAT_COST_SP + " sp · useful for calming beasts"),
@@ -269,6 +271,14 @@ export function tavernConversation(battle,map,actor,place) {
       if (actor.hp < actor.maxHp) choices.push(choice("treatment","Have Bran dress your wounds","5 sp · restores 1d8 + 3 HP to this character."));
       break;
   }
+  if (place === "obaya") {
+    for (const item of actor.items ?? []) {
+      if (!item || (item.quantity ?? 1) <= 0) continue;
+      const key = inventoryKey(item);
+      if (item.unidentified) choices.push(choice("identify:"+key,"Ask Obaya to identify a find",itemIdentity(item)));
+      else if (item.attunement && item.attunedBy !== actor.id) choices.push(choice("attune:"+key,"Attune to "+item.name,"Uses one of three attunement slots"));
+    }
+  }
   return {place,name:token.name,role:contacts[place].role,text,choices,casino:place==="sable"};
 }
 
@@ -312,6 +322,17 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random) 
   const state = tavernState(battle,actor,true);
   const previous = JSON.stringify(tavernSupplies.map(field => actor[field]));
   let result;
+  if (id === "quartermaster") return "The ledger is open.";
+  if (id.startsWith("identify:") || id.startsWith("attune:")) {
+    const action = id.startsWith("identify:") ? "identify" : "attune";
+    const key = id.slice(action.length+1);
+    const item = manageMagicItem(actor,key,action,{atSage:true});
+    result = action === "identify" ? "Obaya names it: "+item.name+"." : actor.name+" attunes to "+item.name+".";
+    if (previous !== JSON.stringify(tavernSupplies.map(field => actor[field]))) actor.tavernUpdate = crypto.randomUUID();
+    log(battle, actor.name + " · Obaya — " + result);
+    syncRewardSheets(battle);
+    return result;
+  }
   switch (id) {
     case "well-rope":
       state.wellBrief = true;

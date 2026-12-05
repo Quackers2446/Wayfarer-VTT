@@ -1,5 +1,6 @@
 // Forced movement (push / pull).  Moves the creature square by square along a straight line, stopping at walls,
 // creatures and edges, and fires zone triggers for every square entered.
+import {recordAction} from './action-events.mjs';
 import {actorIsUp, canStand, log} from './combat.mjs';
 import {crossesMapWall} from './map-walls.mjs';
 import {tokenSize, creatureSize} from './actor-space.mjs';
@@ -36,7 +37,11 @@ export function forcedMove(battle, target, origin, feet, map, {mode = 'away', ma
     refreshFollowZones(battle, target, map);
     if (!actorIsUp(target)) break;
   }
-  if (moved) log(battle, target.name + ' is ' + (mode === 'toward' ? 'pulled' : 'pushed') + ' ' + moved + ' ft.');
+  if (moved) {
+    const verb=mode==='toward'?'Pulled':'Pushed';
+    log(battle,target.name+' is '+verb.toLowerCase()+' '+moved+' ft.');
+    recordAction(battle,target,{kind:'forced-move',action:verb+' '+moved+' ft',from:start,pushTo:{x:target.x,y:target.y},sceneKey:map.key});
+  }
   else log(battle, target.name + ' cannot be moved.');
   return moved;
 }

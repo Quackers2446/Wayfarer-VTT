@@ -1,3 +1,4 @@
+import {presentActionEvent} from './action-events.mjs';
 import {createDamageEffects} from './damage-effects.mjs';
 import {keyAt} from "./combat.mjs";
 import {escape} from "./format.mjs";
@@ -8,7 +9,7 @@ import {fogOfWarEnabled} from "./game-settings.mjs";
 import {createSpellVisuals} from './spell-visuals.mjs';
 import {createZoneVisuals} from './zone-visuals.mjs';
 
-export const movementEvent=event=>event.kind==='move' || /^Moved /.test(event.action ?? '');
+export const movementEvent=event=>(event.kind==='move'||event.kind==='forced-move') || /^Moved /.test(event.action ?? '');
 export const cueDuration=event=>event.healthChanges?.some(change=>!change.before.dead && change.after.dead) ? (event.healthChanges.some(change=>change.side==='party' && change.after.dead)?6500:4800) : movementEvent(event) ? 0 : event.outcome ? event.side==='party' ? event.outcome==='Critical hit' ? 5000 : 4200 : 3200 : event.rolls?.length ? event.side==='party' ? 3600 : 2600 : 1800;
 
 /** Backlog depth → stagger / motion soft-gate / cue & FX compression. Depth 1 stays readable; deeper stacks overlap hard. */
@@ -274,6 +275,7 @@ export function createCombatCues({skipDice = false} = {}) {
 
   function reveal(event, pace=resolvePace(1)) {
     if(!event || !view) return;
+    for(const entry of event.partyEvents??[event])presentActionEvent(entry,'reveal');
     view.onReveal?.(event);
     const revealedAt = performance.now();
     appendFeed(event.partyEvents ?? [event]);
@@ -351,6 +353,10 @@ export function createCombatCues({skipDice = false} = {}) {
   }
 
   function launchResolve(batch) {
+    for(const event of batch){
+      view?.onStart?.(event);
+      for(const entry of event.partyEvents??[event])presentActionEvent(entry,'start');
+    }
     if (!batch.length) { processQueue(); return; }
     const pace = resolvePace(queue.length + inFlight + batch.length);
     nextSlot = performance.now() + pace.stagger;

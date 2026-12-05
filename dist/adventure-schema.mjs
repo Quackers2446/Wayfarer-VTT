@@ -75,9 +75,13 @@ export function validAdventureLighting(settings) {
 }
 
 function validProp(prop) {
-  return only(prop,['id','name','kind','placement','text','discoveryDC','disarmDC','requiresItem','uses','dc','effects','zone','hp','ac','flag']) &&
+  return only(prop,['id','name','kind','placement','text','discoveryDC','disarmDC','requiresItem','uses','dc','effects','zone','hp','ac','flag','light']) &&
     propId(prop.id) && shortText(prop.name,120) && kinds.includes(prop.kind) && validPlacement(prop) &&
     (prop.text==null || shortText(prop.text,800)) &&
+    (prop.light==null || prop.placement.kind==='point' && only(prop.light,['bright','dim','color','flicker']) &&
+      integer(prop.light.bright,0,120) && integer(prop.light.dim,Math.max(1,prop.light.bright),180) &&
+      (prop.light.color==null || /^#[0-9a-f]{6}$/i.test(prop.light.color)) &&
+      (prop.light.flicker==null || typeof prop.light.flicker==='boolean')) &&
     (prop.discoveryDC==null || integer(prop.discoveryDC,1,40)) &&
     (prop.disarmDC==null || prop.kind==='trap' && integer(prop.disarmDC,1,40)) &&
     (prop.kind!=='secretDoor' || prop.discoveryDC!=null) &&

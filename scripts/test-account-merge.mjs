@@ -12,4 +12,11 @@ local=structuredClone(base);cloud={...structuredClone(base),preferredCharacter:'
 local={...structuredClone(base),preferredCharacter:'a'};cloud={...structuredClone(base),preferredCharacter:'b'};result=mergeWorkspaces(base,local,cloud);assert.equal(result.workspace.preferredCharacter,'a','Local preferred wins when both sides changed');
 result=mergeWorkspaces(base,{...base,characters:[b],preferredCharacter:'a'},{...base,characters:[b],preferredCharacter:'a'});assert.equal(result.workspace.preferredCharacter,null,'Preferred clears when the character is gone');
 assert.equal(preferredCharacterId({characters:[a],preferredCharacter:'missing'}),null);
+const purse={...a,currency:{gp:100},items:[],shopRevision:1};
+const purchased={...purse,currency:{gp:50},items:[{name:'Potion of Healing',quantity:1}],shopRevision:2};
+const roomLoot={...purse,currency:{gp:105},items:[{name:'Rope',quantity:1}]};
+result=mergeWorkspaces({characters:[purse]},{characters:[roomLoot]},{characters:[purchased]});
+assert.equal(result.conflicts.length,0);
+assert.equal(result.workspace.characters[0].currency.gp,55);
+assert.deepEqual(result.workspace.characters[0].items.map(item=>item.name).sort(),['Potion of Healing','Rope']);
 console.log('Cross-device independent edits merge; conflicting edits/deletions remain explicit; unrelated additions survive; guest imports preserve both character versions and spell-rule choices; preferred character syncs with the workspace.');

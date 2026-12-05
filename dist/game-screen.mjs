@@ -1,3 +1,4 @@
+import {audioControls} from './audio-engine.mjs';
 import { tavernGamesPanel } from "./tavern-games-view.mjs";
 import {canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft} from "./combat.mjs";
 import {canFly} from "./elevation.mjs";
@@ -10,7 +11,7 @@ function button(label, symbol, action, extra = "") {
   return `<button class="game-button" type="button" data-play="${action}" ${extra} ${extra.includes('aria-label=') ? '' : 'aria-label="'+escape(label)+'"'}>${symbol ? icon(symbol,17) : ""}<span class="game-button-label">${escape(label)}</span></button>`;
 }
 
-function portraits(party, selected, inCombat, controllers, controller, players, movers, parties) {
+function portraits(party, selected, inCombat, controllers, controller, players, movers, parties, levelReady = new Set()) {
   const names = new Map(players.map(({id,username}) => [id,username]));
   const multi = (parties?.length || 0) > 1;
   if (!party.length) return '<a class="game-link" href="#play">Add a party member</a>';
@@ -47,6 +48,7 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
           ${multi ? `<small class="game-party-tag">${escape(partyLabel(actorPartyId(character)))}</small>` : ""}
         </span>
       </button>
+      ${levelReady.has(character.id) ? `<button type="button" class="level-up-badge" data-play="level-up" data-id="${id}">Level up</button>` : ""}
       ${selectable && !selectedHere
         ? button("Control","", "control-party", `data-id="${id}" aria-label="${inCombat ? "Control " + name : "Control"}"`) : ""}
       ${claimable ? button(mine ? "Release" : "Claim","","claim-party",`data-id="${id}" aria-label="${mine ? "Release" : "Claim"} ${name}"`) : ""}
@@ -128,7 +130,7 @@ export function gameScreen({
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',hubExpeditionShortcut=false,restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
   defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="",
-  yourTurn=false, yourReadyIds=[],
+  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[],
 }) {
   const active = battle.round > 0;
   const storyActions = tavernConversation ? [] : hubActions;
@@ -175,6 +177,7 @@ export function gameScreen({
     button(eventLogPlacement === "chat" ? "Chat & log" : "Chat","chat","game-chat",`aria-pressed="${chatOpen}"`),
     eventLogPlacement === "chat" ? "" : button("Log","book","game-log",`aria-pressed="${logOpen}"`),
     shared ? button("Voice","mic","game-voice",`aria-label="Proximity voice"`) : "",
+    `<details class="game-audio"><summary class="game-button">Audio</summary>${audioControls()}</details>`,
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
   ].filter(Boolean).join("");
   return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen && (!compact || eventLogMode === "expanded") ? " game-social-open" : ""}" aria-label="Wayfarer game">
@@ -199,7 +202,7 @@ export function gameScreen({
     <div class="game-middle">
       <aside class="game-party" aria-label="Party">
         <h2>${multiParty ? "Parties" : "Party"}</h2>
-        <div class="game-roster">${portraits(party,selected,active,controllers,controller,players,movers,parties)}</div><button type="button" class="game-party-add game-button" data-play="game-party" aria-label="Add characters to party">+ Add</button>
+        <div class="game-roster">${portraits(party,selected,active,controllers,controller,players,movers,parties,new Set(levelReady))}</div><button type="button" class="game-party-add game-button" data-play="game-party" aria-label="Add characters to party">+ Add</button>
       </aside>
       <div class="game-stage">
         ${shared ? `<div class="game-voice-channel-slot"></div>` : ""}
@@ -235,6 +238,8 @@ export function gameScreen({
           ${mapControls(hasToken)}
         </div>
         ${storyOpen ? `<aside class="game-flyout story-flyout" aria-label="Story journal">${storyContent}</aside>` : ""}
+        ${shopOpen ? `<aside class="game-flyout rest-flyout shop-flyout" aria-label="Quartermaster">${shopContent}</aside>` : ""}
+        ${chronicle || ""}
         ${tavernConversation ? tavernConversationPanel(tavernConversation,busy) : ""}
         ${parleyContent}
         ${restOpen ? `<aside class="game-flyout rest-flyout" aria-label="Party rest">${restContent}</aside>` : ""}
@@ -459,10 +464,10 @@ function patchStage(liveStage, nextStage) {
   const liveParley=liveStage.querySelector(':scope > .game-parley details');
   const nextParley=nextStage.querySelector(':scope > .game-parley details');
   if (liveParley && nextParley) nextParley.open=liveParley.open;
-  for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley")) {
+  for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley, :scope > .session-chronicle")) {
     flyout.remove();
   }
-  for (const flyout of [...nextStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley")]) {
+  for (const flyout of [...nextStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley, :scope > .session-chronicle")]) {
     liveStage.append(flyout);
   }
   return true;
@@ -503,6 +508,9 @@ export function patchGameScreen(element, source) {
   // Top chrome: keep the mounted voice button connected while the rest updates.
   const voiceSlot = liveTop.querySelector(".game-voice-slot");
   const menuOpen = liveTop.querySelector(".game-top-menu")?.open;
+  for(const selector of ['.game-top-chrome .game-audio','.game-top-menu .game-audio']){
+    if(liveTop.querySelector(selector)?.open)nextTop.querySelector(selector)?.setAttribute('open','');
+  }
   const liveLocation = liveTop.querySelector(".game-location");
   const nextLocation = nextTop.querySelector(".game-location");
   if (liveLocation && nextLocation) liveLocation.replaceWith(nextLocation);

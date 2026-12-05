@@ -1,0 +1,116 @@
+{
+  "clips": [
+    {
+      "file": "assets/audio/dice.wav",
+      "sha256": "d6ac1cab95d9252a4029fa828802d2e96bba16e49b558b8538732e4a4b945282",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/swing.wav",
+      "sha256": "041a10912381eb9161caf2eb9ad9f674668c814f6cc17593fa1d9a1983abf1e9",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/hit.wav",
+      "sha256": "c335fa4fffb48f3c36e65ed3d4fc9f83bd765ff75627f84ab7cf38aea2a97d7c",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/parry.wav",
+      "sha256": "e499cf126f9d7132bf8ba16e1720f150dddd23280c2b97f7c82cc8ca938023a2",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/critical.wav",
+      "sha256": "396f2e7d20ff4541f2a2db60056d92e0536eb935018e8190732e59bd4d9e88ae",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/arcane.wav",
+      "sha256": "1eea369dae507a678a925f69d9b70b61e000f28023a95bf41fbfa27238032da4",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/flame.wav",
+      "sha256": "d598e31859fa116d516122e75a4981954981fd74fcbdc1f683165c1fa5437496",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/frost.wav",
+      "sha256": "99dbd87a7d65e5ef904b162e7ef1066e6a0ae309e2372169ed4ed1fa6da7ebdf",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/thunder.wav",
+      "sha256": "8b43231a1a360745c476fa140a80b38ebdfb3c9be4351a82461dc535a93edd57",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/door.wav",
+      "sha256": "e80745b56e0bb7a4138becaade38c7afa0c9e5ef405296f91497d25d1ff94c77",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/lock.wav",
+      "sha256": "86aef308773612b5482b4fcc6563c7cf287f20523804c2a8c916cd0bfd751157",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/coins.wav",
+      "sha256": "34952b66f152dc3af9cc88278100184ecc44cee979f642d673d1eae513fcec92",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/turn.wav",
+      "sha256": "adb2b35503e9ba8537bc1498d839ae91e2b955fdbb547b5e0d8ad6c05c83d9b4",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/tavern.wav",
+      "sha256": "99af5409d475be25c179bdfa1108577361f43bb5a93616702204af561bf0cab2",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/dungeon.wav",
+      "sha256": "5686346e1433bb3497d0be7072a9f0e9b692674ad9b97f6b44ba79ddb956ee72",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/combat.wav",
+      "sha256": "9c8b232e623e06b3b6ec8c23ab2ef574342f8e58e4e23d716898a37829097a59",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    }
+  ]
+}

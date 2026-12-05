@@ -2,6 +2,7 @@ import {restParty,shortRestsLeft} from './class-actions.mjs';
 import {advanceTime,d20,rollDice,log,actorIsUp,occupies,canStand,placeToken,startInitiative,distanceFt,lineClear} from './combat.mjs';
 import {withActionEvent,recordAction} from './action-events.mjs';
 import {creatureActor,regionAt,cellCenter} from './encounters.mjs';
+import {cragmawPatrol} from './adventure-library/lmop/cragmaw-hideout.mjs';
 import {adventureScene} from './adventure-library/index.mjs';
 import {actorPartyId} from './parties.mjs';
 import {campKey,campMembers,canWatch,sceneRestStatus,setCampRations} from './rest-manager.mjs';
@@ -12,7 +13,8 @@ export function restTableChoices(map){
  if(sceneRestStatus({},map,null).safe)return {policies:[],selection:null};
  if(!database)return {loading:true,policies:[],selection:null};
  const authored=adventureScene(map)?.restEncounter;
- if(authored && database.policies[authored])return {policies:[database.policies[authored]],selection:authored};
+ const authoredTable=authored && (database.policies[authored] ?? (authored===cragmawPatrol.id ? cragmawPatrol : null));
+ if(authoredTable)return {policies:[authoredTable],selection:authored};
  const record=database.maps[map.module.toLowerCase()+'|'+map.id]??database.maps[map.module.toLowerCase()+'|'+map.asset]??{policies:[],selection:null};
  return {...record,policies:record.policies.map(id=>database.policies[id]).filter(Boolean)};
 }
@@ -112,7 +114,7 @@ async function resolveDungeonRest(battle,map,long,{leaderId,watchId,spendRation,
   }
  }else{
   delete draft.rest.camps[key];
-  restParty(draft,long,{advance:false,partyId,sceneKey:map.key,random,scoped:site.policy!=='legacy'});
+  restParty(draft,long,{advance:false,partyId,sceneKey:map.key,random,scoped:true});
   for(const member of party){
    if(!canWatch(member))continue;
    member.campRecovery={sceneKey:map.key,partyId,at:draft.elapsed};

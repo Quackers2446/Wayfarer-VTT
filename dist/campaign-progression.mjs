@@ -8,3 +8,21 @@ export function levelFromEarnedXp(xp) {
 export function creationLevelCap(highestLevel = 1) {
   return Math.max(1, Math.min(10, Math.ceil(highestLevel / 2)));
 }
+
+export function characterXp(character) {
+  if (character?.sheetEdits && Object.hasOwn(character.sheetEdits, 'xp')) return Number(character.sheetEdits.xp) || 0;
+  return Number(character?.xp) || 0;
+}
+
+export const characterLevel = character => Number(character?.sheetEdits?.level ?? character?.level) || 1;
+
+/** True when account XP has crossed the next 2014 level threshold and the character is below 20. */
+export function canLevelFromXp(character) {
+  const level = characterLevel(character);
+  return level < 20 && levelFromEarnedXp(characterXp(character)) > level;
+}
+
+/** The guided wizard is offered in the tavern, or after a rest the party actually finished. */
+export function levelUpOffered(character, {tavern = false, rested = false} = {}) {
+  return canLevelFromXp(character) && (tavern || rested);
+}

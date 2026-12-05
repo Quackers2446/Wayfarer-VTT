@@ -1,8 +1,9 @@
+import {sceneLighting,sceneLightReader} from './adventure-lighting.mjs';
 import {actorCells, creatureSize, overlaps, tokenSize} from './actor-space.mjs';
 import {hazardMatchesEncounter, writeSceneFlag} from './adventure-triggers.mjs';
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {
-  actorIsUp, applyDamage, approachPath, autoFailsSave, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
+  actorIsUp, applyDamage, approachPath, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
   occupies, rollDice, savingThrow, scoredApproach, speedOf, turnAction,
 } from './combat.mjs';
 import {withActionEvent} from './action-events.mjs';
@@ -364,6 +365,7 @@ export function scoreAoePlacement(battle, map, origin, radiusFt = 15, {side = 'h
 
 export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role = classifyEnemyRole(actor), {
   segments=blockingSegments(battle,map), visible=new Set(battle.actors.map(entry=>entry.id)),
+  readLight=sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null,
 }={}) {
   const from = {...actor, ...cell};
   let score = 0;
@@ -376,6 +378,7 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
     if (!canStrikeFrom(battle, map, from, target, weapons)) continue;
     striking = true;
     let threat = 4 + targetPriority(target);
+    if(readLight&&!canSee(battle,from,target,map,{readLight}))threat-=3;
     threat += packTacticsBonus(battle, actor, cell, target);
     if (role === AI_ROLES.artillery && distanceFt(from, target) >= 30) threat += 2;
     if (role === AI_ROLES.brute && distanceFt(from, target) <= 5) threat += 2;
@@ -389,6 +392,7 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
     const targetCover = tacticalCover(battle, map, from, target, segments, visible);
     const selfCover = tacticalCover(battle, map, target, from, segments, visible);
     if (striking) {
+      if(readLight&&!canSee(battle,target,from,map,{readLight}))score+=safetyWeight;
       // Safety is the enemy's own cover against the target, never the target's cover.
       if (selfCover === 'half' || selfCover === 'threeQuarters') score += coverBonus[selfCover] * safetyWeight;
       else if (selfCover === 'none' && (role === AI_ROLES.skirmisher || role === AI_ROLES.artillery)) score -= 1;
@@ -446,7 +450,8 @@ export function chooseEnemyTile(battle, map, actor, targets, weapons, {
   if (!occupies(actor) || !targets.length || !weapons.length) return null;
   const remaining=moveLeft(battle,actor);
   const budget=remaining+(allowDash ? speedOf(actor) : 0);
-  const geometry={segments:blockingSegments(battle,map),visible:new Set(battle.actors.map(entry=>entry.id))};
+  const geometry={segments:blockingSegments(battle,map),visible:new Set(battle.actors.map(entry=>entry.id)),
+    readLight:sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null};
   const score=cell=>scoreEnemyTile(battle,map,actor,cell,targets,weapons,role,geometry);
   let route=budget>0 ? scoredApproach(battle,actor,map,score,{budget}) : null;
   const destination=route?.path.at(-1) ?? actor;

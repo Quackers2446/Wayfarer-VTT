@@ -1,3 +1,5 @@
+import {applyRecordEconomy,reconcileEconomy,recordEconomy} from './character-sync.mjs';
+
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const emptyWorkspace=()=>({characters:[],spellRules:{},active:null,preferredCharacter:null});
 export function preferredCharacterId(workspace){
@@ -8,7 +10,16 @@ export function mergeWorkspaces(base,local,cloud){
  const conflicts=[],characters=[],spellRules={};
  function merge(kind,id,b,l,r){if(equal(l,r))return l;if(equal(l,b))return r;if(equal(r,b))return l;conflicts.push({kind,id,name:l?.name??r?.name??id,local:l,cloud:r});return l;}
  const index=items=>new Map((items??[]).map(item=>[item.id,item]));const b=index(base.characters),l=index(local.characters),r=index(cloud.characters);
- for(const id of new Set([...r.keys(),...l.keys(),...b.keys()])){const result=merge('character',id,b.get(id),l.get(id),r.get(id));if(result)characters.push(result);}
+ for(const id of new Set([...r.keys(),...l.keys(),...b.keys()])){
+   let previous=b.get(id), here=l.get(id), there=r.get(id);
+   if(previous&&here&&there&&(there.shopRevision??0)>(previous.shopRevision??0)){
+     const {merged}=reconcileEconomy(recordEconomy(previous),recordEconomy(here),recordEconomy(there));
+     const withTrade=character=>applyRecordEconomy({...structuredClone(character),shopRevision:there.shopRevision},merged);
+     [previous,here,there]=[previous,here,there].map(withTrade);
+   }
+   const result=merge('character',id,previous,here,there);
+   if(result)characters.push(result);
+ }
  for(const id of new Set([...Object.keys(cloud.spellRules??{}),...Object.keys(local.spellRules??{}),...Object.keys(base.spellRules??{})])){const result=merge('spell rule',id,base.spellRules?.[id],local.spellRules?.[id],cloud.spellRules?.[id]);if(result)spellRules[id]=result;}
  const active=equal(local.active,base.active)?cloud.active:local.active;
  const preferred=equal(local.preferredCharacter??null,base.preferredCharacter??null)?(cloud.preferredCharacter??null):(local.preferredCharacter??null);

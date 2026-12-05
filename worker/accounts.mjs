@@ -1,5 +1,6 @@
 import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
+import {planShopCommit,shopCommand} from '../dist/shop-authority.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
 
 export function databaseQuotaExceeded(error) {
@@ -103,6 +104,58 @@ export const accounts=(()=>{
  const preferredId=workspace=>{const id=workspace?.preferredCharacter;return typeof id==='string'&&id&&(workspace.characters??[]).some(character=>character.id===id)?id:null;};
  function validWorkspace(value){return value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.characters)&&value.characters.length<=100&&new Set(value.characters.map(c=>c?.id)).size===value.characters.length&&value.characters.every(c=>c&&typeof c==='object'&&!Array.isArray(c)&&typeof c.id==='string'&&c.id.length>0&&c.id.length<=160&&typeof c.name==='string'&&c.name.length<=50000&&(c.tokenImage==null||/^[a-f0-9]{64}$/.test(c.tokenImage)))&&(value.preferredCharacter==null||preferredId(value)===value.preferredCharacter)&&validRuleSet(value.spellRules??{})&&new TextEncoder().encode(JSON.stringify(value)).byteLength<=maxBytes;}
  async function workspace(env,user){const row=await env.DB.prepare('SELECT data,revision FROM account_workspaces WHERE user_id=?').bind(user.id).first();const tokens=await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=?').bind(user.id).all();return {workspace:row?JSON.parse(row.data):blank(),revision:row?.revision??0,tokens:tokens.results.map(row=>row.token_id)};}
+ async function shopPurchase(request,env,user){
+  let input;
+  try { input=shopCommand(await jsonBody(request,32000)); }
+  catch(error) { return response({message:error.message},400); }
+  const fingerprint=await sha(JSON.stringify([input.characterId,input.kind,input.offerId,input.key,input.quantity]));
+  const lookup=()=>env.DB.prepare('SELECT fingerprint,payload FROM shop_receipts WHERE user_id=? AND receipt_id=?')
+    .bind(user.id,input.receiptId).first();
+  const replay=async prior=>prior.fingerprint===fingerprint
+    ? response({...JSON.parse(prior.payload),account:await workspace(env,user)})
+    : response({message:'That receipt was already used for another trade.'},400);
+  const prior=await lookup();
+  if(prior)return replay(prior);
+  let plan;
+  const row=await env.DB.prepare('SELECT data,revision FROM account_workspaces WHERE user_id=?').bind(user.id).first();
+  if(!row)return response({message:'Save this character to your account before shopping.'},404);
+  const library=JSON.parse(row.data);
+  const index=(library.characters??[]).findIndex(character=>character?.id===input?.characterId);
+  if(index<0)return response({message:'That character is not in this account.'},404);
+  await env.DB.prepare('INSERT INTO character_purses(user_id,character_id,gold_cp,revision,workspace_revision) VALUES (?,?,0,0,-1) ON CONFLICT(user_id,character_id) DO NOTHING').bind(user.id,input.characterId).run();
+  const purse=await env.DB.prepare('SELECT gold_cp,revision,workspace_revision AS workspaceRevision FROM character_purses WHERE user_id=? AND character_id=?').bind(user.id,input.characterId).first();
+  try{plan=planShopCommit({character:library.characters[index],purse,workspaceRevision:row.revision,command:input,receiptId:input.receiptId});}
+  catch(error){return response({message:error.message},400);}
+  const nextCharacter={...library.characters[index],items:plan.economy.items,currency:plan.economy.currency,xp:plan.economy.xp,shopRevision:plan.nextPurseRevision};
+  if(nextCharacter.sheetEdits&&Object.hasOwn(nextCharacter.sheetEdits,'xp'))nextCharacter.sheetEdits={...nextCharacter.sheetEdits,xp:plan.economy.xp};
+  const nextLibrary={...library,characters:library.characters.map((character,at)=>at===index?nextCharacter:character)};
+  if(!validWorkspace(nextLibrary))return response({message:'This purchase would make the character library invalid.'},400);
+  const payload={receiptId:plan.receiptId,characterId:plan.characterId,kind:plan.kind,item:plan.item,quantity:plan.quantity,cost:plan.cost,proceeds:plan.proceeds,before:plan.before,economy:plan.economy,revision:plan.nextPurseRevision,goldCp:plan.nextGold,workspaceRevision:plan.nextWorkspaceRevision};
+  try{
+   await env.DB.batch([
+    // The workspace's CAS also guards funding transferred from the latest room sync.
+    env.DB.prepare(`UPDATE character_purses SET gold_cp=?,workspace_revision=?
+      WHERE user_id=? AND character_id=? AND revision=? AND gold_cp=?
+      AND EXISTS (SELECT 1 FROM account_workspaces WHERE user_id=? AND revision=?)`)
+      .bind(plan.startingGold,row.revision,user.id,plan.characterId,plan.expectedPurseRevision,plan.expectedGold,user.id,row.revision),
+    env.DB.prepare(`UPDATE character_purses SET gold_cp=gold_cp-?+?,revision=revision+1,workspace_revision=?,commit_token=?
+      WHERE user_id=? AND character_id=? AND revision=? AND workspace_revision=? AND gold_cp>=?`)
+      .bind(plan.cost,plan.proceeds,plan.nextWorkspaceRevision,plan.receiptId,user.id,plan.characterId,plan.expectedPurseRevision,row.revision,plan.cost),
+    env.DB.prepare(`UPDATE account_workspaces SET data=?,revision=revision+1,updated_at=?
+      WHERE user_id=? AND revision=? AND EXISTS (SELECT 1 FROM character_purses WHERE user_id=? AND character_id=? AND commit_token=?)`)
+      .bind(JSON.stringify(nextLibrary),Date.now(),user.id,row.revision,user.id,plan.characterId,plan.receiptId),
+    env.DB.prepare('INSERT INTO shop_receipts(user_id,receipt_id,character_id,fingerprint,payload,created_at) VALUES (?,?,?,?,?,?)')
+      .bind(user.id,plan.receiptId,plan.characterId,fingerprint,JSON.stringify(payload),Date.now()),
+   ]);
+  }catch(error){
+   const again=await lookup();
+   if(again)return replay(again);
+   if(!/purchase could not be committed/i.test(error.message))throw error;
+   return response({message:'The account changed during the trade. Try again.'},409);
+  }
+  return response({...payload,account:await workspace(env,user)});
+
+ }
  async function route(request,env,{ownerHash,ownsRoom,validToken,boundedBody}={}){
   const url=new URL(request.url),path=url.pathname;if(!path.startsWith('/api/auth/')&&!path.startsWith('/api/account'))return null;
   if(request.method!=='GET'&&request.headers.get('Origin')!==url.origin)return response({message:'Open Wayfarer to update your account.'},403);
@@ -207,6 +260,7 @@ export const accounts=(()=>{
    if(token){if(request.method==='GET'){const asset=await env.DB.prepare('SELECT content_type,body FROM account_tokens WHERE user_id=? AND token_id=?').bind(user.id,token[1]).first();return asset?new Response(new Uint8Array(asset.body),{headers:{'Content-Type':asset.content_type,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}):response({message:'This token is not in your account.'},404);}
     if(request.method==='PUT'){if(Number(request.headers.get('Content-Length'))>1280*1024)return response({message:'Token image is too large.'},413);const reader=request.body?.getReader(),chunks=[];let size=0;if(!reader)return response({message:'Choose a token image.'},400);while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>1280*1024){await reader.cancel();return response({message:'Token image is too large.'},413);}chunks.push(value);}const blob=new Blob(chunks,{type:request.headers.get('Content-Type')});if(!await validToken(blob,token[1]))return response({message:'Invalid token image.'},400);const bytes=await blob.arrayBuffer(),saved=await env.DB.prepare('INSERT INTO account_tokens(user_id,token_id,content_type,body,created_at) SELECT ?,?,?,?,? WHERE COALESCE((SELECT SUM(length(body)) FROM account_tokens WHERE user_id=?),0)+?<=16777216 ON CONFLICT(user_id,token_id) DO NOTHING').bind(user.id,token[1],blob.type,bytes,Date.now(),user.id,bytes.byteLength).run();if(!saved.meta.changes&&!await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=? AND token_id=?').bind(user.id,token[1]).first())return response({message:'Your account token images exceed 16 MB.'},413);return response({ok:true});}
    }
+   if(path==='/api/account/shop'&&request.method==='POST')return shopPurchase(request,env,user);
    if(path==='/api/account/link-rooms'&&request.method==='POST'){
     const input=await jsonBody(request,16000),roomIds=Array.isArray(input.rooms)?input.rooms.filter(id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id)).slice(0,100):[],presented=await ownerHash(request),owned=presented?await env.DB.prepare('SELECT id,state,revision FROM game_sessions WHERE owner_key_hash=?').bind(presented).all():{results:[]};let linked=0;
     for(const room of owned.results){const existing=await roomOwner(env,room.id);if(existing&&existing.user_id!==user.id)continue;await addRoom(env,user,room.id,true);linked++;

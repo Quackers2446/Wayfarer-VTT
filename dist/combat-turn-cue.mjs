@@ -1,3 +1,4 @@
+import {playSound} from './audio-engine.mjs';
 import {escape} from "./format.mjs";
 
 /** Brief center cue when a local player's combat turn becomes ready. */
@@ -60,6 +61,7 @@ export function announceCombatTurn(active, {
   }
   if (wasActive) return false;
   wasActive = true;
+  void playSound('turn');
 
   const layer = ensureHost();
   clearTimeout(hideTimer);

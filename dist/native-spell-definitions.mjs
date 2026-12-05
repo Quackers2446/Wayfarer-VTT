@@ -23,6 +23,8 @@ export const nativeSpellDefinitions = {
   "witch bolt": {level:1, range:30, attack:true, type:"lightning", faces:12, concentration:60, bolt:true},
   "magic missile": {level:1, range:120, missiles:true, type:"force", sight:true},
   "fog cloud": {level:1, range:120, area:20, areaPerSlot:20, zone:"Fog", concentration:3600, exploration:true},
+  "light": {range:5, objectLight:true, exploration:true},
+  "daylight": {level:3, range:60, area:60, dayLight:true, exploration:true},
   "darkness": {level:2, range:60, area:15, zone:"Darkness", concentration:600, exploration:true},
   "dragons breath": {level:2, range:5, breath:true, bonus:true, concentration:60, exploration:true},
   "exhale dragons breath": {cone:15, exhale:true},

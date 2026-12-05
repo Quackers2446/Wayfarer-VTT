@@ -1,5 +1,6 @@
 import {gearBonus} from "./magic-inventory.mjs";
-import {perceivedLight,sceneLighting} from './adventure-lighting.mjs';
+import {activeHandLight} from './carried-light.mjs';
+import {darknessTouchesLight,lightingZoneActive,perceivedLight,sceneLighting,settleLightingZone} from './adventure-lighting.mjs';
 import {canProvokeKennel, noteKennelAttack} from './kennel-wolves.mjs';
 import './cragmaw-adventure.mjs';
 import './adventure-effects.mjs';
@@ -315,7 +316,15 @@ export function endWildShape(battle,actor,map) {
 export function advanceTime(battle, seconds) {
   battle.elapsed = (battle.elapsed ?? 0) + seconds;
   expireCustomZones(battle);
+  if(battle.markers?.some(marker=>marker.spentLight&&marker.light?.expires<=battle.elapsed)){
+    battle.markers=battle.markers.filter(marker=>!marker.spentLight||marker.light.expires>battle.elapsed);
+  }
+  if(battle.spellZones?.some(zone=>zone.expires!=null&&zone.expires<=battle.elapsed)){
+    battle.spellZones=battle.spellZones.filter(zone=>zone.expires==null||zone.expires>battle.elapsed);
+  }
   for (const creature of battle.actors) {
+    if(creature.handLight?.expires<=battle.elapsed)delete creature.handLight;
+    if(creature.spellLights?.length)creature.spellLights=creature.spellLights.filter(light=>light.expires>battle.elapsed);
     if (creature.astralArms?.expires <= battle.elapsed || incapacitated(creature) || !actorIsUp(creature)) delete creature.astralArms;
     if (creature.astralVisage?.expires <= battle.elapsed || incapacitated(creature) || !actorIsUp(creature)) delete creature.astralVisage;
     if (!creature.astralArms || !creature.astralVisage) {
@@ -1652,12 +1661,14 @@ function obscuredCells(zones) {
 }
 
 export function canSee(battle,from,to,map,{readLight}={}) {
+  if(!from||!to||from.x==null||from.y==null||to.x==null||to.y==null)return false;
+  if(map&&(from.sceneKey&&from.sceneKey!==map.key||to.sceneKey&&to.sceneKey!==map.key))return false;
   if (from.id !== to.id && (condition(to,"Invisible") || condition(to,"Hidden") && from.side !== to.side)) return false;
   if(tokenSize(from)>1 || tokenSize(to)>1) return actorCells(from).some(a=>actorCells(to).some(b=>canSee(battle,{...from,...a,creatureSize:'M'},{...to,...b,creatureSize:'M'},map,{readLight})));
   if (!lineClear(battle,from,to,map,{vision:true})) return false;
   if ((from.x!==to.x || from.y!==to.y) && perceivedLight(battle,map,from,to,readLight)==='dark') return false;
   if (!battle.spellZones?.length || from.x === to.x && from.y === to.y) return true;
-  const sightZones=battle.spellZones.filter(zone=>zone.blocksVision!==false);
+  const sightZones=battle.spellZones.filter(zone=>zone.blocksVision!==false&&lightingZoneActive(battle,map,zone));
   const zones = (from.astralVisage || hasFeature(from,"Devil's Sight")) && distanceFt(from,to) <= 120 ? sightZones.filter((zone) => zone.name !== "Darkness") : sightZones;
   const areaZones = zones.filter((zone) => !isCenterlineVisionZone(zone));
   const wallZones = zones.filter(isCenterlineVisionZone);
@@ -1743,6 +1754,7 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   if (attacker.id === target.id) error("Choose a different target.");
   if (charmedBy(attacker,target)) error("This character is charmed by the target.");
   if (handsOccupied(attacker)) error("Dragging occupies your hands. Weapon attacks need a free hand — Drop the creature first.");
+  if (activeHandLight(attacker,battle) && weaponProperties(weapon).twoHanded) error("Set down the light to use a two-handed weapon.");
   if (!Number.isFinite(weapon.bonus) || !diceTerms(weapon.damage)) error("This action needs a numeric attack bonus and a damage formula.");
   validateStormElement(attacker,weapon,options.stormElement);
   const stormReason = stormWeaponReason(attacker,weapon);
@@ -1808,7 +1820,7 @@ function resolveWeaponRoll(battle, attacker, target, weapon, options, random) {
       weapon={...weapon,damage:weapon.damage.replace(/\d*d\d+/i,'1d'+attacker.classRules.martialDie)};
     }
   }
-  return withActionEvent(battle,attacker,{action:weapon.name,kind:"attack",target:target.name,targetActor:target.id,...attackVisual(weapon,attacker,target,distanceFt(attacker,target))},
+  return withActionEvent(battle,attacker,{action:weapon.name,kind:"attack",target:target.name,targetActor:target.id,melee:!weapon.normalRange&&!options.thrown,visualFrom:{x:attacker.x,y:attacker.y},visualPoint:{x:target.x,y:target.y},...attackVisual(weapon,attacker,target,distanceFt(attacker,target))},
     () => weaponRoll(battle,attacker,target,weapon,options,random));
 }
 
@@ -2555,7 +2567,8 @@ export function castSpell(battle,caster,target,spell,slotLevel,options = {},rand
     const departure = spell.stormPower==="jump" ? {...caster} : null;
     const jumpUses = departure ? caster.resources?.[usage?.resource]?.current : null;
     return withActionEvent(battle,caster,{action:runtime?.exhale?"Exhale Dragon’s Breath":spell.name,kind:"spell",target:target?.name,targetActor:target?.id,
-      spellLevel:usage ? spell.level : slotLevel,spellReference:spell.reference || spell.key,
+      spellLevel:usage ? spell.level : slotLevel,spellReference:spell.reference || spell.key,school:spell.school,
+      areaEffect:Boolean(runtime?.area||runtime?.cone||shaped?.shape==='radius'||shaped?.shape==='sphere'),
       ...spellVisualEvent(visual,origin,target,{square:runtime?.self?null:options.square,end:wallEnd,length,diameter,targets}),
       ...(Number.isFinite(shotFeet)?{attackDistance:shotFeet}:{}),
       ...(runtime?.teleport&&visual?.url?{visualDeparture:{x:caster.x,y:caster.y,creatureSize:creatureSize(caster)}}:{})},
@@ -2643,6 +2656,7 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
   if (healing && !Number.isFinite(caster.spellAbility)) error("Set the spellcasting ability modifier.");
   if (effect.attack && !Number.isFinite(caster.spellAttack)) error("Set the spell attack bonus.");
   if (effect.save && !Number.isFinite(caster.spellDC)) error("Set the spell save DC.");
+  if(effect.objectLight&&target.side!==caster.side)error('Choose a willing creature carrying the object to illuminate.');
   if (effect.breath) {
     if (target.side !== 'party' || caster.side !== 'party' || (target.partyId||'party-1')!==(caster.partyId||'party-1') || !actorIsUp(target) || incapacitated(target)) error("Choose a willing, conscious ally.");
     if (!breathTypes.includes(options.damageType)) error("Choose a damage type for Dragon’s Breath.");
@@ -2663,9 +2677,25 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
   if (effect.teleport) {
     caster.x=square.x; caster.y=square.y;
     checkSpellTethers(battle,options.map);
+  } else if(effect.objectLight){
+    const expires=(battle.elapsed??0)+3600;
+    for(const actor of battle.actors){
+      if(actor.spellLights?.length)actor.spellLights=actor.spellLights.filter(light=>light.caster!==caster.id);
+    }
+    const dark=darknessTouchesLight(battle,options.map,target,40);
+    if(!dark)(target.spellLights??=[]).push({caster:caster.id,bright:20,dim:40,color:'#fbf0d2',expires});
+    else log(battle,'The magical darkness dispels Light.');
+  } else if(effect.dayLight){
+    const cells=[...spellCells(battle,caster,square,effect,options.map,slotLevel)];
+    const zone={caster:caster.id,name:'Daylight',sceneKey:options.map.key,square,cells,light:{bright:60,dim:120,color:'#fff1ce'},
+      blocksVision:false,concentration:false,expires:(battle.elapsed??0)+3600};
+    (battle.spellZones??=[]).push(zone);
+    settleLightingZone(battle,options.map,zone);
   } else if (effect.zone) {
     const cells = [...spellCells(battle,caster,square,effect,options.map,slotLevel)];
-    battle.spellZones = [...(battle.spellZones ?? []),{caster:caster.id,name:effect.zone,cells}];
+    const zone={caster:caster.id,name:effect.zone,cells,square,rank:slotLevel,sceneKey:options.map?.key};
+    (battle.spellZones??=[]).push(zone);
+    if(effect.zone==='Darkness')settleLightingZone(battle,options.map,zone);
   } else if (effect.breath) {
     addCondition(battle,target,"Dragon’s Breath",effect.concentration,
       {concentration:caster.id,type:options.damageType,dc:caster.spellDC,dice:3+slotLevel-level});

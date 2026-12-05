@@ -1,3 +1,5 @@
+import {applyRecordEconomy,recordEconomy,reconcileEconomy} from './character-sync.mjs';
+import {canLevelFromXp,characterLevel} from './campaign-progression.mjs';
 import {emptyWorkspace,mergeWorkspaces,importGuestWorkspace,preferredCharacterId} from './account-merge.mjs';
 import {storedImage,prepareTokenImage} from './character-token.mjs';
 import {knownRooms,rememberRooms} from './adventure-rooms.mjs';
@@ -167,6 +169,100 @@ export async function listBetaAccessRequests(){return request('/api/account/beta
 export async function reviewBetaAccessRequest(id,action,note=''){return request('/api/account/beta/requests',{method:'POST',body:{id,action,note}});}
 export async function signOutAccount(){if(busy)throw Error('Wait for the current sync to finish.');await syncAccount();persist();stashDrafts(user.id);await request('/api/auth/logout',{method:'POST'});window.google?.accounts?.id.disableAutoSelect();user=null;cache=null;conflicts=[];restoreDrafts('guest');rememberRooms(read('wayfarer-guest-rooms-v1',[]),{authoritative:true});localStorage.removeItem(ownerKey);localStorage.setItem('wayfarer-player-v1',localStorage.getItem(guestPlayer)??crypto.randomUUID());apply(read(guestKey,emptyWorkspace()));location.reload();}
 export async function saveAccountProfile(displayName,bio){const result=await request('/api/account/profile',{method:'PUT',body:{displayName,bio}});user=result.user;localStorage.setItem('wayfarer-username-v1',user.displayName);notify();}
+
+async function campaignAccountAction(action, {flush = true} = {}) {
+  if (!user || !cache || busy) throw Error('Wait for the account to finish syncing.');
+  if (flush) await syncAccount();
+  if (!user || !cache || busy || conflicts.length || (flush && cache.dirty)) {
+    throw Error('Finish syncing the character library before continuing.');
+  }
+  busy=true;
+  try { return await action(); }
+  finally { busy=false; notify(); }
+}
+
+function acceptCampaignAccount(cloud, base, characterId) {
+  if (cloud.revision < cache.revision) return;
+  const current=currentWorkspace();
+  const original=base.characters.find(character=>character.id===characterId);
+  const local=current.characters.find(character=>character.id===characterId);
+  const committed=cloud.workspace.characters.find(character=>character.id===characterId);
+  if (original && local && committed) {
+    const {items,currency,xp,...currentSheet}=local;
+    const {items:oldItems,currency:oldCurrency,xp:oldXp,...previousSheet}=original;
+    if (JSON.stringify(currentSheet)===JSON.stringify(previousSheet)) {
+      const saved=structuredClone(committed);
+      const change=reconcileEconomy(recordEconomy(original),recordEconomy(local),recordEconomy(committed));
+      applyRecordEconomy(saved,change.merged);
+      current.characters[current.characters.indexOf(local)]=saved;
+      base={...base,characters:base.characters.map(character=>character.id===characterId?committed:character)};
+    }
+  }
+  const merged=mergeWorkspaces(base,current,cloud.workspace);
+  uploaded=new Set(cloud.tokens??uploaded);
+  remote=cloud;
+  conflicts=merged.conflicts;
+  cache={base:cloud.workspace,local:merged.workspace,revision:cloud.revision,
+    dirty:JSON.stringify(merged.workspace)!==JSON.stringify(cloud.workspace)};
+  if(conflicts.length){cache.conflicts=conflicts;cache.remote=cloud;}
+  persist();
+  apply(merged.workspace);
+  if(cache.dirty&&!conflicts.length){
+    clearTimeout(timer);
+    timer=setTimeout(()=>void syncAccount(),650);
+  }
+}
+
+export function commitQuartermasterTrade(command) {
+  const key='wayfarer-shop-pending:'+user?.id+':'+command.characterId;
+  const pending=read(key,null);
+  return campaignAccountAction(async()=>{
+    const base=structuredClone(cache.base);
+    // Keep a submitted command across a lost response or reload, so retries use its original receipt.
+    const signature=value=>JSON.stringify([value.kind,value.offerId,value.key,value.quantity]);
+    const trade=pending??command;
+    store(key,trade);
+    let receipt;
+    try{
+      for(let attempt=0;attempt<3;attempt++){
+        try{receipt=await request('/api/account/shop',{method:'POST',body:trade});break;}
+        catch(error){if(error.status!==409||attempt===2)throw error;}
+      }
+    }catch(error){
+      if(error.status===400||error.status===404||error.status===409)localStorage.removeItem(key);
+      throw error;
+    }
+    acceptCampaignAccount(receipt.account,base,trade.characterId);
+    localStorage.removeItem(key);
+    return {...receipt,recovered: Boolean(pending && signature(pending)!==signature(command))};
+  },{flush:!pending});
+}
+
+export function commitCampaignLevel(characterId, {before,edits,after}) {
+  return campaignAccountAction(async()=>{
+    const base=structuredClone(cache.base);
+    const record=base.characters.find(character=>character.id===characterId);
+    if(!record || !canLevelFromXp(record) || characterLevel(record)!==before.level || after.level!==before.level+1) {
+      throw Error('The character’s level or experience changed. Reopen the wizard.');
+    }
+    const saved={...record,sheetEdits:{...edits,xp:recordEconomy(record).xp},sheetUpdatedAt:Math.max(Date.now(),(record.sheetUpdatedAt??0)+1),
+      progressionRevision:cache.revision+1};
+    const workspace={...base,characters:base.characters.map(character=>character.id===characterId?saved:character)};
+    let result;
+    try{result=await request('/api/account/workspace',{method:'PUT',body:{revision:cache.revision,workspace}});}
+    catch(error){
+      const cloud=error.status===409?error.data:await request('/api/account/workspace');
+      const latest=cloud.workspace?.characters.find(character=>character.id===characterId);
+      acceptCampaignAccount(cloud,base,characterId);
+      if(latest?.progressionRevision!==saved.progressionRevision || JSON.stringify(latest.sheetEdits)!==JSON.stringify(saved.sheetEdits)) {
+        throw Error('The account changed during level-up. Reopen the wizard to review the latest character.');
+      }
+      return latest;
+    }
+    acceptCampaignAccount({workspace,revision:result.revision,tokens:[...uploaded]},base,characterId);
+    return saved;
+  });
+}
 
 document.addEventListener('click',event=>{const link=event.target.closest?.('[data-account-return]');if(link)sessionStorage.setItem('wayfarer-auth-return-v1',link.dataset.accountReturn);});
 

@@ -166,11 +166,13 @@ export function skillModifier(actor, skill) {
   return actor.ability?.[ability] ?? 0;
 }
 
-function rollFeatureCheck(battle, actor, feature, random) {
+function rollFeatureCheck(battle, actor, feature, random, map) {
   const skill = feature.check?.skill || "investigation";
   const dc = feature.check?.dc ?? 13;
   const modifier = skillModifier(actor, skill);
-  const result = d20(modifier, { random, label: skill + " check" });
+  const target=Number.isInteger(feature.x)?feature:actor;
+  const disadvantage=skill.toLowerCase()==='perception'&&perceivedLight(battle,map,actor,target)==='dim';
+  const result = d20(modifier, { random, disadvantage, label: skill + " check" });
   addInspiration(actor,result,random);
   log(battle, actor.name + " " + skill + " check (DC " + dc + ") — " + result.breakdown + " = " + result.total + ".");
   return { ...result, skill, dc, success: result.total >= dc };
@@ -309,10 +311,18 @@ export function searchRegion(battle, actor, map, random = Math.random) {
     const hinted=applyPassiveFeatureHints(battle, map, actor);
     const found=hinted.filter(entry=>entry.id.startsWith("adventure:"));
     if (adventurePropsFor(map,battle.wallData ?? map.wallData).some(prop=>prop.discoveryDC!=null)) {
-      const roll=d20(skillModifier(actor,"perception"),{random,label:"Perception check",
-        disadvantage:perceivedLight(battle,map,actor,actor)==='dim'});
+      const modifier=skillModifier(actor,'perception');
+      const roll=d20(modifier,{random,label:'Perception check'});
       addInspiration(actor,roll,random);
-      found.push(...discoverAdventureProps(battle,map,actor,roll.total,{active:true}));
+      let dimmer;
+      const dimCheck=()=>{
+        if(dimmer==null){
+          const second=d20(modifier,{random,label:'Dim light · second Perception die'});
+          dimmer=roll.total+Math.min(0,second.kept-roll.kept);
+        }
+        return dimmer;
+      };
+      found.push(...discoverAdventureProps(battle,map,actor,roll.total,{active:true,dimCheck}));
     }
     const regionFeatures = featuresInRegion(battle, areaKey(region))
       .filter((feature) => feature.state === "hidden" || feature.state === "hinted");
@@ -322,7 +332,9 @@ export function searchRegion(battle, actor, map, random = Math.random) {
       return { found: [], empty: true };
     }
     for (const feature of regionFeatures) {
-      const check = rollFeatureCheck(battle, actor, feature, random);
+      const position=Number.isInteger(feature.x)?feature:actor;
+      if(feature.check?.skill?.toLowerCase()==='perception'&&perceivedLight(battle,map,actor,position)==='dark')continue;
+      const check = rollFeatureCheck(battle, actor, feature, random,map);
       if (check.success) {
         found.push(feature);
         // Fire sync outcomes without awaiting spawn in the sync path; spawn is best-effort.
@@ -355,7 +367,7 @@ export function investigateFeature(battle, actor, feature, map, random = Math.ra
       log(battle, feature.truthText || feature.surfaceText);
       return { success: true, feature };
     }
-    const check = rollFeatureCheck(battle, actor, feature, random);
+    const check = rollFeatureCheck(battle, actor, feature, random,map);
     if (check.success) {
       void applyFeatureOutcomes(battle, actor, feature, map, "success", random);
       return { success: true, feature };

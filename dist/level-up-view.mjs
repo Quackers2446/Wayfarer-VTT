@@ -1,3 +1,4 @@
+import {createDiceTheatre} from './dice-theatre.mjs';
 import {escape, signed} from "./format.mjs";
 import {featureChoiceFields} from "./class-feature-view.mjs";
 import {levelAbilities, levelUpClasses, planLevelUp} from "./character-level-up.mjs";
@@ -48,10 +49,14 @@ function readDraft(data, shown) {
   }, selections:{featureChoices,featureNotes}};
 }
 
-export function openLevelUp(record, onSave) {
+export function openLevelUp(record, onSave, {campaign = false} = {}) {
   const initial = planLevelUp(record);
   const classes = levelUpClasses(initial.before);
-  let shown;
+  let shown, step = 0;
+  let dice;
+  const steps = ['Hit points','Class and subclass','Ability score or feat','Spells','Summary'];
+  const section = (index, content) => `<section ${campaign && step!==index?'hidden':''}>${content}</section>`;
+
   const signature = plan => JSON.stringify(plan.choices.map(choice => [choice.id,choice.count,choice.options.map(entry => [entry.id,Boolean(entry.disabled)])]));
 
   function paint(draft, warning = "") {
@@ -76,26 +81,37 @@ export function openLevelUp(record, onSave) {
     const attacks = after.attacks.flatMap((attack,i) => Number.isFinite(attack.bonus) && attack.bonus !== before.attacks[i]?.bonus
       ? [attack.name.split(" (")[0]+" "+signed(attack.bonus)+" to hit"] : []);
     const casting = after.spellDC != null && after.spellDC !== before.spellDC ? ["Spell save DC "+after.spellDC] : [];
-    fields.innerHTML = `${classes.length > 1 ? `<label>Advance a class<select name="classId">
+    const buildChoices=choices.filter(choice => !['spells','spellbook','prepared','cantrips'].includes(choice.kind));
+    const spellChoices=choices.filter(choice => !buildChoices.includes(choice));
+    const classSelector=classes.length > 1 ? `<label>Advance a class<select name="classId">
       ${classes.map(entry => option(entry.id,entry.name+" "+entry.level+" → "+(entry.level+1),cls.id)).join("")}
-    </select></label>` : `<input type="hidden" name="classId" value="${escape(cls.id)}">`}
-    <div class="sheet-level-summary"><strong>${escape(cls.name)} ${classLevel}</strong><span>Level ${before.level} → ${after.level}</span></div>
-    ${chooseSubclass ? `<label>${escape(cls.subclassTitle)}<select name="subclassId" required>
+      </select></label>` : `<input type="hidden" name="classId" value="${escape(cls.id)}">`;
+    const featureFields=`${chooseSubclass ? `<label>${escape(cls.subclassTitle)}<select name="subclassId">
       ${option("","Choose a subclass",draft.subclassId)}
       ${cls.subclasses.map(entry => option(entry.id,entry.name+" ("+entry.source+")",draft.subclassId)).join("")}</select></label>` : ""}
-    <label>Hit die roll <small>Leave blank to take ${plan.fixedGain} on a d${cls.hitDie}.</small>
-      <input name="hpRoll" type="number" min="1" max="${cls.hitDie}" placeholder="${plan.fixedGain}" value="${escape(draft.hpRoll)}">
-    </label>
-    ${improvementFields(improvement,draft.advancement ?? {},before.abilities)}
-    <div class="sheet-level-summary" aria-live="polite"><strong>${signed(plan.hpGain)} max HP</strong>
-      <span>Proficiency ${signed(after.proficiency)}</span>
-      ${[...stats,...attacks,...casting,...newSlots,...resources].map(label => `<span>${escape(label)}</span>`).join("")}
-    </div>
-    ${features.length ? `<p><strong>New features</strong> · ${features.map(feature => escape(feature.name)).join(", ")}</p>` : ""}
-    ${choices.length ? `<fieldset class="class-build"><legend>New class choices</legend>
-      <p class="sheet-editor-detail">You can revisit unfinished choices in Edit sheet.</p>
-      ${choices.map(featureChoiceFields).join("")}</fieldset>` : ""}
-    <p class="subeditor-error" role="status"${warning ? "" : " hidden"}>${escape(warning)}</p>`;
+      ${features.length ? `<p><strong>New features</strong> · ${features.map(feature => escape(feature.name)).join(", ")}</p>` : ""}
+      ${buildChoices.length ? `<fieldset class="class-build"><legend>Class choices</legend>${buildChoices.map(featureChoiceFields).join("")}</fieldset>` : ""}
+      ${!chooseSubclass&&!features.length&&!buildChoices.length ? '<p>There are no new class choices at this level.</p>' : ''}`;
+    fields.innerHTML = `
+      ${campaign ? `<p class="sheet-editor-detail">Step ${step+1} of ${steps.length} · ${steps[step]}</p>` : ''}
+      ${section(0,`${classSelector}<label>Hit points <small>Take ${plan.fixedGain} on a d${cls.hitDie} or roll the die. Your Constitution modifier is applied automatically.</small>
+        <span class="sheet-editor-grid">
+          <input name="hpRoll" type="number" min="1" max="${cls.hitDie}" placeholder="${plan.fixedGain}" value="${escape(draft.hpRoll)}" ${campaign?'readonly':''}>
+          <button type="button" class="button outline small" data-hit-die-roll="${cls.hitDie}">Roll d${cls.hitDie}</button>
+          <button type="button" class="button outline small" data-fixed-hp>Take average</button>
+        </span></label>`)}
+      ${section(1,featureFields)}
+      ${section(2,improvementFields(improvement,draft.advancement ?? {},before.abilities) || '<p>This level grants no ability score improvement or feat.</p>')}
+      ${section(3,`${newSlots.length ? `<p>${escape(newSlots.join(' · '))}</p>` : ''}
+        ${spellChoices.length ? `<fieldset class="class-build"><legend>Spell choices</legend>${spellChoices.map(featureChoiceFields).join("")}</fieldset>` : ''}
+        ${!newSlots.length&&!spellChoices.length?'<p>No spellcasting changes at this level.</p>':''}`)}
+      ${section(4,`<div class="sheet-level-summary"><strong>${escape(cls.name)} ${classLevel}</strong><span>Level ${before.level} → ${after.level}</span></div>
+        <div class="sheet-level-summary" aria-live="polite"><strong>Max HP ${before.maxHp ?? '—'} → ${after.maxHp ?? '—'} (${signed(plan.hpGain)})</strong>
+        <span>Proficiency ${signed(before.proficiency)} → ${signed(after.proficiency)}</span>
+        ${[...stats,...attacks,...casting,...newSlots,...resources].map(label => `<span>${escape(label)}</span>`).join("")}</div>`)}
+      ${campaign && step>0 ? '<button type="button" class="button outline small" data-level-back>Back</button>' : ''}
+      <p class="subeditor-error" role="status"${warning ? "" : " hidden"}>${escape(warning)}</p>`;
+    form.querySelector('[type="submit"]').textContent = campaign && step<4 ? 'Continue' : 'Apply level up';
     if (active) {
       const field = fields.querySelector(`[name="${CSS.escape(active)}"]`);
       field?.focus({preventScroll:true});
@@ -110,6 +126,14 @@ export function openLevelUp(record, onSave) {
     submitLabel:"Apply level up",
     onSave:(data) => {
       const draft = readDraft(data,shown);
+      if(campaign && step<4){
+        if(step===1 && shown.chooseSubclass && !draft.subclassId) throw Error("Choose your subclass to continue.");
+        if(step===2 && shown.improvement && !draft.advancement.id) throw Error("Choose an ability score improvement or feat.");
+        planLevelUp(record,draft);
+        step++;
+        paint(draft);
+        return false;
+      }
       const edits = readSheetEdits(data,[],shown.after);
       draft.selections = {featureChoices:edits.featureChoices,featureNotes:edits.featureNotes};
       const plan = planLevelUp(record,draft);
@@ -125,12 +149,32 @@ export function openLevelUp(record, onSave) {
         throw new Error("Choose different skills for each Expertise selection.");
       }
       validateSheetEdits(plan.after);
-      onSave(plan);
-      return true;
+      return onSave(plan) ?? true;
     },
   });
   const form = document.querySelector("#sheet-subeditor-form");
   paint({classId:initial.cls.id});
+  form.addEventListener("click", event => {
+    const roll = event.target.closest("[data-hit-die-roll]");
+    const draft = readDraft(new FormData(form), shown);
+    if (event.target.closest('[data-level-back]')) { step--; paint(draft); return; }
+    if (event.target.closest('[data-fixed-hp]')) { draft.hpRoll=''; paint(draft); return; }
+    if (!roll) return;
+    const faces = Number(roll.dataset.hitDieRoll);
+    const value = 1 + Math.floor(Math.random() * faces);
+    draft.hpRoll = String(value);
+    paint(draft);
+    const dialog=form.closest('dialog');
+    if (dialog) {
+      if (!dice) {
+        dice=createDiceTheatre(dialog);
+        dialog.addEventListener('close',()=>dice.stop(),{once:true});
+      }
+      if(dice.enabled)dice.play({name:initial.before.name,action:'Level-up hit die',rolls:[{
+        label:'Hit die',dice:[{faces,value,sign:1}],total:value,modifier:0,breakdown:'1d'+faces+' ['+value+']',
+      }]});
+    }
+  });
   form.addEventListener("change", event => {
     if (!["classId","subclassId","hpRoll","advancement","first","second","variant","featAbility"].includes(event.target.name)) return;
     const draft = readDraft(new FormData(form),shown);

@@ -23,6 +23,18 @@ for(const clip of animations.clips){
   const hash=createHash('sha256').update(await readFile(new URL(clip.file,dist))).digest('hex');
   if(hash!==clip.sha256)throw Error('Animation differs from its credited source: '+clip.file);
 }
+const audioDirectory=new URL('assets/audio/',dist);
+const audio=JSON.parse(await readFile(new URL('credits.json',audioDirectory),'utf8'));
+const audioCredits=new Set();
+for(const clip of audio.clips){
+  if(!/^assets\/audio\/[a-z-]+\.wav$/.test(clip.file)||audioCredits.has(clip.file)||!clip.author||!clip.license||!clip.source)throw Error('Invalid audio credit.');
+  audioCredits.add(clip.file);
+  const hash=createHash('sha256').update(await readFile(new URL(clip.file,dist))).digest('hex');
+  if(hash!==clip.sha256)throw Error('Audio differs from its credited source: '+clip.file);
+}
+for(const file of await readdir(audioDirectory)){
+  if(file!=='credits.json'&&!audioCredits.has('assets/audio/'+file))throw Error('Uncredited audio clip: '+file);
+}
 async function verifyArtwork(directory,prefix) {
   for(const file of await readdir(directory,{withFileTypes:true})) {
     const path=prefix+file.name;
@@ -67,6 +79,13 @@ const playerAuthCode = await readFile(new URL("../worker/player-auth.mjs",import
 const spellRuleSchemaCode = await readFile(new URL("../worker/spell-rule-schema.mjs",import.meta.url),"utf8");
 const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.url),"utf8");
 const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
+const shopAuthorityCode = await readFile(new URL("../dist/shop-authority.mjs",import.meta.url),"utf8");
+const coinPurseCode = await readFile(new URL("../dist/coin-purse.mjs",import.meta.url),"utf8");
+const shopStockCode = await readFile(new URL("../dist/shop-stock.mjs",import.meta.url),"utf8");
+const inlinedShop = shopAuthorityCode
+  .replace("import {copperBalance,spendCopper} from './coin-purse.mjs';",coinPurseCode.replace(/export /g,""))
+  .replace("import {shopOffers} from './shop-stock.mjs';",shopStockCode.replace(/export /g,""))
+  .replace(/export /g,"");
 const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");
 const adventureSchemaCode = await readFile(new URL("../worker/adventure-schema.mjs",import.meta.url),"utf8");
 const parleyCode=await readFile(new URL("../dist/adventure-parley-data.mjs",import.meta.url),"utf8");
@@ -80,6 +99,7 @@ const bundledWorker = sessionCode
     .replace("import {validRuleSet} from './spell-rule-schema.mjs';",'')
     .replace("import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",'')
     .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",'')
+    .replace("import {planShopCommit,shopCommand} from '../dist/shop-authority.mjs';",inlinedShop)
     .replace(/export /g,''))
   .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",progressionCode.replace(/export /g,''))
   .replace(

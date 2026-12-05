@@ -4,9 +4,12 @@ export default {
   scene:'adventure/LMoP/Cragmaw Hideout.webp',
   mapId:'1ab',
   restPolicy:'securedRequired',
+  restSpots:['01b'],
   restEncounter:'wayfarer-cragmaw-patrol',
-  lightingMode:'legacy',
-  lighting:{ambient:'dark',regions:{'01b':'bright','01e':'dim'}},
+  lightingMode:'authored',
+  lighting:{ambient:'dark',regions:{'01b':'bright','01e':'dim'},sources:[
+    {point:[24.5/30,6.5/21],bright:15,dim:30},
+  ]},
   stealth:true,
   playable:true,
   props:[],
@@ -115,4 +118,14 @@ export const rescuedPassage = {
   key: "rescued:sildar",
   name: "Sildar is free",
   entries: ["Between breaths, Sildar tells you he believes the goblins took Gundren and his map to Cragmaw Castle. He asks you to see him safely to Phandalin, where someone might know the way to the castle."],
+};
+
+// Wayfarer patrols for unsecured camps in Cragmaw Hideout.
+export const cragmawPatrol = {
+  id:'wayfarer-cragmaw-patrol',caption:'Cragmaw patrol',intervalHours:1,faces:6,watchDC:12,
+  chance:{faces:6,min:1,max:1},
+  rows:[
+    {min:1,max:4,text:'Two goblins on patrol.',creatures:[{name:'Goblin',source:'MM',count:'2'}]},
+    {min:5,max:6,text:'A goblin and a wolf.',creatures:[{name:'Goblin',source:'MM',count:'1'},{name:'Wolf',source:'MM',count:'1'}]},
+  ],
 };

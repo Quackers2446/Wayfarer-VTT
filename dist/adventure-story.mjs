@@ -31,6 +31,7 @@ export function storyEntryText(entries) {
 
 export function discoverStory(battle, map, actor) {
   battle.story ??= {visited:[], rescued:false};
+  battle.story.visited ??= [];
   if (!actorIsUp(actor) || actor.side !== "party" || !occupies(actor)) return null;
   const region = regionAt(map,...cellCenter(map,actor));
   battle.story.discoveries ??= (battle.story.visited ?? []).map(id=>map.regions.find(region=>region.id===id)).filter(Boolean).map(region=>({key:map.key+':'+region.id,map:map.title,name:region.entry?.name ?? region.id,entries:region.entry?.entries?.find(entry=>entry?.type==='insetReadaloud')?.entries}));
@@ -80,6 +81,7 @@ export function storyPanel(battle, map, tavernEntries = null, partyId = null) {
   const featureDiscoveries = visibleDiscoveries.filter((entry) => entry.key && findKeys.has(entry.key));
   const roomDiscoveries = visibleDiscoveries.filter((entry) => !(entry.key && findKeys.has(entry.key)));
   return `<div class="story-heading"><h2>Story journal</h2>
+    <button type="button" class="game-button" data-play="session-chronicle">Previously on…</button>
     <button type="button" class="game-button" data-play="game-story">Close</button></div>
     <p class="story-journal-note">A record of what the party has already uncovered. New places still announce themselves as you explore.</p>
   ${tavernJournalPanel(tavernEntries)}

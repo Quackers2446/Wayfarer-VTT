@@ -144,3 +144,25 @@ export function planLevelUp(record, {classId, subclassId, hpRoll, advancement, s
   return {before,after,cls,classLevel,edits,chooseSubclass,improvement,hpGain,fixedGain,features,
     choices:choicesFor(after).filter(choice => choice.kind !== "advancement")};
 }
+
+/** Copy a committed level onto a room actor without refilling HP or spent spell slots. */
+export function projectLevelOntoActor(actor, sheet) {
+  const oldMaximum = actor.maxHp;
+  if (sheet?.level != null) actor.level = sheet.level;
+  if (Number.isFinite(sheet?.maxHp)) {
+    actor.maxHp = sheet.maxHp + (actor.aid ?? 0);
+    const gain = Math.max(0, actor.maxHp - (oldMaximum ?? actor.maxHp));
+    actor.hp = Math.min((actor.hp ?? 0) + ((actor.hp ?? 0) > 0 ? gain : 0), actor.maxHp);
+  }
+  if (sheet?.slots) {
+    actor.slots ??= {};
+    for (const [rank, slot] of Object.entries(sheet.slots)) {
+      const existing = actor.slots[rank];
+      const maximum = slot.maximum ?? existing?.maximum ?? null;
+      const current = maximum == null ? existing?.current ?? slot.current ?? null
+        : remainingAfterIncrease(existing, {...slot, maximum});
+      actor.slots[rank] = {maximum, current};
+    }
+  }
+  return actor;
+}

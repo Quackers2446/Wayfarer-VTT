@@ -293,7 +293,7 @@ function songOfRest(battle,heroes,random) {
 }
 
 export function shortRestsLeft(battle,partyId){
-  const used=partyId && battle.rest?.shortUsedByParty?.[partyId];
+  const used=battle.rest?.shortUsedByParty?.[partyId ?? 'party-1'];
   return Math.max(0,2-(used ?? battle.rest?.shortUsed ?? 0));
 }
 export function restParty(battle,long = false,{advance=true,partyId,sceneKey,random=Math.random,scoped=false}={}) {

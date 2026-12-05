@@ -55,22 +55,32 @@ export function openSubeditor({title, subtitle = "", iconName = "edit", formHtml
   cancelBtn?.addEventListener("click", close, {once: true});
 
   const form = dialog.querySelector("#sheet-subeditor-form");
-  form.addEventListener("submit", (event) => {
+  let saving = false;
+  dialog.oncancel = event => { if (saving) event.preventDefault(); };
+  form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (saving) return;
+    const submit = form.querySelector('[type="submit"]');
     try {
-      const data = new FormData(form);
-      const res = onSave(data);
-      if (res !== false) {
-        dialog.close();
+      const result = onSave(new FormData(form));
+      if (result && typeof result.then === "function") {
+        saving = true;
+        submit.disabled = true;
+        closeBtn.disabled = cancelBtn.disabled = true;
       }
-    } catch (err) {
+      if (await result !== false && form.isConnected) dialog.close();
+    } catch (error) {
       let errBox = form.querySelector(".subeditor-error");
       if (!errBox) {
         errBox = document.createElement("p");
         errBox.className = "subeditor-error";
         form.prepend(errBox);
       }
-      errBox.textContent = err.message || "An error occurred.";
+      errBox.hidden = false;
+      errBox.textContent = error.message || "An error occurred.";
+    } finally {
+      saving = false;
+      submit.disabled = closeBtn.disabled = cancelBtn.disabled = false;
     }
   });
 

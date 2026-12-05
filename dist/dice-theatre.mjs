@@ -1,3 +1,4 @@
+import {playDiceClatter} from './audio-engine.mjs';
 import {diceTable,diceCamera} from './dice-layout.mjs';
 import {escape} from './format.mjs';
 import {diceModel,restingOrientation,rotateVector,faceFrame,dot} from './dice-geometry.mjs';
@@ -61,7 +62,7 @@ function fallbackDie(ctx,die,x,y,radius) {
   ctx.restore();
 }
 
-export function createDiceTheatre() {
+export function createDiceTheatre(host = document.body) {
   const panel=document.createElement('section');panel.className='dice-theatre';panel.setAttribute('aria-label','Dice roll');
   panel.innerHTML='<div class="dice-heading"><div><small></small><strong></strong></div><div class="dice-heading-actions"><button type="button" class="dice-skip" aria-label="Skip animation" title="Skip animation">Skip</button><button type="button" class="dice-reaction" aria-label="Use a reaction" title="Pause after this roll to use a reaction" disabled>Reaction</button></div></div><div class="dice-reaction-panel" hidden></div><canvas aria-hidden="true"></canvas><div class="dice-tallies" aria-live="polite"></div>';
   let canvas=panel.querySelector('canvas');const tallies=panel.querySelector('.dice-tallies');
@@ -201,7 +202,7 @@ export function createDiceTheatre() {
     }
     if(token!==generation || !active) return;
     quiet=!enabled || reduced.matches || !scene || !dice.some(die=>diceModel(die.faces));resize();
-    try {pace=active.side==='party' ? 1.05 : 0.95;duration=(scene ? scene.prepare(dice,quiet) : 0)*pace;}
+    try {pace=active.side==='party' ? 1.05 : 0.95;duration=(scene ? scene.prepare(dice,quiet,playDiceClatter) : 0)*pace;}
     catch {
       scene?.dispose();scene=undefined;quiet=true;duration=0;
       const replacement=canvas.cloneNode();canvas.replaceWith(replacement);canvas=replacement;ctx=canvas.getContext('2d');canvas.dataset.renderer='canvas';canvas.dataset.projection='orthographic-overhead';resize();
@@ -227,7 +228,7 @@ export function createDiceTheatre() {
     play(event,done,hasMore=false,{reaction=null,onReaction=null}={}) {
       stop();active=event;finish=done;hasMorePending=Boolean(hasMore);
       panel.querySelector('.dice-heading small').textContent=event.name;panel.querySelector('.dice-heading strong').textContent=event.action;
-      delete panel.dataset.phase;document.body.append(panel);
+      delete panel.dataset.phase;host.append(panel);
       dice=visualDice(event.rolls);
       const count=event.rolls.reduce((sum,roll)=>sum+(roll.diceCount ?? roll.dice.length),0);
       panel.querySelector('canvas').setAttribute('aria-label',dice.length<count ? `Showing ${dice.length} of ${count} dice; full results are in the combat log.` : 'Recorded dice');

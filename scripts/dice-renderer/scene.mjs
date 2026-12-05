@@ -98,10 +98,17 @@ export function simulateThrow(values,{width=1000,height=280,quiet=false,insets={
     for(const [position,normal] of [[[0,0,0],[0,1,0]],[[-halfX,0,0],[1,0,0]],[[halfX,0,0],[-1,0,0]],[[0,0,-halfZ],[0,0,1]],[[0,0,halfZ],[0,0,-1]]]) {
       const body=new Body({mass:0,material:surface,shape:new Plane(),position:new Vec3(...position)});body.quaternion.setFromVectors(new Vec3(0,0,1),new Vec3(...normal));world.addBody(body);
     }
+    const collisions=[];
+    let step=0;
     let dice=physical.map((value,index)=>{
       const model=diceModel(value.faces);
       const body=new Body({mass:1,material:resin,angularDamping:.48,linearDamping:.24,allowSleep:true,sleepSpeedLimit:.12,sleepTimeLimit:.2,
         shape:new ConvexPolyhedron({vertices:model.vertices.map(v=>new Vec3(...v.map(x=>x*radius))),faces:model.faces.map(face=>face.indices)})});
+      body.addEventListener('collide',event=>{
+        if(quiet||event.body.mass!==0||collisions.length>=160)return;
+        const speed=Math.abs(event.contact.getImpactVelocityAlongNormal());
+        if(speed>=1.1)collisions.push({step,faces:value.faces,speed});
+      });
       body.position.set((index%columns-(columns-1)/2)*radius*2.25-halfX*.18,2.1+(index%3)*.3,(Math.floor(index/columns)-(rows-1)/2)*radius*2.25);
       body.velocity.set(4.2+random()*1.4,-1.2-random()*0.5,(random()-.5)*1.4);
       body.quaternion.setFromEuler(random()*6,random()*6,random()*6);
@@ -129,7 +136,7 @@ export function simulateThrow(values,{width=1000,height=280,quiet=false,insets={
       frames=[snapshot()];
     } else {
       frames.push(snapshot());
-      for(let i=0;i<270;i++) {world.step(1/90);frames.push(snapshot());}
+      for(let i=0;i<270;i++) {step=i+1;world.step(1/90);frames.push(snapshot());}
       duration=2200;
       for(const die of dice) die.numbering=chooseNumbering(die.model,die.value,die.body.quaternion.toArray());
       // Smoothly settle the dice flat onto their winning face during the final frames
@@ -161,7 +168,7 @@ export function simulateThrow(values,{width=1000,height=280,quiet=false,insets={
         die.body.position.y=restY;
       }
     }
-    return {dice,frames,duration,table};
+    return {dice,frames,duration,table,collisions:collisions.map(({step,...details})=>({...details,at:step*duration/270}))};
 }
 
 export function createDiceScene(canvas) {
@@ -206,9 +213,11 @@ export function createDiceScene(canvas) {
     dice=[];frames=[];lastElapsed=0;delete canvas.dataset.facing;delete canvas.dataset.bounds;renderer.clear();
   }
 
-  function prepare(values,quiet=false) {
+  let contacts=[],contactIndex=0,onCollision;
+  function prepare(values,quiet=false,collision) {
+    onCollision=collision;contactIndex=0;
     clear();
-    ({dice,frames,duration:rollDuration,table}=simulateThrow(values,{width,height,quiet,insets}));
+    ({dice,frames,duration:rollDuration,table,collisions:contacts}=simulateThrow(values,{width,height,quiet,insets}));
     duration=rollDuration;resize(width,height,insets);
     for(const die of dice) {
       const res=resources(die.model,die.group===0 ? 0 : 1),group=new Group();group.scale.setScalar(die.radius);
@@ -231,6 +240,7 @@ export function createDiceScene(canvas) {
   }
 
   function draw(elapsed) {
+    while(contactIndex<contacts.length&&contacts[contactIndex].at<=elapsed)onCollision?.(contacts[contactIndex++]);
     lastElapsed=elapsed;
     if(lost || !frames.length) return;
     const t=rollDuration ? Math.min(1,Math.max(0,elapsed/rollDuration))*(frames.length-1) : 0,index=Math.floor(t),blend=t-index;

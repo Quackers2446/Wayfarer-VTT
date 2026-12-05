@@ -1,5 +1,7 @@
 import {stormUpgrades,stormWeapons,thundermongerDice} from "./thundersmith-rules.mjs";
 import {levelUpClasses} from "./character-level-up.mjs";
+import {canLevelFromXp} from "./campaign-progression.mjs";
+import {attunedGear,inventoryKey,itemIdentity} from "./magic-inventory.mjs";
 import {hasHestiasFury,hestiaName} from './hestias-fury.mjs';
 import {escape, plural, signed, text} from "./format.mjs";
 import {icon} from "./icons.mjs";
@@ -243,6 +245,27 @@ function searchField(label) {
     <input type="search" id="sheet-search" placeholder="${label}…"></label>`;
 }
 
+function attunementTracker(character) {
+  const items = character.items ?? [];
+  const bound = attunedGear({...character,id:character.gameActorId ?? character.id});
+  const shown = bound;
+  const slots = shown.length;
+  return `<section class="attunement-tracker" aria-label="Attunement"><h3>Attunement ${slots}/3</h3>
+    <p>${shown.length ? shown.map(item => escape(item.name)+(item.equippedBy ? " · equipped" : "")).join(", ") : "No attuned items."}</p>
+    <ul class="shop-list">${items.filter(item => (item.quantity??1)>0 && (item.unidentified || item.attunement)).map(item => {
+      const key = inventoryKey(item);
+      const name = itemIdentity(item);
+      const actions = [
+        item.unidentified ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="identify" data-id="${escape(key)}">Identify</button>` : "",
+        !item.unidentified && item.attunement && item.attunedBy !== (character.gameActorId ?? character.id) ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="attune" data-id="${escape(key)}">Attune</button>` : "",
+        item.attunedBy ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="unattune" data-id="${escape(key)}">End attunement</button>` : "",
+        item.attunedBy && item.equippedBy !== (character.gameActorId ?? character.id) ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="equip" data-id="${escape(key)}">Equip</button>` : "",
+        item.equippedBy ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="unequip" data-id="${escape(key)}">Unequip</button>` : "",
+      ].filter(Boolean).join("");
+      return `<li class="shop-row"><span>${escape(name)}</span><span class="shop-row-trade">${actions}</span></li>`;
+    }).join("")}</ul></section>`;
+}
+
 function inventoryContent() {
   return `<section class="sheet-box" aria-labelledby="inventory-heading">
     <header class="sheet-box-heading">
@@ -290,12 +313,12 @@ export function fillSheetResults(character, section) {
   if (!target) return;
   if (section === "inventory") {
     const items = character.items.map((item, index) => ({...item, originalIndex: index}))
-      .filter((item) => item.name.toLowerCase().includes(query));
-    target.innerHTML = `<dl class="sheet-slot-summary sheet-currency" aria-label="Coins">${["cp","sp","ep","gp","pp"].map(unit=>`<div><dt>${unit.toUpperCase()}</dt><dd>${text(character.currency?.[unit] ?? 0)}</dd></div>`).join("")}</dl>${character.gameActorId ? `<p><button type="button" class="button outline small" data-action="drop-coins">Drop coins</button></p>` : ""}<p class="sheet-result-count" role="status">${plural(items.length, "item")}</p>` +
+      .filter((item) => itemIdentity(item).toLowerCase().includes(query));
+    target.innerHTML = attunementTracker(character)+`<dl class="sheet-slot-summary sheet-currency" aria-label="Coins">${["cp","sp","ep","gp","pp"].map(unit=>`<div><dt>${unit.toUpperCase()}</dt><dd>${text(character.currency?.[unit] ?? 0)}</dd></div>`).join("")}</dl>${character.gameActorId ? `<p><button type="button" class="button outline small" data-action="drop-coins">Drop coins</button></p>` : ""}<p class="sheet-result-count" role="status">${plural(items.length, "item")}</p>` +
       (items.length ? `<table class="inventory-table">
         <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Weight</th><th scope="col" style="min-width:75px; text-align:center;">Actions</th></tr></thead>
         <tbody>${items.map((item) => {
-          const description = describe(item.name);
+          const description = describe(itemIdentity(item));
           return `<tr>
             <td>${text(description.name)}${notes(description)}</td>
             <td>
@@ -380,7 +403,7 @@ export function characterPage(character, requestedSection, {embedded = false, to
     rules: () => rulesContent(character,embedded),
     edit: () => sheetEditor(character,sheetSkills),
   };
-  const levelUp = levelEditable && levelUpClasses(character).length ?
+  const levelUp = levelEditable && levelUpClasses(character).length && (!character.gameActorId || canLevelFromXp(character)) ?
     '<button class="button small outline" type="button" data-action="level-up">'+icon("plus",14)+' Level up</button>' : "";
   const portrait = `<div class="sheet-avatar${character.tokenImage ? " has-photo" : ""}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession)}</div>`;
   const tokenControls = tokenEditable ? `<div class="sheet-token-controls">

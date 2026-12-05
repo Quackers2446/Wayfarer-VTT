@@ -1,20 +1,22 @@
+import {adventurePropsFor,propDelta} from './adventure-projection.mjs';
 import {adventureScene} from './adventure-library/index.mjs';
 import {validAdventureLighting} from './adventure-schema.mjs';
 import {distanceFt,hasFeature,occupies} from './combat.mjs';
 import {regionAt} from './encounters.mjs';
 import {cellAt,cellCenter} from './map-grid.mjs';
 import {mapLineClear} from './map-walls.mjs';
+import {activeHandLight} from './carried-light.mjs';
 import {carriedLights} from './weapon-effects.mjs';
 
 const defaultLighting={mode:'legacy',ambient:'bright',regions:{},sources:[]};
-const presets=new WeakMap(), cellCache=new WeakMap();
+const presets=new WeakMap(),cellCache=new WeakMap(),motionBoards=new WeakMap();
 const FLAMING_SPHERE_LIGHT={bright:20,dim:40};
 const SPELL_LIGHT_FOOTPRINT={Dawn:'bright',Moonbeam:'dim'};
 
 function zoneLights(battle,map) {
   const sources=[],footprint=new Map();
   for (const zone of battle?.spellZones ?? []) {
-    if (zone.environment?.sceneKey && zone.environment.sceneKey!==map?.key) continue;
+    if (!lightingZoneActive(battle,map,zone)) continue;
     const level=Object.hasOwn(SPELL_LIGHT_FOOTPRINT,zone.name) && SPELL_LIGHT_FOOTPRINT[zone.name];
     if (level) for (const key of zone.cells ?? []) {
       if (footprint.get(key)!=='bright') footprint.set(key,level);
@@ -23,10 +25,15 @@ function zoneLights(battle,map) {
     if (!spec) continue;
     const bright=spec.bright ?? 0,dim=spec.dim ?? bright*2;
     if (!(dim>0)) continue;
-    const anchor=zone.square;
-    if (Number.isInteger(anchor?.x) && Number.isInteger(anchor.y)) sources.push({x:anchor.x,y:anchor.y,bright,dim});
+    const anchor=zone.square ?? zone.origin;
+    if (Number.isInteger(anchor?.x) && Number.isInteger(anchor.y)) sources.push({x:anchor.x,y:anchor.y,bright,dim,color:spec.color??'#ffa856',flicker:zone.name==='Flaming Sphere'});
   }
   return {sources,footprint};
+}
+
+export function lightingZoneActive(battle,map,zone){
+  const scene=zone.sceneKey??zone.environment?.sceneKey;
+  return (!map||!scene||scene===map.key) && (zone.expires==null||zone.expires>(battle.elapsed??0));
 }
 
 export function sceneLighting(battle,map) {
@@ -34,11 +41,37 @@ export function sceneLighting(battle,map) {
   const override=(battle?.wallData ?? map?.wallData)?.sceneLighting;
   if (override) return override;
   const blueprint=adventureScene(map);
-  if (!blueprint?.lighting && blueprint?.lightingMode!=='authored') return defaultLighting;
-  if (!presets.has(blueprint)) presets.set(blueprint,{
-    ...defaultLighting,...blueprint.lighting,mode:blueprint.lightingMode ?? 'legacy',
-  });
-  return presets.get(blueprint);
+  if (!blueprint?.lighting) return defaultLighting;
+  if (!presets.has(blueprint)) {
+    const config={...defaultLighting,...blueprint.lighting};
+    presets.set(blueprint,{legacy:config,authored:{...config,mode:blueprint.lightingMode??'legacy'}});
+  }
+  const optIn=blueprint.module==='YPHub'||blueprint.module==='LMoP'&&blueprint.mapId==='1ab';
+  return presets.get(blueprint)[!optIn||battle?.authoredLighting?'authored':'legacy'];
+}
+
+function emitters(battle,map,config){
+  const list=[];
+  for(const actor of battle.actors??[]){
+    if(!occupies(actor)||actor.dead||actor.carriedBy||(actor.sceneKey??map.key)!==map.key)continue;
+    if(!actor.wildShape){
+      const torch=activeHandLight(actor,battle);
+      if(torch)list.push({...torch,x:actor.x,y:actor.y});
+      for(const item of carriedLights(actor))list.push({x:actor.x,y:actor.y,bright:item.radius,dim:item.dimRadius??item.radius*2,color:item.color??'#ffa856'});
+    }
+    for(const light of actor.spellLights??[]){
+      if(light.expires>(battle.elapsed??0))list.push({...light,x:actor.x,y:actor.y});
+    }
+  }
+  for(const marker of battle.markers??[]){
+    if(!marker.looted&&marker.light?.expires>(battle.elapsed??0))list.push({...marker.light,x:marker.x,y:marker.y});
+  }
+  const props=adventurePropsFor(map,battle.wallData??map.wallData).filter(prop=>prop.light&&propDelta(battle,map,prop.id).state!=='broken');
+  const fixed=[...(config.sources??[]),...props.map(prop=>({...prop.light,point:prop.placement.point}))]
+    .map(({point,bright,dim,color='#ffad61',flicker=true})=>({
+      ...cellAt(map,point[0]*map.width,point[1]*map.height),bright,dim,color,flicker,
+    }));
+  return [...fixed,...list];
 }
 
 export function changeSceneLighting(battle,map,changes) {
@@ -50,37 +83,46 @@ export function changeSceneLighting(battle,map,changes) {
 
 export function lightSignature(battle,map) {
   const config=sceneLighting(battle,map);
-  if (config.mode!=='authored') return '';
-  const lights=[];
-  for (const actor of battle.actors ?? []) {
-    if (!occupies(actor) || (actor.sceneKey ?? map.key)!==map.key) continue;
-    for (const light of carriedLights(actor)) {
-      lights.push([actor.x,actor.y,light.radius,light.dimRadius ?? light.radius*2]);
-    }
-  }
-  const zLights=zoneLights(battle,map);
-  return JSON.stringify([map.key,map.offsetX,map.offsetY,map.cellWidth ?? map.size,
-    map.cellHeight ?? map.size,battle.wallRevision,config,lights,zLights.sources,[...zLights.footprint]]);
+  if(config.mode!=='authored')return '';
+  return lightingForBoard(battle,map,config).signature;
 }
 
 function lightingForBoard(battle,map,config) {
   const old=cellCache.get(battle);
-  // Invalidate when the state changes, including a door toggled without a revision in a test or old save.
-  const walls=battle.wallData ?? map.wallData;
-  const sources=(battle.actors ?? []).filter(actor=>!actor.dead && occupies(actor) &&
-    (actor.sceneKey ?? map.key)===map.key).flatMap(actor=>carriedLights(actor).map(light=>({
-    x:actor.x,y:actor.y,bright:light.radius,dim:light.dimRadius ?? light.radius*2,
-  })));
+  const walls=battle.wallData??map.wallData;
   const zLights=zoneLights(battle,map);
-  const signature=JSON.stringify([config,battle.wallRevision,battle.terrain,walls?.doors,sources,zLights.sources,[...zLights.footprint],map.key,
-    map.offsetX,map.offsetY,map.cellWidth ?? map.size,map.cellHeight ?? map.size]);
-  if (old?.signature===signature && old.walls===walls) return old;
-  const fixed=(config.sources ?? []).map(({point,bright,dim})=>({
-    ...cellAt(map,point[0]*map.width,point[1]*map.height),bright,dim,
-  }));
-  const next={signature,walls,sources:[...fixed,...sources,...zLights.sources],footprint:zLights.footprint,cells:new Map()};
+  const sources=[...emitters(battle,map,config),...zLights.sources];
+  const darkness=(battle.spellZones??[]).filter(zone=>zone.name==='Darkness'&&lightingZoneActive(battle,map,zone))
+    .flatMap(zone=>zone.cells??[]);
+  const signature=JSON.stringify([map.key,map.offsetX,map.offsetY,map.cellWidth??map.size,map.cellHeight??map.size,battle.wallRevision,
+    config,battle.terrain,walls?.walls,walls?.doors,sources,darkness,[...zLights.footprint]]);
+  if(old?.signature===signature&&old.walls===walls)return old;
+  const next={signature,walls,sources,darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
   cellCache.set(battle,next);
   return next;
+}
+export function movingLightBoard(battle,map,positions){
+  if(!positions?.size||sceneLighting(battle,map).mode!=='authored')return battle;
+  const changed=new Map();
+  for(const actor of battle.actors){
+    const position=positions.get(actor.id);
+    if(!position||(actor.sceneKey??map.key)!==map.key||
+      !(activeHandLight(actor,battle)||actor.spellLights?.some(light=>light.expires>(battle.elapsed??0))||carriedLights(actor).length))continue;
+    const x=Math.round(position.x),y=Math.round(position.y);
+    if(actor.x!==x||actor.y!==y)changed.set(actor.id,{...actor,x,y});
+  }
+  if(!changed.size)return battle;
+  const key=JSON.stringify([...changed.values()].map(actor=>[actor.id,actor.x,actor.y]));
+  const cached=motionBoards.get(battle);
+  if(cached?.key===key)return cached.board;
+  const board={...battle,actors:battle.actors.map(actor=>changed.get(actor.id)??actor)};
+  motionBoards.set(battle,{key,board});
+  return board;
+}
+
+export function sceneLightSources(battle,map){
+  const config=sceneLighting(battle,map);
+  return config.mode==='authored'?lightingForBoard(battle,map,config).sources:[];
 }
 
 // Capture once for a visibility pass. Light rays obey the same wall and closed-door geometry as sight.
@@ -90,6 +132,7 @@ export function sceneLightReader(battle,map) {
   const model=lightingForBoard(battle,map,config);
   return target=>{
     const key=target.x+':'+target.y;
+    if(model.darkness.has(key))return 'magicalDark';
     if (model.cells.has(key)) return model.cells.get(key);
     const region=regionAt(map,...cellCenter(map,target));
     let level=config.regions?.[region?.key] ?? config.regions?.[region?.id] ?? config.ambient ?? 'bright';
@@ -111,7 +154,9 @@ export function sceneLightReader(battle,map) {
 export function perceivedLight(battle,map,viewer,target,read) {
   if (sceneLighting(battle,map).mode!=='authored') return 'bright';
   const level=(read ?? sceneLightReader(battle,map))(target),distance=distanceFt(viewer,target);
-  if (distance<=120 && (viewer.astralVisage || hasFeature(viewer,"Devil's Sight")) && level==='dark') return 'bright';
+  const magicalSight=distance<=120&&(viewer.astralVisage||hasFeature(viewer,"Devil's Sight"));
+  if(level==='magicalDark')return magicalSight?'bright':'dark';
+  if(magicalSight&&level==='dark')return 'bright';
   if (distance<=(viewer.darkvision ?? 0) && viewer.darkvision>0) {
     return level==='dark' ? 'dim' : 'bright';
   }
@@ -126,4 +171,47 @@ export function darkvisionFromSenses(senses) {
   const lines=Array.isArray(senses) ? senses : [senses ?? ''];
   const range=lines.map(line=>Number(/\bdarkvision\b[^\d]*(\d+)\s*(?:ft\.?|feet)/i.exec(String(line))?.[1]) || 0);
   return Math.max(0,...range);
+}
+
+export function lightOverlaps(battle,map,anchor,radius,cells){
+  if(!anchor||!Number.isInteger(anchor.x)||!Number.isInteger(anchor.y))return false;
+  return cells.some(key=>{
+    const [x,y]=key.split(':').map(Number);
+    const point={x,y};
+    return distanceFt(anchor,point)<=radius&&mapLineClear(map,anchor,point,(col,row)=>battle.terrain?.[col+':'+row]==='wall',true,battle);
+  });
+}
+
+export function darknessTouchesLight(battle,map,position,radius){
+  return (battle.spellZones??[]).some(zone=>zone.name==='Darkness'&&lightingZoneActive(battle,map,zone)&&
+    lightOverlaps(battle,map,position,radius,zone.cells??[]));
+}
+
+export function clearLightingZone(battle,zone){
+  battle.spellZones=(battle.spellZones??[]).filter(entry=>entry!==zone);
+  const caster=battle.actors.find(actor=>actor.id===zone.caster);
+  if(zone.concentration!==false&&caster?.concentration?.name===zone.name)delete caster.concentration;
+}
+
+export function settleLightingZone(battle,map,zone){
+  if(zone.name==='Daylight'){
+    for(const dark of battle.spellZones??[]){
+      if(dark.name==='Darkness'&&lightingZoneActive(battle,map,dark)&&(dark.slot??dark.rank??2)<=3&&
+          lightOverlaps(battle,map,zone.square,120,dark.cells??[]))clearLightingZone(battle,dark);
+    }
+  }else if(zone.name==='Darkness'){
+    const daylight=(battle.spellZones??[]).some(light=>light.name==='Daylight'&&lightingZoneActive(battle,map,light)&&
+      (zone.slot??zone.rank??2)<=3&&lightOverlaps(battle,map,light.square,120,zone.cells??[]));
+    if(daylight){clearLightingZone(battle,zone);return;}
+    for(const actor of battle.actors){
+      if((actor.sceneKey??map.key)!==map.key||!actor.spellLights?.length)continue;
+      actor.spellLights=actor.spellLights.filter(light=>!lightOverlaps(battle,map,actor,light.dim,zone.cells??[]));
+    }
+    for(const light of battle.spellZones??[]){
+      if(light.name==='Flaming Sphere'&&lightingZoneActive(battle,map,light)&&(light.slot??2)<=2&&
+        lightOverlaps(battle,map,light.square,40,zone.cells??[]))clearLightingZone(battle,light);
+    }
+  }else if(zone.name==='Flaming Sphere'&&(zone.slot??2)<=2&&darknessTouchesLight(battle,map,zone.square,40)){
+    clearLightingZone(battle,zone);
+  }
 }

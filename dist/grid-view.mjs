@@ -1,6 +1,7 @@
 import {visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {carriedLights} from "./weapon-effects.mjs";
-import {itemLightPolygon} from "./dynamic-fog.mjs";
+import {movingLightBoard,sceneLighting} from './adventure-lighting.mjs';
+import {itemLightPolygon,lightMasks} from "./dynamic-fog.mjs";
 import {drawTokenHealth} from './token-health.mjs';
 import {elevationLabel} from './elevation.mjs';
 import {drawMonsterArtwork} from "./monster-art.mjs";
@@ -214,6 +215,49 @@ function drawFog(context,map,options) {
   context.restore();
 }
 
+const grayscaleCache=new WeakMap(),lightClipCache=new WeakMap();
+function clipLightSight(c,map,fog){
+  if(!fog?.visible)return;
+  let clip=lightClipCache.get(fog);
+  if(!clip){
+    clip=new Path2D();
+    for(const polygon of fog.polygons??[]){
+      for(const [index,point] of polygon.entries()){
+        const x=map.offsetX+point.x*(map.cellWidth??map.size);
+        const y=map.offsetY+point.y*(map.cellHeight??map.size);
+        if(index===0)clip.moveTo(x,y);else clip.lineTo(x,y);
+      }
+      clip.closePath();
+    }
+    lightClipCache.set(fog,clip);
+  }
+  c.clip(clip);
+}
+
+function drawDarkvision(c,canvas,map,fog,key){
+  if(!fog?.grayscale?.size)return;
+  let cached=grayscaleCache.get(canvas);
+  if(!cached||cached.key!==key||!key){
+    const copy=document.createElement('canvas');
+    copy.width=canvas.width;copy.height=canvas.height;
+    const ctx=copy.getContext('2d');
+    ctx.filter='grayscale(1)';
+    ctx.drawImage(canvas,0,0);
+    cached={key,copy};
+    grayscaleCache.set(canvas,cached);
+  }
+  c.save();
+  const clip=new Path2D();
+  for(const cell of fog.grayscale){
+    const [x,y]=cell.split(':').map(Number);
+    clip.rect(...cellBounds(map,{x,y}));
+  }
+  c.clip(clip);
+  c.setTransform(1,0,0,1,0,0);
+  c.drawImage(cached.copy,0,0);
+  c.restore();
+}
+
 const tokenOutlines=new WeakMap();
 
 function drawTokenOutline(c,portrait,x,y,size,color,stroke) {
@@ -342,6 +386,12 @@ function drawToken(c,map,actor,portrait,highlight,scale) {
     c.fillText(letter,x,y);
   }
   c.restore();
+  if(!actor.dead&&actor.hp>0&&actor.hp*2<actor.maxHp){
+    c.save();
+    c.strokeStyle='#ce4155';c.lineWidth=Math.max(1.5,stroke*1.2);
+    c.setLineDash?.([radius*.5,radius*.14,radius*.19,radius*.26]);
+    c.beginPath();c.arc(x,y,radius+stroke*.75,0,Math.PI*2);c.stroke();c.restore();
+  }
   // Passive cue: ready recharge abilities glow on the token until spent.
   if (!actor.dead && actor.rechargeReady?.length) {
     c.save();
@@ -715,10 +765,10 @@ function drawVisionCutRoof(c, map, battle, roofArt, fog) {
   c.restore();
 }
 
-function drawCarriedLight(c,map,battle,actor,light,fog) {
-  if (!/^#[0-9a-f]{6}$/i.test(light.color) || light.radius > 120 || light.radius < 5) return;
-  const points = itemLightPolygon(battle,map,actor,light.radius);
-  if (!points.length || fog && !fog.visible.has(keyAt(Math.round(actor.x),Math.round(actor.y)))) return;
+function drawCarriedLight(c,map,battle,actor,light,fog,mask) {
+  if (!/^#[0-9a-f]{6}$/i.test(light.color) || light.radius > 180 || light.radius < 5) return;
+  const points = mask?.points ?? itemLightPolygon(battle,map,actor,light.radius);
+  if (!points.length || !mask && fog && !fog.visible.has(keyAt(Math.round(actor.x),Math.round(actor.y)))) return;
   const [x,y] = cellCenter(map,actor);
   const radius = light.radius/5*map.size;
   c.save();
@@ -726,6 +776,9 @@ function drawCarriedLight(c,map,battle,actor,light,fog) {
   c.clip();
   c.globalCompositeOperation = 'screen';
   const glow = c.createRadialGradient(x,y,0,x,y,radius);
+  const flicker=mask?.flicker&&!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const phase=performance.now()/210+actor.x*.73+actor.y*.38;
+  if(flicker)c.globalAlpha=.87+Math.sin(phase)*.08+Math.sin(phase*1.8)*.04;
   glow.addColorStop(0,light.color+'5c');
   glow.addColorStop(.45,light.color+'2e');
   glow.addColorStop(1,light.color+'00');
@@ -734,7 +787,7 @@ function drawCarriedLight(c,map,battle,actor,light,fog) {
   c.restore();
 }
 
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, showWalls = false, backgroundKey,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, showWalls = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -909,14 +962,26 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     drawVisionCutRoof(c, map, battle, roofArt, fog);
   }
   // Carried bodies are held (hidden); dragged bodies stay visible on the ground behind the mover.
-  const tokens = (visible ? battle.actors.filter((actor) => visible.has(actor.id)) : battle.actors).filter(actor=>!actor.carriedBy).map(actor=>tokenPositions?.has(actor.id) ? {...actor,...tokenPositions.get(actor.id)} : actor);
+  const tokens = (visible ? battle.actors.filter(actor=>visible.has(actor.id)) : battle.actors).filter(actor=>!actor.carriedBy).map(actor=>{
+    const position=tokenPositions?.get(actor.id)??actor;
+    const shown=boardEffects?.position(actor.id,position)??position;
+    return shown===actor?actor:{...actor,x:shown.x,y:shown.y};
+  });
+  if(layered&&fog?.grayscale?.size)drawDarkvision(c,canvas,map,fog,backgroundKey+'|'+viewKey);
+  const authored=sceneLighting(battle,map).mode==='authored';
   if (layered || !fog) {
-    for (const actor of tokens.filter(occupies)) for (const light of carriedLights(actor)) drawCarriedLight(c,map,battle,actor,light,fog);
+    if(authored){
+      c.save();
+      clipLightSight(c,map,fog);
+      for(const light of lightMasks(movingLightBoard(battle,map,tokenPositions),map))drawCarriedLight(c,map,battle,light,{...light,radius:light.dim},fog,light);
+      c.restore();
+    }else for (const actor of tokens.filter(occupies)) for (const light of carriedLights(actor)) drawCarriedLight(c,map,battle,actor,light,fog);
   }
   if (fog && layered) {
     c.imageSmoothingEnabled = true;
     drawFog(c,map,fog);
   }
+  drawAftermath(c,map,boardEffects?.decals??[],tacticalSight??fog?.visible);
   // Delayed lair / ritual telegraphs live on the live overlay, not the cached
   // scenery layer, so scheduling or resolving one never leaves a stale footprint.
   drawHazardTelegraphs(c,map,battle,{visible:tacticalSight ?? fog?.visible,partyId});
@@ -942,7 +1007,11 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   const highlight=actor=>actor.id===selected?'#ffe7a6':actor.id===target?'#ffb6a6':actor.id===hovered?'#fff7dc':'';
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.
   for (const actor of tokens.filter(defeatedCreature)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale);
-  for (const actor of tokens.filter(occupies)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale);
+  for (const actor of tokens.filter(occupies)){
+    const offset=boardEffects?.offset(actor.id);
+    const shown=offset?{...actor,x:actor.x+offset.x,y:actor.y+offset.y}:actor;
+    drawToken(c,map,shown,tokenImages?.get(actor.id),highlight(actor),scale);
+  }
   for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
   for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
   for(const actor of tokens) {
@@ -986,6 +1055,21 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   drawTacticalPings(c,map,transients?.pings);
   wallEditor?.draw(c,map,mapScaleX,mapScaleY);
   c.restore();
+}
+
+function drawAftermath(c,map,decals,visible){
+  for(const decal of decals){
+    if(visible&&!visible.has(keyAt(decal.x,decal.y)))continue;
+    const [x,y]=cellCenter(map,decal);
+    const fade=Math.max(.18,1-(performance.now()-decal.at)/80000);
+    const color={fire:'#241713',cold:'#b4e8f5',thunder:'#eee0bd',force:'#bea9dd'}[decal.kind];
+    const radius=map.size*.42;
+    const tint=c.createRadialGradient(x,y,0,x,y,radius);
+    tint.addColorStop(0,color+'96');tint.addColorStop(1,color+'00');
+    c.save();c.globalAlpha=fade;c.fillStyle=tint;
+    c.fillRect(x-radius,y-radius,radius*2,radius*2);
+    c.restore();
+  }
 }
 
 function drawHazardTelegraphs(c,map,battle,{visible,partyId}) {

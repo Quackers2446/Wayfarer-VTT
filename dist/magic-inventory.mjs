@@ -14,19 +14,19 @@ export function lootItem(item, {newTreasure = false} = {}) {
   const magical = annotated.magic || annotated.attunement || annotated.unidentified;
   if (magical && newTreasure && !annotated.instanceId) {
     annotated.instanceId = crypto.randomUUID();
-    annotated.unidentified = item.unidentified ?? true;
+    annotated.unidentified = item.unidentified ?? Boolean(annotated.attunement);
   }
   delete annotated.equippedBy;
   delete annotated.attunedBy;
   return annotated;
 }
 
-export function manageMagicItem(actor, key, action, {atSage = false, afterRest = false} = {}) {
+export function manageMagicItem(actor, key, action, {atSage = false, afterRest = false, castIdentify = false} = {}) {
   const item = actor.items?.find(entry => inventoryKey(entry)===key && inventoryQuantity(entry)>0);
   if (!item) throw Error('That item is no longer in your inventory.');
   if (action==='identify') {
     if (!item.unidentified) throw Error('This item is already identified.');
-    if (!atSage && !afterRest) throw Error('Inspect it after a rest, see Obaya at the tavern, or cast Identify.');
+    if (!atSage && !afterRest && !castIdentify) throw Error('Inspect it after a rest, see Obaya at the tavern, or cast Identify.');
     item.unidentified = false;
   } else if (action==='attune') {
     if (item.unidentified || !item.attunement) throw Error('Choose an identified item that requires attunement.');

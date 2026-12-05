@@ -81,6 +81,7 @@ export function defaultSpellAnimation(name,definition,options={}){
  if(key==='detect magic')return matches.find(clip=>clip.kind==='burst')??matches[0];
  const matched=pickMatch(matches,definition,options);
  if(matched)return matched;
+ if(key==='light'||key==='daylight')return {...builtin('radiant'),duration:420};
  if(key==='charm person')return builtin('charm');
  if(key==='invisibility'||key==='greater invisibility')return builtin('shimmer');
  if(key==='exhale dragons breath')return builtin('fire','cone');

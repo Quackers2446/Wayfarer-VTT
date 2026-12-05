@@ -1,8 +1,9 @@
 import {isMeelit} from "./thundersmith-rules.mjs";
 import {attackContext} from "./attack-scaling.mjs";
 import {openLevelUp} from "./level-up-view.mjs";
+import {manageMagicItem} from "./magic-inventory.mjs";
 import {characterLevelLimit} from "./multiplayer.mjs";
-import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountState,captureBetaInvite} from './account-client.mjs';
+import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountState,captureBetaInvite,commitCampaignLevel} from './account-client.mjs';
 import {accountBadge,mountAccountProfile,mountClosedBetaGate} from './account-view.mjs';
 import {applyTheme} from './theme.mjs';
 applyTheme();
@@ -597,6 +598,36 @@ function table(headers, rows) {
     '</tbody></table></div>';
 }
 
+document.addEventListener("wayfarer:request-level-up", async event => {
+  const route=location.hash;
+  try {
+    await Promise.all([loadCharacterRules(),loadRules()]);
+    if(location.hash!==route || document.querySelector('#sheet-subeditor-dialog[open]')) return;
+    const raw=state.characters.find(character=>character.id===event.detail?.characterId);
+    if(!raw) return;
+    openLevelUp(raw, async plan => {
+      const {edits,after}=plan;
+      if(accountState().user) await commitCampaignLevel(raw.id,plan);
+      else {
+        const current=state.characters.find(character=>character.id===raw.id);
+        if(!current) throw Error('This character is no longer in the library.');
+        current.sheetEdits=edits;
+        current.sheetUpdatedAt=Date.now();
+        touchCharacter(current);
+        arrangeCharacters();
+        if(!save())throw Error('Browser storage could not save the level-up.');
+      }
+      document.dispatchEvent(new CustomEvent("wayfarer:character-sheet-updated",{detail:{characterId:raw.id}}));
+      notice(after.name+" reached level "+after.level+".");
+    },{campaign:true});
+  } catch(error) { notice(error.message); }
+});
+
+document.addEventListener("wayfarer:actor-items", (event) => {
+  if (!dialog.open || gameSheet?.character?.gameActorId !== event.detail?.actorId) return;
+  showGameSheet({...gameSheet.character, items:event.detail.items, currency:event.detail.currency, campRecovery:event.detail.campRecovery}, gameSheet.section);
+});
+
 document.addEventListener("wayfarer:marker", (event) => {
   const marker = event.detail;
   const labels = {treasure:"Treasure",trap:"Trap",hazard:"Hazard",object:"Object",creature:"Creature reference"};
@@ -606,7 +637,7 @@ document.addEventListener("wayfarer:marker", (event) => {
 function showGameSheet(character, section = "overview") {
   gameSheet = {character,section};
   const subtitle = [character.species,character.characterClass,character.level == null ? "" : "Level " + character.level].filter(Boolean).join(" · ");
-  openDialog(character.name, subtitle, (character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '')+characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:state.characters.some(entry => "party:"+entry.id === character.gameActorId)}), "users", true);
+  openDialog(character.name, subtitle, (character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '')+characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:false}), "users", true);
   dialog.classList.add("game-sheet-dialog");
   fillSheetResults(character,section);
   paintCharacterPortraits(dialog);
@@ -635,6 +666,7 @@ function gameSheetCharacter(actor) {
     spellDC:actor.spellDC, spellAttack:actor.spellAttack, spellSlots:actor.slots,
     attacks:actor.attacks,resources:actor.resources,classRules:actor.classRules,
     xp:actor.xp ?? imported?.xp,currency:actor.currency ?? imported?.currency,
+    campRecovery:actor.campRecovery,
     items:(actor.items ?? imported?.items ?? []).map((item) => ({...item,quantity:potions.get(item.name) ?? item.quantity})),
   };
 }
@@ -1015,6 +1047,25 @@ document.addEventListener("click", async (event) => {
         updateActiveCharacter(control, character => { character.sheetEdits = edits; });
         notice(after.name + " reached level " + after.level + ".");
       });
+      break;
+    }
+    case "magic-item": {
+      const active = getActiveCharacterView(control);
+      if (!active) break;
+      if (active.character?.gameActorId) {
+        document.dispatchEvent(new CustomEvent("wayfarer:magic-item", {detail:{
+          actorId: active.character.gameActorId,
+          id: control.dataset.id+":"+control.dataset.magic,
+        }}));
+        break;
+      }
+      try {
+        updateActiveCharacter(control, character => {
+          manageMagicItem(character, control.dataset.id, control.dataset.magic, {afterRest:Boolean(character.campRecovery)});
+        });
+      } catch (error) {
+        notice(error.message);
+      }
       break;
     }
     case "edit-attack": {

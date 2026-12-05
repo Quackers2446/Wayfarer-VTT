@@ -1,3 +1,4 @@
+import {subscribeVolume,voiceVolume} from './audio-engine.mjs';
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
 import {profilePortrait} from "./profile-photo.mjs";
@@ -229,6 +230,11 @@ export function createSpatialVoice(sessionId, controller) {
   let spatialRaf;
   let speakKey = "";
 
+  function updateVoiceVolume(){
+    if(masterGain&&audioCtx)masterGain.gain.setTargetAtTime(deafened?0:voiceVolume(),audioCtx.currentTime,.025);
+  }
+  const unsubscribeVolume=subscribeVolume(updateVoiceVolume);
+
   function makeRoomImpulse(ctx) {
     // Short, soft noise tail — reads as a small room, not a hall.
     const seconds = 0.28;
@@ -249,12 +255,13 @@ export function createSpatialVoice(sessionId, controller) {
       audioCtx = new AudioContext();
       masterGain = audioCtx.createGain();
       masterGain.connect(audioCtx.destination);
+      updateVoiceVolume();
       roomConvolver = audioCtx.createConvolver();
       roomConvolver.buffer = makeRoomImpulse(audioCtx);
       roomWetGain = audioCtx.createGain();
       roomWetGain.gain.value = 0;
       roomConvolver.connect(roomWetGain);
-      roomWetGain.connect(audioCtx.destination);
+      roomWetGain.connect(masterGain);
     }
     if (audioCtx.state === "suspended") void audioCtx.resume();
     return audioCtx;
@@ -286,7 +293,7 @@ export function createSpatialVoice(sessionId, controller) {
   }
 
   function applyDeafGain() {
-    if (masterGain) masterGain.gain.value = deafened ? 0 : 1;
+    updateVoiceVolume();
   }
 
   function applyMuteTracks() {
@@ -1379,6 +1386,7 @@ export function createSpatialVoice(sessionId, controller) {
       ensureFrame();
     },
     async destroy() {
+      unsubscribeVolume();
       stopped = true;
       joinEpoch += 1;
       clearTimeout(timer);

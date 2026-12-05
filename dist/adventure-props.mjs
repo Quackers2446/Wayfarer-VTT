@@ -49,7 +49,7 @@ function followFlag(battle,map,prop,actor) {
   });
 }
 
-export function discoverAdventureProps(battle,map,actor,perception,{active=false}={}) {
+export function discoverAdventureProps(battle,map,actor,perception,{active=false,dimCheck}={}) {
   if (actor.side!=='party' || !actorIsUp(actor)) return [];
   const found=[];
   for (const prop of propsFor(battle,map)) {
@@ -59,16 +59,16 @@ export function discoverAdventureProps(battle,map,actor,perception,{active=false
     if (position.wall) {
       const cells=doorAdjacentCells(position.wall).filter(cell=>canSee(battle,actor,cell,map) &&
         perceivedLight(battle,map,actor,cell)!=='dark');
-      const penalty=active || !cells.length ? 0 : Math.min(...cells.map(cell=>sightPerceptionPenalty(battle,map,actor,cell)));
-      if (!cells.length || perception-penalty<prop.discoveryDC ||
-          !doorWithinReach(actor,position.wall,active ? 15 : 5)) continue;
+      if (!cells.length || !doorWithinReach(actor,position.wall,active ? 15 : 5)) continue;
+      const penalty=Math.min(...cells.map(cell=>sightPerceptionPenalty(battle,map,actor,cell)));
+      if ((active ? penalty&&dimCheck?dimCheck():perception : perception-penalty)<prop.discoveryDC) continue;
     } else {
       const litTarget=position.regionId ? actor : position;
-      const penalty=!active && litTarget ? sightPerceptionPenalty(battle,map,actor,litTarget) : 0;
-      if (perception-penalty<prop.discoveryDC ||
-          perceivedLight(battle,map,actor,litTarget)==='dark' ||
+      if (perceivedLight(battle,map,actor,litTarget)==='dark' ||
           !(position.regionId ? position.regionId===regionOf(map,actor) :
         sightReach(battle,map,actor,position,active ? 15 : 5,{perception:true}))) continue;
+      const penalty=sightPerceptionPenalty(battle,map,actor,litTarget);
+      if ((active ? penalty&&dimCheck?dimCheck():perception : perception-penalty)<prop.discoveryDC) continue;
     }
     updateProp(battle,map,prop,{discovered:true});
     if (position.wall) battle.wallRevision=(battle.wallRevision ?? 0)+1;
@@ -137,7 +137,7 @@ export function useAdventureProp(battle,map,actor,id,random=Math.random) {
   if (prop.kind==='destructible') throw Error('Aim a weapon at this object to break it.');
   const hasItem=(actor.items ?? []).some(item=>item.name?.toLowerCase()===prop.requiresItem?.toLowerCase() && (item.quantity ?? 1)>0);
   if (prop.requiresItem && !hasItem && !position.wall) throw Error('You need '+prop.requiresItem+'.');
-  return withActionEvent(battle,actor,{action:'Use '+prop.name,kind:'ability'},()=>{
+  return withActionEvent(battle,actor,{action:'Use '+prop.name,kind:position.wall&&!hasItem?'lockpick':position.wall?'door':'ability'},()=>{
     spendObjectAction(battle,actor,'adventure-prop');
     if (position.wall) {
       if (!hasItem && !checkProp(battle,actor,'sleight of hand',15,random)) return {success:false};

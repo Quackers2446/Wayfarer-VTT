@@ -1,3 +1,4 @@
+import {settleLightingZone} from './adventure-lighting.mjs';
 import {actorPartyId} from './parties.mjs';
 import {adventureBoard,bindAdventureBoard} from './adventure-triggers.mjs';
 import {cellAt} from './map-grid.mjs';
@@ -420,9 +421,10 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  if(rule.concentration&&!transferring&&caster.concentration?.name===rule.name&&!rule.persistent&&!anchored(battle,caster))endConcentration(battle,caster);
  if(rule.persistent&&(!rule.concentration||caster.concentration?.name===rule.name)){
   const zoneRule=structuredClone(sized),cells=shapeCells(zoneRule,caster,square??caster,map,options),effectCells=zoneRule.effects.map(effect=>[...shapeCells(zoneRule,caster,square??caster,map,{...options,area:effect.area})]);
-  const zone={id:crypto.randomUUID(),custom:true,caster:caster.id,name:rule.zoneName||rule.name,rule:zoneRule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,concentration:rule.concentration,blocksVision:rule.blocksVision,blocksRanged:rule.blocksRanged,blocksMovement:rule.blocksMovement,difficult:rule.difficult,difficultFor:rule.difficultFor,tint:rule.tint,side:caster.side,cells:[...cells],effectCells,square:square??{x:caster.x,y:caster.y},end:options.end,hotSide:options.hotSide??'left',triggered:{},createdElapsed:battle.elapsed??0,expires:rule.endNextTurn?(battle.round?null:(battle.elapsed??0)+6):(battle.elapsed??0)+duration,endRound:rule.endNextTurn?battle.round+1:null};
+  const zone={id:crypto.randomUUID(),custom:true,caster:caster.id,name:rule.zoneName||rule.name,sceneKey:map?.key,rule:zoneRule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,concentration:rule.concentration,blocksVision:rule.blocksVision,blocksRanged:rule.blocksRanged,blocksMovement:rule.blocksMovement,difficult:rule.difficult,difficultFor:rule.difficultFor,tint:rule.tint,side:caster.side,cells:[...cells],effectCells,square:square??{x:caster.x,y:caster.y},end:options.end,hotSide:options.hotSide??'left',triggered:{},createdElapsed:battle.elapsed??0,expires:rule.endNextTurn?(battle.round?null:(battle.elapsed??0)+6):(battle.elapsed??0)+duration,endRound:rule.endNextTurn?battle.round+1:null};
   if(rule.shape==='aura')zone.follow=true;
   battle.spellZones=[...(battle.spellZones??[]),zone];
+  if(map)settleLightingZone(battle,map,zone);
   syncZoneStatuses(battle,random);
  }
 }
@@ -526,6 +528,7 @@ export function moveCustomSphere(battle,caster,zoneId,square,map,random=Math.ran
   ...spellVisualEvent(resolveSpellAnimation(zone.name,zone.rule,{distanceFt:travel}),caster,target,{square:target?square:destination,diameter,from:prior}),
   attackDistance:travel},()=>{
   if(battle.round)battle.bonusUsed=true;zone.square=destination;zone.cells=[...shapeCells(zone.rule,caster,destination,map)];zone.effectCells=zone.rule.effects.map(effect=>[...shapeCells(zone.rule,caster,destination,map,{area:effect.area})]);
+ settleLightingZone(battle,map,zone);
   if(target)for(const block of zone.rule.effects.filter(block=>block.trigger==='ram'))applyBlock({...zoneContext(battle,zone,caster,random),map},[target],block);
   log(battle,caster.name+' moves '+zone.name+(target?' into '+target.name:'')+'.');if(!battle.round)advanceTime(battle,6);
  });
