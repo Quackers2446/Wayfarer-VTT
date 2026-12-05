@@ -34,4 +34,31 @@ function fixture(){const battle=newBattle(),hero=makeActor({id:'hero',name:'Help
  display.sync('room',[base]);display.sync('room',[base,hit,heal]);assert.equal(display.actor({id:'hero',hp:25}).hp,30);display.reveal(hit);assert.equal(display.actor({id:'hero',hp:25}).hp,20);display.reveal(heal);assert.equal(display.actor({id:'hero',hp:25}).hp,25);
  display.sync('other',[hit,heal]);assert.equal(display.actor({id:'hero',hp:25}).hp,25,'Historical damage does not animate when joining a room');
 }
+{
+ const display=createHealthPresentation();
+ const target={id:'target',hp:20,maxHp:20};
+ display.sync('room',[]);
+ const painted=display.actor(target,{snapshot:true});
+ target.hp=12;
+ assert.equal(painted.hp,20,'The painted board must stay at pre-hit HP while a room write is pending');
+ const hit={id:1,kind:'attack',healthChanges:[{actor:target.id,before:{hp:20},after:{hp:12}}]};
+ display.sync('room',[hit]);
+ assert.equal(display.actor(target).hp,20);
+ display.reveal(hit);
+ assert.equal(display.actor(target).hp,12);
+}
+{
+ const display=createHealthPresentation();
+ const damage='The goblin takes 5 damage.';
+ const hit={id:2,kind:'attack',messages:[damage]};
+ const history=[damage,'The fighter moves.',damage];
+ display.sync('room',[{id:1}]);
+ assert.equal(display.message(damage,[hit]),'','A shared-room hit can be pending before the save');
+ display.sync('room',[hit]);
+ assert.equal(display.message(damage),'');
+ assert.deepEqual(display.log(history),history.slice(0,-1));
+ display.reveal(hit);
+ assert.equal(display.message(damage),damage);
+ assert.deepEqual(display.log(history),history);
+}
 console.log('Help Up, potion action/range/consumption, allied spells, arbitrary point spells, party escape and ordered HP presentation verified.');

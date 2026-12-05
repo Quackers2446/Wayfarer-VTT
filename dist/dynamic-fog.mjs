@@ -67,10 +67,14 @@ function memoryHolder(battle,id) {
   let holder=map.get(id);if(!holder)map.set(id,holder={});
   holder.fogMemory=battle.fogMemoryByActor?.[id];return holder;
 }
-function visibilityKey(battle,map) {
-  return [map.key,map.cols,map.rows,battle.wallRevision,lightSignature(battle,map),JSON.stringify(getWallData(map,battle)),JSON.stringify(battle.terrain),JSON.stringify(battle.spellZones),
-    ...visionActors(battle,null,map).map(a=>[a.id,a.x,a.y,tokenSize(a),Boolean(a.astralVisage),hasFeature(a,"Devil's Sight"),JSON.stringify(a.vision),a.darkvision].join(':'))].join('/');
+function visibilityEnvironment(battle,map) {
+  const lighting=lightSignature(battle,map);
+  return JSON.stringify([map.key,map.cols,map.rows,map.width,map.height,map.size,map.cellWidth,map.cellHeight,map.offsetX,map.offsetY,
+    battle.wallRevision,lighting,lighting && map.regions?.map(({id,key,points})=>[id,key,points]),getWallData(map,battle),battle.terrain,
+    (battle.spellZones??[]).filter(zone=>lightingZoneActive(battle,map,zone))]);
 }
+const viewerPosition=actor=>JSON.stringify([actor.id,actor.x,actor.y,tokenSize(actor),actor.altitudeFt,actor.absoluteAltitudeFt,
+  Boolean(actor.astralVisage),hasFeature(actor,"Devil's Sight"),actor.vision,actor.darkvision]);
 function polygonFor(actor,segments) {
   const settings=visionSettings(actor),radius=clamp(Number(settings.range)||0,0,300)/5;
   if(!radius)return [];
@@ -109,8 +113,13 @@ export function itemLightPolygon(battle,map,actor,radius) {
   return polygonFor({...actor,vision:{range:radius,angle:360,facing:0}},
     visionData(battle,map).segments);
 }
-function inside(point,polygon) {
-  let result=false;for(let i=0,j=polygon.length-1;i<polygon.length;j=i++) {const a=polygon[i],b=polygon[j];if((a.y>point.y)!==(b.y>point.y) && point.x<(b.x-a.x)*(point.y-a.y)/(b.y-a.y)+a.x)result=!result;}return result;
+function scanline(polygon,y) {
+  const crossings=[];
+  for(let i=0,j=polygon.length-1;i<polygon.length;j=i++) {
+    const a=polygon[i],b=polygon[j];
+    if((a.y>y)!==(b.y>y)) crossings.push((b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x);
+  }
+  return crossings.sort((a,b)=>a-b);
 }
 function actorVision(battle,map,actor,segments,position) {
   const authored=sceneLighting(battle,map).mode==='authored';
@@ -125,14 +134,19 @@ function actorVision(battle,map,actor,segments,position) {
     ? [{x:ox,y:oy},{x:ox+1,y:oy},{x:ox+1,y:oy+1},{x:ox,y:oy+1}]
     : polygonFor(origin,[...segments,...zones.flatMap(visionSegmentsForZone)]);
   const visible=new Set(),r=Math.ceil(clamp(Number(visionSettings(actor).range)||0,0,300)/5)+4;
-  for(let y=Math.max(0,Math.floor(oy)-r);y<Math.min(map.rows,oy+r+1);y++)
+  for(let y=Math.max(0,Math.floor(oy)-r);y<Math.min(map.rows,oy+r+1);y++) {
+    // Reuse the polygon intersections across this row; tile-center visibility stays exact.
+    const crossings=scanline(polygon,y+.5);
+    let edge=0;
     for(let x=Math.max(0,Math.floor(ox)-r);x<Math.min(map.cols,ox+r+1);x++) {
+      while(edge<crossings.length && crossings[edge]<=x+.5) edge++;
       // The fractional raycast already checks physical walls for the presentation frame.
-      if(mapFloor(map,x,y,battle) && inside({x:x+.5,y:y+.5},polygon) &&
+      if((crossings.length-edge)%2 && mapFloor(map,x,y,battle) &&
         (position && !zones.length
           ? !authored || perceivedLight(battle,map,rulesActor,{x,y},readLight)!=='dark'
           : canSee(battle,rulesActor,{x,y},map,{readLight}))) visible.add(keyAt(x,y));
     }
+  }
   // Wall/ring tiles sit on the occluder centerline and remain visible at their near face.
   if(!inZone)for(const zone of zones) {
     if(!isCenterlineVisionZone(zone))continue;
@@ -160,39 +174,39 @@ function actorVision(battle,map,actor,segments,position) {
     const [x,y]=key.split(':').map(Number);
     return perceivedLight(battle,map,rulesActor,{x,y},readLight)==='dim';
   }));
-  const grayscale=new Set([...dim].filter(key=>{
-    const [x,y]=key.split(':').map(Number);
-    return readLight({x,y})==='dark';
-  }));
-  return {polygon,polygons:litPolygons,visible,dim,grayscale};
+  return {polygon,polygons:litPolygons,visible,dim};
 }
 export function visionData(battle,map) {
-  const key=visibilityKey(battle,map),old=cache.get(battle);if(old?.key===key)return old;
-  const segments=boardSegments(battle,map),perActor=new Map(),all=new Set();
-  for(const actor of visionActors(battle,null,map)) {
-    const view=actorVision(battle,map,actor,segments);
+  const actors=visionActors(battle,null,map),positions=actors.map(viewerPosition);
+  const environment=visibilityEnvironment(battle,map),key=positions.join('/'),old=cache.get(battle);
+  const sameEnvironment=old?.environment===environment;
+  if(sameEnvironment && old.key===key)return old;
+  const segments=sameEnvironment ? old.segments : boardSegments(battle,map);
+  const perActor=new Map(),positionById=new Map(),all=new Set();
+  for(const [index,actor] of actors.entries()) {
+    const position=positions[index];
+    const view=sameEnvironment && old.positionById.get(actor.id)===position
+      ? old.perActor.get(actor.id) : actorVision(battle,map,actor,segments);
     perActor.set(actor.id,view);
+    positionById.set(actor.id,position);
     for(const cell of view.visible)all.add(cell);
   }
-  const data={key,segments,perActor,all,views:new Map()};cache.set(battle,data);return data;
+  const data={environment,key,segments,perActor,positionById,all,views:new Map()};cache.set(battle,data);return data;
 }
 function mergeViews(actors,viewFor) {
-  const visible=new Set(),polygons=[],dim=new Set(),bright=new Set(),grayscale=new Set(),colored=new Set();
+  const visible=new Set(),polygons=[],dim=new Set(),bright=new Set();
   for(const actor of actors) {
     const view=viewFor(actor);
     if(!view)continue;
     polygons.push(...(view.polygons ?? [view.polygon]));
     for(const cell of view.visible) {
       visible.add(cell);
-      if(view.grayscale?.has(cell))grayscale.add(cell);
-      else if(view.dim)colored.add(cell);
       if (view.dim?.has(cell)) dim.add(cell);
       else if (view.dim) bright.add(cell);
     }
   }
   for (const cell of bright) dim.delete(cell);
-  for(const cell of colored)grayscale.delete(cell);
-  return {visible,polygons,...(dim.size ? {dim,grayscale} : {})};
+  return {visible,polygons,...(dim.size ? {dim} : {})};
 }
 export function viewerVision(battle,map,controller,partyId) {
   const data=visionData(battle,map),actors=visionActors(battle,controller,map,partyId),key=actors.map(a=>a.id).join('|');

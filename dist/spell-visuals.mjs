@@ -152,13 +152,14 @@ function pacedCast(cast,durationScale){
 }
 
 export function createSpellVisuals(getView){
- const players=new Set();
- function stop(){for(const player of players)player.stop();players.clear();}
+ const players=new Map();
+ function stop(){for(const player of players.keys())player.stop();players.clear();}
  function trim(){
-  while(players.size>=MAX_OVERLAPPING_FX){
-   const oldest=players.values().next().value;
+  if(players.size>=MAX_OVERLAPPING_FX){
+   const [oldest,finish]=players.entries().next().value;
    players.delete(oldest);
    oldest.stop();
+   queueMicrotask(finish);
   }
  }
  // Overlapping casts are intentional: combat cues start the next resolve before prior FX finish.
@@ -170,12 +171,13 @@ export function createSpellVisuals(getView){
   for(const cast of casts){
    trim();
    const player=createSingleVisual(getView);
-   players.add(player);
-   player.play(cast,()=>{
+   const finish=()=>{
     players.delete(player);
     if(--remaining===0)done();
-   });
+   };
+   players.set(player,finish);
+   player.play(cast,finish);
   }
  }
- return {play,stop,place(){for(const player of players)player.place();}};
+ return {play,stop,get active(){return players.size>0;},place(){for(const player of players.keys())player.place();}};
 }

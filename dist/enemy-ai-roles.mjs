@@ -9,12 +9,11 @@ import {
 import {withActionEvent} from './action-events.mjs';
 import {actorPartyId} from './parties.mjs';
 import {shapeCells} from './spell-shapes.mjs';
-import {tacticalCover} from './tactical-preview.mjs';
+import {createCoverReader} from './tactical-preview.mjs';
 import {addEnvironmentZone, applyEnvironmentEffects, customZoneTriggers} from './custom-spells.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {regionAt, regionCells} from './encounters.mjs';
 import {cellCenter} from './map-grid.mjs';
-import {blockingSegments} from './dynamic-fog.mjs';
 import {mapFloor} from './map-walls.mjs';
 import {scopedRollRandom} from './inspiration-roll.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
@@ -323,8 +322,8 @@ function attackRange(weapon) {
 }
 
 function canStrikeFrom(battle, map, from, target, weapons) {
-  return weapons.some((weapon) => distanceFt(from, target) <= attackRange(weapon) &&
-    lineClear(battle, from, target, map));
+  const distance=distanceFt(from,target);
+  return weapons.some(weapon=>distance<=attackRange(weapon)) && lineClear(battle,from,target,map);
 }
 
 function adjacentPassable(battle, map, cell, actor) {
@@ -364,7 +363,7 @@ export function scoreAoePlacement(battle, map, origin, radiusFt = 15, {side = 'h
 }
 
 export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role = classifyEnemyRole(actor), {
-  segments=blockingSegments(battle,map), visible=new Set(battle.actors.map(entry=>entry.id)),
+  segments,visible,cover=createCoverReader(battle,map,segments,visible),
   readLight=sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null,
 }={}) {
   const from = {...actor, ...cell};
@@ -386,12 +385,11 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
   }
   score += bestThreat * threatWeight;
 
-  for (const target of targets) {
-    // Cover is directional: `tacticalCover(from, target)` measures the cover the
-    // target enjoys, while the reverse measures the cover this candidate enjoys.
-    const targetCover = tacticalCover(battle, map, from, target, segments, visible);
-    const selfCover = tacticalCover(battle, map, target, from, segments, visible);
-    if (striking) {
+  if (striking) {
+    for (const target of targets) {
+      // Only the striking branch uses partial cover and directional safety.
+      const targetCover=cover(from,target);
+      const selfCover=cover(target,from);
       if(readLight&&!canSee(battle,target,from,map,{readLight}))score+=safetyWeight;
       // Safety is the enemy's own cover against the target, never the target's cover.
       if (selfCover === 'half' || selfCover === 'threeQuarters') score += coverBonus[selfCover] * safetyWeight;
@@ -400,9 +398,10 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
       if (targetCover === 'half' || targetCover === 'threeQuarters') {
         score -= coverBonus[targetCover] * 0.35 * threatWeight;
       }
-    } else if (role === AI_ROLES.skirmisher || role === AI_ROLES.artillery) {
-      // Breaking LOS is valuable for disengage peels / injured casters, not for approach.
-      if (targetCover === 'total' || !lineClear(battle, target, from, map)) score += 2.5 * safetyWeight;
+    }
+  } else if (role === AI_ROLES.skirmisher || role === AI_ROLES.artillery) {
+    for (const target of targets) {
+      if (!lineClear(battle,from,target,map) || !lineClear(battle,target,from,map)) score += 2.5 * safetyWeight;
     }
   }
 
@@ -450,7 +449,7 @@ export function chooseEnemyTile(battle, map, actor, targets, weapons, {
   if (!occupies(actor) || !targets.length || !weapons.length) return null;
   const remaining=moveLeft(battle,actor);
   const budget=remaining+(allowDash ? speedOf(actor) : 0);
-  const geometry={segments:blockingSegments(battle,map),visible:new Set(battle.actors.map(entry=>entry.id)),
+  const geometry={cover:createCoverReader(battle,map),
     readLight:sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null};
   const score=cell=>scoreEnemyTile(battle,map,actor,cell,targets,weapons,role,geometry);
   let route=budget>0 ? scoredApproach(battle,actor,map,score,{budget}) : null;

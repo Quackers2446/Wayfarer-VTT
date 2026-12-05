@@ -1,12 +1,18 @@
 import {monsterSizes} from './monster-sizes.mjs';
 const codes={tiny:'T',small:'S',medium:'M',large:'L',huge:'H',gargantuan:'G'};
+const widths={L:2,H:3,G:4};
 export function creatureSize(actor) {
-  const name=actor?.statName ?? (actor?.side!=='party' ? actor?.name?.replace(/\s\d+$/,'') : '');
-  const value=actor?.creatureSize ?? actor?.size ?? monsterSizes[String(name).toLowerCase()+'|'+String(actor?.source ?? 'MM').toLowerCase()] ?? 'M',raw=Array.isArray(value) ? value[0] : value;
+  let value=actor?.creatureSize ?? actor?.size;
+  if (value==null) {
+    const name=actor?.statName ?? (actor?.side!=='party' ? actor?.name?.replace(/\s\d+$/,'') : '');
+    value=monsterSizes[String(name).toLowerCase()+'|'+String(actor?.source ?? 'MM').toLowerCase()] ?? 'M';
+  }
+  const raw=Array.isArray(value) ? value[0] : value;
+  if (typeof raw==='string' && raw.length===1 && 'TSMLHG'.includes(raw)) return raw;
   const code=codes[String(raw).toLowerCase()] ?? String(raw).toUpperCase();
   return 'TSMLHG'.includes(code) && code.length===1 ? code : 'M';
 }
-export const tokenSize=actor=>({L:2,H:3,G:4}[creatureSize(actor)] ?? 1);
+export const tokenSize=actor=>widths[creatureSize(actor)] ?? 1;
 export const sizeRank=actor=>'TSMLHG'.indexOf(creatureSize(actor));
 export function actorCells(actor) {
   const cells=[],n=tokenSize(actor);

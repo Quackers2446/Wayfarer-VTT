@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {diceMaterial,readDiceStyle,resolveDiceStyle,saveDiceStyle} from '../dist/dice-styles.mjs';
 import {diceModel,faceFrame,faceSymmetries,restingOrientation,cameraFacingOrientation,resultFrame,rotateVector,dot,sub,unit} from '../dist/dice-geometry.mjs';
 for(const sides of [4,6,8,10,12,20]) {
   const model=diceModel(sides);assert.equal(model.faces.length,sides);
@@ -32,4 +33,12 @@ for(const sides of [4,6,8,10,12,20]) for(let value=1;value<=sides;value++) for(c
   assert.ok(dot(rotateVector(q,frame.v),projectedUp)>.999999,'The printed number must be upright across the screen');
 }
 assert.equal(diceModel(100),null,'Unsupported dice must never be drawn as d20s');
+assert.equal(resolveDiceStyle('class',{classRules:{levels:{Fighter:2,Druid:5}}}),'wildwood');
+assert.equal(resolveDiceStyle('class',{characterClass:'Wizard 4'}),'arcane');
+assert.equal(resolveDiceStyle('class',null),'classic');
+assert.equal(resolveDiceStyle('amethyst',{characterClass:'Druid'}),'amethyst');
+assert.notEqual(diceMaterial('ruby',0).shade,diceMaterial('ruby',1).shade);
+saveDiceStyle('glass');
+saveDiceStyle('unrecognized');
+assert.equal(readDiceStyle(),'glass');
 console.log('Solid topology, fixed numbering, hull symmetries and upright camera-facing results for every standard die result across the screen verified.');

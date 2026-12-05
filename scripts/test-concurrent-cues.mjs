@@ -19,6 +19,10 @@ class MockElement {
     };
     this.dataset = {};
     this.className = '';
+    this.classList = {
+      add: name => { this.className += ' ' + name; },
+      remove: name => { this.className = this.className.split(' ').filter(token=>token!==name).join(' '); },
+    };
     this.offsetWidth = 220;
     this.offsetHeight = 80;
     this.isConnected = true;
@@ -260,5 +264,61 @@ combatCues.sync('battle-backlog', backlog, backlogView);
 await new Promise(resolve => setTimeout(resolve, 220));
 const afterBacklog = backlogLayer.children.filter(c => c.className.includes('combat-cue'));
 assert.ok(afterBacklog.length >= 2, 'Backlog starts revealing overlapping cues without waiting for each FX to finish');
+
+combatCues.reset();
+const crowdedRolls=backlog.slice(0,4).map(event=>({
+  ...event,rolls:[{label:'Attack',total:17,kept:13,breakdown:'13 + 4',dice:[{faces:20,value:13}]}],
+}));
+const crowdedReveals=[];
+const crowdedView={...viewport,layer:new MockElement('div'),feed:new MockElement('div'),onReveal:event=>crowdedReveals.push(event.id)};
+combatCues.sync('crowded-rolls',[],crowdedView);
+const crowdedSettled=new Promise(resolve=>{crowdedView.onSettled=resolve;});
+combatCues.sync('crowded-rolls',crowdedRolls,crowdedView);
+assert.equal(document.body.querySelector('.dice-theatre'),null,'A hostile burst uses inline rolls');
+await crowdedSettled;
+assert.deepEqual(crowdedReveals,crowdedRolls.map(event=>event.id));
+for(const line of crowdedView.feed.children[0].children) {
+  assert.match(line.children[1].textContent,/13 \+ 4 = 17/);
+}
+
+combatCues.reset();
+const animatedHits=crowdedRolls.slice(0,2).map(event=>({
+  ...event,rolls:[],visual:{kind:'burst',builtin:'force',url:'',scale:1,duration:480},
+}));
+const animatedReveals=[];
+const animatedView={...viewport,layer:new MockElement('div'),feed:new MockElement('div'),onReveal:event=>animatedReveals.push(event.id)};
+combatCues.sync('animated-hits',[],animatedView);
+const animatedSettled=new Promise(resolve=>{animatedView.onSettled=resolve;});
+combatCues.sync('animated-hits',animatedHits,animatedView);
+await new Promise(resolve=>setTimeout(resolve,250));
+assert.equal(animatedView.layer.children.filter(node=>node.className.includes('spell-video-effect')).length,2);
+assert.deepEqual(animatedReveals,[],'Overlapping attacks with visuals hold impact feedback until their clips finish');
+await animatedSettled;
+assert.deepEqual(animatedReveals,animatedHits.map(event=>event.id));
+
+combatCues.reset();
+const finalHitOrder = [];
+const finalHitView = {
+  ...viewport,
+  layer: new MockElement('div'),
+  feed: new MockElement('div'),
+  onReveal: () => finalHitOrder.push('damage'),
+};
+combatCues.sync('final-hit', [], finalHitView);
+const damageSettled = new Promise(resolve => {
+  finalHitView.onSettled = () => {
+    finalHitOrder.push('settled');
+    resolve();
+  };
+});
+combatCues.sync('final-hit', [{
+  ...backlog[0],
+  impacts: [{actor: 'victim', x: 5, y: 5, type: 'slashing', amount: 6}],
+}], finalHitView);
+assert.deepEqual(finalHitOrder, ['damage']);
+assert.ok(finalHitView.layer.children.some(node => node.className === 'damage-effect'));
+await damageSettled;
+assert.deepEqual(finalHitOrder, ['damage', 'settled']);
+assert.ok(!finalHitView.layer.children.some(node => node.className === 'damage-effect'));
 
 console.log('Concurrent cues and anti-overlap tests passed successfully!');

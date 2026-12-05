@@ -124,18 +124,18 @@ function dynamicFogTexture(map,{visible,memory,polygons,settings}) {
   // Explored memory: soft perimeter instead of a grid of cleared squares.
   if (settings.remember) {
     const explored = ensureFogScratch(entry, width, height, "exploredMask");
-    const e = explored.getContext("2d");
-    e.setTransform(1, 0, 0, 1, 0, 0);
-    e.globalAlpha = 1;
-    e.globalCompositeOperation = "source-over";
-    e.filter = "none";
-    e.clearRect(0, 0, width, height);
-    e.fillStyle = "#fff";
-    for (let y = 0; y < map.rows; y++) {
-      for (let x = 0; x < map.cols; x++) {
-        if (!hasExplored(memory, x, y)) continue;
-        e.fillRect(x * sx, y * sy, sx, sy);
+    const exploredKey=[width,height,memory.revision].join(':');
+    if (entry.exploredKey!==exploredKey) {
+      const e = explored.getContext("2d");
+      e.clearRect(0, 0, width, height);
+      e.fillStyle = "#fff";
+      for (let y = 0; y < map.rows; y++) {
+        for (let x = 0; x < map.cols; x++) {
+          if (!hasExplored(memory, x, y)) continue;
+          e.fillRect(x * sx, y * sy, sx, sy);
+        }
       }
+      entry.exploredKey=exploredKey;
     }
     // Punch down to exploredOpacity with a blurred mask so borders aren't square tiles.
     const punch = 1 - Math.min(1, settings.exploredOpacity / Math.max(1e-6, settings.opacity));
@@ -183,39 +183,52 @@ function dynamicFogTexture(map,{visible,memory,polygons,settings}) {
     signature,
     texture,
     exploredMask: entry.exploredMask,
+    exploredKey: entry.exploredKey,
     visionMask: entry.visionMask,
   });
   return texture;
 }
 
+const fogPaths=new WeakMap();
 function drawFog(context,map,options) {
-  const {visible,memory}=options;
+  const {visible,memory,dim}=options;
   const texture = options.polygons ? dynamicFogTexture(map,options) : fogTexture(visible,memory);
   const [x,y,cellWidth,cellHeight] = cellBounds(map,{x:0,y:0});
   const width = cellWidth*map.cols, height = cellHeight*map.rows;
-  const border = new Path2D();
-  border.rect(0,0,map.width,map.height);
-  const left = Math.max(0,x), top = Math.max(0,y);
-  const right = Math.min(map.width,x+width), bottom = Math.min(map.height,y+height);
-  if (right > left && bottom > top) border.rect(left,top,right-left,bottom-top);
+  const geometry=[x,y,cellWidth,cellHeight,width,height,map.width,map.height].join(':');
+  let paths=fogPaths.get(options);
+  if (paths?.geometry!==geometry) {
+    const border=new Path2D();
+    border.rect(0,0,map.width,map.height);
+    const left=Math.max(0,x),top=Math.max(0,y);
+    const right=Math.min(map.width,x+width),bottom=Math.min(map.height,y+height);
+    if (right>left && bottom>top) border.rect(left,top,right-left,bottom-top);
+    let shade;
+    if (dim?.size) {
+      shade=new Path2D();
+      for (const cell of dim) {
+        const [col,row]=cell.split(':').map(Number);
+        shade.rect(...cellBounds(map,{x:col,y:row}));
+      }
+    }
+    paths={geometry,border,shade};
+    fogPaths.set(options,paths);
+  }
   context.save();
   context.fillStyle = fogDark;
-  context.fill(border,"evenodd");
+  context.fill(paths.border,"evenodd");
   // Bilinear upscale keeps the low-res fog atlas cheap while avoiding a square-cell silhouette.
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   context.drawImage(texture,x,y,width,height);
-  if (options.dim?.size) {
+  if (paths.shade) {
     context.fillStyle='rgba(13,16,25,.27)';
-    for (const cell of options.dim) {
-      const [col,row]=cell.split(':').map(Number);
-      context.fillRect(...cellBounds(map,{x:col,y:row}));
-    }
+    context.fill(paths.shade);
   }
   context.restore();
 }
 
-const grayscaleCache=new WeakMap(),lightClipCache=new WeakMap();
+const lightClipCache=new WeakMap();
 function clipLightSight(c,map,fog){
   if(!fog?.visible)return;
   let clip=lightClipCache.get(fog);
@@ -232,30 +245,6 @@ function clipLightSight(c,map,fog){
     lightClipCache.set(fog,clip);
   }
   c.clip(clip);
-}
-
-function drawDarkvision(c,canvas,map,fog,key){
-  if(!fog?.grayscale?.size)return;
-  let cached=grayscaleCache.get(canvas);
-  if(!cached||cached.key!==key||!key){
-    const copy=document.createElement('canvas');
-    copy.width=canvas.width;copy.height=canvas.height;
-    const ctx=copy.getContext('2d');
-    ctx.filter='grayscale(1)';
-    ctx.drawImage(canvas,0,0);
-    cached={key,copy};
-    grayscaleCache.set(canvas,cached);
-  }
-  c.save();
-  const clip=new Path2D();
-  for(const cell of fog.grayscale){
-    const [x,y]=cell.split(':').map(Number);
-    clip.rect(...cellBounds(map,{x,y}));
-  }
-  c.clip(clip);
-  c.setTransform(1,0,0,1,0,0);
-  c.drawImage(cached.copy,0,0);
-  c.restore();
 }
 
 const tokenOutlines=new WeakMap();
@@ -951,7 +940,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   if(layered){
     const overlay=cached?.overlay ?? document.createElement('canvas');
     if(!cached?.overlay){overlay.className='board-raster board-token-layer';overlay.setAttribute('aria-hidden','true');canvas.parentElement.append(overlay);}
-    overlay.style.cssText=canvas.style.cssText;
+    if (cached?.viewKey!==viewKey) overlay.style.cssText=canvas.style.cssText;
     if(overlay.width!==canvas.width)overlay.width=canvas.width;if(overlay.height!==canvas.height)overlay.height=canvas.height;
     c=overlay.getContext('2d');c.clearRect(0,0,overlay.width,overlay.height);c.imageSmoothingQuality='high';
     backgroundFrames.set(canvas,{key:backgroundKey,viewKey,overlay});
@@ -967,7 +956,6 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     const shown=boardEffects?.position(actor.id,position)??position;
     return shown===actor?actor:{...actor,x:shown.x,y:shown.y};
   });
-  if(layered&&fog?.grayscale?.size)drawDarkvision(c,canvas,map,fog,backgroundKey+'|'+viewKey);
   const authored=sceneLighting(battle,map).mode==='authored';
   if (layered || !fog) {
     if(authored){

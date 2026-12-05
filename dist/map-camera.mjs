@@ -294,6 +294,11 @@ export function createCamera(frame, controls, map, saved, onView, onTap, onGestu
       canvas.width = canvas.height = 0;
     },
     paint(draw) {painter = draw; render(true);},
+    repaint() {
+      if (!lastView || !frame.isConnected) return;
+      perfCount("cameraOverlayRepaint");
+      painter(canvas,lastView);
+    },
     control(action, token) {
       if (action === "fit") scale(1,middle(),mapCenter);
       if (action === "token" && token) aim(token);

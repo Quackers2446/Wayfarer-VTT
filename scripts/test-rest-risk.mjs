@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {makeActor,newBattle} from '../dist/combat.mjs';
-import {takeDungeonRest,loadRestEncounters,restPolicy} from '../dist/dungeon-rests.mjs';
-import {sceneRestStatus,toggleBarricade} from '../dist/rest-manager.mjs';
+import {takeDungeonRest,loadRestEncounters,restPolicy,restTiming} from '../dist/dungeon-rests.mjs';
+import {interruptedCamp,sceneRestStatus,toggleBarricade} from '../dist/rest-manager.mjs';
 
 const source = JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url)));
 const hourly = {id:'hourly',caption:'Dungeon wandering monsters',faces:20,intervalHours:1,authoredInterval:false,chance:{faces:6,min:1,max:1,authored:false},rows:[{min:1,max:20,text:'A goblin patrol',creatures:[{name:'Goblin',source:'MM',count:'1'}]}]};
@@ -94,5 +94,17 @@ function party() {
   assert.equal(patrol.spawned.length,2);
   assert.equal(battle.actors[0].campRecovery,undefined);
   assert.equal(battle.rest.camps[hideout.key+':party-1'].progress,3600);
+  assert.equal(battle.actors[0].hp,10);
+  battle.actors=battle.actors.filter(actor=>actor.side==='party');
+  battle.round=0;
+  const scout=battle.actors[0];
+  assert.equal(interruptedCamp(battle,hideout,scout).remaining,7*3600);
+  assert.equal(restTiming(battle,hideout,scout,true).checks,7);
+  assert.equal(restTiming(battle,hideout,{...scout,x:scout.x+1},true).checks,8,'Resting in another square starts a new rest');
+  const resumed=await takeDungeonRest(battle,hideout,true,{leaderId:scout.id,confirmed:true,random:()=>.99});
+  assert.equal(resumed.completed,true);
+  assert.equal(resumed.elapsed,7*3600);
+  assert.equal(battle.actors[0].hp,40);
+  assert.equal(interruptedCamp(battle,hideout,battle.actors[0]),null);
 }
 console.log('Safe, secured, and forbidden rests, barricades, watch checks, and interrupted camps verified.');

@@ -33,7 +33,7 @@ const battle={...newBattle(),actors:[caster,target,rival,upstairs],controllers:{
 assert.equal(canSee(battle,caster,target,map),false);
 assert.equal(attackMode(battle,caster,target,{map},true,15).disadvantage,true);
 caster.darkvision=60;
-assert.equal(viewerVision(battle,map,'mine').grayscale.has('5:3'),true);
+assert.equal(viewerVision(battle,map,'mine').dim.has('5:3'),true,'darkvision treats darkness as dim light');
 assert.equal(viewerVision(battle,map,'mine').visible.has('14:3'),true);
 caster.darkvision=15;
 assert.equal(viewerVision(battle,map,'mine').visible.has('13:3'),false,'rival darkvision must never extend this party sight');

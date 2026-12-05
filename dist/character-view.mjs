@@ -77,7 +77,7 @@ function feetStat(value) {
 
 function vitals(character) {
   const stats = [
-    ["Armor class", text(character.ac), "shield"],
+    ...(character.tacticalDetails ? [] : [["Armor class", text(character.ac), "shield"]]),
     ["Initiative", signed(character.initiative), "dice"],
     ["Speed", feetStat(character.speed), "footprints"],
     ["Swim speed", feetStat(character.swimSpeed), "footprints"],
@@ -208,7 +208,8 @@ function rulesContent(character, embedded) {
   const facts = [
     ["Size", rules.size], ["Darkvision", rules.darkvision ? `${rules.darkvision} ft` : ""],
     ["Other movement", joined(rules.extraSpeeds)], ["Total Hit Dice", hitDice],
-    ["Base AC before gear and features", rules.baseAC], ["Base Passive Perception before training", rules.basePerception],
+    ["Base AC before gear and features", character.tacticalDetails ? null : rules.baseAC],
+    ["Base Passive Perception before training", rules.basePerception],
     ["Damage resistances", joined(rules.resistances)], ["Damage immunity", hasHestiasFury(character) ? "Fire · "+hestiaName : ""], ["Trained skills", joined(rules.skillTraining)],
     ["Languages", joined(rules.languages)], ["Tools", joined(rules.tools)],
     ["Armor training", joined(rules.armor)], ["Weapon training", joined(rules.weapons)], ["Feats", joined(rules.feats)],

@@ -700,11 +700,35 @@ export function jumpReachFt(actor) {
 function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor), jump = false} = {}) {
   const origin = keyAt(actor.x, actor.y);
   const destination = keyAt(x, y);
-  const blockers = new Map();
+  const blockers = new Set(), impassable = new Set();
+  const width=tokenSize(actor),rank=sizeRank(actor),flying=canFly(actor);
   const others=battle.actors.filter(entry=>entry.id!==actor.id && onBoardFloor(entry,board) && occupies(entry));
-  for(const entry of others) for(const cell of actorCells(entry)) blockers.set(keyAt(cell.x,cell.y),entry);
+  const fractional=[];
+  for(const entry of others) {
+    const blocks=entry.side!==actor.side && Math.abs(sizeRank(entry)-rank)<2;
+    if (![actor.x,actor.y,entry.x,entry.y].every(Number.isInteger)) fractional.push({entry,blocks});
+    for(const cell of actorCells(entry)) {
+      const key=keyAt(cell.x,cell.y);
+      blockers.add(key);
+      if(blocks) impassable.add(key);
+    }
+  }
+  function covers(cells,col,row) {
+    if(fractional.length && fractional.some(({entry,blocks})=>(cells===blockers || blocks) && overlaps({...actor,x:col,y:row},entry))) return true;
+    if (!cells.size) return false;
+    for(let dy=0;dy<width;dy++) for(let dx=0;dx<width;dx++) {
+      if(cells.has(keyAt(col+dx,row+dy))) return true;
+    }
+    return false;
+  }
+  const footprints=new Map();
+  function clearAt(col,row) {
+    const key=keyAt(col,row);
+    if(!footprints.has(key)) footprints.set(key,footprintClear(battle,actor,col,row,board));
+    return footprints.get(key);
+  }
+  const tethered=actor.stormHarpoon || battle.actors.some(entry=>entry.stormHarpoon?.target===actor.id);
   const menacing = (actor.conditions ?? []).filter(effect=>effect.menacing).map(effect=>others.find(source=>source.id===effect.source)).filter(Boolean);
-  const occupied=(col,row)=>others.some(other=>overlaps({...actor,x:col,y:row},other));
   if(x!=null && y!=null && !canStand(battle,actor,x,y,board)) error('That space is blocked or occupied.');
   if (blockers.has(destination)) error("Another token occupies that square.");
   // Spend the fewest feet first. At equal cost, favor cardinal steps and fewer bends.
@@ -729,8 +753,8 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
     const cell = exploration ? pending[nextUnvisited++] : pending.pop();
     const here = keyAt(cell.x, cell.y);
     if (cell !== known.get(here)) continue;
-    if (here === destination || (goal && !occupied(cell.x,cell.y) && goal({...actor,...cell}))) return trace(cell);
-    if (score && !occupied(cell.x,cell.y) && cell!==start) {
+    if (here === destination || (goal && !covers(blockers,cell.x,cell.y) && goal({...actor,...cell}))) return trace(cell);
+    if (score && cell!==start && !covers(blockers,cell.x,cell.y)) {
       const value=score({...actor,...cell});
       if (value>bestScore) {
         best=cell;
@@ -742,11 +766,10 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         const row = cell.y + dy;
         const next = keyAt(col,row);
         if (menacing.some(source=>distanceFt({...actor,x:col,y:row},source)<distanceFt({...actor,x:cell.x,y:cell.y},source))) continue;
-        if ((!dx && !dy) || !footprintClear(battle,actor,col,row,board)) continue;
-        if (actorCells({...actor,...cell}).some(c=>crossesMapWall(board,c,{x:c.x+dx,y:c.y+dy},battle,{jump}))) continue;
-        if (dx && dy && (!footprintClear(battle,actor,cell.x+dx,cell.y,board) || !footprintClear(battle,actor,cell.x,cell.y+dy,board))) continue;
-        const crossed=others.filter(other=>overlaps({...actor,x:col,y:row},other));
-        if (crossed.some(other=>other.side!==actor.side && Math.abs(sizeRank(other)-sizeRank(actor))<2)) continue;
+        if (!clearAt(col,row) || covers(impassable,col,row)) continue;
+        if (width===1 ? crossesMapWall(board,cell,{x:col,y:row},battle,{jump})
+          : actorCells({...actor,...cell}).some(c=>crossesMapWall(board,c,{x:c.x+dx,y:c.y+dy},battle,{jump}))) continue;
+        if (dx && dy && (!clearAt(cell.x+dx,cell.y) || !clearAt(cell.x,cell.y+dy))) continue;
         // Elevation: stay on current surface (lower vs pass-under deck). Jumps/fly transfer freely.
         const fromAbs = Number.isFinite(cell.absolute)
           ? cell.absolute
@@ -754,17 +777,17 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         const onDeck = Boolean(cell.onDeck) || (actorOnDeck(actor) && !cell.previous);
         const toSurface = walkSurfaceAt(battle, col, row, fromAbs, { onDeck, jump });
         if (toSurface == null) continue;
-        if (!jump && !canFly(actor) && !canStepUp(actor, fromAbs, toSurface)) continue;
+        if (!jump && !flying && !canStepUp(actor, fromAbs, toSurface)) continue;
         const difficult = actorCells({...actor,x:col,y:row}).some(c=>{
           const terrain=battle.terrain[keyAt(c.x,c.y)];
           return terrain==='difficult'||terrain==='water'||battle.spellZones?.some(zone=>zone.difficult&&(zone.difficultFor!=='enemies'||actor.side!==zone.side)&&zone.cells.includes(keyAt(c.x,c.y)));
-        }) || crossed.length>0;
-        const tether=stormMoveCost(battle,actor,{...actor,x:cell.x,y:cell.y},{...actor,x:col,y:row},board);
+        }) || covers(blockers,col,row);
+        const tether=tethered ? stormMoveCost(battle,actor,{...actor,x:cell.x,y:cell.y},{...actor,x:col,y:row},board) : 1;
         if (!Number.isFinite(tether)) continue;
         const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0))*tether;
         const nextDeck = deckAt(battle, col, row);
         const nextLower = lowerGroundAt(battle, col, row);
-        const nextAbsolute = canFly(actor) && flyingAbs(cell) > toSurface
+        const nextAbsolute = flying && flyingAbs(cell) > toSurface
           ? flyingAbs(cell)
           : toSurface;
         const nextOnDeck = nextDeck != null && Math.abs(nextAbsolute - nextDeck) <= WALK_STEP_FT

@@ -32,6 +32,9 @@ export function getWallData(map, battle) {
 }
 
 export function linesIntersect(ax,ay,bx,by,cx,cy,dx,dy) {
+  const margin=.001;
+  if (Math.max(ax,bx)+margin<Math.min(cx,dx) || Math.max(cx,dx)+margin<Math.min(ax,bx) ||
+      Math.max(ay,by)+margin<Math.min(cy,dy) || Math.max(cy,dy)+margin<Math.min(ay,by)) return false;
   return segmentsBlock({x:ax,y:ay},{x:bx,y:by},{x:cx,y:cy},{x:dx,y:dy});
 }
 
@@ -376,11 +379,10 @@ function cellSharedEdge(a, b) {
 }
 
 function edgeBlocked(wallData,a,b,{jump=false}={}) {
-  return [...(wallData.walls ?? []),...(wallData.doors ?? []).filter(doorBlocksMovement)].some(w=>{
-    if (w.blocksMovement===false) return false;
-    if (jump && isDropEdge(w) && !dropBlocksJump(w)) return false;
-    return linesIntersect(a.x+.5,a.y+.5,b.x+.5,b.y+.5,w.x1,w.y1,w.x2,w.y2);
-  });
+  const ax=a.x+.5,ay=a.y+.5,bx=b.x+.5,by=b.y+.5;
+  const blocks=wall=>wall.blocksMovement!==false && (!jump || !isDropEdge(wall) || dropBlocksJump(wall)) &&
+    linesIntersect(ax,ay,bx,by,wall.x1,wall.y1,wall.x2,wall.y2);
+  return wallData.walls?.some(blocks) || Boolean(wallData.doors?.some(door=>doorBlocksMovement(door) && blocks(door)));
 }
 
 function crossesScreen(walls, from, to) {
@@ -474,9 +476,15 @@ export function mapLineClear(map, from, to, wallAt, vision, battle) {
       }
     }
     // Also check any painted terrain walls along the ray
-    const steps=Math.max(1,Math.ceil(Math.hypot(rx2-rx1,ry2-ry1)*4));
-    for(let i=1;i<=steps;i++) {
-      const t=i/steps;if(wallAt?.(Math.floor(rx1+(rx2-rx1)*t),Math.floor(ry1+(ry2-ry1)*t)))return false;
+    if (wallAt) {
+      const dx=rx2-rx1,dy=ry2-ry1,steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)*4));
+      let previousX,previousY;
+      for(let i=1;i<=steps;i++) {
+        const t=i/steps,x=Math.floor(rx1+dx*t),y=Math.floor(ry1+dy*t);
+        if (x===previousX && y===previousY) continue;
+        if (wallAt(x,y)) return false;
+        previousX=x;previousY=y;
+      }
     }
     return true;
   }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {makeActor,newBattle,previewMovement,threatensOpportunity} from '../dist/combat.mjs';
 import {commitRoomState} from '../dist/room-state.mjs';
-import {aimTactics,createTacticalCache,d20Odds,moveTactics,tacticalCover} from '../dist/tactical-preview.mjs';
+import {aimTactics,createTacticalCache,d20Odds,enemyDetails,moveTactics,tacticalCover} from '../dist/tactical-preview.mjs';
 import {createTacticalOverlays,visibleTacticalCells} from '../dist/tactical-overlays.mjs';
 import {RoomSync} from '../worker/room-sync.mjs';
 import {YP_SECOND,ypDefaultMap,ypMapByKey} from '../dist/hub-quests.mjs';
@@ -59,6 +59,7 @@ mover.creatureSize='M';
 const origin=pc('Origin',1,4), target=foe('Target',6,4,{ac:15,saves:{dex:2},
   conditions:[{name:'Bane',rollModifiers:{save:'-1d4'}}]});
 const scene=board([origin,target]);
+assert.deepEqual(enemyDetails(target),['20/20 HP','Resistances none','Conditions Bane']);
 const eyes=new Set([origin.id,target.id]);
 assert.equal(tacticalCover(scene,map,origin,target,[],eyes),'none');
 const partial={x1:5,y1:4,x2:5,y2:4.4};

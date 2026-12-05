@@ -11,7 +11,7 @@ Build and verify this system in its own implementation pass. Integrate through e
 
 A side-effect-free evaluator caches by grid cell and active action. Invalidate on committed changes to relevant inputs such as position, turn budget, conditions, walls, lighting, or visibility. Pointer motion within a cell reuses the cached result.
 
-Enemy hover and inspect show AC, current and maximum HP, resistances, and active conditions for each enemy in the viewer’s current line of sight.
+Enemy hover and inspect show current and maximum HP, resistances, and active conditions for each enemy in the viewer’s current line of sight. While aiming, show the selected action’s hit chance or save failure chance.
 
 ### Movement Hover Preview
 * **Path & Budget:** Runs the existing movement pathfinder to show exact route, remaining feet, and difficult-terrain segments.

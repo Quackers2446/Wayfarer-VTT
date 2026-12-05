@@ -1,4 +1,5 @@
 import {audioControls} from './audio-engine.mjs';
+import {diceStyles,readDiceStyle} from './dice-styles.mjs';
 import { tavernGamesPanel } from "./tavern-games-view.mjs";
 import {canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft} from "./combat.mjs";
 import {canFly} from "./elevation.mjs";
@@ -9,6 +10,23 @@ import {actorPartyId, ensureParties, partyLabel} from "./parties.mjs";
 
 function button(label, symbol, action, extra = "") {
   return `<button class="game-button" type="button" data-play="${action}" ${extra} ${extra.includes('aria-label=') ? '' : 'aria-label="'+escape(label)+'"'}>${symbol ? icon(symbol,17) : ""}<span class="game-button-label">${escape(label)}</span></button>`;
+}
+
+function diceStyleControls() {
+  const selected=readDiceStyle();
+  const choices=[...diceStyles,{id:'class',name:'Match class',primary:{highlight:'#8b539f',shade:'#315243',edge:'#dac98d'}}];
+  return `<details class="game-dice-settings">
+    <summary class="game-button"><span class="game-button-label">Dice style</span>${icon("down",15)}</summary>
+    <fieldset class="dice-style-grid" aria-label="Dice style">
+      ${choices.map(({id,name,primary})=>`<label class="dice-style-choice">
+        <input type="radio" name="dice-style" value="${id}"${id===selected?' checked':''}>
+        <span class="dice-style-swatch" aria-hidden="true"
+          style="--die-light:${primary.highlight};--die-dark:${primary.shade};--die-edge:${primary.edge}"></span>
+        <span>${escape(name)}</span>
+      </label>`).join('')}
+    </fieldset>
+    ${button("Preview roll","dice","dice-preview")}
+  </details>`;
 }
 
 function portraits(party, selected, inCombat, controllers, controller, players, movers, parties, levelReady = new Set()) {
@@ -127,7 +145,7 @@ function sharedTurnPhase(battle, actor) {
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
-  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
+  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
   defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="",
   yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[],
@@ -192,6 +210,7 @@ export function gameScreen({
           <summary class="game-button" id="game-menu-toggle"><span class="game-button-label">Menu</span>${icon("down",15)}</summary>
           <div class="game-top-menu-panel">
             <div class="game-menu-actions">${menuActions}</div>
+            ${diceStyleControls()}
             <details class="game-audio">
               <summary class="game-button"><span class="game-button-label">Game audio</span>${icon("down",15)}</summary>
               ${audioControls()}
@@ -283,8 +302,9 @@ export function gameScreen({
             '<strong>Free movement</strong>'}
         </div>`}
         ${nearbyActions && !hubActionsOpen ? `<button type="button" class="game-button game-nearby" data-play="hub-actions-open" aria-label="Show nearby actions">${icon("flag",16)}<span>Nearby${nearbyActions > 1 ? " · " + nearbyActions : ""}</span></button>` : ""}
+        ${resumeCamp && !restOpen && !shopOpen ? button(resumeCamp.atCamp ? `${resumeCamp.remaining?'Resume':'Finish'} ${resumeCamp.long?'long':'short'} rest` : 'Interrupted rest','heart','game-rest', 'data-resume-rest') : ''}
         ${!enemyTurn && !movingEarly && (!compact || actionsSheetOpen) ? resourceControls : ''}
-        ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen && !shopOpen
+        ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen && !shopOpen && !restOpen
           ? `<button type="button" class="game-button game-actions-toggle" data-play="actions-open" aria-expanded="false">${icon("plus",16)}<span>Actions</span></button>` : ""}
         ${pvpLeave ? `<button class="game-button game-leave-combat" type="button" data-play="leave-combat" aria-label="${truceVoted ? 'Truce offered' : 'Leave combat'}" title="PvP ends when every player in the scrap agrees" ${busy || battle.movement || reacting ? "disabled" : ""}>${icon("users",17)}<span>${truceVoted ? "Truce offered…" : "Leave combat"}</span></button>` : ""}
         ${active && !enemyTurn && !movingEarly && !reacting ? `<button class="game-button game-end-turn" type="button" data-play="end" aria-label="End turn" aria-keyshortcuts="Space" title="End turn (Space)" ${battle.movement || !canAct || busy ? "disabled" : ""}>${icon("check",17)}<span>End turn</span><kbd aria-hidden="true">Space</kbd></button>` : ""}
@@ -464,7 +484,17 @@ function patchStage(liveStage, nextStage) {
   const liveParley=liveStage.querySelector(':scope > .game-parley details');
   const nextParley=nextStage.querySelector(':scope > .game-parley details');
   if (liveParley && nextParley) nextParley.open=liveParley.open;
+  const liveRest=liveStage.querySelector(':scope > .rest-flyout');
+  const nextRest=nextStage.querySelector(':scope > .rest-flyout');
+  const liveCamp=liveRest?.querySelector('[data-camp]'),nextCamp=nextRest?.querySelector('[data-camp]');
+  if (liveCamp && nextCamp && liveCamp.dataset.camp===nextCamp.dataset.camp) {
+    const liveRisk=liveCamp.querySelector('.rest-risk-details'),nextRisk=nextCamp.querySelector('.rest-risk-details');
+    if (liveRisk && nextRisk) nextRisk.open=liveRisk.open;
+  }
+  const keepRest=liveRest && nextRest && liveRest.isEqualNode(nextRest);
+  if (keepRest) nextRest.remove();
   for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley, :scope > .session-chronicle")) {
+    if (keepRest && flyout===liveRest) continue;
     flyout.remove();
   }
   for (const flyout of [...nextStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley, :scope > .session-chronicle")]) {

@@ -6,6 +6,15 @@ import {actorIsUp, incapacitated, log, occupies} from './combat.mjs';
 import {actorPartyId, isPlayerCharacter} from './parties.mjs';
 
 export const campKey = (map, actor) => map.key + ':' + actorPartyId(actor);
+export const restDuration = long => long ? 8 * 3600 : 3600;
+
+export function interruptedCamp(battle,map,leader) {
+  const camp=leader?.side==='party' && battle.rest?.camps?.[campKey(map,leader)];
+  if (!camp || typeof camp.long!=='boolean' || ![camp.x,camp.y].every(Number.isInteger) || !Number.isFinite(camp.progress)) return null;
+  const duration=restDuration(camp.long);
+  const progress=Math.min(duration,Math.max(0,camp.progress));
+  return {...camp,progress,remaining:duration-progress,atCamp:leader.x===camp.x && leader.y===camp.y};
+}
 export const campMembers = (battle, map, leader) => battle.actors.filter(actor =>
   isPlayerCharacter(actor) && !actor.dead && occupies(actor) && actorPartyId(actor) === actorPartyId(leader) &&
   (actor.sceneKey ?? map.key) === map.key);

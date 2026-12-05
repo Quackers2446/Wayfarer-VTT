@@ -5,7 +5,7 @@ import {escape} from "./format.mjs";
 const DURATION_MS = 3200;
 let host;
 let hideTimer;
-let lastPlayed = 0;
+let lastPlayed = -Infinity;
 
 function reducedMotion() {
   return matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -81,7 +81,7 @@ export function playCombatVictory({
 
 export function clearCombatVictory() {
   dismiss({ immediate: true });
-  lastPlayed = 0;
+  lastPlayed = -Infinity;
 }
 
 /** True when combat just ended with no living hostiles left — a fight win, not a flee/truce. */

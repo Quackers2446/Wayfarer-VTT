@@ -5,7 +5,7 @@ import {creatureActor,regionAt,cellCenter} from './encounters.mjs';
 import {cragmawPatrol} from './adventure-library/lmop/cragmaw-hideout.mjs';
 import {adventureScene} from './adventure-library/index.mjs';
 import {actorPartyId} from './parties.mjs';
-import {campKey,campMembers,canWatch,sceneRestStatus,setCampRations} from './rest-manager.mjs';
+import {campKey,campMembers,canWatch,interruptedCamp,restDuration,sceneRestStatus,setCampRations} from './rest-manager.mjs';
 let database,promise;
 const activeRests=new WeakSet();
 export function loadRestEncounters(){return promise??=fetch(new URL('./rest-encounters.json',import.meta.url)).then(r=>{if(!r.ok)throw Error('Dungeon encounter tables could not be loaded.');return r.json();}).then(value=>database=value).catch(error=>{promise=null;throw error;});}
@@ -28,6 +28,18 @@ export function restBlocked(battle,long=false,{map,leader}={}){
 const plain=text=>String(text).replace(/\{@\w+ ([^}]+)\}/g,(_,body)=>body.split('|')[2]||body.split('|')[0]);
 export function restRiskSummary(policy){if(!policy)return 'No applicable random-encounter table for this map.';const gate=policy.chance?`${policy.chance.max-policy.chance.min+1} in ${policy.chance.faces}${policy.chance.authored?'':' (Wayfarer default)'}`:'source table includes no-encounter results';return `${policy.caption}: checks every ${policy.intervalHours<1?policy.intervalHours*60+' minutes':policy.intervalHours+' hours'}${policy.authoredInterval?'':' (Wayfarer default)'}; ${gate}. A triggered encounter interrupts recovery.`;}
 function applies(policy,map,leader){if(!policy)return false;const region=regionAt(map,...cellCenter(map,leader));if(policy.areaIds&&!policy.areaIds.includes(region?.id))return false;if(policy.minArea){const n=/^(?:area\s*)?(\d+)/i.exec(region?.entry?.name??'')?.[1];if(!n||Number(n)<policy.minArea)return false;}return true;}
+export function restTiming(battle,map,leader,long,{site=sceneRestStatus(battle,map,leader),policy=site.safe?null:restPolicy(map,battle)}={}) {
+ const camp=interruptedCamp(battle,map,leader);
+ const resuming=camp?.atCamp && camp.long===long;
+ const rested=resuming?camp.progress:0;
+ const duration=restDuration(long)-rested;
+ const interval=policy?.intervalHours*3600;
+ const clockKey=policy && campKey(map,leader)+':'+policy.id;
+ const progress=policy?(battle.rest?.encounterProgress?.[clockKey] ?? (site.policy==='legacy'?battle.rest?.encounterProgress?.[policy.id]:0) ?? 0):0;
+ const eligible=Boolean(leader && occupies(leader) && applies(policy,map,leader));
+ const checks=eligible&&duration>0?Math.floor((progress+duration)/interval):0;
+ return {resuming,rested,duration,interval,clockKey,progress,eligible,checks};
+}
 function placeEncounter(battle,map,leader,actors){
  const candidates=[];for(let y=0;y<map.rows;y++)for(let x=0;x<map.cols;x++){const dist=distanceFt(leader,{x,y});if(dist>=10&&dist<=60)candidates.push({x,y,dist});}
  candidates.sort((a,b)=>a.dist-b.dist||a.y-b.y||a.x-b.x);
@@ -53,16 +65,10 @@ async function resolveDungeonRest(battle,map,long,{leaderId,watchId,spendRation,
  if(site.policy==='securedRequired'&&!site.safe&&!policy)throw Error('This unsecured area needs an authored wandering encounter table before the party can camp here.');
  const party=campMembers(draft,map,leader),watch=party.find(actor=>actor.id===watchId);
  if(watchId&&!canWatch(watch))throw Error('Choose a conscious party member at camp to keep watch.');
- const previous=draft.rest?.camps?.[key];
- const sameCamp=previous?.long===long&&previous.x===leader.x&&previous.y===leader.y;
- const rested=sameCamp?previous.progress:0;
- const duration=(long?28800:3600)-rested,interval=policy?.intervalHours*3600;
- const clockKey=policy && key+':'+policy.id;
- const progress=policy?(draft.rest?.encounterProgress?.[clockKey] ?? (site.policy==='legacy'?draft.rest?.encounterProgress?.[policy.id]:0) ?? 0):0;
- const eligible=applies(policy,map,leader),checks=eligible?Math.floor((progress+duration)/interval):0;
+ const {resuming,rested,duration,interval,clockKey,progress,eligible,checks}=restTiming(draft,map,leader,long,{site,policy});
  let elapsed=duration,encounter=null,rolled=[],rolledChecks=0,watchSpotted=null;
  withActionEvent(draft,leader,{action:(long?'Long':'Short')+' rest · encounter checks',kind:'rest'},()=>{
-  log(draft,rested?'The party resumes its interrupted rest.':'The party attempts a '+(long?'long':'short')+' rest.');
+  log(draft,resuming?'The party resumes its interrupted rest.':'The party attempts a '+(long?'long':'short')+' rest.');
   if(spendRation)setCampRations(draft,leader);
   if(watch)log(draft,watch.name+' keeps watch.');
 

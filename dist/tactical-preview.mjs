@@ -95,25 +95,51 @@ export function d20Odds({bonus,threshold,advantage,disadvantage,modifiers=[],att
 }
 
 const coverLabels={none:'No cover',half:'+2 Half cover',threeQuarters:'+5 Three-quarters cover',total:'Total cover'};
-export function tacticalCover(battle,map,from,to,segments=blockingSegments(battle,map),visible) {
-  if (!lineClear(battle,from,to,map)) return 'total';
-  const size=tokenSize(to),start={x:from.x+tokenSize(from)/2,y:from.y+tokenSize(from)/2};
-  const corners=[[.08,.08],[size-.08,.08],[.08,size-.08],[size-.08,size-.08]];
-  const blockers=battle.actors.filter(actor=>(!visible || visible.has(actor.id)) && (actor.sceneKey ?? map.key)===map.key && actor.id!==from.id && actor.id!==to.id &&
-    !actor.dead && actor.x!=null && actor.y!=null).flatMap(actor=>actorCells(actor));
-  const walls=segments.map(segmentEnds);
-  const blocked=corners.filter(([x,y])=>{
-    const end={x:to.x+x,y:to.y+y};
-    return walls.some(([a,b])=>{const hit=segmentIntersection(start,end,a,b);return hit?.t>0.001 && hit.t<.999;}) ||
-      blockers.some(cell=>{
-        const a={x:cell.x+.12,y:cell.y+.12},b={x:cell.x+.88,y:cell.y+.88};
-        return [[a,{x:b.x,y:a.y}],[{x:b.x,y:a.y},b],[b,{x:a.x,y:b.y}],[{x:a.x,y:b.y},a]].some(([p,q])=>{
-          const hit=segmentIntersection(start,end,p,q);
-          return hit?.t>0.001 && hit.t<.999;
-        });
-      });
-  }).length;
-  return blocked>=3 ? 'threeQuarters' : blocked ? 'half' : 'none';
+function boundsOverlap(a,b) {
+  return a.left<=b.right && b.left<=a.right && a.top<=b.bottom && b.top<=a.bottom;
+}
+
+function segmentBounds(a,b,padding=0) {
+  return {left:Math.min(a.x,b.x)-padding,right:Math.max(a.x,b.x)+padding,
+    top:Math.min(a.y,b.y)-padding,bottom:Math.max(a.y,b.y)+padding};
+}
+
+/** Geometry shared by all cover queries against one board position. */
+export function createCoverReader(battle,map,segments=blockingSegments(battle,map),visible) {
+  const walls=segments.map(segment=>{
+    const [a,b]=segmentEnds(segment);
+    return {a,b,...segmentBounds(a,b)};
+  });
+  const blockers=battle.actors.filter(actor=>(!visible || visible.has(actor.id)) &&
+    (actor.sceneKey ?? map.key)===map.key && !actor.dead && actor.x!=null && actor.y!=null)
+    .flatMap(actor=>actorCells(actor).map(cell=>{
+      const a={x:cell.x+.12,y:cell.y+.12},b={x:cell.x+.88,y:cell.y+.88};
+      const topRight={x:b.x,y:a.y},bottomLeft={x:a.x,y:b.y};
+      return {id:actor.id,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
+    }));
+  return (from,to)=>{
+    if (!lineClear(battle,from,to,map)) return 'total';
+    const size=tokenSize(to),offset=tokenSize(from)/2;
+    const start={x:from.x+offset,y:from.y+offset};
+    let blocked=0;
+    for (const [x,y] of [[.08,.08],[size-.08,.08],[.08,size-.08],[size-.08,size-.08]]) {
+      const end={x:to.x+x,y:to.y+y},ray=segmentBounds(start,end,.001);
+      const intersects=(a,b)=>{
+        const hit=segmentIntersection(start,end,a,b);
+        return hit?.t>0.001 && hit.t<.999;
+      };
+      if (walls.some(wall=>boundsOverlap(ray,wall) && intersects(wall.a,wall.b)) ||
+          blockers.some(blocker=>blocker.id!==from.id && blocker.id!==to.id && boundsOverlap(ray,blocker) &&
+            blocker.edges.some(([a,b])=>intersects(a,b)))) {
+        if (++blocked===3) return 'threeQuarters';
+      }
+    }
+    return blocked ? 'half' : 'none';
+  };
+}
+
+export function tacticalCover(battle,map,from,to,segments,visible) {
+  return createCoverReader(battle,map,segments,visible)(from,to);
 }
 
 export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
@@ -138,10 +164,9 @@ export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
   const read=authored?sceneLightReader(projected,map):undefined;
   const light=authored?perceivedLight(projected,map,dest,dest,read):null;
   const enemies=battle.actors.filter(entry=>entry.side==='hostile' && !entry.dead && entry.x!=null && (entry.sceneKey ?? map.key)===map.key && (!visible || visible.has(entry.id)));
-  const segments=enemies.length ? blockingSegments(battle,map) : [];
+  const cover=enemies.length ? createCoverReader(battle,map,undefined,visible) : null;
   const sightlines=enemies.map(enemy=>({id:enemy.id,visible:canSee(projected,dest,enemy,map,{readLight:read}),
-    cover:tacticalCover(battle,map,dest,enemy,segments,visible),
-    destinationCover:tacticalCover(battle,map,enemy,dest,segments,visible)}));
+    cover:cover(dest,enemy),destinationCover:cover(enemy,dest)}));
   return {...route,difficult,oaThreats,sightlines,light,remaining:battle.round ? moveLeft(battle,actor)-route.cost : null};
 }
 
@@ -149,7 +174,7 @@ export function enemyDetails(actor) {
   const resistances = [...new Set([...(actor.resist ?? []), ...modsOf(actor).resist])];
   const conditions = [...new Set([...(actor.conditions ?? []).map(entry => entry.name),
     ...(actor.prone ? ['Prone'] : []), ...(actor.hp === 0 && !actor.dead ? ['Unconscious'] : [])])];
-  return ['AC '+armorClass(actor), actor.hp+'/'+actor.maxHp+' HP',
+  return [actor.hp+'/'+actor.maxHp+' HP',
     'Resistances '+(resistances.join(', ') || 'none'), 'Conditions '+(conditions.join(', ') || 'none')];
 }
 

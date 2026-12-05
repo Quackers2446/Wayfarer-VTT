@@ -2,9 +2,19 @@ import {playDiceClatter} from './audio-engine.mjs';
 import {diceTable,diceCamera} from './dice-layout.mjs';
 import {escape} from './format.mjs';
 import {diceModel,restingOrientation,rotateVector,faceFrame,dot} from './dice-geometry.mjs';
+import {diceMaterial,readDiceStyle,resolveDiceStyle} from './dice-styles.mjs';
+import {prepareDicePhysics,warmDicePhysics} from './dice-physics-client.mjs';
 
 let rendererModule;
 const loadRenderer=()=>rendererModule ??= import('./dice-scene.mjs');
+let preloadScheduled=false;
+export function warmDiceRenderer() {
+  if(preloadScheduled) return;
+  preloadScheduled=true;
+  const preload=()=>{ warmDicePhysics(); void loadRenderer().catch(()=>{}); };
+  if(typeof requestIdleCallback==='function') requestIdleCallback(preload);
+  else setTimeout(preload,250);
+}
 const view=[0,1,0];
 const project=p=>[p[0],p[2]];
 
@@ -32,21 +42,25 @@ export function visualDice(rolls,limit=16) {
 // A readable, correctly numbered static die also works without WebGL.
 function fallbackDie(ctx,die,x,y,radius) {
   const model=diceModel(die.faces);if(!model) return;
+  const colors=diceMaterial(die.style,die.group);
   const q=restingOrientation(model,die.value);
   const vertices=model.vertices.map(v=>rotateVector(q,v));
   const faces=model.faces.map((face,i)=>({...face,i,normal:rotateVector(q,face.normal)}))
     .filter(face=>dot(face.normal,view)>0).sort((a,b)=>dot(a.normal,view)-dot(b.normal,view));
-  ctx.save();ctx.translate(x,y);ctx.globalAlpha=1;
+  ctx.save();ctx.translate(x,y);ctx.globalAlpha=die.discarded ? .55 : 1;
   for(const face of faces) {
     const points=face.indices.map(i=>project(vertices[i]).map(n=>n*radius));
     ctx.beginPath();points.forEach(([x,y],i)=>i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));ctx.closePath();
     const light=dot(face.normal,[-.4,.8,.4]);
-    ctx.fillStyle=die.group===0 ? `hsl(346 58% ${25+Math.max(0,light)*24}%)` : `hsl(178 48% ${20+Math.max(0,light)*23}%)`;ctx.fill();
-    ctx.lineWidth=.8;ctx.strokeStyle=die.group===0 ? '#bf7a75' : '#6fb9b0';ctx.stroke();
+    const gradient=ctx.createLinearGradient(-radius,-radius,radius,radius);
+    gradient.addColorStop(0,light>.35 ? colors.highlight : colors.shade);
+    gradient.addColorStop(1,colors.shade);
+    ctx.fillStyle=gradient;ctx.fill();
+    ctx.lineWidth=.8;ctx.strokeStyle=colors.edge;ctx.stroke();
     if(dot(face.normal,view)<.18) continue;
     const faceBasis=faceFrame(model,face.i),u=project(rotateVector(q,faceBasis.u)),v=project(rotateVector(q,faceBasis.v)),center=project(rotateVector(q,face.center));
     ctx.save();ctx.transform(u[0],u[1],-v[0],-v[1],center[0]*radius,center[1]*radius);
-    ctx.fillStyle='#fff0ce';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillStyle=colors.ink;ctx.textAlign='center';ctx.textBaseline='middle';
     if(model.sides===4) {
       ctx.font=`600 ${radius*.22}px Georgia,serif`;
       for(const i of face.indices) {
@@ -62,7 +76,7 @@ function fallbackDie(ctx,die,x,y,radius) {
   ctx.restore();
 }
 
-export function createDiceTheatre(host = document.body) {
+export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
   const panel=document.createElement('section');panel.className='dice-theatre';panel.setAttribute('aria-label','Dice roll');
   panel.innerHTML='<div class="dice-heading"><div><small></small><strong></strong></div><div class="dice-heading-actions"><button type="button" class="dice-skip" aria-label="Skip animation" title="Skip animation">Skip</button><button type="button" class="dice-reaction" aria-label="Use a reaction" title="Pause after this roll to use a reaction" disabled>Reaction</button></div></div><div class="dice-reaction-panel" hidden></div><canvas aria-hidden="true"></canvas><div class="dice-tallies" aria-live="polite"></div>';
   let canvas=panel.querySelector('canvas');const tallies=panel.querySelector('.dice-tallies');
@@ -70,7 +84,7 @@ export function createDiceTheatre(host = document.body) {
   const reactionButton=panel.querySelector('.dice-reaction');
   const reactionPanel=panel.querySelector('.dice-reaction-panel');
   let frame,finish,active,started,phaseStarted,scene,ctx,attempted=false,generation=0,dice=[],width=1,height=1,duration=0,quiet=false,pace=1,hasMorePending=false;
-  let fallbackTable,viewportInsets={};
+  let viewportInsets={};
   let enabled=true;
   let reactionPaused=false;
   let reactionOffer=null;
@@ -119,6 +133,7 @@ export function createDiceTheatre(host = document.body) {
     panel.classList?.add('reaction-paused');
     setReactionArmed(false);
     reactionButton.disabled=true;
+    if(duration) scene?.settle();
     tally('total');
     cancelAnimationFrame(frame);
     frame=0;
@@ -136,15 +151,34 @@ export function createDiceTheatre(host = document.body) {
     tallies.style.top=resultTop+'px';
     viewportInsets={top:heading.bottom-rect.top+16,bottom:Math.max(16,height-resultTop+20),left:16,right:16};
     if(scene) scene.resize(width,height,viewportInsets);
-    else if(ctx) {const ratio=Math.min(2,devicePixelRatio || 1);canvas.width=width*ratio;canvas.height=height*ratio;ctx.setTransform(ratio,0,0,ratio,0,0);}
+    else if(ctx) {
+      const ratio=Math.min(2,devicePixelRatio || 1);
+      const pixelWidth=Math.floor(width*ratio),pixelHeight=Math.floor(height*ratio);
+      if(canvas.width!==pixelWidth) canvas.width=pixelWidth;
+      if(canvas.height!==pixelHeight) canvas.height=pixelHeight;
+      ctx.setTransform(ratio,0,0,ratio,0,0);
+      ctx.clearRect(0,0,width,height);
+      const supported=dice.filter(die=>diceModel(die.faces));
+      const table=diceTable(supported.length,width,height,viewportInsets);
+      const view=diceCamera(width,height,table,viewportInsets),{columns,rows,radius}=table;
+      supported.forEach((die,i)=>fallbackDie(ctx,die,
+        width/2+((i%columns-(columns-1)/2)*radius*2.7-view.x)*view.scale,
+        height/2+((Math.floor(i/columns)-(rows-1)/2)*radius*2.7-view.z)*view.scale,radius*view.scale));
+    }
   }
 
   function tally(phase) {
-    if(panel.dataset.phase===phase) return;panel.dataset.phase=phase;
+    const previous=panel.dataset.phase;
+    if(previous===phase) return;
+    panel.dataset.phase=phase;
+    if(previous) {
+      if(previous==='rolling') for(const natural of tallies.querySelectorAll('.dice-natural')) natural.textContent=natural.dataset.value;
+      return;
+    }
     tallies.innerHTML=active.rolls.slice(0,6).map(roll=>{
       const base=roll.kept ?? roll.base ?? roll.dice.reduce((sum,die)=>sum+(die.discarded ? 0 : die.value*(die.sign ?? 1)),0),modifier=roll.total-base;
       return `<div class="dice-tally"><small>${escape(roll.label || 'Roll')} · <b class="dice-types">${escape(diceNotation(roll))}</b>${roll.advantage ? ' · advantage' : roll.disadvantage ? ' · disadvantage' : ''}</small>
-        <div><span class="dice-natural">${phase==='rolling' ? '…' : base}</span>
+        <div><span class="dice-natural" data-value="${escape(base)}">${phase==='rolling' ? '…' : escape(base)}</span>
         <span class="dice-modifier">${modifier<0 ? '−' : '+'} ${Math.abs(modifier)}</span><span class="dice-equals">=</span>
         <strong class="dice-total">${roll.total}</strong></div><span class="dice-formula">${escape(roll.breakdown)}</span></div>`;
     }).join('')+(active.rolls.length>6 ? '<small class="dice-overflow">More rolls are recorded in the combat log.</small>' : '')+
@@ -154,17 +188,8 @@ export function createDiceTheatre(host = document.body) {
   function animate(now) {
     if(!active || reactionPaused) return;
     const elapsed=Math.max(0,now-started);
-    if(scene) scene.draw(elapsed/pace);
-    else if(ctx) {
-      ctx.clearRect(0,0,width,height);
-      const supported=dice.filter(die=>diceModel(die.faces));
-      fallbackTable=diceTable(supported.length,width,height,viewportInsets);
-      const view=diceCamera(width,height,fallbackTable,viewportInsets),{columns,rows,radius}=fallbackTable;
-      supported.forEach((die,i)=>fallbackDie(ctx,die,
-        width/2+((i%columns-(columns-1)/2)*radius*2.7-view.x)*view.scale,
-        height/2+((Math.floor(i/columns)-(rows-1)/2)*radius*2.7-view.z)*view.scale,radius*view.scale));
-    }
     const phase=panel.dataset.phase;
+    if(scene && !quiet && phase==='rolling') scene.draw(Math.min(elapsed,duration)/pace);
     const party=active.side==='party';
     const naturalWait=party ? 220 : 160;
     const modifierWait=party ? 250 : 180;
@@ -191,6 +216,9 @@ export function createDiceTheatre(host = document.body) {
   }
 
   async function begin(token) {
+    resize();
+    quiet=!enabled || reduced.matches || !dice.some(die=>diceModel(die.faces));
+    const planned=!quiet && !ctx && prepareDicePhysics(dice,{width,height,insets:viewportInsets});
     if(!attempted) {
       try {
         const {createDiceScene}=await loadRenderer();if(token!==generation) return;
@@ -199,10 +227,17 @@ export function createDiceTheatre(host = document.body) {
         if(token!==generation) return;attempted=true;
         const replacement=canvas.cloneNode();canvas.replaceWith(replacement);canvas=replacement;ctx=canvas.getContext('2d');canvas.dataset.renderer='canvas';canvas.dataset.projection='orthographic-overhead';
       }
+      resize();
     }
     if(token!==generation || !active) return;
-    quiet=!enabled || reduced.matches || !scene || !dice.some(die=>diceModel(die.faces));resize();
-    try {pace=active.side==='party' ? 1.05 : 0.95;duration=(scene ? scene.prepare(dice,quiet,playDiceClatter) : 0)*pace;}
+    const solution=scene && planned ? await planned : undefined;
+    if(token!==generation || !active) return;
+    quiet ||= !scene;
+    try {
+      pace=active.side==='party' ? 1.05 : 0.95;
+      duration=(scene ? scene.prepare(dice,quiet,playDiceClatter,solution) : 0)*pace;
+      if(duration && panel.dataset.phase==='total') scene.settle();
+    }
     catch {
       scene?.dispose();scene=undefined;quiet=true;duration=0;
       const replacement=canvas.cloneNode();canvas.replaceWith(replacement);canvas=replacement;ctx=canvas.getContext('2d');canvas.dataset.renderer='canvas';canvas.dataset.projection='orthographic-overhead';resize();
@@ -223,18 +258,29 @@ export function createDiceTheatre(host = document.body) {
       if(!active || reactionPaused) return;
       hasMorePending=true;
       if(panel.dataset.phase==='total') finishNow();
-      else if(panel.dataset.phase) tally('total');
+      else if(panel.dataset.phase) {
+        if(duration) scene?.settle();
+        tally('total');
+        phaseStarted=performance.now();
+      }
     },
-    play(event,done,hasMore=false,{reaction=null,onReaction=null}={}) {
-      stop();active=event;finish=done;hasMorePending=Boolean(hasMore);
+    play(event,done,hasMore=false,{reaction=null,onReaction=null,preview=false}={}) {
+      stop();active=event;finish=done;hasMorePending=Boolean(hasMore);duration=0;
       panel.querySelector('.dice-heading small').textContent=event.name;panel.querySelector('.dice-heading strong').textContent=event.action;
+      const skipLabel=preview ? 'Close dice preview' : 'Skip animation';
+      skipButton.textContent=preview ? 'Close' : 'Skip';
+      skipButton.setAttribute('aria-label',skipLabel);skipButton.title=skipLabel;
       delete panel.dataset.phase;host.append(panel);
-      dice=visualDice(event.rolls);
+      const preference=readDiceStyle();
+      const styles=event.rolls.map(roll=>resolveDiceStyle(preference,
+        preference==='class' ? actorForStyle?.(roll.diceActor ?? event.actor) : null));
+      dice=visualDice(event.rolls).map(die=>({...die,style:styles[die.group]}));
       const count=event.rolls.reduce((sum,roll)=>sum+(roll.diceCount ?? roll.dice.length),0);
       panel.querySelector('canvas').setAttribute('aria-label',dice.length<count ? `Showing ${dice.length} of ${count} dice; full results are in the combat log.` : 'Recorded dice');
       reactionOffer=reaction;
       onReactionRequest=onReaction;
       setReactionArmed(Boolean(reaction));
+      reactionButton.hidden=preview;
       tally('rolling');begin(generation);
     },
     showReactionChoices(html) {

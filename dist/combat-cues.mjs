@@ -6,6 +6,7 @@ import {tokenRadius} from "./actor-space.mjs";
 import {cellCenter} from "./map-grid.mjs";
 import {createDiceTheatre} from "./dice-theatre.mjs";
 import {fogOfWarEnabled} from "./game-settings.mjs";
+import {waitsForImpact} from './health-presentation.mjs';
 import {createSpellVisuals} from './spell-visuals.mjs';
 import {createZoneVisuals} from './zone-visuals.mjs';
 
@@ -40,7 +41,7 @@ function groupActions(events, sight,fogEnabled) {
     const visible=event.visible;
     const previous = cues.at(-1);
     if (event.kind === "initiative" && previous?.kind === "initiative") {
-      const named=entry=>(entry.rolls ?? []).map(roll=>({...roll,label:entry.name+" · Initiative"}));
+      const named=entry=>(entry.rolls ?? []).map(roll=>({...roll,diceActor:entry.actor,label:entry.name+" · Initiative"}));
       cues[cues.length-1]={...previous,name:"Party",action:"Initiative",rolls:[...(previous.partyInitiative ? previous.rolls : named(previous)),...named(event)],
         partyInitiative:true,partyEvents:[...(previous.partyEvents ?? [previous]),event]};
       continue;
@@ -133,23 +134,29 @@ export function createCombatCues({skipDice = false} = {}) {
   feed.className="game-event-feed";
   feed.setAttribute("role","log");
   feed.setAttribute("aria-label","Action messages");
-  const dice=createDiceTheatre();
+  const dice=createDiceTheatre(undefined,{actorForStyle:id=>view?.battle?.actors?.find(actor=>actor.id===id)});
   let scope;
   let cursor = 0;
   let queue = [];
   let isRolling = false;
   let reactionHold = false;
   let inFlight = 0;
+  let generation = 0;
   let nextSlot = 0;
   let wakeTimer = 0;
   let view;
   const spellVisuals=createSpellVisuals(()=>view);
   const zoneVisuals=createZoneVisuals(()=>view);
-  const damageEffects=createDamageEffects(()=>view);
+  const damageEffects=createDamageEffects(()=>view, notifySettled);
   const activeCues = [];
+  const impactAnimations = new Set();
 
   const hasDice = event => Boolean(event?.rolls?.some(roll => roll.dice?.length) && (event.kind !== "initiative" || event.side === "party"));
   const backlogDepth = () => queue.length + inFlight + (isRolling ? 1 : 0);
+  const settled = () => !queue.length && !isRolling && !inFlight && !spellVisuals.active && !damageEffects.active && !impactAnimations.size;
+  function notifySettled() {
+    if (settled()) view?.onSettled?.();
+  }
   function scheduleProcess(delay=0) {
     clearTimeout(wakeTimer);
     wakeTimer = setTimeout(() => { wakeTimer = 0; processQueue(); }, Math.max(0, delay));
@@ -160,6 +167,7 @@ export function createCombatCues({skipDice = false} = {}) {
   }
 
   function appendFeed(events, pending=false) {
+    if (!events.length) return;
     const scroller=feed.closest('.game-event-body');
     const following=scroller && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<24;
     for (const event of events) {
@@ -168,12 +176,12 @@ export function createCombatCues({skipDice = false} = {}) {
       if(movementEvent(event)) for(const line of feed.children) if(line.dataset.kind==='move' && line.dataset.actor===event.actor) line.remove();
       const item=Array.from(feed.children).find(item=>item.dataset.event===String(event.id)) ?? document.createElement("div");
       item.className="game-event-line";
-      item.dataset.event=event.id;
+      item.dataset.event=String(event.id);
       item.dataset.kind=movementEvent(event) ? 'move' : event.kind ?? '';item.dataset.actor=event.actor;
       const heading=document.createElement("strong"),message=document.createElement("span");
       heading.textContent=visible.name+" · "+visible.action;
       const roll=visible.rolls?.find(roll=>roll.kept != null) ?? visible.rolls?.[0];
-      message.textContent=pending && visible.rolls?.some(roll=>roll.dice?.length) ? "Rolling…" : [visible.outcome,roll ? roll.breakdown+" = "+roll.total : "",
+      message.textContent=pending && (waitsForImpact(visible) || hasDice(visible)) ? "Resolving…" : [visible.outcome,roll ? roll.breakdown+" = "+roll.total : "",
         visible.messages?.at(-1) ?? (visible.damage ? visible.damage.damage+" damage" : "")].filter(Boolean).join(" · ");
       item.replaceChildren(heading,message);if(!item.parentElement) feed.append(item);
     }
@@ -191,9 +199,9 @@ export function createCombatCues({skipDice = false} = {}) {
     place();
   }
 
-  function placeImpacts() {
-    if (!view) return;
-    const grid = view.grid.getBoundingClientRect(), origin = view.layer.getBoundingClientRect();
+  function placeImpacts(origin) {
+    if (!activeCues.some(cue=>cue.impacts.length)) return;
+    const grid = view.grid.getBoundingClientRect();
     const byActor = new Map();
     for (const cue of activeCues) {
       for (const entry of cue.impacts) {
@@ -247,14 +255,10 @@ export function createCombatCues({skipDice = false} = {}) {
     // Keeps messages off token damage/death floats and avoids scatter-dodge placement.
     const railMax = Math.min(238, Math.max(160, board.width * 0.34));
     let cursorY = board.top + gap;
-    const ordered = [...activeCues].sort((a, b) => b.revealedAt - a.revealedAt);
+    const ordered = [...activeCues].sort((a, b) => b.revealedAt - a.revealedAt)
+      .map(({element})=>({bubble:element,width:Math.min(element.offsetWidth || railMax,railMax),height:element.offsetHeight || 80}));
 
-    for (const cue of ordered) {
-      const bubble = cue.element;
-      bubble.dataset.layout = "rail";
-      bubble.dataset.point = "";
-      const width = Math.min(bubble.offsetWidth || railMax, railMax);
-      const height = bubble.offsetHeight || 80;
+    for (const {bubble,width,height} of ordered) {
       const left = board.right - width - gap;
       // Prefer hiding overflow over collapsing messages onto the same spot.
       if (cursorY + height > board.bottom - gap) {
@@ -270,7 +274,7 @@ export function createCombatCues({skipDice = false} = {}) {
       cursorY += height + gap;
     }
 
-    placeImpacts();
+    placeImpacts(origin);
   }
 
   function reveal(event, pace=resolvePace(1)) {
@@ -286,6 +290,7 @@ export function createCombatCues({skipDice = false} = {}) {
     bubble.dataset.side = event.side ?? "hostile";
     bubble.dataset.outcome = event.outcome ?? event.kind ?? "action";
     bubble.dataset.eventId = String(event.id);
+    bubble.dataset.layout = "rail";
 
     const visibleImpacts=(event.impacts??[]).filter(impact=>!view.fogEnabled||view.sight.has(keyAt(impact.x,impact.y)));
     damageEffects.play(visibleImpacts);
@@ -329,6 +334,16 @@ export function createCombatCues({skipDice = false} = {}) {
     activeCues.push(cue);
     cue.timer = setTimeout(() => dismissCue(cue), Math.max(500, cueDuration(event) * pace.cueScale));
     place();
+    for (const {element} of impacts) {
+      for (const animation of element.getAnimations?.() ?? []) {
+        if (!animation.finished) continue;
+        impactAnimations.add(animation);
+        const done = () => {
+          if (impactAnimations.delete(animation)) notifySettled();
+        };
+        animation.finished.then(done,done);
+      }
+    }
   }
 
   function releaseFlight() {
@@ -338,18 +353,21 @@ export function createCombatCues({skipDice = false} = {}) {
 
   function resolveOne(event) {
     const pace = resolvePace(backlogDepth());
+    const cycle = generation;
     let settled = false;
     const finish = () => {
-      if (settled) return;
+      if (settled || cycle !== generation) return;
       settled = true;
       reveal(event, pace);
       releaseFlight();
     };
-    // Solo: wait for FX. Backlog: reveal on the early timer OR when FX ends first (incl. no-visual sync).
+    // Keep health and impact feedback behind its animation even in overlapping turns.
     spellVisuals.play(event, () => {
-      if (pace.revealAfter == null || !settled) finish();
+      if (cycle !== generation) return;
+      if (settled) notifySettled();
+      else finish();
     }, {durationScale: pace.fxScale});
-    if (pace.revealAfter != null && !settled) setTimeout(finish, pace.revealAfter);
+    if (!waitsForImpact(event) && pace.revealAfter != null && !settled) setTimeout(finish, pace.revealAfter);
   }
 
   function launchResolve(batch) {
@@ -361,16 +379,20 @@ export function createCombatCues({skipDice = false} = {}) {
     const pace = resolvePace(queue.length + inFlight + batch.length);
     nextSlot = performance.now() + pace.stagger;
     scheduleProcess(pace.stagger);
+    const cycle = generation;
+    inFlight += batch.length;
     batch.forEach((event, index) => {
-      inFlight++;
       const offset = index * Math.min(70, Math.round(pace.stagger * 0.45));
-      if (offset) setTimeout(() => resolveOne(event), offset);
+      if (offset) setTimeout(() => { if (cycle === generation) resolveOne(event); }, offset);
       else resolveOne(event);
     });
   }
 
   function processQueue() {
-    if (!view || !queue.length) return;
+    if (!view || !queue.length) {
+      notifySettled();
+      return;
+    }
     if (isRolling) {
       if (!reactionHold && queue.some(hasDice)) dice.expedite();
       return;
@@ -388,9 +410,8 @@ export function createCombatCues({skipDice = false} = {}) {
       return;
     }
 
-    // When dice FX are off (user toggle) or preview forces skip, go straight to cast videos.
-    // Preview uses skipDice so it never mutates the player's wayfarer-dice-fx preference.
-    if (skipDice || !dice.enabled || !hasDice(next)) {
+    // Keep reaction rolls interactive, even during a crowded enemy turn.
+    if (skipDice || !dice.enabled || !hasDice(next) || next.compactDice && !reactionAvailable(next)) {
       launchResolve([queue.shift()]);
       return;
     }
@@ -415,7 +436,9 @@ export function createCombatCues({skipDice = false} = {}) {
       impacts: batch.flatMap(e => e.impacts ?? []),
     };
     const reaction = reactionAvailable(offerEvent) ? {batch, event: offerEvent} : null;
+    const cycle = generation;
     const finishRoll = () => {
+      if (cycle !== generation) return;
       reactionHold = false;
       isRolling = false;
       launchResolve(batch);
@@ -437,11 +460,13 @@ export function createCombatCues({skipDice = false} = {}) {
   }
 
   function reset() {
+    generation++;
     clearTimeout(wakeTimer);
     wakeTimer = 0;
     spellVisuals.stop();
     zoneVisuals.reset();
     damageEffects.reset();
+    impactAnimations.clear();
     queue = [];
     isRolling = false;
     reactionHold = false;
@@ -483,11 +508,16 @@ export function createCombatCues({skipDice = false} = {}) {
         const fresh=events.filter(event=>event.id>cursor && allowed(event));
         appendFeed(fresh,true);
         const grouped=groupActions(fresh.filter(event=>!movementEvent(event)),view.sight,view.fogEnabled);
+        const hostileRolls=grouped.filter(event=>event.side==='hostile' && hasDice(event));
+        if (hostileRolls.length>=4) for (const event of hostileRolls) event.compactDice=true;
         const queued=new Set(grouped.flatMap(event=>(event.partyEvents ?? [event]).map(entry=>entry.id)));
-        for(const event of fresh) if(!queued.has(event.id)) view.onReveal?.(event);
+        const immediate=fresh.filter(event=>!queued.has(event.id));
+        appendFeed(immediate.filter(event=>waitsForImpact(event) || hasDice(event)));
+        for(const event of immediate) view.onReveal?.(event);
         const wasIdle = !queue.length && !inFlight && !isRolling;
         queue.push(...grouped);
         const dropped=queue.splice(0,Math.max(0,queue.length-16));
+        appendFeed(dropped.flatMap(event=>event.partyEvents ?? [event]));
         for(const event of dropped) view.onReveal?.(event);
         cursor = latest;
         // A new burst after the queue drains should not inherit the previous stagger slot.
@@ -507,6 +537,7 @@ export function createCombatCues({skipDice = false} = {}) {
         }
         place();
       }
+      notifySettled();
     },
     /**
      * Queue a single authored roll (e.g. /roll from chat) through the normal cue
@@ -548,6 +579,13 @@ export function createCombatCues({skipDice = false} = {}) {
       }
     },
     place,
+    previewDice(actor) {
+      if (dice.isPlaying || !settled()) return;
+      dice.play({
+        actor, name:"Dice", action:"Preview", side:"party",
+        rolls:[{dice:[{faces:20,value:16},{faces:12,value:8},{faces:8,value:5}],total:29,breakdown:"16 + 8 + 5"}],
+      },undefined,false,{preview:true});
+    },
     aimPreview(preview) { zoneVisuals.aimPreview(preview); },
     reset,
     get diceEnabled() {return !skipDice && dice.enabled;},

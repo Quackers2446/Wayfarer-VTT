@@ -144,6 +144,18 @@ try {
   if (!patchGameScreen(root, restored.content)) throw new Error('restore patch returned false');
   if (root.querySelector('.game-defeated')) throw new Error('defeated panel did not clear');
 
+  const camp = { ...base, restOpen: true, restContent: '<div data-camp="1"><input type="checkbox" id="rest-confirm" checked></div>' };
+  const rest = document.createElement('template');
+  rest.innerHTML = gameScreen(camp);
+  if (!patchGameScreen(root, rest.content)) throw new Error('rest panel did not open');
+  const restCheck = root.querySelector('#rest-confirm');
+  restCheck.focus();
+  rest.innerHTML = gameScreen({ ...camp, saveStatus: 'Offline' });
+  if (!patchGameScreen(root, rest.content)) throw new Error('rest patch returned false');
+  if (root.querySelector('#rest-confirm') !== restCheck || !restCheck.checked || document.activeElement !== restCheck) {
+    throw new Error('an unrelated room update interrupted rest confirmation');
+  }
+
   document.title = 'SOFT_RENDER_OK';
 } catch (error) {
   fail(error.message);

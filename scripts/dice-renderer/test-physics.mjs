@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {simulateThrow} from './scene.mjs';
+import {prepareThrow} from './dice-physics.mjs';
 import {multiplyQuaternion,rotateVector} from '../../dist/dice-geometry.mjs';
 let seed=12345;const random=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)/4294967296);
 const values=[4,6,8,10,12,20].flatMap(faces=>Array.from({length:faces},(_,i)=>({faces,value:i+1,group:0})));
@@ -21,4 +22,9 @@ for(const die of dice) {
  assert.equal(upper.value,die.value);
  assert.ok(die.body.position.y>=0);
 }
+const transfer=prepareThrow(mixed,{random});
+const packed=structuredClone(transfer,{transfer:[transfer.samples.buffer]});
+assert.equal(transfer.samples.byteLength,0,'Worker frames are transferred without another copy');
+assert.deepEqual(packed.dice.map(({faces,value,discarded})=>({faces,value,discarded})),mixed.map(({faces,value,discarded})=>({faces,value,discarded})));
+assert.equal(packed.samples.length,271*mixed.length*7);
 console.log('All d4, d6, d8, d10, d12 and d20 results settle correctly; mixed dice and advantage preserve their original results.');

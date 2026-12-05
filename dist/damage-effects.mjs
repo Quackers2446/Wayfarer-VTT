@@ -34,7 +34,7 @@ export function damageEffectSpecs(impacts) {
   return result;
 }
 
-export function createDamageEffects(getView) {
+export function createDamageEffects(getView, onSettled) {
   const active=new Set();
   function discard(effect){
     clearTimeout(effect.timer);
@@ -87,10 +87,13 @@ export function createDamageEffects(getView) {
         particle.style.setProperty('--damage-particle-delay',(index%3)*36+'ms');
         node.append(particle);
       }
-      const effect={node,impact,start,delay,timer:setTimeout(()=>discard(effect),lifetime+delay)};
+      const effect={node,impact,start,delay,timer:setTimeout(()=>{
+        discard(effect);
+        if (!active.size) onSettled?.();
+      },lifetime+delay)};
       active.add(effect);
     }
     place();
   }
-  return {play,place,reset(){for(const effect of active)discard(effect);}};
+  return {play,place,get active(){return active.size>0;},reset(){for(const effect of active)discard(effect);}};
 }

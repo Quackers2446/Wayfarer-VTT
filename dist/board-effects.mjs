@@ -78,7 +78,7 @@ export function createBoardEffects(paint,{now=stamp,animate=callback=>requestAni
       return {x:motion.x*weight,y:motion.y*weight};
     },
     position(id,position){
-      if(reduce()||stopUntil<=now())return position;
+      if(stopUntil<=now()||reduce())return position;
       if(!frozenPositions.has(id))frozenPositions.set(id,position);
       return frozenPositions.get(id);
     },
