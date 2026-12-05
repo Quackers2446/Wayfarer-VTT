@@ -11,35 +11,103 @@ export function formatPrice(copper) {
   return amount + ' cp';
 }
 
-function rows(offers, action, busy) {
-  return offers.map(offer => `<li class="shop-row">
-    <span><strong>${escape(offer.item.name)}</strong><small>${escape(offer.category)}${offer.item.attunement ? ' · attunement' : ''}</small></span>
-    <span class="shop-row-trade">
-      <input class="shop-qty" type="number" min="1" max="${offer.available??99}" value="1" aria-label="Quantity of ${escape(offer.item.name)}">
-      <button type="button" class="button outline small" data-play="${action}" ${busy?"disabled":""} data-id="${escape(action === 'shop-buy' ? offer.id : offer.key)}">${action === 'shop-buy' ? 'Buy ' + formatPrice(offer.buy) : 'Sell ' + formatPrice(offer.sell)}</button>
-    </span>
-  </li>`).join('');
+function shopQuantity(value, limit) {
+  return Math.max(1, Math.min(limit, Math.trunc(Number(value)) || 1));
+}
+
+const tradeLabel = (verb, name, quantity, total) => verb + ' ' + name + ' × ' + quantity + ' for ' + total;
+
+function shopRow(offer, mode, busy, quantities) {
+  const {name, attunement} = offer.item;
+  const id = mode === 'buy' ? offer.id : offer.key;
+  const key = mode + ':' + id;
+  const price = offer[mode];
+  const limit = offer.available ?? 99;
+  const quantity = shopQuantity(quantities.get(key), limit);
+  const verb = mode === 'buy' ? 'Buy' : 'Sell';
+  const details = [
+    formatPrice(price) + ' each',
+    mode === 'sell' ? offer.owned + ' owned' : attunement ? 'Requires attunement' : '',
+  ].filter(Boolean);
+  return `<li class="shop-row" data-shop-offer="${escape(key)}" data-shop-item="${escape(name)}" data-shop-price="${price}" data-shop-verb="${verb}">
+    <div class="shop-item">
+      <strong>${escape(name)}</strong>
+      <small>${escape(details.join(' · '))}</small>
+    </div>
+    <div class="shop-row-trade">
+      <div class="shop-stepper" role="group" aria-label="Quantity of ${escape(name)}">
+        <button type="button" data-play="shop-step" data-step="-1" aria-label="Decrease quantity of ${escape(name)}"
+          aria-disabled="${quantity===1}" ${busy?'disabled':''}>−</button>
+        <input class="shop-qty" type="number" inputmode="numeric" min="1" max="${limit}" value="${quantity}"
+          aria-label="Quantity of ${escape(name)}" ${busy?'disabled':''}>
+        <button type="button" data-play="shop-step" data-step="1" aria-label="Increase quantity of ${escape(name)}"
+          aria-disabled="${quantity===limit}" ${busy?'disabled':''}>+</button>
+      </div>
+      <button type="button" class="shop-submit" data-play="shop-${mode}" data-id="${escape(id)}" ${busy?'disabled':''}
+        aria-label="${escape(tradeLabel(verb,name,quantity,formatPrice(price*quantity)))}">
+        <span>${verb}</span><span data-shop-total>${escape(formatPrice(price*quantity))}</span>
+      </button>
+    </div>
+  </li>`;
+}
+
+export function updateShopQuantity(row, value, quantities) {
+  const input = row.querySelector('.shop-qty');
+  const limit = Number(input.max);
+  const quantity = shopQuantity(value, limit);
+  const total = formatPrice(Number(row.dataset.shopPrice)*quantity);
+  const submit = row.querySelector('.shop-submit');
+  quantities.set(row.dataset.shopOffer, quantity);
+  input.value = quantity;
+  row.querySelector('[data-step="-1"]').setAttribute('aria-disabled',String(quantity===1));
+  row.querySelector('[data-step="1"]').setAttribute('aria-disabled',String(quantity===limit));
+  submit.querySelector('[data-shop-total]').textContent = total;
+  submit.setAttribute('aria-label',tradeLabel(row.dataset.shopVerb,row.dataset.shopItem,quantity,total));
+  return quantity;
 }
 
 /** Buy/sell ledger for the Yawning Portal quartermaster. */
-export function shopLedger(actor, {busy = false, status = ""} = {}) {
-  const held = formatPrice(copperBalance(actor?.currency));
+export function shopLedger(actor, {mode = 'buy', quantities = new Map(), busy = false, status = ''} = {}) {
   const groups = new Map();
-  for (const offer of shopOffers) {
-    if (!offer.buy) continue;
-    const list = groups.get(offer.category) ?? [];
-    list.push(offer);
-    groups.set(offer.category,list);
+  if (mode === 'buy') {
+    for (const offer of shopOffers) {
+      if (!offer.buy) continue;
+      const group = groups.get(offer.category) ?? [];
+      group.push(offer);
+      groups.set(offer.category,group);
+    }
+  } else {
+    for (const item of actor?.items ?? []) {
+      const offer = resaleOffer(item);
+      const owned = inventoryQuantity(item);
+      if (!offer || !owned) continue;
+      const key = String(item.instanceId ?? item.reference ?? item.name ?? '').toLowerCase();
+      const group = groups.get(offer.category) ?? [];
+      group.push({...offer,key,owned,available:Math.min(99,owned),item});
+      groups.set(offer.category,group);
+    }
   }
-  const stock = [...groups].map(([category,offers]) => `<section><h3>${escape(category)}</h3><ul class="shop-list">${rows(offers,'shop-buy',busy)}</ul></section>`).join('');
-  const sellable = (actor?.items ?? []).flatMap(item => {
-    const offer = resaleOffer(item);
-    const available=Math.min(99,inventoryQuantity(item));
-    return offer && available ? [{...offer,available,key:String(item.instanceId ?? item.reference ?? item.name ?? '').toLowerCase(),item:{...offer.item,name:item.name}}] : [];
-  });
-  const sales = sellable.length ? `<section><h3>Your gear</h3><ul class="shop-list">${rows(sellable,'shop-sell',busy)}</ul></section>`
-    : '<p>Nothing you are carrying has a listed resale price. Equipped, attuned, and unidentified items stay in your pack.</p>';
-  return `<header class="rest-panel-heading"><h2>Quartermaster</h2><button type="button" class="game-button" data-play="shop-close" aria-label="Close the quartermaster">${escape('Close')}</button></header>
-    <p>Balance <strong>${escape(held)}</strong></p><p role="status">${escape(busy?"Saving trade…":status)}</p>
-    ${stock}${sales}`;
+  const sections = [...groups].map(([category,offers]) => `<section class="shop-category">
+    <h3>${escape(category)}</h3>
+    <ul>${offers.map(offer=>shopRow(offer,mode,busy,quantities)).join('')}</ul>
+  </section>`).join('');
+  return `<div class="shop-ledger">
+    <header class="shop-header">
+      <div class="shop-heading">
+        <h2>Quartermaster</h2>
+        <button type="button" class="game-button" data-play="shop-close" aria-label="Close the quartermaster">Close</button>
+      </div>
+      <div class="shop-toolbar">
+        <div class="shop-modes" role="group" aria-label="Trade">
+          <button type="button" data-play="shop-mode" data-id="buy" aria-pressed="${mode==='buy'}">Buy</button>
+          <button type="button" data-play="shop-mode" data-id="sell" aria-pressed="${mode==='sell'}">Sell</button>
+        </div>
+        <div class="shop-balance"><span>Balance</span><strong>${escape(formatPrice(copperBalance(actor?.currency)))}</strong></div>
+      </div>
+      <p class="shop-status" role="status">${escape(busy?'Saving trade…':status)}</p>
+    </header>
+    <div class="shop-catalog">
+      ${sections || '<p class="shop-empty">You’re carrying no gear the quartermaster can buy.</p>'}
+    </div>
+  </div>`;
 }

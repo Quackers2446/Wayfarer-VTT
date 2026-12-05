@@ -64,7 +64,7 @@ function readNumber(data, key, label, min, max) {
   return number;
 }
 
-export function readSheetEdits(data, skills, character) {
+export function readSheetEdits(data, skills, character, {preserveImportedChoices = true} = {}) {
   const result = {};
   for (const [key] of identity) {
     const value = data.get(key)?.trim();
@@ -131,7 +131,7 @@ export function readSheetEdits(data, skills, character) {
     if (!data.has("choice-present-"+choice.id)) continue;
     const selected = [...new Set(data.getAll("feature-choice-"+choice.id))];
     if (!choice.minimum && selected.length > choice.count) {
-      const imported=["spells","prepared"].includes(choice.kind) && !character.sheetEdits?.featureChoices?.[choice.id] &&
+      const imported=preserveImportedChoices && ["spells","prepared"].includes(choice.kind) && !character.sheetEdits?.featureChoices?.[choice.id] &&
         choice.inferred?.length===selected.length && choice.inferred.every(id=>selected.includes(id));
       // Preserve an unresolved imported list while other sheet fields are edited.
       // It remains flagged for review until the player records a legal selection.

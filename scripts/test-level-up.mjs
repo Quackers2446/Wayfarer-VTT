@@ -4,6 +4,7 @@ import {canLevelFromXp,levelUpOffered} from '../dist/campaign-progression.mjs';
 import {planLevelUp,projectLevelOntoActor} from '../dist/character-level-up.mjs';
 import {loadCharacterRules} from '../dist/character-rules.mjs';
 import {loadRules} from '../dist/rules-library.mjs';
+import {readSheetEdits} from '../dist/sheet-editor.mjs';
 import {chroniclePending,compileSessionChronicle,CHRONICLE_GAP_MS,noteEncounterClear} from '../dist/session-recap.mjs';
 
 const fighter = {
@@ -39,6 +40,28 @@ const athlete = planLevelUp(fighter,{advancement:{id:feat.id,featAbilities:['str
 assert.ok(athlete.after.rulesDetails.feats.includes('Athlete'));
 assert.throws(() => planLevelUp(fighter,{hpRoll:0}), /hit die/);
 assert.throws(() => planLevelUp(fighter,{advancement:{id:'asi',first:'str',second:'str'}}), /different abilities|both points/);
+
+const cleric={...fighter,id:'cleric',characterClass:'Cleric',spells:['Guidance','Light','Mending'].map(name=>({name,level:0,prepared:true}))};
+const clericPlan=planLevelUp(cleric);
+const cantrips=clericPlan.choices.find(choice=>choice.id.endsWith('|cantrips'));
+assert.equal(cantrips.selected.length,3);
+assert.equal(cantrips.count,4);
+const added=cantrips.options.filter(option=>!cantrips.selected.includes(option.id)).slice(0,2);
+const choiceForm=selected=>{
+  const form=new FormData();
+  form.set('choice-present-'+cantrips.id,'1');
+  for(const id of selected)form.append('feature-choice-'+cantrips.id,id);
+  return form;
+};
+const readWizardChoices=(selected,plan=clericPlan)=>
+  readSheetEdits(choiceForm(selected),[],plan.after,{preserveImportedChoices:false});
+const four=[...cantrips.selected,added[0].id];
+assert.deepEqual(readWizardChoices(four).featureChoices[cantrips.id],four);
+assert.throws(()=>readWizardChoices([...four,added[1].id]),/Cleric cantrips known allows 4 choices/);
+const imported=planLevelUp({...cleric,spells:[...cleric.spells,...added.map(({name})=>({name,level:0,prepared:true}))]});
+const importedCantrips=imported.choices.find(choice=>choice.id===cantrips.id);
+assert.doesNotThrow(()=>readSheetEdits(choiceForm(importedCantrips.selected),[],imported.after));
+assert.throws(()=>readWizardChoices(importedCantrips.selected,imported),/allows 4 choices/);
 
 const actor = {hp:10,maxHp:28,level:3,slots:{1:{current:1,maximum:2}},aid:0};
 projectLevelOntoActor(actor,{level:4,maxHp:36,slots:{1:{maximum:4}}});

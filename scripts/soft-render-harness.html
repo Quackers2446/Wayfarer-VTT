@@ -34,6 +34,9 @@ try {
   const chatSlot = root.querySelector('.game-chat-slot');
   const voiceSlot = root.querySelector('.game-voice-slot');
   const voiceChannel = root.querySelector('.game-voice-channel-slot');
+  const menu = root.querySelector('.game-top-menu');
+  const audio = menu.querySelector('.game-audio');
+  menu.open = audio.open = true;
   const liveLog = root.querySelector('.game-live-log');
   const completeLog = root.querySelector('.game-complete-log');
   const mapControls = root.querySelector('.map-controls');
@@ -86,6 +89,7 @@ try {
 
   const next = {
     ...base, saveStatus: 'Offline', status: 'ally moved',
+    tableOpen: true, players: [{id:'qa-player', username:'Ada', online:true}],
     logHistory: ['Round 1 begins.', 'Ada advances.', 'Boris strikes.'],
     party: base.party.map((actor) => actor.id === base.party[0].id ? { ...actor, hp: Math.max(1, actor.hp - 1) } : actor),
   };
@@ -107,6 +111,13 @@ try {
   if (root.querySelector('.game-voice-slot') !== voiceSlot || !voiceSlot.querySelector('#voice-marker')) throw new Error('voice slot was lost');
   if (root.querySelector('.game-voice-channel-slot') !== voiceChannel || !voiceChannel.querySelector('#channel-marker')) {
     throw new Error('voice channel was replaced');
+  }
+  if (!menu.isConnected || !audio.isConnected || !menu.open || !audio.open) {
+    throw new Error('soft redraw closed or replaced the menu or audio settings');
+  }
+  const sessions = root.querySelectorAll('.game-top [data-play="game-table"]');
+  if (sessions.length !== 1 || sessions[0].dataset.online !== '1' || sessions[0].getAttribute('aria-pressed') !== 'true') {
+    throw new Error('soft redraw failed to update the single Session menu entry');
   }
   if (root.querySelector('.game-live-log') !== liveLog || !liveLog.querySelector('#feed-marker')) {
     throw new Error('live activity feed was replaced');

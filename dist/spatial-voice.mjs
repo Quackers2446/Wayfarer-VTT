@@ -81,10 +81,15 @@ function rmsLevel(analyser, data) {
 export function createSpatialVoice(sessionId, controller) {
   const root = document.createElement("div");
   root.className = "game-voice";
-  root.setAttribute("aria-label", "Spatial voice");
+  root.innerHTML = `<button type="button" class="game-button" data-voice="toggle-channel" aria-controls="game-voice-channel"><span class="voice-toggle-icon"></span><span class="game-button-label"></span></button>`;
+  const panelToggle = root.querySelector("button");
+  const toggleIcon = panelToggle.querySelector(".voice-toggle-icon");
+  const toggleLabel = panelToggle.querySelector(".game-button-label");
 
   const channel = document.createElement("div");
   channel.className = "game-voice-channel";
+  channel.id = "game-voice-channel";
+  channel.setAttribute("role", "region");
   channel.setAttribute("aria-label", "Voice channel");
 
   const speakingHud = document.createElement("div");
@@ -95,8 +100,9 @@ export function createSpatialVoice(sessionId, controller) {
   const voicePosKey = "wayfarer-voice-widget-pos-v1";
   const voiceHideKey = "wayfarer-voice-widget-hidden-v1";
   let drag = null;
-  // Never auto-open the floating channel on room join — Join lives in the top bar.
+  // Keep the floating channel closed by default.
   let channelHidden = true;
+  let channelMarkup = "";
   try {
     // Only restore an explicit "shown" preference; default stays hidden.
     if (localStorage.getItem(voiceHideKey) === "0") channelHidden = false;
@@ -454,11 +460,12 @@ export function createSpatialVoice(sessionId, controller) {
   function renderChannel(online) {
     channel.hidden = channelHidden;
     if (channelHidden) {
-      channel.innerHTML = "";
+      if (channelMarkup) channel.replaceChildren();
+      channelMarkup = "";
       return;
     }
     const empty = !online.length;
-    channel.innerHTML = `<div class="voice-channel ${joined ? "is-live" : ""}">
+    const markup = `<div class="voice-channel ${joined ? "is-live" : ""}">
       <header class="voice-channel-head" title="Drag to move">
         <span class="voice-channel-title">${icon("headphones", 14)} Voice</span>
         <span class="voice-channel-head-end">
@@ -487,41 +494,38 @@ export function createSpatialVoice(sessionId, controller) {
             : "Relay (TURN) isn’t configured — friends on other networks may not connect."
       }</p>` : ""}
     </div>`;
+    if (markup === channelMarkup) return;
+    const focused = channel.contains(document.activeElement) && document.activeElement.dataset.voice;
+    channel.innerHTML = channelMarkup = markup;
     bindChannelDrag();
     applyChannelPos();
+    if (focused) {
+      const action = channel.querySelector(`[data-voice="${CSS.escape(focused)}"]:enabled`);
+      (action ?? channel.querySelector(".voice-channel-close"))?.focus({preventScroll:true});
+    }
   }
 
   function render() {
-    const online = members.filter((member) => member.online);
-    const showChannelBtn = channelHidden
-      ? `<button type="button" class="game-button" data-voice="show-channel" aria-label="Show voice panel" title="Show voice panel">${icon("headphones", 16)}<span class="game-button-label">Voice</span></button>`
-      : "";
-    if (!joined) {
-      // Always keep a Join entry in the bar so mobile (and hidden-panel) users can find voice.
-      root.innerHTML = `<div class="game-voice-bar">
-        <button type="button" class="game-button game-voice-join" data-voice="join" ${joining ? "disabled" : ""} aria-label="${joining ? "Joining voice" : "Join proximity voice"}" title="Join proximity voice">${icon("mic", 16)}<span class="game-button-label">${joining ? "Joining…" : "Join voice"}</span></button>
-        ${showChannelBtn}
-      </div>`;
-    } else {
-      root.innerHTML = `<div class="game-voice-bar game-voice-live" title="You’re in proximity voice">
-        <span class="game-voice-live-label">${icon("headphones", 14)} In voice</span>
-        <button type="button" class="game-button" data-voice="mute" aria-pressed="${muted || deafened}" aria-label="${muted || deafened ? "Unmute" : "Mute"}" title="${muted || deafened ? "Unmute" : "Mute"}">${icon(muted || deafened ? "micOff" : "mic", 16)}</button>
-        <button type="button" class="game-button" data-voice="deafen" aria-pressed="${deafened}" aria-label="${deafened ? "Undeafen" : "Deafen"}" title="${deafened ? "Undeafen" : "Deafen"}">${icon(deafened ? "deafOff" : "headphones", 16)}</button>
-        <button type="button" class="game-button" data-voice="leave" aria-label="Leave voice" title="Leave voice">${icon("phoneOff", 16)}</button>
-        ${showChannelBtn}
-      </div>`;
+    const label = joined ? deafened ? "Voice deafened" : muted ? "Voice muted" : "In voice"
+      : joining ? "Joining voice…" : "Voice";
+    const glyph = joined ? deafened ? "deafOff" : muted ? "micOff" : "mic" : "headphones";
+    if (toggleIcon.dataset.icon !== glyph) {
+      toggleIcon.innerHTML = icon(glyph, 16);
+      toggleIcon.dataset.icon = glyph;
     }
-    renderChannel(online);
+    toggleLabel.textContent = label;
+    panelToggle.setAttribute("aria-label", label);
+    panelToggle.setAttribute("aria-expanded", String(!channelHidden));
+    panelToggle.title = label;
+    panelToggle.classList.toggle("is-joined", joined);
+    renderChannel(members.filter((member) => member.online));
     paintSpeaking();
   }
 
-  function openVoicePanel() {
-    setChannelHidden(false);
+  function toggleVoicePanel(hidden) {
+    setChannelHidden(hidden);
     render();
-    void poll();
-    try {
-      channel.scrollIntoView?.({block: "nearest", inline: "nearest"});
-    } catch {}
+    if (!hidden) void poll();
   }
 
   let liveChannel = null;
@@ -1319,10 +1323,11 @@ export function createSpatialVoice(sessionId, controller) {
     if (action === "join") void join();
     else if (action === "leave") void leave();
     else if (action === "hide-channel") {
-      setChannelHidden(true);
-      render();
-    } else if (action === "show-channel") {
-      openVoicePanel();
+      toggleVoicePanel(true);
+      panelToggle.focus({preventScroll:true});
+    } else if (action === "toggle-channel") {
+      toggleVoicePanel(!channelHidden);
+      if (!channelHidden) channel.querySelector(".voice-channel-actions button:enabled")?.focus({preventScroll:true});
     } else if (action === "mute") {
       muted = !(muted || deafened) ? true : false;
       if (!muted) deafened = false;
@@ -1350,7 +1355,6 @@ export function createSpatialVoice(sessionId, controller) {
     element: root,
     get isJoined() {return joined;},
     get members() {return members;},
-    openPanel: openVoicePanel,
     attachLive,
     applyLiveVoice,
     mount(slot) {

@@ -203,6 +203,15 @@ export const modifier = (score) => score == null ? null : Math.floor((score - 10
 export const hasFeature = (actor,name) => actor.classRules?.edition === "2014" && actor.classRules.traits.includes(name);
 export const condition = (actor,name) => actor?.conditions?.find((effect) => effect.name === name);
 export const incapacitated = (actor) => modsOf(actor).incapacitated;
+const SPECTRAL_SUMMON = /(^|\|)spiritual weapon$/i;
+/** Spiritual Weapon is a spectral force: enemies cannot target it and it needs a conscious caster. */
+export const isSpectralSummon = (actor) => Boolean(actor &&
+  (actor.spectralWeapon || SPECTRAL_SUMMON.test(String(actor.summonSpell ?? ""))));
+export const spectralSummonBlocked = (battle, actor) => {
+  if (!isSpectralSummon(actor)) return false;
+  const owner = battle?.actors?.find((entry) => entry.id === actor.summoner);
+  return !owner || !actorIsUp(owner) || incapacitated(owner);
+};
 
 export function movementGroup(battle) {
   const first=initiativeActor(battle);
@@ -926,6 +935,7 @@ function reactionWeapons(actor) {
 }
 
 export function threatensOpportunity(battle, mover, foe, from, to, map) {
+  if (mover.untargetable || foe.untargetable || isSpectralSummon(mover) || isSpectralSummon(foe)) return false;
   const foes = foe.side !== mover.side || isPvpCombat(battle) && !sameParty(foe, mover);
   if (!foes || foe.side === "neutral" || foe.escaped || foe.surrendered ||
       (foe.sceneKey ?? map?.key) !== (mover.sceneKey ?? map?.key) ||
@@ -1482,6 +1492,17 @@ export function deathSave(battle, actor, random = Math.random) {
   return withActionEvent(battle,actor,{action:"Death saving throw",kind:"save"},() => resolveDeathSave(battle,actor,random));
 }
 
+/**
+ * A death save normally uses the whole turn: a character still at 0 HP (or dead/stable)
+ * has nothing else to do. A natural 20 restores 1 HP, so leave that turn open.
+ * @returns {boolean} true when the turn was ended.
+ */
+export function finishDeathSaveTurn(battle, actor, random = Math.random) {
+  if (!battle?.round || !actor || currentActor(battle)?.id !== actor.id || (actor.hp > 0 && !actor.dead)) return false;
+  endTurn(battle, random, actor);
+  return true;
+}
+
 export function recoverDownedCharacter(battle, actor, {assisted = false, random = Math.random} = {}) {
   if (battle.round || actor.dead || actor.hp!==0 || !actor.resolveDeath) error("This character cannot recover right now.");
   if (!actor.stable && !assisted) return withActionEvent(battle,actor,{action:"Death saving throw",kind:"save"},
@@ -1522,6 +1543,7 @@ function validTarget(attacker, target, allowDown = true) {
   if (!occupies(attacker) || !target || target.dead || target.escaped || target.x==null || target.y==null || (!allowDown && !actorIsUp(target))) {
     error("Choose a target on the grid.");
   }
+  if (target.untargetable || isSpectralSummon(target)) error(target.name + " cannot be targeted.");
 }
 
 export function recordDamage(battle, target, amount, type, breakdown, critical = false, random = Math.random, source, properties = {}) {
@@ -1732,6 +1754,7 @@ export function attacksLeft(battle,actor) {
 }
 
 export function weaponTurnReason(battle,actor,weapon) {
+  if (spectralSummonBlocked(battle, actor)) return "The caster is unconscious; the spiritual weapon cannot attack.";
   const stormReason=stormWeaponReason(actor,weapon ?? {});
   if (stormReason) return stormReason;
   const budget = turnView(battle,actor);
@@ -1750,6 +1773,7 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   const opening=!battle.round && actorIsUp(attacker) && !incapacitated(attacker) &&
     !target?.dead && canProvokeKennel(attacker,target) && !options.bonusStrike;
   if (!opening) assertTurn(battle,attacker);
+  if (spectralSummonBlocked(battle, attacker)) error("The caster is unconscious; the spiritual weapon cannot attack.");
   validTarget(attacker, target);
   if (attacker.id === target.id) error("Choose a different target.");
   if (charmedBy(attacker,target)) error("This character is charmed by the target.");

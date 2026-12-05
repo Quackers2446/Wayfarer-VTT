@@ -50,23 +50,12 @@ Route tactical pings and aim ghosts through RoomSync WebSockets with zero D1 wri
 
 ---
 
-## 3. Safe Movement Undo
-Eliminate grid-VTT misclick tilt without breaking rules integrity:
-* Keep a lightweight `lastMoveUndo` hint locally and enough evidence in the bounded command receipt to validate the inverse move. Submit undo as a revisioned command so eligibility is checked against current committed state.
-* Allow a single-click **Undo Move** (restoring position and movement budget) **only if**:
-  1. No new fog cells were revealed,
-  2. No trap, trigger, or opportunity attack fired,
-  3. No dice were rolled and no subsequent action occurred, and
-  4. It is still the same turn.
-
----
-
-## 4. Canvas Rendering (`dist/grid-view.mjs`)
+## 3. Canvas Rendering (`dist/grid-view.mjs`)
 * Draw movement paths, OA warning arcs, cover badges, ally aim ghosts, and ping ripples strictly on the **token/overlay canvas layer**—never invalidating the pre-rendered scenery or fog canvases.
 * Enforce a 3-second static timeout for pings and zero idle `requestAnimationFrame` loops when no ping/ghost is active.
 
 ---
 
-## 5. Verification
-* `scripts/test-tactical-preview.mjs`: Verify OA threat detection (reach, Disengage, Large footprints), cover tiers from destination cells, hit/crit probability math (normal, advantage, disadvantage, Bless/Bane), and Safe Movement Undo eligibility guards.
+## 4. Verification
+* `scripts/test-tactical-preview.mjs`: Verify OA threat detection (reach, Disengage, Large footprints), cover tiers from destination cells, hit/crit probability math (normal, advantage, disadvantage, Bless/Bane).
 * Test six-player pings and ghosts across parties and tavern floors, visibility changing during an aim, invalidated previews after remote actions, and zero D1 writes for ephemeral messages. Capture comparable desktop and mobile hover measurements using `PERF_BASELINE.md` and check the 20 ms p95 target.

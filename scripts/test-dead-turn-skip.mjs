@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {makeActor, newBattle, startInitiative, currentActor, endTurn, canTakeTurn, deathSave} from '../dist/combat.mjs';
+import {makeActor, newBattle, startInitiative, currentActor, endTurn, canTakeTurn, deathSave, finishDeathSaveTurn} from '../dist/combat.mjs';
 import {enemyTurnPending, runEnemyTurns} from '../dist/enemy-turn.mjs';
 
 const map = {cols: 40, rows: 20, width: 2800, height: 1400, size: 70, offsetX: 0, offsetY: 0, regions: []};
@@ -27,12 +27,30 @@ function fixture() {
   hero.failures = 2;
   deathSave(battle, hero, () => 0.01); // kept 1
   assert.equal(hero.dead, true, 'failed death save marks the character dead');
-  assert.equal(canTakeTurn(battle, hero), false, 'dead characters leave the shared turn group');
-  assert.equal(enemyTurnPending(battle), true, 'dead cursor is treated as an auto-advance turn');
-  // endTurn must be allowed so the cursor can move on.
-  endTurn(battle, () => .5, hero);
+  assert.equal(finishDeathSaveTurn(battle, hero), true, 'a lethal save finishes the turn automatically');
   assert.equal(currentActor(battle), ally, 'initiative advances to the living ally');
   assert.equal(canTakeTurn(battle, ally), true);
+}
+
+// A normal failed death save also finishes the turn; only a natural 20 leaves it open.
+{
+  const {battle, hero, ally} = fixture();
+  deathSave(battle, hero, () => .5); // 11 → success, still at 0 HP
+  assert.equal(hero.successes, 1);
+  assert.equal(finishDeathSaveTurn(battle, hero), true, 'a still-downed character ends their turn');
+  assert.equal(currentActor(battle), ally);
+
+  const {battle: stableBattle, hero: stable} = fixture();
+  stable.successes = 2;
+  deathSave(stableBattle, stable, () => .5); // third success → stable at 0 HP
+  assert.equal(stable.stable, true);
+  assert.equal(finishDeathSaveTurn(stableBattle, stable), true, 'stabilizing still uses the turn');
+
+  const {battle: revivedBattle, hero: revived} = fixture();
+  deathSave(revivedBattle, revived, () => .99); // natural 20 → 1 HP
+  assert.equal(revived.hp, 1, 'a natural 20 restores 1 HP');
+  assert.equal(finishDeathSaveTurn(revivedBattle, revived), false, 'a revived character keeps their turn');
+  assert.equal(currentActor(revivedBattle), revived);
 }
 
 // Reload-style stale state: dead lead already on the cursor, living ally far away.

@@ -428,7 +428,7 @@ assert.equal(takeover.status,200,await takeover.text());
 console.log('Room commits enforce concurrent speaker claims, speaker-only choices, and offline takeover.');
 
 
-const undoRoom=crypto.randomUUID(), undoPath='/api/sessions/'+undoRoom;
+const movementRoom=crypto.randomUUID(), movementPath='/api/sessions/'+movementRoom;
 const walker=makeActor({id:'walker',name:'Walker',side:'party',hp:12,maxHp:12,x:2,y:2,
   absoluteAltitudeFt:0,sceneKey:trainingMap.key});
 const sentry=makeActor({id:'sentry',name:'Sentry',hp:12,maxHp:12,x:9,y:7,sceneKey:trainingMap.key});
@@ -437,52 +437,30 @@ const initialMove=commitRoomState(null,trainingMap,{
   controllers:{walker:initiator.id},
 });
 sqlite.prepare('INSERT INTO game_sessions (id,map,state) VALUES (?,?,?)')
-  .run(undoRoom,JSON.stringify(trainingMap),JSON.stringify(initialMove));
+  .run(movementRoom,JSON.stringify(trainingMap),JSON.stringify(initialMove));
 cookies.set('__Host-wayfarer-account',initiator.token);
 
-async function walkTo(x,revision) {
-  const snapshot=await (await api(undoPath)).json();
-  const battle=structuredClone(snapshot.state.battle);
-  moveToken(battle,battle.actors[0],x,2,trainingMap);
-  const next=commitRoomState(snapshot.state,trainingMap,battle);
-  const command=createMoveCommand('walker',x,2);
-  const saved=await api(undoPath,'PUT',{controller:initiator.id,state:next,revision,command});
-  assert.equal(saved.status,200,await saved.clone().text());
-  assert.ok((await saved.json()).ack.undo,'an eligible move records a bounded inverse');
-  return {next,command};
+const walkedBattle=structuredClone(initialMove.battle);
+moveToken(walkedBattle,walkedBattle.actors[0],3,2,trainingMap);
+const walkedState=commitRoomState(initialMove,trainingMap,walkedBattle);
+const moveCommand=createMoveCommand('walker',3,2);
+const moveRequest={controller:initiator.id,state:walkedState,revision:0,command:moveCommand};
+const moveResponse=await api(movementPath,'PUT',moveRequest);
+assert.equal(moveResponse.status,200,await moveResponse.clone().text());
+const moveReceipt={revision:1,ack:{revision:1}};
+assert.deepEqual(await moveResponse.json(),moveReceipt);
+assert.deepEqual(await (await api(movementPath,'PUT',moveRequest)).json(),moveReceipt);
+
+const removedCommand=createActionCommand('undo-move','walker',{moveId:moveCommand.id});
+for (const revision of [1,0]) {
+  const response=await api(movementPath,'PUT',{
+    controller:initiator.id,state:initialMove,revision,command:removedCommand,
+  });
+  assert.equal(response.status,400);
+  assert.match((await response.json()).message,/no longer available/);
 }
-
-const firstWalk=await walkTo(3,0);
-const undoCommand=createActionCommand('undo-move','walker',{moveId:firstWalk.command.id});
-const malicious=structuredClone(firstWalk.next);
-malicious.battle.actors[0].hp=999;
-const undoRequest={controller:initiator.id,state:malicious,revision:1,command:undoCommand};
-cookies.set('__Host-wayfarer-account',companion.token);
-assert.equal((await api(undoPath,'PUT',undoRequest)).status,403);
-cookies.set('__Host-wayfarer-account',initiator.token);
-const undoResponse=await api(undoPath,'PUT',undoRequest);
-assert.equal(undoResponse.status,200,await undoResponse.clone().text());
-let walked=await (await api(undoPath)).json();
-assert.equal(walked.revision,2);
-assert.equal(walked.state.battle.actors[0].x,2);
-assert.equal(walked.state.battle.actors[0].hp,12,'only the receipt inverse can change the state');
-assert.equal(walked.state.battle.spent,0);
-assert.equal((await (await api(undoPath,'PUT',undoRequest)).json()).revision,2,'retry is idempotent');
-
-const secondWalk=await walkTo(3,2);
-const secondUndo=createActionCommand('undo-move','walker',{moveId:secondWalk.command.id});
-sqlite.prepare('INSERT INTO session_chat (session_id,message_id,author,body,sent_at) VALUES (?,?,?,?,?)')
-  .run(undoRoom,1,'Speaker','🎲 QA roll\n\u200b{"_wr":1}',Date.now());
-assert.equal((await api(undoPath,'PUT',{controller:initiator.id,state:secondWalk.next,revision:3,command:secondUndo})).status,409);
-walked=await (await api(undoPath)).json();
-assert.equal(walked.revision,3);
-assert.equal(walked.state.battle.actors[0].x,3);
-assert.equal(walked.state.battle.spent,5);
-
-const thirdWalk=await walkTo(4,3);
-const latest=await (await api(undoPath)).json();
-latest.state.battle.log.push('Another action resolves.');
-assert.equal((await api(undoPath,'PUT',{controller:initiator.id,state:latest.state,revision:4})).status,200);
-const staleUndo=createActionCommand('undo-move','walker',{moveId:thirdWalk.command.id});
-assert.equal((await api(undoPath,'PUT',{controller:initiator.id,state:latest.state,revision:5,command:staleUndo})).status,409);
-console.log('Undo Move uses the authenticated receipt, restores the canonical budget, and rejects later actions and dice.');
+const committed=await (await api(movementPath)).json();
+assert.equal(committed.revision,1);
+assert.equal(committed.state.battle.actors[0].x,3);
+assert.equal(committed.state.battle.spent,5);
+console.log('Movement commits and retries retain the destination and budget. Legacy undo requests are rejected.');

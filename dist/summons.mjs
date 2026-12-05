@@ -19,9 +19,15 @@ function summonAttack(spec, rule, caster, slot) {
   return attack;
 }
 
+// Spiritual Weapon is a spectral force, not a creature: enemies cannot target it and
+// it can only attack while the caster is able to command it.
+const spectralWeapon = (rule) => String(rule?.name ?? '').trim().toLowerCase() === 'spiritual weapon' ||
+  /(^|\|)spiritual weapon$/.test(String(rule?.reference ?? ''));
+
 // Place `block.summon` creatures near `square`.  Returns the new actors.
 export function spawnSummons(battle, caster, rule, spec, square, slot, {map, canStand}) {
   const count = (spec.count?.base ?? 1) + extraSlots(rule, slot) * (spec.count?.perSlot ?? 0);
+  const spectral = spectralWeapon(rule);
   const created = [];
   const taken = new Set();
   const spots = [square];
@@ -34,6 +40,7 @@ export function spawnSummons(battle, caster, rule, spec, square, slot, {map, can
       creatureSize: spec.size ?? 'M', creatureType: spec.creatureType ?? 'construct', initiative: caster.initiative ?? 0, initiativeRoll: caster.initiativeRoll,
       summoner: caster.id, summonSpell: rule.reference, summonConcentration: Boolean(rule.concentration),
       summonExpires: rule.duration ? (battle.elapsed ?? 0) + rule.duration : null, conditionImmune: ['charmed', 'frightened', 'poisoned'],
+      spectralWeapon: spectral, untargetable: spectral,
     });
     const spot = spots.find(candidate => !taken.has(candidate.x + ':' + candidate.y) && map && candidate.x >= 0 && candidate.y >= 0 && candidate.x < map.cols && candidate.y < map.rows && canStand(battle, actor, candidate.x, candidate.y, map));
     if (!spot) {log(battle, 'There is no room for ' + actor.name + '.'); continue;}

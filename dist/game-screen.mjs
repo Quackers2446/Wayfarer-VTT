@@ -127,7 +127,7 @@ function sharedTurnPhase(battle, actor) {
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
-  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',hubExpeditionShortcut=false,restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
+  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
   defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="",
   yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[],
@@ -163,23 +163,19 @@ export function gameScreen({
   const parties = ensureParties(battle);
   const multiParty = parties.length > 1;
   const toolsVisible = showTools && toolsOpen;
-  // Keep the menu closed while chat/log is open so the sheet isn't buried under the dropdown.
-  const menuOpen = tableOpen || partyOpen || restOpen || storyOpen || toolsVisible;
   const selectedOwner = selected && controllers ? controllers[selected.id] : undefined;
   const selectedMine = Boolean(selected && controller && selectedOwner === controller);
   const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && (!selectedOwner || selectedMine));
-  const chromeButtons = [
+  const menuActions = [
     button(shared ? "Session" : "Multiplayer","users","game-table",`aria-pressed="${tableOpen}"${shared ?
       ` data-online="${online}" aria-label="Session" aria-description="${online} ${online === 1 ? "player" : "players"} online"` : ""}`),
     button("Party","users","game-party",`aria-pressed="${partyOpen}"`),
     button("Rest","heart","game-rest",`aria-expanded="${restOpen}"`),
     button("Story","book","game-story",`aria-pressed="${storyOpen}"`),
-    button(eventLogPlacement === "chat" ? "Chat & log" : "Chat","chat","game-chat",`aria-pressed="${chatOpen}"`),
-    eventLogPlacement === "chat" ? "" : button("Log","book","game-log",`aria-pressed="${logOpen}"`),
-    shared ? button("Voice","mic","game-voice",`aria-label="Proximity voice"`) : "",
-    `<details class="game-audio"><summary class="game-button">Audio</summary>${audioControls()}</details>`,
+    eventLogPlacement === "chat" ? "" : button("Activity log","book","game-log",`aria-pressed="${logOpen}"`),
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
   ].filter(Boolean).join("");
+  const chatLabel = eventLogPlacement === "chat" ? "Chat & log" : "Chat";
   return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen && (!compact || eventLogMode === "expanded") ? " game-social-open" : ""}" aria-label="Wayfarer game">
     <header class="game-top">
       <div class="game-location">
@@ -191,11 +187,16 @@ export function gameScreen({
         ${shared ? `<span class="game-save-status" role="status">${escape(saveStatus || 'Saved')}</span>` : ''}
         <span class="game-phase${yourTurn ? " is-your-turn" : ""}" aria-live="polite"><i></i>${escape(phaseLabel)}</span>
         ${shared ? `<div class="game-voice-slot"></div>` : ""}
-        ${hubExpeditionShortcut ? button("Expedition","flag","game-party",`data-expedition-shortcut aria-expanded="${partyOpen}"`) : ""}
-        <div class="game-top-chrome">${chromeButtons}</div>
-        <details class="game-top-menu"${menuOpen ? " open" : ""}>
-          <summary class="game-button" aria-label="Menu">${icon("map",16)}<span class="game-button-label">Menu</span></summary>
-          <div class="game-top-menu-panel" role="menu">${chromeButtons}</div>
+        ${button(chatLabel,"chat","game-chat",`id="game-chat-toggle" aria-pressed="${chatOpen}" title="${escape(chatLabel)}"`)}
+        <details class="game-top-menu">
+          <summary class="game-button" id="game-menu-toggle"><span class="game-button-label">Menu</span>${icon("down",15)}</summary>
+          <div class="game-top-menu-panel">
+            <div class="game-menu-actions">${menuActions}</div>
+            <details class="game-audio">
+              <summary class="game-button"><span class="game-button-label">Game audio</span>${icon("down",15)}</summary>
+              ${audioControls()}
+            </details>
+          </div>
         </details>
       </div>
     </header>
@@ -226,7 +227,6 @@ export function gameScreen({
             <div class="tactical-controls">
               <button type="button" class="button outline small" data-play="tactical-inspect" hidden>Inspect</button>
               <button type="button" class="button primary small" data-play="tactical-confirm" hidden>Confirm</button>
-              <button type="button" class="button outline small" data-play="undo-move" hidden>Undo Move</button>
             </div>
             <div class="tactical-ping-menu" role="group" aria-label="Tactical ping" hidden>
               <button type="button" class="button outline small" data-play="tactical-ping" data-kind="move">Move here</button>
@@ -238,9 +238,9 @@ export function gameScreen({
           ${mapControls(hasToken)}
         </div>
         ${storyOpen ? `<aside class="game-flyout story-flyout" aria-label="Story journal">${storyContent}</aside>` : ""}
-        ${shopOpen ? `<aside class="game-flyout rest-flyout shop-flyout" aria-label="Quartermaster">${shopContent}</aside>` : ""}
+        ${shopOpen ? `<aside class="game-flyout shop-flyout" aria-label="Quartermaster">${shopContent}</aside>` : ""}
         ${chronicle || ""}
-        ${tavernConversation ? tavernConversationPanel(tavernConversation,busy) : ""}
+        ${tavernConversation && !shopOpen ? tavernConversationPanel(tavernConversation,busy) : ""}
         ${parleyContent}
         ${restOpen ? `<aside class="game-flyout rest-flyout" aria-label="Party rest">${restContent}</aside>` : ""}
         ${toolsVisible ? `<aside class="game-flyout tools-flyout" aria-label="Table tools">${tacticalTools}</aside>` : ""}
@@ -284,7 +284,7 @@ export function gameScreen({
         </div>`}
         ${nearbyActions && !hubActionsOpen ? `<button type="button" class="game-button game-nearby" data-play="hub-actions-open" aria-label="Show nearby actions">${icon("flag",16)}<span>Nearby${nearbyActions > 1 ? " · " + nearbyActions : ""}</span></button>` : ""}
         ${!enemyTurn && !movingEarly && (!compact || actionsSheetOpen) ? resourceControls : ''}
-        ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen
+        ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen && !shopOpen
           ? `<button type="button" class="game-button game-actions-toggle" data-play="actions-open" aria-expanded="false">${icon("plus",16)}<span>Actions</span></button>` : ""}
         ${pvpLeave ? `<button class="game-button game-leave-combat" type="button" data-play="leave-combat" aria-label="${truceVoted ? 'Truce offered' : 'Leave combat'}" title="PvP ends when every player in the scrap agrees" ${busy || battle.movement || reacting ? "disabled" : ""}>${icon("users",17)}<span>${truceVoted ? "Truce offered…" : "Leave combat"}</span></button>` : ""}
         ${active && !enemyTurn && !movingEarly && !reacting ? `<button class="game-button game-end-turn" type="button" data-play="end" aria-label="End turn" aria-keyshortcuts="Space" title="End turn (Space)" ${battle.movement || !canAct || busy ? "disabled" : ""}>${icon("check",17)}<span>End turn</span><kbd aria-hidden="true">Space</kbd></button>` : ""}
@@ -505,12 +505,7 @@ export function patchGameScreen(element, source) {
   if (!liveTop || !nextTop || !liveMiddle || !nextMiddle) return false;
   live.className = next.className;
 
-  // Top chrome: keep the mounted voice button connected while the rest updates.
-  const voiceSlot = liveTop.querySelector(".game-voice-slot");
-  const menuOpen = liveTop.querySelector(".game-top-menu")?.open;
-  for(const selector of ['.game-top-chrome .game-audio','.game-top-menu .game-audio']){
-    if(liveTop.querySelector(selector)?.open)nextTop.querySelector(selector)?.setAttribute('open','');
-  }
+  // Keep the mounted voice button and native disclosures connected during updates.
   const liveLocation = liveTop.querySelector(".game-location");
   const nextLocation = nextTop.querySelector(".game-location");
   if (liveLocation && nextLocation) liveLocation.replaceWith(nextLocation);
@@ -535,34 +530,25 @@ export function patchGameScreen(element, source) {
       else liveRight.prepend(nextPhase);
     } else if (!nextPhase) livePhase?.remove();
 
-    const liveShortcut = liveRight.querySelector("[data-expedition-shortcut]");
-    const nextShortcut = nextRight.querySelector("[data-expedition-shortcut]");
-    if (liveShortcut && nextShortcut) liveShortcut.replaceWith(nextShortcut);
-    else if (nextShortcut && !liveShortcut) {
-      const before = voiceSlot ?? liveRight.querySelector(".game-top-chrome") ?? liveRight.querySelector(".game-top-menu");
-      if (before) before.before(nextShortcut);
-      else liveRight.append(nextShortcut);
-    } else if (!nextShortcut) liveShortcut?.remove();
+    const voiceSlot = liveRight.querySelector(".game-voice-slot");
+    const nextVoiceSlot = nextRight.querySelector(".game-voice-slot");
+    const liveChat = liveRight.querySelector("#game-chat-toggle");
+    const nextChat = nextRight.querySelector("#game-chat-toggle");
+    if (nextVoiceSlot && !voiceSlot) liveChat.before(nextVoiceSlot);
+    else if (!nextVoiceSlot) voiceSlot?.remove();
+    if (liveChat.outerHTML !== nextChat.outerHTML) liveChat.replaceWith(nextChat);
 
-    const liveChrome = liveRight.querySelector(".game-top-chrome");
-    const nextChrome = nextRight.querySelector(".game-top-chrome");
-    if (liveChrome && nextChrome) liveChrome.replaceWith(nextChrome);
-    else if (nextChrome && !liveChrome) liveRight.append(nextChrome);
-
-    const liveMenu = liveRight.querySelector(".game-top-menu");
-    const nextMenu = nextRight.querySelector(".game-top-menu");
-    if (liveMenu && nextMenu) liveMenu.replaceWith(nextMenu);
-    else if (nextMenu && !liveMenu) liveRight.append(nextMenu);
-    else if (!nextMenu) liveMenu?.remove();
-
-    // Only relocate the voice host when it drifted; moving it always blurs descendants.
-    if (voiceSlot) {
-      const phase = liveRight.querySelector(".game-phase");
-      const anchor = phase ?? liveRight.querySelector(".game-save-status");
-      if (anchor && voiceSlot.previousElementSibling !== anchor) anchor.after(voiceSlot);
+    const menuActions = liveRight.querySelector(".game-menu-actions");
+    const nextActions = nextRight.querySelector(".game-menu-actions");
+    if (menuActions.innerHTML !== nextActions.innerHTML) {
+      const focusedAction = menuActions.contains(document.activeElement) && document.activeElement.dataset.play;
+      menuActions.replaceWith(nextActions);
+      if (focusedAction) {
+        const target = nextActions.querySelector(`[data-play="${CSS.escape(focusedAction)}"]`) ?? liveRight.querySelector("#game-menu-toggle");
+        target.focus({preventScroll:true});
+      }
     }
   }
-  if (menuOpen) liveTop.querySelector(".game-top-menu")?.setAttribute("open", "");
 
   const liveParty = liveMiddle.querySelector(".game-party");
   const nextParty = nextMiddle.querySelector(".game-party");

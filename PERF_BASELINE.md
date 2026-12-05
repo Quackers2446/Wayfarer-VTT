@@ -146,7 +146,7 @@ Local built-client run on December 3, 2026. Headless Chrome 158 on an Apple M2 w
 | Scenery cache rebuilds during hover | 0 | 0 |
 | HTTP saves during previews and aim updates | 0 | 0 |
 
-`tacticalHover` includes the hover handler and synchronous canvas paint. `tacticalMove` measures evaluation on a cache miss. Both hover runs were below the 20 ms p95 target for this fixture. The browser smoke check also exercised touch confirmation, enemy inspect, long-press pings, and Undo Move. The RoomSync regression used six in-party socket doubles and seats in another party and on another Yawning Portal floor, with D1 access set to fail on any ephemeral call.
+`tacticalHover` includes the hover handler and synchronous canvas paint. `tacticalMove` measures evaluation on a cache miss. Both hover runs were below the 20 ms p95 target for this fixture. The browser smoke check also exercised touch confirmation, enemy inspect, and long-press pings. The RoomSync regression used six in-party socket doubles and seats in another party and on another Yawning Portal floor, with D1 access set to fail on any ephemeral call.
 
 ## Sensory polish and dynamic lighting
 

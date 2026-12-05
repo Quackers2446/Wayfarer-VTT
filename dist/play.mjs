@@ -4,7 +4,6 @@ import {perceivedLight,sceneLighting,sceneLightSources} from './adventure-lighti
 import {syncAmbience} from './audio-engine.mjs';
 import {aimTactics,createTacticalCache,enemyDetails,moveTactics} from './tactical-preview.mjs';
 import {createTacticalOverlays,pingNames,tacticalScopeKey} from './tactical-overlays.mjs';
-import {restoreMove,safeMoveEvidence} from './movement-undo.mjs';
 import {projectEnvironmentZones} from './custom-spells.mjs';
 import {beginParley,chooseParley,nearbyParleys,parleyForNpc,renderParley,sceneParley,speakerPresent} from './parley-engine.mjs';
 import {alertedEnemyIds,hideAction,observeExplorationStep,scopedSightCones,usesAdventureStealth} from './stealth-engine.mjs';
@@ -29,7 +28,7 @@ import './custom-select.mjs';
 import {loadRestEncounters,restTableChoices,restPolicy,restRiskSummary,restBlocked,takeDungeonRest} from './dungeon-rests.mjs';
 import {campMembers,canWatch,rationCount,sceneRestStatus,toggleBarricade,unbarDoor} from './rest-manager.mjs';
 import {applyShopReceipt,tradeWithQuartermaster} from './shop-economy.mjs';
-import {shopLedger} from './shop-ui.mjs';
+import {shopLedger,updateShopQuantity} from './shop-ui.mjs';
 import {levelUpOffered} from './campaign-progression.mjs';
 import {chronicleCard,chroniclePending,compileSessionChronicle,noteEncounterClear} from './session-recap.mjs';
 import {inventoryKey,itemIdentity,manageMagicItem} from './magic-inventory.mjs';
@@ -123,8 +122,6 @@ import {
 } from "./multiplayer.mjs";
 import { connectSessionLive } from "./session-live.mjs";
 import {
-  createActionCommand,
-  commandExpiresAt,
   createAttackCommand,
   createEndTurnCommand,
   createMoveCommand,
@@ -132,7 +129,7 @@ import {
   pickNewestSnapshot,
 } from "./session-commands.mjs";
 import {
-  actorIsUp, advanceTime, applyDamage, armorClass, breathTypes, castSpell, checkSpellTethers, condition, currentActor, deathSave, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
+  actorIsUp, advanceTime, applyDamage, armorClass, breathTypes, castSpell, checkSpellTethers, condition, currentActor, deathSave, finishDeathSaveTurn, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
   endConcentration, endInitiative, endTurn, fallingDamage, hasFeature, incapacitated, joinInitiative, keyAt, moveLeft,
   approachForInteract, approachForStrike, canSee, exploreToken, heal, jumpReachFt, jumpToken, lineClear, log, movementGroup, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
   rollStrike, sneakAttackStatus, slotRank, spellCells, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
@@ -275,6 +272,8 @@ let storyOpen = false;
 let shopOpen = false;
 let chronicleOffer = null;
 let shopBusy = false;
+let shopMode = 'buy';
+const shopQuantities = new Map();
 const storyToasts = createStoryToasts();
 let scheduledEnemyBattle;
 const combatCues = createCombatCues();
@@ -358,8 +357,6 @@ function openReactionPause(event, resume, showChoices) {
 document.addEventListener('wayfarer:chat-roll', event => {
   const rollEvent = event.detail;
   if (!rollEvent) return;
-  lastMoveUndo=null;
-  updateTacticalReadout();
   const currentBattle = table?.state?.battle ?? battle;
   if (!currentBattle) {
     combatCues.triggerRoll?.(rollEvent);
@@ -1010,7 +1007,6 @@ try { preferredGame = JSON.parse(localStorage.getItem(activeMapKey)); } catch { 
 function root() { return document.querySelector("#play-mount"); }
 function saveBattle(entry = map, state = battle) {
   if (table) return;
-  if (state===battle) lastMoveUndo=null;
   const alignment = state.gridManual ?? state.alignedGrid ?? entry.printedGrid ?? null;
   previewState = isYpHub(entry) && previewState?.currentMap
     ? commitHubFloorState(previewState,entry,state,alignment)
@@ -1136,6 +1132,9 @@ function visibleTokens(sight = context?.game ? displayVision() : null, { include
   return new Set(battle.actors.filter((actor) => {
     if (!onViewerFloor(actor)) return false;
     if (actor.side === "party" && (!myParty || sameParty({side: "party", partyId: myParty}, actor))) return true;
+    // A sprung ambush is a staged reveal: show every goblin even if fog or the old
+    // Hidden condition has not caught up yet.
+    if (actor.ambushGoblin && battle.story?.ambush?.sprung) return true;
     // Hidden hostiles stay off the party board until spotted / ambush springs (DM still sees them).
     if (!dmView && condition(actor, "Hidden") && actor.side !== "party") return false;
     const revealed = (!condition(actor, "Invisible") && occupies(actor) || includeDefeated && defeatedCreature(actor)) &&
@@ -1440,7 +1439,6 @@ const moveCache = createTacticalCache();
 const aimCache = createTacticalCache();
 const tacticalOverlays = createTacticalOverlays();
 let tacticalPoint, touchAim, tacticalAim, tacticalMove, tacticalFrame, tacticalScope = '', pingPoint;
-let lastMoveUndo;
 let intentTimer, intentAt = -Infinity, sentIntent, pendingIntent;
 const percentOdds = new Intl.NumberFormat(undefined,{style:'percent',maximumFractionDigits:4});
 
@@ -1636,7 +1634,6 @@ function updateTacticalReadout() {
   const confirm=element.querySelector('[data-play="tactical-confirm"]');
   confirm.hidden=!(touchAim?.confirm || pendingSquare && compactPlayUi());
   confirm.textContent=pendingSquare ? 'Move here' : 'Confirm';
-  element.querySelector('[data-play="undo-move"]').hidden=!currentMoveUndo();
   element.querySelector('.tactical-ping-menu').hidden=!pingPoint;
 }
 
@@ -1649,13 +1646,6 @@ function updateBoardTactics(visible,sight) {
   } else if (tacticalMove?.path.length) {
     publishAllyAim('move',tacticalMove.path.filter(cell=>sight.has(keyAt(cell.x,cell.y))).map(({x,y})=>[x,y]));
   } else clearAllyAim();
-}
-
-function currentMoveUndo() {
-  const hint=lastMoveUndo;
-  return hint && hint.roomId===(table?.id ?? 'local') && hint.sceneKey===map.key && hint.actorId===selectedActor()?.id &&
-    !table?.writing && (!table || hint.revision===table.revision) && Date.now()<hint.expiresAt &&
-    (battle.actionEvents?.at(-1)?.id ?? 0)===hint.eventId && canControl(selectedActor()) ? hint : null;
 }
 
 function paintBoard(fog = sampleBoardFog()) {
@@ -2689,6 +2679,11 @@ function restChoiceOptions(){
   spendRation:Boolean(panel?.querySelector('#rest-ration')?.checked),
  };
 }
+function closeQuartermaster() {
+  shopOpen = false;
+  redraw({soft:true});
+  root()?.querySelector('[data-play="tavern-choice"][data-id="quartermaster"]')?.focus({preventScroll:true});
+}
 async function buyFromQuartermaster(kind, id, quantity) {
  const actor=selectedActor(), connection=table, floor=map.key;
  if(shopBusy || connection?.writing || !canControl(actor) || !tavernContact(battle,map,actor,tavernTalk?.place)) return;
@@ -2696,7 +2691,7 @@ async function buyFromQuartermaster(kind, id, quantity) {
  const receiptId=crypto.randomUUID();
  const command={kind,offerId:kind==='buy'?id:undefined,key:kind==='sell'?id:undefined,quantity,characterId,receiptId};
  shopBusy=true;
- redraw();
+ redraw({soft:true});
  try{
   let receipt;
   if(accountState().user){
@@ -2705,7 +2700,7 @@ async function buyFromQuartermaster(kind, id, quantity) {
   }
   const stillHere=()=>table===connection&&map.key===floor&&battle.actors.some(entry=>entry.id===actor.id&&canControl(entry));
   if(!stillHere())return;
-  await interact(()=>{
+  const saved=await interact(()=>{
    const current=battle.actors.find(entry=>entry.id===actor.id);
    const trade=receipt??tradeWithQuartermaster(current,command,receiptId);
    if(receipt){
@@ -2715,8 +2710,9 @@ async function buyFromQuartermaster(kind, id, quantity) {
    log(battle,current.name+(trade.kind==='sell'?' sells ':' buys ')+trade.quantity+' × '+trade.item+'.');
    status=trade.recovered?'Recovered the previous trade.':battle.log.at(-1);
   },{retryMove:stillHere});
+  if(saved)shopQuantities.delete(kind+':'+id);
  }catch(error){status=error.message;}
- finally{shopBusy=false;if(table===connection)redraw();}
+ finally{shopBusy=false;if(table===connection)redraw({soft:true});}
 }
 function levelOfferFor(actor){
  const record=importedCharacter(actor);
@@ -3634,6 +3630,7 @@ function redraw({ soft = false } = {}) {
     ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds()}), ...authoredActions.filter(action=>action.id!=='rescue-sildar'), ...parleyActions, ...ambushActions(battle,map,hudActor)]
     : [];
   const tavernConversation = tavernTalkModel(hudActor);
+  if (!tavernConversation) shopOpen = false;
   const rescueNow = authoredActions.some(action=>action.id==='rescue-sildar');
   const hubActionSignatureNow = `${map.key}|rescue:${rescueNow ? 1 : 0}|${nearbyStoryActions.map(action => action.id).join("|")}`;
   if (hubActionsHiddenSignature && hubActionsHiddenSignature !== hubActionSignatureNow) hubActionsHiddenSignature = "";
@@ -3655,7 +3652,7 @@ function redraw({ soft = false } = {}) {
     resourceControls: renderActionResources(hotbarActorNow, battle, hotbarFilter),
     logOpen: eventLogPlacement !== 'hidden' && eventLogMode !== 'collapsed' && (eventLogPlacement !== 'chat' || !table || Boolean(table?.chat?.isOpen)), logHistory: table?.state?.battle.log ?? battle.log, eventLogMode, eventLogPlacement, toolsOpen: showTools && toolsOpen, showTools, destination: previewMessage, cursor, hasToken: Boolean(cameraToken()),
     storyOpen, storyContent: storyOpen ? roomStoryPanel() : "",
-    shopOpen, shopContent: shopOpen ? shopLedger(hudActor,{busy:shopBusy||Boolean(table?.writing),status}) : "",
+    shopOpen, shopContent: shopOpen ? shopLedger(hudActor,{mode:shopMode,quantities:shopQuantities,busy:shopBusy||Boolean(table?.writing),status}) : "",
     chronicle: chronicleOffer ? chronicleCard(chronicleOffer) : "",
     levelReady: battle.actors.filter(levelOfferFor).map(actor => actor.id),
     rescueAvailable: rescuePrompt,
@@ -3663,7 +3660,7 @@ function redraw({ soft = false } = {}) {
     controllers: table ? battle.controllers ?? {} : null, controller,
     restOpen,restContent:restOpen?restPanel():'',
     partyOpen, partyContent: partyOpen ? partyManagement() : "",
-    hubExpeditionShortcut: isYpHub(map) && !battle.round && Boolean(hubDepartureActor()), chatOpen: (table?.chat ?? localChat)?.isOpen ?? false,
+    chatOpen: (table?.chat ?? localChat)?.isOpen ?? false,
     tableOpen, tableContent: tableOpen ? tablePanel(table, context.characters, battle, tableMessage, needsHostSignIn, controller) : "",
     shared: Boolean(table), players: table?.players, busy: Boolean(table?.writing),
     adventureName: context.adventures.find(({ id }) => id === map.module)?.name,
@@ -3843,13 +3840,8 @@ function syncGameFlyout({ paint = false } = {}) {
   const screen = root()?.querySelector(".game-screen");
   const stage = screen?.querySelector(".game-stage");
   if (!screen || !stage || !context?.game || !camera) return false;
+  if (stage.querySelector(".shop-flyout")) return false;
   if (isYpHub(map)) toolsOpen = false;
-
-  const chatOpen = (table?.chat ?? localChat)?.isOpen ?? false;
-  const logOpen = eventLogPlacement !== "hidden" && eventLogMode !== "collapsed" &&
-    (eventLogPlacement !== "chat" || !table || Boolean(table?.chat?.isOpen));
-  const menuOpen = tableOpen || partyOpen || restOpen || storyOpen || toolsOpen || chatOpen || logOpen;
-  screen.querySelector(".game-top-menu")?.toggleAttribute("open", menuOpen);
 
   for (const [action, open] of [
     ["game-tools", toolsOpen],
@@ -5227,7 +5219,6 @@ async function connectTable(connection, username) {
 function leaveTable() {
   clearTacticalInput();
   tacticalOverlays.clear();
-  lastMoveUndo=null;
   cancelAnimationFrame(tacticalFrame);
   tacticalFrame=0;
   if (!table) return;
@@ -5362,11 +5353,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
   const connection = table;
   if (connection && (!connection.state || connection.writing)) return;
   if (battle.playerInspiration && !cosmetic && !resolveRoll) return;
-  const moving=command?.intent.action==='move';
-  const localBefore=moving && !connection ? structuredClone({battle,currentMap:map}) : null;
-  let undoEvidence=null;
   clearTacticalInput();
-  lastMoveUndo=null;
   updateTacticalReadout();
   bindAdventureBoard(battle,map);
   let succeeded = true, floorTravel;
@@ -5494,11 +5481,9 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
             // Keep the same immutable command id/intent across rebase retries.
             return await interact(run, { cosmetic, retryMove, remaining: remaining - 1, quietError, onError, command, resolveRoll });
           }
-          if (command?.intent.action==='undo-move' && conflict.revision===connection.revision) applyTableState(connection,conflict);
           if (!quietError) status = result.message || "Another player acted first. Review the board and try again.";
         } else if (Number.isSafeInteger(result.revision)) {
           const ackRevision = Number(result.ack?.revision ?? result.revision);
-          if (moving && result.ack?.undo) undoEvidence={evidence:result.ack.undo,revision:ackRevision};
           // Late acknowledgments must not rewind a newer committed snapshot/prediction clear.
           if (!(Number.isFinite(ackRevision) && connection.revision >= ackRevision)) {
             if (Number.isFinite(ackRevision) && ackRevision > connection.revision + 1) {
@@ -5517,7 +5502,6 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
           }
         } else {
           succeeded = false;
-          if (command?.intent.action==='undo-move') applyTableState(connection,connection);
           if (!quietError) status = result.message || "The action could not be saved.";
         }
         tableMessage = "";
@@ -5571,17 +5555,6 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
     location.hash = hubId ? sessionHash(hubId) : "#hub";
     return true;
   }
-  if (succeeded && localBefore && !floorTravel) {
-    try {
-      const evidence=safeMoveEvidence(localBefore,{battle,currentMap:map},command.intent,null,{fog:fogActive()});
-      if (evidence) undoEvidence={evidence};
-    } catch { /* Legacy map data may not establish undo eligibility. */ }
-  }
-  if (succeeded && undoEvidence) {
-    lastMoveUndo={...undoEvidence,roomId:connection?.id ?? 'local',sceneKey:map.key,
-      actorId:command.intent.actor,moveId:command.id,expiresAt:commandExpiresAt(command.createdAt),
-      eventId:battle.actionEvents?.at(-1)?.id};
-  }
   if (context) redraw({ soft: true });
   if (connection === table && queuedMove) {
     const move = queuedMove; queuedMove = null;
@@ -5617,8 +5590,7 @@ function interactCell(x, y, region, { step = false } = {}) {
   } : undefined;
   const originX = mover?.x, originY = mover?.y;
   // Command id + immutable intent are fixed before interact()'s retry recursion.
-  const command = table ? commandForBoardClick(mover, x, y, { step })
-    : mover && canControl(mover) ? createMoveCommand(mover.id,x,y,{step}) : undefined;
+  const command = table ? commandForBoardClick(mover, x, y, { step }) : undefined;
   return interact(() => {
     // Direction keys take one adjacent step; never pathfind around a blocked edge.
     if (step && previewMovement(battle, selectedActor(), x, y, map)?.path.length !== 1) return;
@@ -5792,6 +5764,8 @@ function aimBannerCopy(actor, entry) {
 }
 
 document.addEventListener("click", async (event) => {
+  const menu = root()?.querySelector(".game-top-menu[open]");
+  if (menu && !menu.contains(event.target)) menu.open = false;
   if (!root()?.contains(event.target)) return;
   const cameraControl = event.target.closest("[data-camera]");
   if (cameraControl) {
@@ -5982,6 +5956,10 @@ document.addEventListener("click", async (event) => {
   }
   if (!button || pending) return;
   const { play, id } = button.dataset;
+  if (menu?.contains(button)) {
+    if (document.activeElement === button) menu.querySelector("summary").focus({preventScroll:true});
+    menu.open = false;
+  }
   if (play === "room-inspiration-use" || play === "room-inspiration-keep") {
     const pending = pendingRoomInspiration();
     if (!pending || pending.id !== id) return;
@@ -6195,16 +6173,8 @@ document.addEventListener("click", async (event) => {
     redraw();
     return;
   }
-  if (play === 'game-voice') {
-    restOpen = false; partyOpen = false; toolsOpen = false; tableOpen = false; storyOpen = false;
-    const voice = table?.voice;
-    if (voice?.openPanel) voice.openPanel();
-    else voice?.element?.querySelector?.('[data-voice="show-channel"], [data-voice="join"]')?.click?.();
-    redraw();
-    return;
-  }
   if (play === 'game-party') {
-    restOpen = false; partyOpen = !partyOpen; toolsOpen = false; tableOpen = false; storyOpen = false;
+    restOpen = false; partyOpen = !partyOpen; toolsOpen = false; tableOpen = false; storyOpen = false; shopOpen = false;
     if (!syncGameFlyout() || flyoutTouchesNearbyActions()) redraw();
     return;
   }
@@ -6268,16 +6238,6 @@ document.addEventListener("click", async (event) => {
     updateTacticalReadout();
     return;
   }
-  if (play === 'undo-move') {
-    const hint=currentMoveUndo();
-    if (!hint) return;
-    const command=table ? createActionCommand('undo-move',hint.actorId,{moveId:hint.moveId}) : null;
-    return interact(()=>{
-      restoreMove(battle,hint.actorId,hint.evidence,command?.createdAt ?? Date.now());
-      if (!table) tokenMotion.sync(map.key,battle);
-      status='Move undone.';
-    },{cosmetic:true,command,remaining:0});
-  }
   if (play === "commit-move") {
     if (pendingSquare) {
       const { x, y, region } = pendingSquare;
@@ -6288,7 +6248,7 @@ document.addEventListener("click", async (event) => {
   }
   if (play === "retry-session") { if (table?.error) connectTable(table); return; }
   if (play === "game-table") {
-    restOpen = false; partyOpen = false; tableOpen = !tableOpen;
+    restOpen = false; partyOpen = false; tableOpen = !tableOpen; shopOpen = false;
     const draftsCleared = tableOpen && (gridDraft || artFitDraft || tool !== "move");
     if (tableOpen) { toolsOpen = false; storyOpen = false; tool = "move"; gridDraft = null; artFitDraft = null; }
     if (!syncGameFlyout({ paint: Boolean(draftsCleared) }) || flyoutTouchesNearbyActions()) redraw();
@@ -6377,10 +6337,31 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (play === "tavern-close") { tavernTalk = null; shopOpen = false; redraw(); return; }
-  if (play === "shop-close") { shopOpen = false; redraw(); return; }
+  if (play === "shop-close") { closeQuartermaster(); return; }
+  if (play === "shop-mode") {
+    if (id !== shopMode && (id === "buy" || id === "sell")) {
+      shopMode = id;
+      redraw({soft:true});
+      const panel = root()?.querySelector(".shop-flyout");
+      if (panel) {
+        panel.scrollTop = 0;
+        panel.querySelector('[data-play="shop-mode"][aria-pressed="true"]')?.focus({preventScroll:true});
+      }
+    }
+    return;
+  }
+  if (play === "shop-step") {
+    const button = event.target.closest("[data-play]");
+    if (button.getAttribute("aria-disabled") === "true") return;
+    const row = button.closest("[data-shop-offer]");
+    const current = Number(row.querySelector(".shop-qty").value) || 1;
+    updateShopQuantity(row,current+Number(button.dataset.step),shopQuantities);
+    return;
+  }
   if (play === "shop-buy" || play === "shop-sell") {
     const button = event.target.closest("[data-play]");
-    const quantity = Math.trunc(Number(button?.parentElement?.querySelector(".shop-qty")?.value) || 1);
+    const row = button.closest("[data-shop-offer]");
+    const quantity = updateShopQuantity(row,row.querySelector(".shop-qty").value,shopQuantities);
     void buyFromQuartermaster(play === "shop-buy" ? "buy" : "sell", id, quantity);
     return;
   }
@@ -6420,7 +6401,12 @@ document.addEventListener("click", async (event) => {
   if (play === "tavern-choice") {
     if (id === "quartermaster" && tavernTalkModel(selectedActor()) && canControl(selectedActor())) {
       shopOpen = true; restOpen = false; storyOpen = false; partyOpen = false; toolsOpen = false; tableOpen = false;
-      redraw();
+      actionsSheetOpen = false;
+      shopMode = "buy";
+      shopQuantities.clear();
+      status = "";
+      redraw({soft:true});
+      root()?.querySelector('.shop-flyout [data-play="shop-close"]')?.focus({preventScroll:true});
       return;
     }
     const talk = tavernTalk;
@@ -6749,7 +6735,18 @@ document.addEventListener("click", async (event) => {
       case "death": {
         const actor = selectedActor();
         requireControl(actor);
-        resolveInspiredAction(actor,(state,random) => deathSave(state,state.actors.find(entry=>entry.id===actor.id),random));
+        resolveInspiredAction(actor,
+          (state,random) => deathSave(state,state.actors.find(entry=>entry.id===actor.id),random),
+          () => {
+            // A save that leaves the character down, stable, or dead uses the whole turn;
+            // only a natural 20 (1 HP) leaves anything to do.
+            const current = battle.actors.find(entry => entry.id === actor.id);
+            if (!finishDeathSaveTurn(battle, current)) return;
+            clearPendingStrike();
+            resetActionSelection();
+            category = "move";
+            tool = "move";
+          });
         break;
       }
       case "arm-thundermonger": {
@@ -6828,7 +6825,7 @@ let lastMovementKeyAt = 0;
 function moveWithKey(event) {
   const direction = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0], ArrowUp: [0, -1], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowRight: [1, 0] }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
   if (!direction || !context?.game || !root() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-    event.target.closest?.('input,select,textarea,[contenteditable]:not([contenteditable="false"]),.game-chat,.game-flyout,.game-event-slot,.dice-theatre,[role="menu"]') ||
+    event.target.closest?.('input,select,textarea,[contenteditable]:not([contenteditable="false"]),.game-chat,.game-flyout,.game-event-slot,.dice-theatre,.game-top-menu,.game-voice-channel,[role="menu"]') ||
     document.querySelector('dialog[open]') || ['wall', 'door', 'erase-wall'].includes(tool)) return false;
   const actor = battle.actors.find(actor => actor.id === selectedId) ?? selectedActor();
   if (!actor || !canControl(actor) || !actorIsUp(actor) || !occupies(actor) || incapacitated(actor) || battle.movement || battle.classReaction ||
@@ -7086,8 +7083,22 @@ document.addEventListener('contextmenu', event => {
   openHotbarDetail(entry);
 });
 document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && context?.game && !document.querySelector('dialog[open]')) {
+    const menu = root()?.querySelector(".game-top-menu[open]");
+    if (menu) {
+      event.preventDefault();
+      menu.querySelector("summary").focus({preventScroll:true});
+      menu.open = false;
+      return;
+    }
+    if (shopOpen) {
+      event.preventDefault();
+      closeQuartermaster();
+      return;
+    }
+  }
   if (!context?.game || !root() || event.altKey || event.ctrlKey || event.metaKey || event.repeat ||
-    event.target.closest?.('input,select,textarea,[contenteditable="true"],.game-event-slot') || document.querySelector('dialog[open]')) return;
+    event.target.closest?.('input,select,textarea,[contenteditable="true"],.game-event-slot,.game-top-menu,.game-voice-channel') || document.querySelector('dialog[open]')) return;
   if (event.key === 'Escape' && tavernTalk) { event.preventDefault(); tavernTalk = null; redraw(); return; }
   if (event.key === 'Escape' && (hotbarSelection || hotbarTools || pendingSquare || touchAim || pingPoint)) { event.preventDefault(); resetActionSelection(); category = 'move'; tool = 'move'; redraw(); return; }
   if (!/^\d$/.test(event.key)) return;
@@ -7103,6 +7114,11 @@ document.addEventListener('wheel', event => {
 
 document.addEventListener("input", (event) => {
   if (!root()?.contains(event.target)) return;
+  if (event.target.matches(".shop-qty")) {
+    const {value} = event.target;
+    if (value !== "") updateShopQuantity(event.target.closest("[data-shop-offer]"),value,shopQuantities);
+    return;
+  }
   if (event.target.id === 'hotbar-search' || event.target.dataset.play === 'hotbar-search') {
     hotbarSearch = event.target.value;
     const start = event.target.selectionStart, end = event.target.selectionEnd;
@@ -7174,6 +7190,10 @@ document.addEventListener("toggle", (event) => {
 
 document.addEventListener("change", (event) => {
   if (!root()?.contains(event.target)) return;
+  if (event.target.matches(".shop-qty")) {
+    updateShopQuantity(event.target.closest("[data-shop-offer]"),event.target.value,shopQuantities);
+    return;
+  }
   const { id, value } = event.target;
   if (id.startsWith("extra-target-")) {
     extraTargets.set(Number(id.slice("extra-target-".length)), value);

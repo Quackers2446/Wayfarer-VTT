@@ -248,6 +248,11 @@ const eq = (actual, expected, message) => {checks++; assert.equal(actual, expect
   ok(sharedTurnGroup(s.battle).some(actor => actor.id === weapon.id), 'is part of the shared party turn');
   eq(weapon.attacks[0].bonus, 7, 'attacks with the caster’s spell attack bonus'); ok(weapon.attacks[0].damage.startsWith('1d8'), 'damage dice'); ok(weapon.attacks[0].damage.endsWith('+3'), 'adds the casting ability modifier');
   eq(s.caster.concentration, undefined, 'no concentration');
+  // An unconscious caster cannot command the weapon to attack.
+  s.caster.hp = 0;
+  assert.throws(() => rollStrike(s.battle, weapon, s.targets[0], weapon.attacks[0], {map}), /caster is unconscious/,
+    'the spiritual weapon cannot attack while its caster is down');
+  s.caster.hp = s.caster.maxHp;
   advanceTime(s.battle, 61); ok(weapon.dismissed || !s.battle.actors.includes(weapon), 'expires after a minute');
   const t = setup('phb|spiritual weapon', {targets: [{x: 6, y: 9}]}); t.cast(null, {square: {x: 5, y: 9}}, 4);
   ok(t.battle.actors.find(actor => actor.summoner === 'caster').attacks[0].damage.startsWith('1d8+1d8'), 'upcast adds a die per two slots');

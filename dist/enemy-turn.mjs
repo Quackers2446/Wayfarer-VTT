@@ -2,7 +2,7 @@ import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {isKennelWolf} from './kennel-wolves.mjs';
 import {useClassAction} from "./class-actions.mjs";
 import {
-  actorIsUp, approachPath, canStand, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, lineClear,
+  actorIsUp, approachPath, canStand, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, isSpectralSummon, lineClear,
   log, moveLeft, moveToken, occupies, opportunity, resolveOpportunity, rollStrike, speedOf, turnAction,
 } from "./combat.mjs";
 import {ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
@@ -129,7 +129,7 @@ function enemyTurn(battle, map, actor, heroes, random) {
   const rangedOnly = actor.ambushRole === "ranged" || role === AI_ROLES.artillery
     ? weapons.filter((weapon) => weapon.normalRange)
     : weapons;
-  const available=heroes.filter(target=>canAct(target) && !charmedBy(actor,target));
+  const available=heroes.filter(target=>canAct(target) && !target.untargetable && !isSpectralSummon(target) && !charmedBy(actor,target));
   const provoker=isKennelWolf(actor) && actor.side==="hostile" && available.find(target=>target.id===battle.kennelAggro);
   const targets=provoker ? [provoker] : available.sort((a,b)=>{
     const threat = (target) => {
@@ -217,7 +217,10 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       continue;
     }
     const heroes = battle.actors.filter(({side}) => side === "party");
-    if (!heroes.some((actor) => !actor.homunculusOwner && occupies(actor) && (actorIsUp(actor) || waitingForSave(actor)))) {
+    // A spectral summon (Spiritual Weapon) cannot be attacked and cannot keep the
+    // encounter alive on its own when every real party member is down.
+    if (!heroes.some((actor) => !actor.homunculusOwner && !actor.untargetable && !isSpectralSummon(actor) &&
+        occupies(actor) && (actorIsUp(actor) || waitingForSave(actor)))) {
       endInitiative(battle);
       const message = heroes.length ? "The party can no longer continue." : "Add a party member to start combat.";
       log(battle,message);

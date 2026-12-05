@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { condition, makeActor, newBattle } from "../dist/combat.mjs";
+import { visionData } from "../dist/dynamic-fog.mjs";
+import { touchesArea } from "../dist/actor-space.mjs";
 import {
   AMBUSH_PERCEPTION_DC,
   AMBUSH_RANGED_FT,
@@ -53,11 +55,18 @@ assert.ok(surprise, "reaching the cart springs the ambush");
 assert.equal(surprise.engage, true);
 assert.equal(surprise.surprise, true);
 assert.ok(surprise.stealthTotal >= 20, "high Stealth total from +6 and high d20");
+assert.match(surprise.status, /^Surprise!/, "the status leads with surprise");
+assert.doesNotMatch(surprise.status, /Stealth|passive|turn|scimitar|shortbow/i,
+  "the status keeps the rules mechanics out of the player message");
+assert.doesNotMatch(surprise.toast.entries.join(" "), /Stealth|passive|turn|scimitar|shortbow/i,
+  "the toast only says the goblins are springing an ambush");
 assert.equal(ambushStory(battle).sprung, true);
 assert.match(map.title, /Goblin Ambush/i, "title names the ambush only after it springs");
 assert.ok(goblins.every((goblin) => !condition(goblin, "Hidden")), "goblins revealed at the cart");
 assert.ok(goblins.every((goblin) => !ambushHoldingFire(battle, goblin)), "no longer holding fire");
 assert.ok(battle.round, "combat started at the cart");
+const sight = visionData(battle, map).all;
+assert.ok(goblins.every((goblin) => touchesArea(goblin, sight)), "revealed goblins are visible on the board");
 assert.ok(hero.conditions?.some((effect) => effect.name === "Surprised"), "low passive is surprised");
 assert.equal(goblins.filter((goblin) => goblin.ambushRole === "melee").length, 2);
 assert.equal(goblins.filter((goblin) => goblin.ambushRole === "ranged").length, 2);
@@ -99,6 +108,8 @@ assert.ok(fight, "cart still springs the ambush after a spot");
 assert.equal(fight.engage, true);
 assert.equal(fight.surprise, false, "spotting the ambush prevents surprise");
 assert.ok(!hawk.conditions?.some((effect) => effect.name === "Surprised"));
+assert.doesNotMatch(fight.toast.entries.join(" "), /Stealth|passive|turn|scimitar|shortbow/i,
+  "a spotted ambush toast stays short too");
 assert.equal(ambushStory(spotted).sprung, true);
 
 for (const goblin of battle.actors.filter((actor) => actor.ambushGoblin)) {

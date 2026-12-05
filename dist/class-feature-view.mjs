@@ -40,8 +40,8 @@ export function featureChoiceEditor(character) {
 }
 
 export function featureChoiceFields(choice) {
-  return `<details class="feature-choice"${(choice.remaining || choice.over || choice.invalid?.length) && !choice.optional ? " open" : ""}>
-      <summary>${escape(choice.label)} <span>${choice.selected.length} / ${choice.count}${choice.minimum ? "+" : ""}${choice.optional ? " optional" : ""}</span></summary>
+  return `<details class="feature-choice" data-feature-choice-id="${escape(choice.id)}"${(choice.remaining || choice.over || choice.invalid?.length) && !choice.optional ? " open" : ""}>
+      <summary>${escape(choice.label)} <span data-feature-choice-count>${choice.selected.length} / ${choice.count}${choice.minimum ? "+" : ""}${choice.optional ? " optional" : ""}</span></summary>
       ${choice.over ? '<p class="sheet-rules-note">Choose '+choice.count+' options. The imported sheet currently lists '+choice.selected.length+'.</p>' : ""}
       ${choice.invalid?.length ? '<p class="sheet-rules-note">A selected option no longer meets its prerequisites. Remove it or complete the required choices.</p>' : ""}
       <input type="hidden" name="choice-present-${escape(choice.id)}" value="1">

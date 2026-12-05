@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import {makeActor,moveToken,newBattle,previewMovement,threatensOpportunity} from '../dist/combat.mjs';
+import {makeActor,newBattle,previewMovement,threatensOpportunity} from '../dist/combat.mjs';
 import {commitRoomState} from '../dist/room-state.mjs';
 import {aimTactics,createTacticalCache,d20Odds,moveTactics,tacticalCover} from '../dist/tactical-preview.mjs';
-import {safeMoveEvidence,undoCommittedMove} from '../dist/movement-undo.mjs';
 import {createTacticalOverlays,visibleTacticalCells} from '../dist/tactical-overlays.mjs';
 import {RoomSync} from '../worker/room-sync.mjs';
 import {YP_SECOND,ypDefaultMap,ypMapByKey} from '../dist/hub-quests.mjs';
@@ -94,40 +93,6 @@ assert.equal(read(structuredClone(shared),eyes),2,'stationary pointer refreshes 
 const replacementSight=new Set(eyes);
 assert.equal(read(shared,replacementSight),3,'a different visibility set invalidates the result');
 
-const seat=crypto.randomUUID();
-const undoActor=pc('Undo hero',2,2,{sceneKey:map.key});
-const undoState=commitRoomState(null,map,board([undoActor,foe('Far foe',12,9)],{controllers:{[undoActor.id]:seat},fogEnabled:false}));
-const movedState=structuredClone(undoState);
-moveToken(movedState.battle,movedState.battle.actors[0],3,2,map);
-movedState.world.maps[map.key].partyPositions[undoActor.id]={x:3,y:2};
-const intent={action:'move',actor:undoActor.id,x:3,y:2};
-const evidence=safeMoveEvidence(undoState,movedState,intent,seat,{fog:false});
-assert.deepEqual(evidence,[2,2,1,0,null]);
-const restored=undoCommittedMove(movedState,intent,evidence,seat,1);
-assert.equal(restored.battle.actors[0].x,2);
-assert.equal(restored.battle.spent,0);
-assert.equal(restored.battle.actionEvents.at(-1).action,'Undo Move');
-assert.deepEqual(restored.world.maps[map.key].partyPositions[undoActor.id],{x:2,y:2});
-for(const guard of [
-  state=>{state.battle.round++;},
-  state=>{state.battle.turn++;},
-  state=>{state.battle.log.push('A trap triggers.');},
-  state=>{state.battle.movement={foe:'Far foe'};},
-  state=>{state.battle.actionEvents[0].interrupted=true;},
-  state=>{state.battle.actionEvents[0].rolls=[{total:3}];},
-  state=>{state.battle.actionEvents.push({id:2,kind:'spell'});},
-  state=>{state.battle.actors[0].hp--;},
-  state=>{state.battle.controllers[undoActor.id]='another';},
-]) {
-  const unsafe=structuredClone(movedState);
-  guard(unsafe);
-  assert.equal(safeMoveEvidence(undoState,unsafe,intent,seat,{fog:false}),null,guard.toString());
-}
-const fogBefore=structuredClone(undoState), fogAfter=structuredClone(movedState);
-fogBefore.battle.fogEnabled=true;fogAfter.battle.fogEnabled=true;
-fogAfter.battle.fogMemory={cols:20,rows:15,data:'AQ=='};
-assert.equal(safeMoveEvidence(fogBefore,fogAfter,intent,seat),null,'new fog is irreversible');
-
 globalThis.WebSocketRequestResponsePair=class {};
 const roomId=crypto.randomUUID(), anotherRoom=crypto.randomUUID();
 const downstairs=ypDefaultMap(), upstairs=ypMapByKey(YP_SECOND);
@@ -216,4 +181,4 @@ assert.equal(overlays.frame(new Set(['5:5'])).active,false);
 overlays.scope({...scope,sceneKey:upstairs.key});
 assert.equal(overlays.frame(new Set(['5:4'])).ghosts.length,0);
 
-console.log('Tactical movement, exact roll profiles, undo guards, LOS clipping, and six-player ephemeral relay verified.');
+console.log('Tactical movement, exact roll profiles, LOS clipping, and six-player ephemeral relay verified.');

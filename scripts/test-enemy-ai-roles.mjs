@@ -672,4 +672,45 @@ assert.equal(parseRecharge(6).min, 6);
   assert.deepEqual(trace('party-2'),[],'Stale encounter footprints are hidden before cleanup');
 }
 
+// A spectral spiritual weapon is not a valid target; enemies attack the real party.
+{
+  const hero = actor('hero', 'party', 2, 3, {initiative: 20, hp: 40, maxHp: 40});
+  const weapon = actor('spiritual-weapon', 'party', 8, 3, {
+    initiative: 19, hp: 1000, maxHp: 1000, ac: 40, summoner: hero.id,
+    spectralWeapon: true, untargetable: true, speed: 20,
+    attacks: [{name: 'Spectral Weapon', bonus: 7, damage: '1d8+3', type: 'force', reach: 5}],
+  });
+  const goblin = actor('goblin', 'hostile', 7, 3, {
+    initiative: 10, nimbleEscape: true, dex: 16, speed: 30,
+    attacks: [{name: 'Scimitar', bonus: 4, damage: '1d6+2', type: 'slashing', reach: 5}],
+  });
+  const battle = {...newBattle(), actors: [hero, weapon, goblin], wallData: open()};
+  startInitiative(battle, () => .5, null, map);
+  battle.turn = battle.order.indexOf(goblin.id);
+  runEnemyTurns(battle, map, () => .5);
+  assert.equal(weapon.hp, 1000, 'the enemy does not attack the spiritual weapon');
+  assert.ok(goblin.x < 7, 'the enemy moves toward the real party member instead');
+}
+
+// A lone spectral weapon must not keep the encounter running after the party is down.
+{
+  const hero = actor('hero', 'party', 2, 3, {initiative: 20, hp: 0, maxHp: 40});
+  // Older saves predate the spectral flags; the summonSpell reference still identifies it.
+  const weapon = actor('spiritual-weapon', 'party', 8, 3, {
+    initiative: 19, hp: 1000, maxHp: 1000, ac: 40, summoner: hero.id,
+    summonSpell: 'phb|spiritual weapon', speed: 20,
+    attacks: [{name: 'Spectral Weapon', bonus: 7, damage: '1d8+3', type: 'force', reach: 5}],
+  });
+  const goblin = actor('goblin', 'hostile', 7, 3, {
+    initiative: 10, nimbleEscape: true, dex: 16, speed: 30,
+    attacks: [{name: 'Scimitar', bonus: 4, damage: '1d6+2', type: 'slashing', reach: 5}],
+  });
+  const battle = {...newBattle(), actors: [hero, weapon, goblin], wallData: open()};
+  startInitiative(battle, () => .5, null, map);
+  battle.turn = battle.order.indexOf(goblin.id);
+  runEnemyTurns(battle, map, () => .5);
+  assert.equal(battle.round, 0, 'a lone spectral weapon does not keep the encounter running');
+  assert.equal(weapon.hp, 1000, 'the enemy still does not attack the spiritual weapon');
+}
+
 console.log('test-enemy-ai-roles: ok');

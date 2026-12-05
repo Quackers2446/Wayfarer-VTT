@@ -1,4 +1,3 @@
-import {safeMoveEvidence,undoCommittedMove} from '../dist/movement-undo.mjs';
 import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';
 import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';
@@ -584,42 +583,19 @@ async function update(request, env, id) {
   if (!Number.isSafeInteger(input?.revision) || input.revision < 0 || !validState(input.state)) {
     return fail(400,"The update was invalid.");
   }
+  if (input.command?.intent?.action === 'undo-move') return fail(400,"Undo Move is no longer available.");
   const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley FROM game_sessions WHERE id=?").bind(id).first();
   // Reconcile a stale snapshot before semantic/auth checks: those checks compare
   // against current controllers and would otherwise report a misleading 403.
   // Command retries may keep an older observed revision; honor a matching receipt first.
   if (metadata && metadata.revision !== input.revision) {
     if (input.command != null) {
-      if (input.command.intent?.action === 'undo-move') {
-        const seat = await authorizePlayerSeat(request,env,id,input.controller);
-        if (seat.error) return seat.error;
-      }
       const replay = await replayCommandReceipt(env, id, input);
       if (replay) return replay;
     }
     const current=await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
     if (!current) return fail(404,"This session could not be found.");
     return reply({state:JSON.parse(current.state),revision:current.revision},409);
-  }
-  if (input.command?.intent?.action === 'undo-move') {
-    const checked = validateCommandEnvelope(input.command);
-    if (checked.error) return fail(400,checked.error);
-    const seat = await authorizePlayerSeat(request,env,id,input.controller);
-    if (seat.error) return seat.error;
-    const intent = input.command.intent;
-    const move = typeof intent.moveId === 'string' && intent.moveId.length < 90
-      ? await readCommandReceipt(env,id,seat.controller,intent.moveId) : null;
-    const ack = move && parseReceiptAck(move);
-    const prior = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
-    if (!prior) return fail(404,"This session could not be found.");
-    const canonical = JSON.parse(prior.state);
-    const denied = () => reply({state:canonical,revision:prior.revision,message:"That move can no longer be undone."},409);
-    if (!ack?.undo || move.expires_at <= Date.now() || move.result_revision!==input.revision ||
-        prior.revision!==input.revision || canonical.battle.actionEvents?.at(-1)?.actor!==intent.actor) return denied();
-    const next = undoCommittedMove(canonical,intent,ack.undo,seat.controller,input.command.createdAt);
-    if (!next) return denied();
-    return commitSessionCommand(env,{id,input:{...input,state:next},state:JSON.stringify(next),mapPayload:null,
-      hasArtwork:Boolean(metadata?.artwork_type),command:input.command,undoAfter:ack.movedAt});
   }
   const incoming = input.state.battle;
   const candidateReplacements = incoming.actors.filter(actor=>actor.replacementFor && incoming.controllers?.[actor.id]);
@@ -752,25 +728,6 @@ async function update(request, env, id) {
 
   const command = input.command;
   if (command != null) {
-    let undo;
-    if (command.intent?.action === 'move' && incoming.actionEvents?.at(-1)?.kind === 'move' &&
-        beforeControllers[command.intent.actor] === input.controller && validateCommandEnvelope(command).ok) {
-      const seat = await authorizePlayerSeat(request,env,id,input.controller);
-      if (!seat.error) {
-        const prior = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
-        if (prior?.revision===input.revision) {
-          try {
-            const canonical=JSON.parse(prior.state);
-            const actor=canonical.battle.actors.find(entry=>entry.id===command.intent.actor);
-            const key=actor?.sceneKey ?? canonical.currentMap?.key;
-            const scene=key===canonical.currentMap?.key ? canonical.battle : canonical.world?.maps?.[key]?.environment;
-            const fog=scene?.fogEnabled!==false || !accounts.isAdminEmail(env,seat.account?.email);
-            undo=safeMoveEvidence(canonical,input.state,command.intent,seat.controller,{fog});
-          }
-          catch { /* Old or incomplete map data cannot establish undo eligibility. */ }
-        }
-      }
-    }
     return commitSessionCommand(env, {
       id,
       input,
@@ -778,7 +735,6 @@ async function update(request, env, id) {
       mapPayload,
       hasArtwork: Boolean(metadata?.artwork_type),
       command,
-      undo,
     });
   }
 
@@ -804,7 +760,7 @@ async function update(request, env, id) {
 
 async function readCommandReceipt(env, id, controller, commandId) {
   return env.DB.prepare(
-    "SELECT fingerprint, result_revision, ack, expires_at FROM session_commands WHERE session_id=? AND controller=? AND command_id=?",
+    "SELECT fingerprint, result_revision, ack FROM session_commands WHERE session_id=? AND controller=? AND command_id=?",
   ).bind(id, controller, commandId).first();
 }
 
@@ -828,7 +784,7 @@ async function replayCommandReceipt(env, id, input) {
   return reply({ revision: existing.result_revision, ack: parseReceiptAck(existing) });
 }
 
-async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtwork, command, undo, undoAfter }) {
+async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtwork, command }) {
   const now = Date.now();
   const checked = validateCommandEnvelope(command, now);
   if (checked.error) return fail(400, checked.error);
@@ -839,7 +795,7 @@ async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtw
   const expiresAt = commandExpiresAt(command.createdAt);
   const token = crypto.randomUUID();
   const nextRevision = input.revision + 1;
-  const resultAck = {revision:nextRevision,...(undo ? {undo,movedAt:now} : {})};
+  const resultAck = {revision:nextRevision};
   const ack = compactAck(resultAck);
 
   // Drop expired receipts opportunistically; does not advance the room revision.
@@ -849,10 +805,6 @@ async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtw
     ? env.DB.prepare(
       "UPDATE game_sessions SET state=?, map=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?",
     ).bind(state, mapPayload, token, id, input.revision)
-    : undoAfter != null ? env.DB.prepare(
-      `UPDATE game_sessions SET state=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?
-       AND NOT EXISTS (SELECT 1 FROM session_chat WHERE session_id=? AND sent_at>=? AND body LIKE ?)`,
-    ).bind(state,token,id,input.revision,id,undoAfter,'🎲%\n\u200B%')
     : env.DB.prepare(
       "UPDATE game_sessions SET state=?, revision=revision+1, command_commit_token=? WHERE id=? AND revision=?",
     ).bind(state, token, id, input.revision);

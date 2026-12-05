@@ -49,6 +49,39 @@ function readDraft(data, shown) {
   }, selections:{featureChoices,featureNotes}};
 }
 
+function bindChoiceLimits(fields, choices) {
+  for (const choice of choices) {
+    const group = fields.querySelector(`[data-feature-choice-id="${CSS.escape(choice.id)}"]`);
+    const count = group.querySelector("[data-feature-choice-count]");
+    const name = CSS.escape("feature-choice-"+choice.id);
+    const options = [...group.querySelectorAll(`input[name="${name}"], select[name="${name}"] option`)];
+    const available = new Set(choice.options.filter(option => !option.disabled).map(option => option.id));
+    const state = option => option.tagName === "OPTION" ? "selected" : "checked";
+    const selectedOptions = () => options.filter(option => option[state(option)]);
+    let previous = selectedOptions();
+
+    function refresh() {
+      let selected = selectedOptions();
+      // A native multiple select can change several options in a single gesture.
+      // Existing over-limit selections stay visible so players can reduce them.
+      if (!choice.minimum && selected.length > choice.count && selected.length > previous.length) {
+        for (const option of options) option[state(option)] = previous.includes(option);
+        selected = previous;
+      }
+      const full = !choice.minimum && selected.length >= choice.count;
+      for (const option of options) {
+        option.disabled = !option[state(option)] && (full || !available.has(option.value));
+      }
+      count.textContent = selected.length+" / "+choice.count+(choice.minimum ? "+" : "")+(choice.optional ? " optional" : "");
+      previous = selected;
+    }
+
+    count.setAttribute("aria-live","polite");
+    group.addEventListener("change",refresh);
+    refresh();
+  }
+}
+
 export function openLevelUp(record, onSave, {campaign = false} = {}) {
   const initial = planLevelUp(record);
   const classes = levelUpClasses(initial.before);
@@ -111,6 +144,7 @@ export function openLevelUp(record, onSave, {campaign = false} = {}) {
         ${[...stats,...attacks,...casting,...newSlots,...resources].map(label => `<span>${escape(label)}</span>`).join("")}</div>`)}
       ${campaign && step>0 ? '<button type="button" class="button outline small" data-level-back>Back</button>' : ''}
       <p class="subeditor-error" role="status"${warning ? "" : " hidden"}>${escape(warning)}</p>`;
+    bindChoiceLimits(fields,choices);
     form.querySelector('[type="submit"]').textContent = campaign && step<4 ? 'Continue' : 'Apply level up';
     if (active) {
       const field = fields.querySelector(`[name="${CSS.escape(active)}"]`);
@@ -129,12 +163,13 @@ export function openLevelUp(record, onSave, {campaign = false} = {}) {
       if(campaign && step<4){
         if(step===1 && shown.chooseSubclass && !draft.subclassId) throw Error("Choose your subclass to continue.");
         if(step===2 && shown.improvement && !draft.advancement.id) throw Error("Choose an ability score improvement or feat.");
+        if(step===3) readSheetEdits(data,[],shown.after,{preserveImportedChoices:false});
         planLevelUp(record,draft);
         step++;
         paint(draft);
         return false;
       }
-      const edits = readSheetEdits(data,[],shown.after);
+      const edits = readSheetEdits(data,[],shown.after,{preserveImportedChoices:false});
       draft.selections = {featureChoices:edits.featureChoices,featureNotes:edits.featureNotes};
       const plan = planLevelUp(record,draft);
       if (plan.chooseSubclass && !draft.subclassId) throw new Error("Choose your subclass to continue.");

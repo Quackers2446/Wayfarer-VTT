@@ -9,9 +9,10 @@ import {
   makeActor,
   occupies,
   removeCondition,
+  startInitiative,
 } from "./combat.mjs";
 import { engageEnemy } from "./exploration.mjs";
-import { passivePerception } from "./surprise.mjs";
+import { passivePerception, resolveEncounterSurprise } from "./surprise.mjs";
 import { bestiaryTokenPath } from "./rules-library.mjs";
 import { normalizeFeature, markerFromFeature } from "./room-features.mjs";
 import { cragmawHideoutMap } from "./encounters.mjs";
@@ -264,13 +265,35 @@ export function checkGoblinAmbush(battle, map, mover, random = Math.random) {
   if (map && !/ambush/i.test(map.title ?? "")) map.title = "Triboar Trail — Goblin Ambush";
   // Keep seed seats — melee rush / bow standoff happen on their turns with move animation.
   assignAmbushRoles(battle);
-  const seats = ambushGoblins(battle).map((goblin) => ({ id: goblin.id, x: goblin.x, y: goblin.y }));
-  const foe = ambushGoblins(battle)[0] ?? goblins[0];
+  const goblinsNow = ambushGoblins(battle);
+  const seats = goblinsNow.map((goblin) => ({ id: goblin.id, x: goblin.x, y: goblin.y }));
+  const foe = goblinsNow[0] ?? goblins[0];
+  const participants = new Set([...heroes.map((hero) => hero.id), ...goblinsNow.map((goblin) => goblin.id)]);
   // Engage while still Hidden so the shared surprise rules can apply; LMoP: party cannot surprise goblins.
-  const engaged = engageEnemy(battle, map, nearCart, foe, story.noticed, random, {
-    denySurpriseFrom: ["party"],
-  });
-  const surprise = Boolean(engaged && heroes.some((hero) => condition(hero, "Surprised")));
+  let engaged = null;
+  try {
+    engaged = engageEnemy(battle, map, nearCart, foe, story.noticed, random, {
+      denySurpriseFrom: ["party"],
+    });
+  } catch (error) {
+    log(battle, error.message);
+  }
+  // The ambush must always open the fight. If the ordinary engagement path did not
+  // start initiative, resolve surprise and roll it here before revealing the goblins.
+  if (!battle.round) {
+    try {
+      if (!heroes.some((hero) => condition(hero, "Surprised"))) {
+        resolveEncounterSurprise(battle, map, participants, {
+          random, noticed: story.noticed, initiator: nearCart, denySurpriseFrom: ["party"],
+        });
+      }
+      startInitiative(battle, random, participants, map);
+      engaged ||= "The goblins attack from the thickets!";
+    } catch (error) {
+      log(battle, error.message);
+    }
+  }
+  const surprise = Boolean(battle.round && heroes.some((hero) => condition(hero, "Surprised")));
   const stealthLine = (battle.log ?? []).slice().reverse().find((line) => /Stealth/i.test(line));
   const stealthTotal = surprise
     ? Number((stealthLine || "").match(/=\s*(-?\d+)/)?.[1]) || null
@@ -280,17 +303,17 @@ export function checkGoblinAmbush(battle, map, mover, random = Math.random) {
     : "Goblins burst from the trees as you reach the wreck!");
   return {
     status: surprise
-      ? "Ambush! Goblin Stealth" + (stealthTotal != null ? " " + stealthTotal : "") + " — some of the party are surprised."
-      : (engaged || "The goblins attack from the thickets!"),
+      ? "Surprise! The goblins spring from the brush."
+      : "The goblins spring from the brush!",
     toast: {
       key: surprise ? "lmop-ambush-surprise" : "lmop-ambush-fight",
       name: surprise ? "Surprise!" : "Ambush!",
       entries: [surprise
-        ? "Goblin Stealth beats some passive Perception scores. Surprised characters lose their first turn. Two goblins will rush with scimitars; two hang back with shortbows."
-        : "Two goblins will rush the cart with scimitars while two hang back with shortbows from the thickets."],
+        ? "Goblins burst from the thickets around the wreck!"
+        : "Goblins burst from the thickets and attack!"],
     },
     surprise,
-    engage: Boolean(engaged),
+    engage: Boolean(engaged || battle.round),
     stealthTotal,
     seats,
   };
