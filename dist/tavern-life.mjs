@@ -336,7 +336,7 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random) 
   switch (id) {
     case "well-rope":
       state.wellBrief = true;
-      result = "The winch carries one person at a time. It’s 140 feet and about a minute to the bottom. One dragon to go down, one sent up in the bucket before I haul you back.";
+      result = "The winch carries one person at a time. It’s 140 feet and about a minute to the bottom. Bring a light. Meet me at the rim with one gold piece per delver, and keep one for the bucket when you want me to pull you up.";
       break;
     case "well-history":
       result = "Halaster Blackcloak came here with seven apprentices. They say he found the dwarves’ old mithral workings and never stopped digging. I came back with enough gold to build this place over the shaft. Some days I wonder if I ever really left it.";

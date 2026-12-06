@@ -276,16 +276,18 @@ export function partyActor(record) {
     // Explicit HB (or hb|…) must not fall back to a same-name PHB/catalog spell.
     const keyed = sourceCode && spellByKey((homebrewSource ? homebrewRef : sourceCode.toLowerCase()+"|"+ruleKey(bare)));
     const spell = keyed || (homebrewSource ? null : matchSpell(name));
+    const ruleReference = spell ? spellKey(spell) : homebrewRef;
+    const resourceSpellKey = ruleReference || ruleKey(bare);
     const note = spell && ruleKey(name) !== ruleKey(spell.name) ? name : "";
     const customUse = (!spell && !homebrewRef && !reference) || Boolean(!castUsage && /without rolling|no spell slot|charges|unlimited|on snakes|infinite cast/i.test(note));
     const resource = castUsage?.resource ?? (castUsage?.resourceKey ? Object.keys(resources).find(key=>ruleKey(resources[key].name)===castUsage.resourceKey) ?? "missing:"+castUsage.resourceKey :
-      castUsage?.maximum ? "spell:"+(castUsage.poolKey ? castUsage.poolKey+(castUsage.each ? ":"+spellKey(spell) : "") : spellKey(spell)) : null);
+      castUsage?.maximum ? "spell:"+(castUsage.poolKey ? castUsage.poolKey+(castUsage.each ? ":"+resourceSpellKey : "") : resourceSpellKey) : null);
     if (resource && castUsage.maximum && !castUsage.itemOnly && !resources[resource]) resources[resource] = {
-      name:castUsage.poolKey && !castUsage.each ? grantedBy ?? spell.name : spell.name,
+      name:castUsage.poolKey && !castUsage.each ? grantedBy ?? spell?.name ?? bare : spell?.name ?? bare,
       maximum:castUsage.maximum,current:castUsage.maximum,rest:castUsage.rest};
     return {name:spell?.name ?? bare, key:ruleKey(spell?.name ?? bare),
       edition:spell?.edition ?? "2014", level:spell?.level ?? level, note, customUse:customUse || Boolean(castUsage?.ritual), prepared,
-      reference:reference ?? (spell ? spellKey(spell) : homebrewRef), timing:timing ?? spell?.time?.[0]?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
+      reference:reference ?? ruleReference, timing:timing ?? spell?.time?.[0]?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
       castingAbility,grantedBy,stormPower,components:spell?.components,school:spell?.school};
   });
   const scores = Object.fromEntries(character.abilities.map(({abbr, score, modifier:mod}) => [abbr.toLowerCase(),mod ?? modifier(score)]));
@@ -511,7 +513,7 @@ export const ypHubMaps = [
         { type: "insetReadaloud", entries: ["Tables ring the famous well. Durnan keeps an eye on newcomers from the bar."] },
       ] }, points: ypCell(8, 8, 19, 12) },
       { id: "well", entry: { name: "The well", entries: [
-        { type: "insetReadaloud", entries: ["A black shaft drops into Undermountain. Rope and rumor cling to the rim; descent waits for another day."] },
+        { type: "insetReadaloud", entries: ["A black shaft drops into Undermountain. Durnan’s winch stands ready at the rim."] },
       ] }, points: ypCell(15, 11, 5, 5) },
       { id: "stairs-spiral-se", entry: { name: "Spiral stairs", entries: [
         { type: "insetReadaloud", entries: ["A spiral stair climbs toward the guest floors."] },

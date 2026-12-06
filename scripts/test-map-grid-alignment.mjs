@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {sourceGrid, gridGeometry, legacyGeometry, firstLine, fitAxis, autocorrPeriod, smoothProfile, defaultSquareFeet, withSquareFeet, normalizeArtworkFit, artworkDestination, artworkFitIsDefault, alignmentForArtworkFit} from '../dist/map-grid.mjs';
+import {sourceGrid, gridGeometry, legacyGeometry, firstLine, fitAxis, autocorrPeriod, smoothProfile, defaultSquareFeet, withSquareFeet, normalizeArtworkFit, artworkDestination, artworkFitIsDefault, alignmentForArtworkFit, savedGridAlignment} from '../dist/map-grid.mjs';
 
 console.log('Testing map-grid alignment and scale preservation...');
 
@@ -95,6 +95,15 @@ const standardGeom = gridGeometry({ width: 1000, height: 800, sourceGrid: standa
 assert.equal(standardGeom.cellWidth, 50);
 assert.equal(firstLine(standardGeom.offsetX, 50), 10);
 assert.equal(firstLine(standardGeom.offsetY, 50), 15);
+
+{
+  const map = {width:1000,height:800,sourceGrid:standardSource};
+  const saved = {...standardSource,x:18};
+  const manual = {...saved,y:21};
+  assert.deepEqual(gridGeometry(map,true),standardGeom,'The legacy migration marker does not change the grid');
+  assert.deepEqual(savedGridAlignment(map,{alignedGrid:true},saved),saved);
+  assert.deepEqual(savedGridAlignment(map,{gridManual:manual,alignedGrid:true},saved),manual);
+}
 
 // Printed square scale: 5 ft vs 10 ft overrides divisions while keeping the same guide box.
 {

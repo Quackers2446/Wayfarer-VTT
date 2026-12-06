@@ -3,6 +3,8 @@ import {readFile} from "node:fs/promises";
 import {characterPage} from "../dist/character-view.mjs";
 import {sheetEditor} from "../dist/sheet-editor.mjs";
 import {enrichCharacter, loadCharacterRules, sheetSkills} from "../dist/character-rules.mjs";
+import {addCharacterSpell, updateCharacterSpell} from "../dist/character-spells.mjs";
+import {partyActor} from "../dist/encounters.mjs";
 
 globalThis.fetch = async (path) => new Response(await readFile(new URL("../dist/" + path, import.meta.url)));
 await loadCharacterRules();
@@ -165,6 +167,61 @@ assert.match(inventoryHtml, /data-action="add-item"/, "Inventory section has add
 const spellsHtml = characterPage(testCharacter, "spells");
 assert.match(spellsHtml, /data-action="add-spell"/, "Spells section has add spell button");
 assert.match(spellsHtml, /data-action="edit-slots"/, "Spells section has edit slots button");
+
+// A saved edit to a granted spell used to create null rows before the edited spell.
+{
+  const cleric = {
+    ...testCharacter, characterClass: "Cleric (Life Domain)", spells: [],
+    id: "cleric", name: "Cora", sheetEdits: {featureChoices: {"cleric|phb|cantrips": ["light|phb"]}},
+  };
+  const savedSpell = {name: "Spiritual Weapon (Mark the target)", level: 2, prepared: true, note: "Mark the target"};
+  const legacy = JSON.parse(JSON.stringify({...cleric, spells: [null, null, null, savedSpell]}));
+  const recovered = enrichCharacter(legacy);
+  assert.match(characterPage(recovered, "overview"), /Cora/);
+  assert.match(characterPage(recovered, "spells"), /Spells/);
+  const recoveredSpell = recovered.spells.find(spell => spell.name === savedSpell.name);
+  assert.equal(recoveredSpell.note, savedSpell.note);
+  updateCharacterSpell(legacy, recoveredSpell, {note: "New note"});
+  assert.deepEqual(legacy.spells, [{...savedSpell, note: "New note"}], "Repair keeps the valid edited spell");
+
+  const granted = enrichCharacter(cleric).spells.find(spell => spell.name === "Spiritual Weapon");
+  updateCharacterSpell(cleric, granted, {name: "Spirit Blade", note: "Mark the target"});
+  assert.deepEqual(cleric.spells, [], "Editing a grant does not write a sparse stored array");
+  const reloaded = JSON.parse(JSON.stringify(cleric));
+  const reloadedGrant = enrichCharacter(reloaded).spells.find(spell => spell.name === "Spirit Blade");
+  assert.equal(reloadedGrant.note, "Mark the target");
+  assert.equal(reloadedGrant.grantedBy, "Life Domain", "Editing keeps the grant's rule metadata");
+  updateCharacterSpell(reloaded, reloadedGrant, {prepared: false});
+  const toggledGrant = enrichCharacter(reloaded).spells.find(spell => spell.name === "Spirit Blade");
+  assert.equal(toggledGrant.prepared, false, "A renamed grant still has the same backing identity");
+  updateCharacterSpell(reloaded, toggledGrant, null);
+  assert.ok(!enrichCharacter(reloaded).spells.some(spell => /Spirit Blade|Spiritual Weapon/.test(spell.name)));
+
+  const guidance = {name: "Guidance", level: 0, prepared: true};
+  const customSpell = {name: "Custom Flame", level: 0, prepared: false};
+  const filtered = {...cleric, spells: [guidance, customSpell]};
+  const visible = enrichCharacter(filtered).spells;
+  assert.equal(visible[0].name, customSpell.name, "Class choices filter the first stored row out of the sheet");
+  updateCharacterSpell(filtered, visible[0], {prepared: true});
+  assert.deepEqual(filtered.spells, [guidance, {...customSpell, prepared: true}]);
+  updateCharacterSpell(filtered, enrichCharacter(filtered).spells[0], null);
+  assert.deepEqual(filtered.spells, [guidance], "Deleting a visible row keeps the preceding filtered row");
+  addCharacterSpell(legacy, customSpell);
+  assert.deepEqual(legacy.spells.map(spell => spell.name), [savedSpell.name, customSpell.name]);
+}
+
+{
+  const warlock = {
+    ...testCharacter, id: "warlock", characterClass: "Warlock: The Fiend", level: 8, spells: [],
+    sheetEdits: {featureChoices: {"warlock|phb|Eldritch Invocations": ["mire the mind|phb"]}},
+  };
+  const slow = enrichCharacter(warlock).spells.find(spell => spell.name === "Slow");
+  updateCharacterSpell(warlock, slow, {name: "Bramble Mire", source: "HB"});
+  const actor = partyActor(warlock);
+  const edited = actor.spells.find(spell => spell.name === "Bramble Mire");
+  assert.equal(edited.reference, "hb|bramble mire");
+  assert.equal(actor.resources[edited.castUsage.resource].maximum, 1, "A renamed limited-use grant can still load in a room");
+}
 
 console.log("All sheet editor autofill and section direct-edit verification tests passed successfully!");
 

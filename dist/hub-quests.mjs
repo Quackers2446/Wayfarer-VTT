@@ -1,8 +1,10 @@
 import {adventureScene} from './adventure-library/index.mjs';
 import {cragmawProgress} from './cragmaw-progress.mjs';
+import {isEntryWell,undermountainMap,wellRope} from './adventure-library/wdmm/dungeon-level.mjs';
+import {hubExpeditionKey,WELL_FARE} from './hub-expeditions.mjs';
 /** Yawning Portal hub interactions, Missing Expedition quest, and expedition travel helpers. */
 
-import {gridGeometry} from "./map-grid.mjs";
+import {gridGeometry,savedGridAlignment} from "./map-grid.mjs";
 import {freshRoomVitals} from "./character-sync.mjs";
 import {sceneFields} from "./room-state.mjs";
 import { actorIsUp, canStand, distanceFt, lineClear, log, makeActor, occupies, placeToken } from "./combat.mjs";
@@ -186,8 +188,8 @@ export function ypFloorHasStudioWalls(environment) {
   return Boolean(walls?.manual || walls?.walls?.length || walls?.doors?.length);
 }
 
-export function ypFloorGeometry(map,battle) {
-  const alignment = battle.gridManual ?? battle.alignedGrid ?? map.sourceGrid;
+export function ypFloorGeometry(map,battle,sceneAlignment) {
+  const alignment = savedGridAlignment(map,battle,sceneAlignment);
   return alignment && map.sourceGrid ? {...map,...gridGeometry(map,alignment,battle.gridSquareFt ?? null)} : map;
 }
 
@@ -237,7 +239,7 @@ export async function ensureYpFloorScenery(state,map) {
   draft._ypFloorKey = map.key;
   draft._ypTemplateUpdatedAt ??= 0;
   seedYpHubScene(map,draft);
-  const next = commitHubFloorState(state,map,draft,draft.gridManual ?? draft.alignedGrid ?? null);
+  const next = commitHubFloorState(state,map,draft,savedGridAlignment(map,draft));
   Object.assign(state,next);
   return state;
 }
@@ -401,29 +403,36 @@ export function expeditionParties(battle) {
   return [...new Set(battle.actors.filter(isPlayerCharacter).map(actorPartyId))].sort();
 }
 
-export function planHubDeparture(battle, actor, mode, parties = expeditionParties(battle)) {
+export function planHubDeparture(battle, actor, mode, parties = expeditionParties(battle), adventure = "LMoP") {
   const partyId = actorPartyId(actor);
   const plans = battle.story.hubExpeditions ??= {};
-  if (plans[partyId]?.id) return plans[partyId];
+  const key = id => hubExpeditionKey(adventure,id);
+  if (plans[key(partyId)]?.id) return plans[key(partyId)];
   const partyIds = mode === "together"
-    ? parties.filter(id => !plans[id]?.id)
+    ? parties.filter(id => !plans[key(id)]?.id)
     : [partyId];
   if (mode === "together" && partyIds.length < 2) throw new Error("Another available party is needed to depart together.");
-  plans[partyId] = {mode};
-  if (mode === "together" && !partyIds.every(id => plans[id]?.mode === "together")) return null;
+  plans[key(partyId)] = {mode};
+  if (mode === "together" && !partyIds.every(id => plans[key(id)]?.mode === "together")) return null;
   const plan = {mode, id: crypto.randomUUID(), partyIds};
   for (const id of partyIds) {
-    plans[id] = plan;
-    Object.assign(hubPartyQuest(battle, id), {quest: "active", ready: true});
+    plans[key(id)] = plan;
+    if (adventure === "LMoP") Object.assign(hubPartyQuest(battle, id), {quest: "active", ready: true});
   }
   return plan;
 }
 
-export function expeditionStateForParties(state, plan) {
+export function expeditionStateForParties(state, plan, adventure = "LMoP") {
   const next = structuredClone(state);
-  const quest = hubPartyQuest(next.battle, plan.partyIds[0]);
   const actors = next.battle.actors.filter(actor => !actor.dead && plan.partyIds.includes(actorPartyId(actor)));
   const ids = new Set(actors.map(actor => actor.id));
+  if (adventure === "WDMM" && plan.fare) {
+    const payer = actors.find(actor=>actor.id===plan.fare.actorId);
+    if (!isPlayerCharacter(payer) || plan.fare.copper!==descentFare(actors,payer)) {
+      throw new Error("The party changed before Durnan could collect the fare.");
+    }
+    payTavern(payer,plan.fare.copper,"The party’s payer needs enough coin for the winch.");
+  }
   next.battle.actors = actors;
   // An expedition is its own room: HP, slots, resources and rests start fresh instead of
   // inheriting the tavern's. Items, gold and XP carry over (and stay synced via the character record).
@@ -437,9 +446,9 @@ export function expeditionStateForParties(state, plan) {
     for (const actor of actors) actor.partyId = DEFAULT_PARTY_ID;
     next.battle.parties = [{id: DEFAULT_PARTY_ID, name: "Joint expedition"}];
   }
-  next.battle.story = {visited: [], rescued: false, discoveries: [], hub: {
-    ...quest, quest: "active", ready: true,
-  }};
+  next.battle.story = {visited: [], rescued: false, discoveries: [],
+    ...(adventure === "LMoP" ? {hub:{...hubPartyQuest(next.battle,plan.partyIds[0]),quest:"active",ready:true}} : {}),
+  };
   next.battle.log = [];
   next.battle.actionEvents = [];
   next.battle.fogMemoryByActor = {};
@@ -811,14 +820,40 @@ export function hubDepartureActions(battle,map,actor,{hubSessionId,partyPanel=fa
     actions.push({id:"depart-together",label:plan?.mode==="together" ?
       "Together requested · check readiness" : "Depart together"});
   }
+  if (partyPanel && undermountainPlan(battle,actor)) {
+    actions.push({id:"descend-undermountain",label:"Open Undermountain"});
+  }
   return actions;
+}
+
+function undermountainPlan(battle,actor) {
+  const plan = battle.story?.hubExpeditions?.[hubExpeditionKey("WDMM",actorPartyId(actor))];
+  return plan?.id ? plan : null;
+}
+
+function descentFare(actors,actor) {
+  return WELL_FARE * actors.filter(member => isPlayerCharacter(member) && !member.dead &&
+    actorPartyId(member) === actorPartyId(actor)).length;
+}
+
+export function collectWellAscent(battle,actor,receipt) {
+  if (receipt && actor.undermountainAscentReceipt===receipt) return;
+  const canPay = tavernWallet(actor)>=WELL_FARE;
+  if (canPay) payTavern(actor,WELL_FARE);
+  else actor.winchDebtGp = (actor.winchDebtGp ?? 0) + 1;
+  if (receipt) {
+    actor.undermountainAscentReceipt = receipt;
+    actor.tavernUpdate = receipt;
+  }
+  log(battle,canPay ? actor.name + " pays Durnan for a lift back to the taproom."
+    : "Durnan hauls " + actor.name + " up and adds 1 gp to their tab.");
 }
 
 /**
  * Hub / expedition contextual actions for the selected party member.
  * @returns {{id:string,label:string}[]}
  */
-export function hubActions(battle, map, actor, { hubSessionId, parties } = {}) {
+export function hubActions(battle, map, actor, { hubSessionId, parties, roster = battle.actors } = {}) {
   if (!actorIsUp(actor) || actor.side !== "party" || battle.round) return [];
   const actions = [];
   const quest = hubQuest(battle, map, actor);
@@ -848,6 +883,10 @@ export function hubActions(battle, map, actor, { hubSessionId, parties } = {}) {
     }
     if (actorFloor === YP_FIRST && nearHubFeature(battle, actor, "inspect-well", 22, 13)) {
       actions.push({ id: "inspect-well", label: "Inspect the well" });
+      if (isPlayerCharacter(actor) && occupies(actor) && !inWellShaft(actor)) {
+        actions.push({id:"descend-undermountain",label:undermountainPlan(battle,actor)
+          ? "Open Undermountain" : "Descend into Undermountain · " + descentFare(roster,actor)/WELL_FARE + " gp"});
+      }
     }
     if (actorFloor === YP_FIRST && occupies(actor) && inWellShaft(actor)) {
       actions.push({id:"call-winch",label:"Call for Durnan’s winch"});
@@ -874,6 +913,12 @@ export function hubActions(battle, map, actor, { hubSessionId, parties } = {}) {
     }
   }
 
+  if (isEntryWell(map) && isPlayerCharacter(actor) && occupies(actor) && distanceFt(actor,wellRope(map))<=10) {
+    actions.push({id:"ascend-undermountain",label:actor.undermountainAscent
+      ? "Return to the Yawning Portal" : "Return to the Yawning Portal · " +
+        (tavernWallet(actor)>=WELL_FARE ? "1 gp" : "1 gp on your tab")});
+  }
+
   // Ambush-site actions are supplied by goblin-ambush.mjs via play.mjs.
 
   return actions;
@@ -890,12 +935,34 @@ function addDiscovery(battle, map, key, name, entries) {
 /**
  * Run a hub action. May return { travel: map } or { travelExpedition: map } for the play layer to apply.
  */
-export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPanel=false,parties} = {}) {
+export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPanel=false,parties,roster=battle.actors} = {}) {
   const actions = partyPanel ? hubDepartureActions(battle,map,actor,{hubSessionId,partyPanel,parties}) :
-    hubActions(battle,map,actor,{hubSessionId,parties});
+    hubActions(battle,map,actor,{hubSessionId,parties,roster});
   if (!actions.some(entry=>entry.id===actionId)) {
     throw new Error(partyPanel ? "Choose a living character in your party before departing." : "Move closer to use that.");
   }
+  if (actionId === "descend-undermountain") {
+    let plan = hubSessionId && undermountainPlan(battle,actor);
+    if (!plan) {
+      const fare = descentFare(roster,actor);
+      const paymentMessage = "Durnan asks for " + fare/WELL_FARE + " gp to lower your party.";
+      if (tavernWallet(actor)<fare) throw new Error(paymentMessage);
+      if (hubSessionId) {
+        battle.story ??= {};
+        plan = planHubDeparture(battle,actor,"separate",parties,"WDMM");
+        plan.fare = {actorId:actor.id,copper:fare};
+      } else payTavern(actor,fare,paymentMessage);
+      log(battle,"Durnan works the winch, lowering the party into the well one at a time.");
+    }
+    return {travelExpedition:structuredClone(undermountainMap),plan};
+  }
+
+  if (actionId === "ascend-undermountain") {
+    if (hubSessionId) actor.undermountainAscent ??= crypto.randomUUID();
+    else collectWellAscent(battle,actor);
+    return {travelExpedition:ypDefaultMap(),status:"You return to the Yawning Portal."};
+  }
+
   const quest = hubQuest(battle, map, actor);
 
   if (actionId.startsWith("talk-patron:")) {

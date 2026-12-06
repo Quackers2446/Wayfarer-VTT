@@ -5,12 +5,14 @@ import {escape} from "./format.mjs";
 import {formatEntries} from "./rules-library.mjs";
 import {cragmawProgress, markCragmawProgress} from './cragmaw-progress.mjs';
 import {rescuedPassage, SILDAR_DEN_REGION, SILDAR_REACH_FT} from './adventure-library/lmop/cragmaw-hideout.mjs';
+import {isEntryWell} from './adventure-library/wdmm/dungeon-level.mjs';
 
 const hideout = (map) => map.module === "LMoP" && map.id === "1ab";
 const practice = (map) => map.module === "training";
 const tavern = (map) => map.module === "YPHub";
 const intro = (map) => hideout(map)
   ? "The goblin trail ends at a cave. Sildar and Gundren never reached Phandalin. Search the hideout for them and find out where the goblins took Gundren."
+  : isEntryWell(map) ? "Search the landing for signs of earlier delvers. The winch rope leads back to the Yawning Portal."
   : practice(map)
     ? "Cross the yard to challenge the guard. When combat starts, choose your actions on the bottom bar. The guard acts automatically on its initiative."
     : tavern(map)

@@ -4,7 +4,8 @@ import {darknessTouchesLight,lightingZoneActive,perceivedLight,sceneLighting,set
 import {canProvokeKennel, noteKennelAttack} from './kennel-wolves.mjs';
 import './cragmaw-adventure.mjs';
 import './adventure-effects.mjs';
-import {bindAdventureBoard,dispatchAdventureEvent,runAdventureHooks} from './adventure-triggers.mjs';
+import './undermountain-opening.mjs';
+import {adventureBoard,bindAdventureBoard,dispatchAdventureEvent,runAdventureHooks} from './adventure-triggers.mjs';
 import {fireAdventureTraps} from "./adventure-props.mjs";
 import {pullStormCord,silenceBetween,spendStormAttack,stormMoveCost,stormRider,stormWeaponReason,thundermongerReady,validateStormElement} from "./thundersmith-play.mjs";
 import {martialArtsWeapon} from "./attack-scaling.mjs";
@@ -1418,6 +1419,7 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   if (actor.dead && !wasDead) {
     dismissHomunculiOnDeath(battle,actor);
     dispatchAdventureEvent('onActorDefeated',battle,properties.map,{actor:source,target:actor,random});
+    runAdventureHooks('defeated',battle,properties.map ?? adventureBoard(battle),{actor:source,target:actor,random});
   }
   const outcome={damage,absorbed,defeated:actor.dead,unconscious:!actor.dead && actor.hp===0 && before>0};
   captureImpact(battle,actor,{amount:damage,type,critical,defeated:outcome.defeated,absorbed});

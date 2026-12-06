@@ -616,6 +616,7 @@ export function openSpellEditor({character, spellIndex = -1, onSave}) {
 
   let rawName = spell.name || "";
   let rawNote = spell.note || "";
+  if (rawNote && rawName.endsWith(` (${rawNote})`)) rawName = rawName.slice(0, -rawNote.length - 3);
   if (!rawNote) {
     for (const match of rawName.matchAll(/\s(?=\(|[-–—]\s)/g)) {
       const note = rawName.slice(match.index + 1);
@@ -673,7 +674,7 @@ export function openSpellEditor({character, spellIndex = -1, onSave}) {
       const prepared = data.has("prepared");
       const note = data.get("note")?.trim() || "";
       const formattedName = note ? `${name} (${note})` : name;
-      const source = data.get("source")?.trim() || undefined;
+      const source = data.get("source")?.trim() || null;
       return onSave({
         name: formattedName,
         level,

@@ -25,6 +25,12 @@ function sightReach(battle,map,actor,position,feet,{perception=false}={}) {
     (perception ? canSee(battle,actor,position,map) : lineClear(battle,actor,position,map));
 }
 
+function onDoorSide(actor,wall,side) {
+  const x=actor.x+.5-(wall.x1+wall.x2)/2;
+  const y=actor.y+.5-(wall.y1+wall.y2)/2;
+  return {north:y<0,south:y>0,east:x>0,west:x<0}[side];
+}
+
 export function adventureFeatures(battle,map) {
   return propsFor(battle,map).flatMap(prop=>{
     const position=projectAdventureProp(prop,map,baseWalls(battle,map));
@@ -61,7 +67,8 @@ export function discoverAdventureProps(battle,map,actor,perception,{active=false
         perceivedLight(battle,map,actor,cell)!=='dark');
       if (!cells.length || !doorWithinReach(actor,position.wall,active ? 15 : 5)) continue;
       const penalty=Math.min(...cells.map(cell=>sightPerceptionPenalty(battle,map,actor,cell)));
-      if ((active ? penalty&&dimCheck?dimCheck():perception : perception-penalty)<prop.discoveryDC) continue;
+      if (!onDoorSide(actor,position.wall,prop.obviousFrom) &&
+          (active ? penalty&&dimCheck?dimCheck():perception : perception-penalty)<prop.discoveryDC) continue;
     } else {
       const litTarget=position.regionId ? actor : position;
       if (perceivedLight(battle,map,actor,litTarget)==='dark' ||
@@ -163,6 +170,9 @@ export function toggleAdventureDoor(battle,map,actor,id) {
   const {prop,delta}=found;
   const old=delta.state ?? (prop.kind==='lockedDoor'||prop.requiresItem?'locked':'closed');
   if (old==='locked') throw Error('This door is locked. Use the door’s feature to unlock it.');
+  if (old!=='open' && prop.opensFrom && !onDoorSide(actor,found.position.wall,prop.opensFrom)) {
+    throw Error('The door has no latch on this side.');
+  }
   const state=old==='open' ? 'closed' : 'open';
   updateProp(battle,map,prop,{state});
   battle.wallRevision=(battle.wallRevision ?? 0)+1;

@@ -4,7 +4,8 @@ import {icon} from "./icons.mjs";
 import {perfCount} from "./perf.mjs";
 
 const minZoom = .75;
-const maxZoom = 8;
+const defaultMaxZoom = 8;
+const closeUpCellPixels = 120;
 const step = 1.25;
 const dragThreshold = 8;
 const panBuffer = 64;
@@ -47,6 +48,8 @@ export function createCamera(frame, controls, map, saved, onView, onTap, onGestu
   const listeners = new AbortController();
   const {signal} = listeners;
   let zoom = saved?.zoom ?? 1;
+  let maxZoom = defaultMaxZoom;
+  let backgroundColor = getComputedStyle(frame).backgroundColor;
   let lastCenter = saved?.center ?? mapCenter;
   let width, height, left, top, viewWidth, viewHeight;
   let painter, animation, lastView;
@@ -69,6 +72,7 @@ export function createCamera(frame, controls, map, saved, onView, onTap, onGestu
     const rasterWidth = padded ? paddedWidth : visibleWidth;
     const rasterHeight = padded ? paddedHeight : visibleHeight;
     if (lastView && lastView.mapWidth === width && lastView.mapHeight === height && lastView.ratio === ratio &&
+        lastView.backgroundColor === backgroundColor &&
         lastView.width === rasterWidth && lastView.height === rasterHeight &&
         x >= lastView.x && y >= lastView.y &&
         x + visibleWidth <= lastView.x + rasterWidth && y + visibleHeight <= lastView.y + rasterHeight) {
@@ -81,7 +85,7 @@ export function createCamera(frame, controls, map, saved, onView, onTap, onGestu
     const rasterX = Math.max(0,Math.min(width-rasterWidth,x-(rasterWidth-visibleWidth)/2));
     const rasterY = Math.max(0,Math.min(height-rasterHeight,y-(rasterHeight-visibleHeight)/2));
     Object.assign(canvas.style,{left:`${rasterX}px`,top:`${rasterY}px`,width:`${rasterWidth}px`,height:`${rasterHeight}px`});
-    lastView = {x:rasterX,y:rasterY,width:rasterWidth,height:rasterHeight,mapWidth:width,mapHeight:height,ratio};
+    lastView = {x:rasterX,y:rasterY,width:rasterWidth,height:rasterHeight,mapWidth:width,mapHeight:height,ratio,backgroundColor};
     // The pan buffer ran out; drawGrid can now rebuild artwork+fog (boardPanRebuild).
     perfCount("cameraReraster");
     if (gestureActive) perfCount("cameraRerasterDrag");
@@ -110,6 +114,12 @@ export function createCamera(frame, controls, map, saved, onView, onTap, onGestu
     viewWidth = frame.clientWidth;
     viewHeight = frame.clientHeight;
     const fit = Math.min(viewWidth/map.width,viewHeight/map.height);
+    const fittedCell = fit * Math.min(map.cellWidth ?? map.size, map.cellHeight ?? map.size);
+    // A whole-floor map can fit hundreds of cells into one screen. Allow a close-up of a cell.
+    if (fittedCell > 0) {
+      maxZoom = Math.max(defaultMaxZoom, closeUpCellPixels/fittedCell);
+      zoom = Math.min(maxZoom, Math.max(minZoom, zoom));
+    }
     width = fit*map.width*zoom;
     height = fit*map.height*zoom;
     left = viewWidth/2;
@@ -135,6 +145,10 @@ export function createCamera(frame, controls, map, saved, onView, onTap, onGestu
   }
   layout();
   aim(lastCenter);
+  document.addEventListener("wayfarer:theme", () => {
+    backgroundColor = getComputedStyle(frame).backgroundColor;
+    scheduleRender();
+  },{signal});
   frame.addEventListener("scroll", () => {
     lastCenter = position();
     scheduleRender();

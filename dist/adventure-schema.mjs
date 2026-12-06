@@ -8,7 +8,7 @@ const shortText = (value,max) => typeof value === 'string' && value.trim().lengt
 const propId = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,79}$/.test(value) && value !== 'constructor';
 const sceneId = value => shortText(value,240) && value===value.trim() && !/[\u0000-\u001f\u007f]/.test(value) &&
   !value.split(/[/:|]/).some(part=>part==='..' || part==='prototype' || Object.hasOwn(Object.prototype,part));
-const hookEvents = ['ready','step','approach','actions','use'];
+const hookEvents = ['ready','step','approach','actions','use','defeated'];
 const flagId = value => typeof value === 'string' && /^(?:party-\d{1,3}:)?[a-z][a-z0-9_-]{0,79}$/.test(value) &&
   !value.endsWith(':constructor') && value!=='constructor';
 const flagValue = value => typeof value === 'boolean' || integer(value,-1_000_000,1_000_000);
@@ -22,6 +22,7 @@ const validPolygon = points => Array.isArray(points) && points.length>=3 && poin
   },0))>1e-8;
 const kinds = ['secretDoor','lockedDoor','trap','lever','destructible','inspection'];
 const doorKinds = ['secretDoor','lockedDoor'];
+const doorSides = ['north','south','east','west'];
 const states = ['hidden','visible','disarmed','triggered','open','closed','locked','broken','used'];
 
 export function environmentRule(id,name,effects) {
@@ -75,7 +76,7 @@ export function validAdventureLighting(settings) {
 }
 
 function validProp(prop) {
-  return only(prop,['id','name','kind','placement','text','discoveryDC','disarmDC','requiresItem','uses','dc','effects','zone','hp','ac','flag','light']) &&
+  return only(prop,['id','name','kind','placement','text','discoveryDC','disarmDC','requiresItem','uses','dc','effects','zone','hp','ac','flag','light','opensFrom','obviousFrom']) &&
     propId(prop.id) && shortText(prop.name,120) && kinds.includes(prop.kind) && validPlacement(prop) &&
     (prop.text==null || shortText(prop.text,800)) &&
     (prop.light==null || prop.placement.kind==='point' && only(prop.light,['bright','dim','color','flicker']) &&
@@ -85,6 +86,8 @@ function validProp(prop) {
     (prop.discoveryDC==null || integer(prop.discoveryDC,1,40)) &&
     (prop.disarmDC==null || prop.kind==='trap' && integer(prop.disarmDC,1,40)) &&
     (prop.kind!=='secretDoor' || prop.discoveryDC!=null) &&
+    (prop.opensFrom==null || doorKinds.includes(prop.kind) && doorSides.includes(prop.opensFrom)) &&
+    (prop.obviousFrom==null || prop.kind==='secretDoor' && doorSides.includes(prop.obviousFrom)) &&
     (prop.requiresItem==null || shortText(prop.requiresItem,120) && ['lockedDoor','secretDoor','lever'].includes(prop.kind)) &&
     (prop.uses==null || ['trap','lever'].includes(prop.kind) && integer(prop.uses,1,50)) &&
     (prop.kind==='trap' ? (prop.effects==null ? prop.zone!=null : validPayload(prop)) &&

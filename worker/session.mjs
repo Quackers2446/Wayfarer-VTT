@@ -1,6 +1,7 @@
 import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';
 import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';
+import {hubExpeditionKey,hubExpeditionsForParty,WELL_FARE} from '../dist/hub-expeditions.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
@@ -221,6 +222,10 @@ function validMap(map) {
     [map.cellWidth,map.cellHeight].every((cell) => cell == null || positive(cell)) &&
     (!map.sourceGrid || alignmentShape(map.sourceGrid) && positive(map.sourceGrid.divisions)) &&
     [map.cols,map.rows].every((value) => Number.isInteger(value) && value > 0) && map.cols*map.rows <= 90000 &&
+    (map.floorRows==null || record(map.floorRows) && Object.entries(map.floorRows).every(([row,spans]) =>
+      /^\d+$/.test(row) && Number(row)<map.rows && Array.isArray(spans) && spans.length<=map.cols &&
+      spans.every(span=>Array.isArray(span) && span.length===2 && span.every(Number.isInteger) &&
+        span[0]>=0 && span[0]<=span[1] && span[1]<map.cols))) &&
     Array.isArray(map.regions) && map.regions.every((region) => record(region) && Array.isArray(region.points) &&
       region.points.every((point) => Array.isArray(point) && point.length === 2 && point.every(Number.isFinite)));
 }
@@ -397,12 +402,12 @@ async function sessionToken(request, env, session, id) {
   return new Response(null,{status:204,headers});
 }
 
-async function announceExpeditionOpened(env,hubId,plan) {
+async function announceExpeditionOpened(env,hubId,plan,adventure) {
   for (let attempt=0; attempt<5; attempt++) {
     const hub = await env.DB.prepare("SELECT state,revision,artwork_type FROM game_sessions WHERE id=?").bind(hubId).first();
     if (!hub) return;
     const state = JSON.parse(hub.state), plans = state.battle.story?.hubExpeditions;
-    const assigned = plan.partyIds.map(partyId=>plans?.[partyId]);
+    const assigned = plan.partyIds.map(partyId=>plans?.[hubExpeditionKey(adventure,partyId)]);
     if (!assigned.every(entry=>entry?.id===plan.id) || assigned.every(entry=>entry.openedAt)) return;
     const openedAt = Date.now();
     for (const entry of assigned) entry.openedAt ??= openedAt;
@@ -456,7 +461,8 @@ async function create(request, env) {
   }
   if (input.expeditionId != null) {
     if (typeof input.expeditionId!=='string' || !uuid.test(input.expeditionId) ||
-        room?.kind!=='campaign' || !room.hubSession || !room.expeditionPartyIds || input.map.module!=='LMoP' || artwork) {
+        room?.kind!=='campaign' || !room.hubSession || !room.expeditionPartyIds ||
+        !["LMoP","WDMM"].includes(room.adventure) || input.map.module!==room.adventure || artwork) {
       return fail(400,"The expedition departure is invalid.");
     }
     const seat = await authorizePlayerSeat(request,env,room.hubSession,input.controller);
@@ -464,10 +470,11 @@ async function create(request, env) {
     const row = await env.DB.prepare("SELECT state FROM game_sessions WHERE id=?").bind(room.hubSession).first();
     if (!row) return fail(404,"The tavern room could not be found.");
     const hub = JSON.parse(row.state);
-    const plan = hub.battle.story?.hubExpeditions?.[room.expeditionPartyIds[0]];
+    const plans = hub.battle.story?.hubExpeditions;
+    const plan = plans?.[hubExpeditionKey(room.adventure,room.expeditionPartyIds[0])];
     if (hub.room?.kind!=='hub' || plan?.id!==input.expeditionId ||
         JSON.stringify(plan.partyIds)!==JSON.stringify(room.expeditionPartyIds) ||
-        !plan.partyIds.every(party=>hub.battle.story.hubExpeditions[party]?.id===plan.id)) {
+        !plan.partyIds.every(party=>plans[hubExpeditionKey(room.adventure,party)]?.id===plan.id)) {
       return fail(409,"The party’s departure changed. Return to the tavern and try again.");
     }
     const members = hub.battle.actors.filter(actor=>actor.side==='party' && !actor.dead && plan.partyIds.includes(actor.partyId ?? 'party-1'));
@@ -475,16 +482,20 @@ async function create(request, env) {
     if (!members.some(actor=>hub.battle.controllers?.[actor.id]===seat.controller)) {
       return fail(403,"Claim a character in this party before departing.");
     }
+    if (room.adventure==="WDMM" && (!members.some(actor=>isPlayerCharacter(actor) && actor.id===plan.fare?.actorId &&
+        eligible.get(actor.id)===seat.controller) || plan.fare.copper!==WELL_FARE*members.filter(isPlayerCharacter).length)) {
+      return fail(403,"The player covering the well fare must open the new expedition.");
+    }
     const incoming = input.state.battle.actors.filter(actor=>actor.side==='party');
     if (incoming.length!==eligible.size || new Set(incoming.map(actor=>actor.id)).size!==eligible.size ||
         incoming.some(actor=>!eligible.has(actor.id) || input.state.battle.controllers?.[actor.id]!==eligible.get(actor.id))) {
       return fail(409,"The party roster changed. Reopen the expedition from the tavern.");
     }
     id = plan.id;
-    departure = {hubId:room.hubSession,plan};
+    departure = {hubId:room.hubSession,plan,adventure:room.adventure};
     const saved = await env.DB.prepare("SELECT revision FROM game_sessions WHERE id=?").bind(id).first();
     if (saved) {
-      await announceExpeditionOpened(env,departure.hubId,departure.plan);
+      await announceExpeditionOpened(env,departure.hubId,departure.plan,departure.adventure);
       return reply({id,revision:saved.revision});
     }
   }
@@ -519,7 +530,7 @@ async function create(request, env) {
       .bind(id,map,state,artwork?.type ?? null,owner.hash).run();
     if (inserted.meta?.changes === 0) {
       const saved = await env.DB.prepare("SELECT revision FROM game_sessions WHERE id=?").bind(id).first();
-      if (departure) await announceExpeditionOpened(env,departure.hubId,departure.plan);
+      if (departure) await announceExpeditionOpened(env,departure.hubId,departure.plan,departure.adventure);
       return reply({id,revision:saved.revision});
     }
     if(account)await accounts.addRoom(env,account,id,true);
@@ -527,7 +538,7 @@ async function create(request, env) {
     if (!input.expeditionId) await Promise.allSettled(uploaded.map((key) => imageStore(env).delete(key)));
     throw error;
   }
-  if (departure) await announceExpeditionOpened(env,departure.hubId,departure.plan);
+  if (departure) await announceExpeditionOpened(env,departure.hubId,departure.plan,departure.adventure);
   return Response.json({id,revision:0},{status:201,headers:{...headers,"Set-Cookie":owner.cookie}});
 }
 
@@ -564,15 +575,17 @@ async function gameSettingsRequest(request, env) {
 
 async function linkedResurrectionWasSaved(env,id,original,old,next,controller) {
   const room = original.room;
-  const linked = room?.hubSession ?? (room?.kind==="hub"
-    ? original.battle.story?.hubExpeditions?.[old.partyId ?? "party-1"]?.id : null);
-  if (!linked) return false;
-  const prior = await env.DB.prepare("SELECT state FROM game_sessions WHERE id=?").bind(linked).first();
-  if (!prior) return false;
-  const state = JSON.parse(prior.state);
-  if (room?.hubSession ? state.room?.kind!=="hub" : state.room?.hubSession!==id) return false;
-  return state.battle.controllers?.[next.id]===controller && state.battle.actors.some(actor=>
-    actor.id===next.id && !actor.dead && actor.hp>0 && actor.resurrectedAt===next.resurrectedAt);
+  const linked = room?.hubSession ? [room.hubSession] : room?.kind==="hub"
+    ? hubExpeditionsForParty(original.battle,actorPartyId(old)).map(plan=>plan.id) : [];
+  for (const roomId of linked) {
+    const prior = await env.DB.prepare("SELECT state FROM game_sessions WHERE id=?").bind(roomId).first();
+    if (!prior) continue;
+    const state = JSON.parse(prior.state);
+    if (room?.hubSession ? state.room?.kind!=="hub" : state.room?.hubSession!==id) continue;
+    if (state.battle.controllers?.[next.id]===controller && state.battle.actors.some(actor=>
+      actor.id===next.id && !actor.dead && actor.hp>0 && actor.resurrectedAt===next.resurrectedAt)) return true;
+  }
+  return false;
 }
 
 async function update(request, env, id) {
@@ -629,11 +642,11 @@ async function update(request, env, id) {
       const corpse = incoming.actors.find(actor=>actor.id===next.replacementFor && actor.dead && actor.replacedBy===next.id);
       let verifiedDeath = old?.dead;
       if (!verifiedDeath && old && original.room?.kind==="hub") {
-        const expedition = previous.story?.hubExpeditions?.[old.partyId ?? "party-1"]?.id;
-        if (expedition) {
-          const saved = await env.DB.prepare("SELECT state FROM game_sessions WHERE id=?").bind(expedition).first();
+        for (const plan of hubExpeditionsForParty(previous,actorPartyId(old))) {
+          const saved = await env.DB.prepare("SELECT state FROM game_sessions WHERE id=?").bind(plan.id).first();
           const away = saved && JSON.parse(saved.state);
           verifiedDeath = away?.room?.hubSession===id && away.battle.actors.some(actor=>actor.id===old.id && actor.dead && actor.replacedBy===next.id);
+          if (verifiedDeath) break;
         }
       }
       if (!verifiedDeath || !corpse || previous.controllers?.[old?.id]!==seat.controller ||

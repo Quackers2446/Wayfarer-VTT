@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {cp, mkdir, readdir, readFile, rm, writeFile} from "node:fs/promises";
+import {cp, mkdir, readdir, readFile, rm, stat, writeFile} from "node:fs/promises";
 import {relative, sep} from "node:path";
 import {fileURLToPath} from "node:url";
 
@@ -11,6 +11,19 @@ await cp(new URL('../dist/session-commands.mjs',import.meta.url),new URL('../wor
 const dist = new URL("../dist/",import.meta.url);
 const client = new URL("client/",dist);
 const server = new URL("server/",dist);
+const wdmmDirectory = "assets/DungeonOfTheMadMageL1";
+const wdmmPreview = wdmmDirectory + "/level-1-overview.webp";
+const wdmmAvailable = await stat(new URL(wdmmPreview,dist)).then(stat=>stat.isFile(),error=>{
+  if (error.code==="ENOENT") return false;
+  throw error;
+});
+const includeWdmm = wdmmAvailable && !process.argv.includes("--no-wdmm-artwork");
+const isWdmmAsset = path=>path===wdmmDirectory || path.startsWith(wdmmDirectory+"/");
+const isWdmmOutput = path=>path===wdmmDirectory || path===wdmmPreview || path===wdmmDirectory+"/tiles" ||
+  path.startsWith(wdmmDirectory+"/tiles/") && /^\d+-\d+\.webp$/.test(path.slice((wdmmDirectory+"/tiles/").length));
+if (process.argv.includes("--wdmm-artwork") && !includeWdmm) {
+  throw Error("Run node scripts/prepare-wdmm-artwork.mjs before packaging the Undermountain artwork.");
+}
 const localAnimationOutput = path => path === 'assets/animations/transparent' ||
   path.startsWith('assets/animations/_blfx-') ||
   (path.startsWith('assets/animations/') && (path.endsWith('.opaque.bak') || path.endsWith('.jb2a.bak')));
@@ -38,7 +51,7 @@ for(const file of await readdir(audioDirectory)){
 async function verifyArtwork(directory,prefix) {
   for(const file of await readdir(directory,{withFileTypes:true})) {
     const path=prefix+file.name;
-    if(localAnimationOutput(path)) continue;
+    if(localAnimationOutput(path) || isWdmmAsset(path)) continue;
     const url=new URL(file.name,directory);
     if(file.isDirectory()) await verifyArtwork(new URL(file.name+'/',directory),path+'/');
     else if(/\.(png|jpe?g|webp|avif|gif)$/i.test(file.name)) {
@@ -69,7 +82,11 @@ for (const name of await readdir(dist)) {
   if (name === "assets" || name === "spell-library" || name === "adventure-library" || name === "compiled-features" || /\.(html|css|mjs|json)$/.test(name)) {
     await cp(new URL(name,dist),new URL(name,client),{
       recursive:true,
-      filter: path => !localAnimationOutput(relative(fileURLToPath(dist),path).split(sep).join('/')),
+      filter: path => {
+        const relativePath=relative(fileURLToPath(dist),path).split(sep).join('/');
+        return !localAnimationOutput(relativePath) && (!isWdmmAsset(relativePath) ||
+          includeWdmm && isWdmmOutput(relativePath));
+      },
     });
   }
 }
@@ -87,6 +104,7 @@ const inlinedShop = shopAuthorityCode
   .replace("import {shopOffers} from './shop-stock.mjs';",shopStockCode.replace(/export /g,""))
   .replace(/export /g,"");
 const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");
+const hubExpeditionsCode = await readFile(new URL("../dist/hub-expeditions.mjs",import.meta.url),"utf8");
 const adventureSchemaCode = await readFile(new URL("../worker/adventure-schema.mjs",import.meta.url),"utf8");
 const parleyCode=await readFile(new URL("../dist/adventure-parley-data.mjs",import.meta.url),"utf8");
 const bundledWorker = sessionCode
@@ -94,6 +112,7 @@ const bundledWorker = sessionCode
   .replace("import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",
     adventureSchemaCode.replace("import {ruleProblems} from './spell-rule-schema.mjs';","").replace(/export /g,""))
   .replace("import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';",partiesCode.replace(/export /g,''))
+  .replace("import {hubExpeditionKey,hubExpeditionsForParty,WELL_FARE} from '../dist/hub-expeditions.mjs';",hubExpeditionsCode.replace(/export /g,''))
   .replace("import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';",accountsCode
     .replace("import {validRuleSet} from './spell-rule-schema.mjs';",'')
     .replace("import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",'')

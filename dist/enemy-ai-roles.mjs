@@ -211,6 +211,7 @@ function fleeRegion(map,actor) {
 }
 
 function exitGoals(map, actor) {
+  if (actor.fleeExit) return new Set([keyAt(actor.fleeExit.x,actor.fleeExit.y)]);
   const origin=actor.fleeFromRegion;
   const goals=new Set();
   for (const region of map.regions ?? []) {
@@ -238,7 +239,7 @@ export function fleeTowardExit(battle, map, actor, random = scopedRollRandom()) 
   if (!Object.hasOwn(actor,'fleeFromRegion')) actor.fleeFromRegion=actor.origin ?? fleeRegion(map,actor) ?? null;
   const goals=exitGoals(map,actor);
   const isExit=cell=>goals.has(keyAt(cell.x,cell.y));
-  const atEdge=cell=>borderGoal(map,actor,cell);
+  const atEdge=cell=>!actor.fleeExit && borderGoal(map,actor,cell);
   if (isExit(actor) || atEdge(actor)) {
     raiseAlarm(battle,map,actor,random);
     return true;
@@ -268,7 +269,7 @@ export function raiseAlarm(battle, map, actor, random = scopedRollRandom()) {
   actor.escaped = true;
   actor.fleeing = false;
   delete actor.fleeFromRegion;
-  if (alarm) writeSceneFlag(battle,map,'alarm_raised',true,{actor,random});
+  if (alarm) writeSceneFlag(battle,map,actor.alarmFlag ?? 'alarm_raised',true,{actor,random});
   log(battle, actor.name + ' reaches an exit and ' + (alarm ? 'raises the alarm!' : 'escapes.'));
   if (!alarm) return;
   for (const guard of battle.actors) {
@@ -527,6 +528,7 @@ export function readyRechargeAbility(actor) {
 }
 
 export function rechargeShape(ability) {
+  if (ability?.shape === 'point') return 'point';
   if (ability?.shape === 'line') return 'line';
   if (ability?.shape === 'cone' || ability?.cone) return 'cone';
   return 'radius';
@@ -541,22 +543,23 @@ const cellFromKey = (key) => {
   return Number.isFinite(x) && Number.isFinite(y) ? {x, y} : null;
 };
 
-/** Exact footprint of a breath / burst. Cones and lines stay anchored to the caster. */
+/** Cones and lines stay anchored to the caster. Bursts and single targets need a clear aim. */
 export function rechargeAbilityCells(battle, map, actor, aim, ability) {
   const shape = rechargeShape(ability);
-  const size = rechargeAreaSize(ability);
-  const rule = shape === 'radius'
-    ? {shape: 'radius', radius: size}
-    : {shape, length: size, width: Number(ability.width) || 5};
   const out = new Set();
   if (!aim || !Number.isInteger(aim.x) || !Number.isInteger(aim.y) ||
       aim.x<0 || aim.x>=map.cols || aim.y<0 || aim.y>=map.rows) return out;
   // A placed burst also needs a clear line of effect to a centre in range.
-  if (shape === 'radius') {
+  if (shape === 'radius' || shape === 'point') {
     const range = Math.max(0, Number(ability.range) || 0);
     if (distanceFt(actor,aim)>range || !mapFloor(map,aim.x,aim.y,battle) ||
         battle.terrain?.[keyAt(aim.x,aim.y)]==='wall' || !lineClear(battle,actor,aim,map)) return out;
+    if (shape === 'point') return new Set([keyAt(aim.x,aim.y)]);
   }
+  const size = rechargeAreaSize(ability);
+  const rule = shape === 'radius'
+    ? {shape: 'radius', radius: size}
+    : {shape, length: size, width: Number(ability.width) || 5};
   // Cones and lines originate at the caster. A placed burst is traced from its
   // centre, so a target behind the burst's centre is not wrongly clipped.
   const origin = shape === 'radius' ? aim : actor;
@@ -590,12 +593,14 @@ export function scoreAoeCells(battle,cells,{side='hostile',ignore=null}={}) {
 
 function scoreRechargeAim(battle,map,actor,eligible,aim,ability) {
   const cells=rechargeAbilityCells(battle,map,actor,aim,ability);
-  const victims=rechargeVictims(battle,map,actor,cells);
+  const affected=rechargeVictims(battle,map,actor,cells);
+  const victims=rechargeShape(ability)==='point' ? affected.filter(target=>eligible.has(target)).slice(0,1) : affected;
   return {...aim,...countAoeActors(victims,actor.side,eligible),cells,victims};
 }
 
 function aimCandidates(map, actor, targets, ability) {
   const shape = rechargeShape(ability);
+  if (shape === 'point') return targets.flatMap(target=>actorCells(target));
   const size = rechargeAreaSize(ability);
   const range = shape === 'radius' ? Math.max(0, Number(ability.range) || 0) : Math.ceil(size / 5) + 1;
   const candidates = new Map();

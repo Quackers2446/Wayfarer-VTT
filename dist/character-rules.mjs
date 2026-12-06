@@ -3,6 +3,7 @@ import {itemSpellGrants,weaponDamageRiders} from "./weapon-effects.mjs";
 import {hestiaSpells} from './hestias-fury.mjs';
 import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
+import {applySpellGrantEdits, storedSpellRows} from "./character-spells.mjs";
 import {applySpellChoices, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
 import {abilityModifiers, attackContext, proficiencyFor, scaleAttack} from "./attack-scaling.mjs";
 import {ruleKey} from "./rules-library.mjs";
@@ -154,7 +155,7 @@ function standardPools(classes, verified, edition) {
 export function enrichCharacter(record) {
   record = normalizeThundersmithCharacter(record);
   const raw = sheetOverrides(record);
-  const character = {...raw};
+  const character = {...raw, spells: storedSpellRows(raw.spells)};
   const speciesOptions = candidates(raw.species,library.species);
   const backgroundOptions = candidates(raw.background,library.backgrounds);
   const edition = editionOf(raw.rulesEditionOverride ?? raw.rulesEdition) ||
@@ -473,5 +474,6 @@ export function enrichCharacter(record) {
     character.spells = [...character.spells,...itemMagic.spells];
     character.resources = {...character.resources,...itemMagic.resources};
   }
+  character.spells = applySpellGrantEdits(character.spells, raw.spellGrantEdits);
   return character;
 }

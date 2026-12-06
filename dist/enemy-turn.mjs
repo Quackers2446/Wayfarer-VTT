@@ -114,8 +114,7 @@ function enemyTurn(battle, map, actor, heroes, random) {
   rollEnemyRecharges(battle, actor, random);
 
   if (actor.fleeing) {
-    fleeTowardExit(battle, map, actor, random);
-    return;
+    if (fleeTowardExit(battle, map, actor, random) || !actor.fleeExit) return;
   }
   const morale = checkMorale(battle, map, actor, random);
   if (morale?.outcome === 'surrender' || morale?.outcome === 'flee') return;

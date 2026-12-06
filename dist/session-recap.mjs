@@ -1,6 +1,7 @@
 import {escape} from './format.mjs';
 import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 import {parleyGraphs} from './adventure-parley-data.mjs';
+import {isEntryWell} from './adventure-library/wdmm/dungeon-level.mjs';
 
 export const CHRONICLE_GAP_MS = 6 * 60 * 60 * 1000;
 
@@ -11,6 +12,7 @@ export function chroniclePending(state, now = Date.now(), dismissedAt = 0) {
 }
 
 function objective(battle, map, partyId) {
+  if (isEntryWell(map)) return 'Explore the Entry Well or return to the Yawning Portal by the winch rope.';
   const quest=battle.story?.hubParties?.[partyId] ?? battle.story?.hub;
   if (quest?.quest==='resolved' && !quest.homecoming) return 'Tell Durnan what the trail turned up.';
   if (battle.flags?.sildar_freed || battle.story?.rescued) return 'Sildar is free. Decide whether to return to the Yawning Portal or press on.';

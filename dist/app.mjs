@@ -37,6 +37,7 @@ import {
   openDropEditor
 } from "./sheet-subeditors.mjs";
 import {enrichCharacter, loadCharacterRules, sheetSkills} from "./character-rules.mjs";
+import {addCharacterSpell, storedSpellRows, updateCharacterSpell} from "./character-spells.mjs";
 import {readSheetEdits, validateSheetEdits} from "./sheet-editor.mjs";
 import {escape, plural, text} from "./format.mjs";
 import {readCharacters} from "./characters.mjs";
@@ -647,13 +648,15 @@ function showGameSheet(character, section = "overview") {
 /** The in-room character sheet for a live party/NPC token. */
 function gameSheetCharacter(actor) {
   const local = state.characters.find((character) => "party:" + character.id === actor.id);
-  const imported = actor.sharedSheet ?? (local ? enrichCharacter(local) : null);
+  const localSheet = local ? enrichCharacter(local) : null;
+  const imported = actor.sharedSheet ?? localSheet;
   const potions = new Map((actor.potions ?? []).map(({name,quantity}) => [name,quantity]));
   const abilities = imported?.abilities ?? [["STR","Strength"],["DEX","Dexterity"],["CON","Constitution"],
     ["INT","Intelligence"],["WIS","Wisdom"],["CHA","Charisma"]].map(([abbr,label]) => ({abbr,label}));
   return {
-    sourceName:"Game token", characterClass:"", species:"", skills:[], items:[], spells:actor.spells ?? [], level:actor.level,
+    sourceName:"Game token", characterClass:"", species:"", skills:[], items:[], level:actor.level,
     ...imported, id:imported?.id ?? actor.id, name:actor.name, hp:actor.hp, maxHp:actor.maxHp,
+    spells:localSheet?.spells ?? storedSpellRows(imported?.spells ?? actor.spells),
     thundersmith:actor.thundersmith ?? imported?.thundersmith,
     ...(actor.thundersmith && isMeelit(actor) ? {characterClass:"Rogue"} : {}),
     abilities:abilities.map((ability) => ({...ability,modifier:actor.ability?.[ability.abbr.toLowerCase()] ?? ability.modifier,
@@ -840,7 +843,7 @@ function storeCharacters(characters, name, sourceKey) {
     const id = index < 0 ? crypto.randomUUID() : state.characters[index].id;
     const record = touchCharacter({...character, id, sourceName: name, sourceKey,tokenImage:state.characters[index]?.tokenImage,
       rulesEditionOverride:state.characters[index]?.rulesEditionOverride,sheetEdits:state.characters[index]?.sheetEdits,
-      updatedAt:state.characters[index]?.updatedAt});
+      spellGrantEdits:state.characters[index]?.spellGrantEdits,updatedAt:state.characters[index]?.updatedAt});
     if (index < 0) state.characters.push(record);
     else state.characters[index] = record;
   }
@@ -1355,29 +1358,21 @@ document.addEventListener("click", async (event) => {
       });
       break;
     }
-    case "toggle-prepared": {
-      const idx = Number.parseInt(index ?? id, 10);
-      updateActiveCharacter(control, (char) => {
-        if (char.spells?.[idx]) {
-          char.spells[idx].prepared = !char.spells[idx].prepared;
-        }
-      });
-      break;
-    }
+    case "toggle-prepared":
+    case "delete-spell":
     case "edit-spell": {
       const active = getActiveCharacterView(control);
-      if (!active) break;
       const idx = Number.parseInt(index ?? id, 10);
-      openSpellEditor({
-        character: active.character,
-        spellIndex: idx,
-        onSave: (spellData) => {
-          updateActiveCharacter(control, (char) => {
-            char.spells = char.spells || [];
-            char.spells[idx] = {...char.spells[idx], ...spellData};
-          });
-        }
+      const spell = active?.character.spells[idx];
+      if (!spell || spell.castUsage?.itemOnly) break;
+      const saveSpell = changes => updateActiveCharacter(control, char => {
+        if (char.id !== active.character.id) throw new Error("Reopen the spell on its character sheet to edit it.");
+        if (active.raw) updateCharacterSpell(char, spell, changes);
+        else if (changes === null) char.spells.splice(idx, 1);
+        else char.spells[idx] = {...spell, ...changes};
       });
+      if (action === "edit-spell") openSpellEditor({character: active.character, spellIndex: idx, onSave: saveSpell});
+      else saveSpell(action === "delete-spell" ? null : {prepared: !spell.prepared});
       break;
     }
     case "add-spell": {
@@ -1386,19 +1381,7 @@ document.addEventListener("click", async (event) => {
       openSpellEditor({
         character: active.character,
         spellIndex: -1,
-        onSave: (spellData) => {
-          updateActiveCharacter(control, (char) => {
-            char.spells = char.spells || [];
-            char.spells.push(spellData);
-          });
-        }
-      });
-      break;
-    }
-    case "delete-spell": {
-      const idx = Number.parseInt(index ?? id, 10);
-      updateActiveCharacter(control, (char) => {
-        if (char.spells) char.spells.splice(idx, 1);
+        onSave: spellData => updateActiveCharacter(control, char => addCharacterSpell(char, spellData))
       });
       break;
     }

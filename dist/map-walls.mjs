@@ -392,6 +392,7 @@ function crossesScreen(walls, from, to) {
 }
 
 export function mapFloor(map,x,y, battle) {
+  if (map?.floorRows) return Boolean(map.floorRows[y]?.some(([first,last]) => x>=first && x<=last));
   const custom = getWallData(map, battle);
   if (custom && (custom.manual || custom.walls?.length || custom.doors?.length)) {
     return x >= 0 && y >= 0 && x < map.cols && y < map.rows;

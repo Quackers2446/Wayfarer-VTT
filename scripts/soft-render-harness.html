@@ -7,6 +7,60 @@
 import { gameScreen, patchGameScreen } from '../dist/game-screen.mjs';
 import { newBattle } from '../dist/combat.mjs';
 import { trainingActors, trainingMap } from '../dist/encounters.mjs';
+import { undermountainMap } from '../dist/adventure-library/wdmm/dungeon-level.mjs';
+import { fogSettings } from '../dist/dynamic-fog.mjs';
+import { exploredCells } from '../dist/fog-memory.mjs';
+import { drawGrid } from '../dist/grid-view.mjs';
+import { createCamera, mapControls, mapViewport } from '../dist/map-camera.mjs';
+import { applyTheme } from '../dist/theme.mjs';
+
+async function checkLargeBoard() {
+  const map = undermountainMap, battle = newBattle();
+  const host = document.createElement('div');
+  host.innerHTML = mapViewport(map, true) + mapControls(false);
+  const frame = host.querySelector('.board-frame');
+  frame.style.cssText = 'position:relative;width:640px;height:480px;overflow:auto;background:var(--theme-ground)';
+  frame.firstElementChild.style.position = 'relative';
+  const grid = frame.querySelector('#play-grid');
+  grid.style.position = 'absolute';
+  grid.style.overflow = 'hidden';
+  grid.querySelector('.board-raster').style.position = 'absolute';
+  const controls = host.querySelector('.map-controls');
+  const zoomIn = controls.querySelector('[data-camera=in]');
+  document.body.append(host);
+  applyTheme({id:'grove'});
+  const camera = createCamera(frame, controls, map);
+  try {
+    const fog = {visible:new Set(), memory:exploredCells(battle,map), polygons:[], settings:fogSettings(battle)};
+    camera.paint((canvas,view) => drawGrid(canvas,view,map,battle,{fog,backgroundKey:'camera-test'}));
+    for (let clicks=0; clicks<30 && !zoomIn.disabled; clicks++) camera.control('in');
+    const cellPixels = grid.clientWidth * map.cellWidth / map.width;
+    if (!zoomIn.disabled || cellPixels < 115) throw new Error('large floor zoom stops before a close-up');
+    await new Promise(requestAnimationFrame);
+    const raster = grid.querySelector('.board-raster');
+    if (raster.width > (frame.clientWidth + 128) * devicePixelRatio) throw new Error('zoom allocated a full-map raster');
+    camera.control('fit');
+    await new Promise(requestAnimationFrame);
+    const overlay = grid.querySelector('.board-token-layer');
+    const checkFogColor = () => {
+      const background = getComputedStyle(frame).backgroundColor.match(/\d+/g).map(Number);
+      const context = overlay.getContext('2d');
+      for (const [x,y] of [[0,0],[Math.floor(overlay.width/2),Math.floor(overlay.height/2)]]) {
+        const [red,green,blue,alpha] = context.getImageData(x,y,1,1).data;
+        if (alpha !== 255 || `${red},${green},${blue}` !== background.join(',')) {
+          throw new Error('unexplored fog differs from the surrounding board');
+        }
+      }
+    };
+    checkFogColor();
+    applyTheme({id:'dusk'});
+    await new Promise(requestAnimationFrame);
+    checkFogColor();
+  } finally {
+    camera.destroy();
+    host.remove();
+  }
+}
 
 const fail = (message) => { document.title = 'SOFT_RENDER_FAIL: ' + message; };
 window.addEventListener('error', (event) => fail(event.message));
@@ -156,6 +210,7 @@ try {
     throw new Error('an unrelated room update interrupted rest confirmation');
   }
 
+  await checkLargeBoard();
   document.title = 'SOFT_RENDER_OK';
 } catch (error) {
   fail(error.message);

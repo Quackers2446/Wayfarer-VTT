@@ -2,6 +2,7 @@ import {adventureProblems} from '../adventure-schema.mjs';
 import hideout from './lmop/cragmaw-hideout.mjs';
 import tavern from './yawning-portal-lighting.mjs';
 import yard from './training/wayfarer-yard.mjs';
+import undermountain, {legacyBlueprint as entryWell} from './wdmm/dungeon-level.mjs';
 
 const scenes = new Map();
 const mapIds = new Map();
@@ -22,6 +23,8 @@ export function registerAdventureScene(blueprint) {
 }
 registerAdventureScene(yard);
 registerAdventureScene(hideout);
+registerAdventureScene(entryWell);
+registerAdventureScene(undermountain);
 for(const floor of tavern)registerAdventureScene(floor);
 
 export function adventureScene(map) {

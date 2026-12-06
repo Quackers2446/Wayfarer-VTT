@@ -52,9 +52,9 @@ function polygon(context, points) {
   context.closePath();
 }
 
-function fogTexture(visible,memory) {
+function fogTexture(visible,memory,color) {
   const previous = fogTextures.get(memory);
-  if (previous?.visible === visible && previous.revision === memory.revision) return previous.texture;
+  if (previous?.visible === visible && previous.revision === memory.revision && previous.color === color) return previous.texture;
   const {cols,rows} = memory;
   const texture = previous?.texture ?? document.createElement("canvas");
   // A few samples per cell make the interpolated edge softer than a tile without blurring the artwork.
@@ -63,9 +63,9 @@ function fogTexture(visible,memory) {
   if (texture.height !== height) texture.height = height;
   const fog = texture.getContext("2d");
   const stepX = width/cols, stepY = height/rows;
-  fog.fillStyle = fogDark;
+  fog.fillStyle = color;
   fog.fillRect(0,0,width,height);
-  fog.fillStyle = "#101a19a8";
+  fog.globalAlpha = 168/255;
   for (let y=0;y<rows;y++) for (let x=0;x<cols;x++) {
     if (!hasExplored(memory,x,y)) continue;
     fog.clearRect(x*stepX,y*stepY,stepX,stepY);
@@ -75,7 +75,8 @@ function fogTexture(visible,memory) {
     const [x,y] = cell.split(":").map(Number);
     fog.clearRect(x*stepX,y*stepY,stepX,stepY);
   }
-  fogTextures.set(memory,{visible,revision:memory.revision,texture});
+  fog.globalAlpha = 1;
+  fogTextures.set(memory,{visible,revision:memory.revision,color,texture});
   return texture;
 }
 
@@ -95,9 +96,9 @@ function ensureFogScratch(entry, width, height, key) {
  * Low-res fog atlas: circular vision polygons + soft explored edges.
  * Stays efficient (capped atlas) while bilinear upscale avoids a square-cell look.
  */
-function dynamicFogTexture(map,{visible,memory,polygons,settings}) {
+function dynamicFogTexture(map,{visible,memory,polygons,settings},color) {
   const signature=JSON.stringify(settings),old=dynamicTextures.get(memory);
-  if(old?.visible===visible && old.revision===memory.revision && old.signature===signature)return old.texture;
+  if(old?.visible===visible && old.revision===memory.revision && old.signature===signature && old.color===color)return old.texture;
   // Cap fog to a few pixels per cell. Full map-pixel fog on giant boards (~7MP) freezes the UI.
   const maxFogEdge = 1536;
   const cellW = Math.max(1, Math.min(4, Math.floor(maxFogEdge / Math.max(1, map.cols))));
@@ -115,11 +116,13 @@ function dynamicFogTexture(map,{visible,memory,polygons,settings}) {
   const exploredBlur = Math.max(0.75, cellPx * 0.55);
 
   c.setTransform(1, 0, 0, 1, 0, 0);
-  c.globalAlpha = 1;
+  c.globalAlpha = settings.opacity;
   c.globalCompositeOperation = "source-over";
   c.filter = "none";
-  c.fillStyle = `rgba(16,26,25,${settings.opacity})`;
+  c.fillStyle = color;
+  c.clearRect(0, 0, width, height);
   c.fillRect(0, 0, width, height);
+  c.globalAlpha = 1;
 
   // Explored memory: soft perimeter instead of a grid of cleared squares.
   if (settings.remember) {
@@ -181,6 +184,7 @@ function dynamicFogTexture(map,{visible,memory,polygons,settings}) {
     visible,
     revision: memory.revision,
     signature,
+    color,
     texture,
     exploredMask: entry.exploredMask,
     exploredKey: entry.exploredKey,
@@ -190,9 +194,9 @@ function dynamicFogTexture(map,{visible,memory,polygons,settings}) {
 }
 
 const fogPaths=new WeakMap();
-function drawFog(context,map,options) {
+function drawFog(context,map,options,color) {
   const {visible,memory,dim}=options;
-  const texture = options.polygons ? dynamicFogTexture(map,options) : fogTexture(visible,memory);
+  const texture = options.polygons ? dynamicFogTexture(map,options,color) : fogTexture(visible,memory,color);
   const [x,y,cellWidth,cellHeight] = cellBounds(map,{x:0,y:0});
   const width = cellWidth*map.cols, height = cellHeight*map.rows;
   const geometry=[x,y,cellWidth,cellHeight,width,height,map.width,map.height].join(':');
@@ -215,7 +219,7 @@ function drawFog(context,map,options) {
     fogPaths.set(options,paths);
   }
   context.save();
-  context.fillStyle = fogDark;
+  context.fillStyle = color;
   context.fill(paths.border,"evenodd");
   // Bilinear upscale keeps the low-res fog atlas cheap while avoiding a square-cell silhouette.
   context.imageSmoothingEnabled = true;
@@ -788,8 +792,10 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   const rasterScaleX = pixelsWide/view.width, rasterScaleY = pixelsHigh/view.height;
   const left = view.x/mapScaleX, top = view.y/mapScaleY;
   const width = view.width/mapScaleX, height = view.height/mapScaleY;
+  const fogColor = view.backgroundColor ?? fogDark;
   c.save();
   c.setTransform(rasterScaleX*mapScaleX,0,0,rasterScaleY*mapScaleY,-view.x*rasterScaleX,-view.y*rasterScaleY);
+  if (art?.detailTiles && backgroundKey) backgroundKey += "/art-tiles:"+art.detailTiles.revision;
   const cached=backgroundFrames.get(canvas),viewKey=[view.x,view.y,view.width,view.height,view.mapWidth,view.mapHeight,ratio].join(':');
   const layered=backgroundKey && canvas.parentElement;
   const reuse=layered && cached?.key===backgroundKey && cached.viewKey===viewKey;
@@ -806,9 +812,18 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   if(!reuse){
   c.fillStyle = "#1f2b24";
   c.fillRect(left,top,width,height);
+  if (!art && map.floorRows) {
+    c.fillStyle = "#4b6551";
+    for (const [row,spans] of Object.entries(map.floorRows)) {
+      for (const [first,last] of spans) {
+        const [x,y,w,h] = cellBounds(map,{x:first,y:Number(row)});
+        c.fillRect(x,y,w*(last-first+1),h);
+      }
+    }
+  }
   c.imageSmoothingQuality = "high";
   if (art) {
-    const dest = artworkDestination(map, battle?.artworkFit);
+    const dest = artworkDestination(map, battle?.artworkFit, art.artworkBounds);
     const x0 = Math.max(left, dest.x);
     const y0 = Math.max(top, dest.y);
     const x1 = Math.min(left + width, dest.x + dest.width);
@@ -829,6 +844,15 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
         c.globalAlpha = Math.min(1, Math.max(0, Number(roofOpacity) || 0));
         c.drawImage(roofArt, rsx, rsy, rsw, rsh, x0, y0, x1 - x0, y1 - y0);
         c.restore();
+      }
+    }
+    if (art.detailTiles) {
+      const tiles=art.detailTiles;
+      const detail=artworkDestination(map,battle?.artworkFit,tiles.bounds);
+      const paintX=detail.width/tiles.sourceWidth,paintY=detail.height/tiles.sourceHeight;
+      for (const tile of tiles.visible({left,top,width,height},detail,Math.min(mapScaleX,mapScaleY)*ratio)) {
+        c.drawImage(tile.image,detail.x+tile.x*paintX,detail.y+tile.y*paintY,
+          tile.image.naturalWidth*paintX,tile.image.naturalHeight*paintY);
       }
     }
   }
@@ -892,7 +916,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   else drawWallsAndDoors(c, map, battle, fog, { doorsOnly: true });
 
   // When layered, fog is painted on the token overlay so vision changes don't rebuild artwork.
-  if (fog && !layered) drawFog(c,map,fog);
+  if (fog && !layered) drawFog(c,map,fog,fogColor);
 
   for (const zone of battle.spellZones ?? []) {
     c.fillStyle = zone.tint ?? (zone.name === "Darkness" ? "#160e28a8" : "#b3cad252");
@@ -967,7 +991,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   }
   if (fog && layered) {
     c.imageSmoothingEnabled = true;
-    drawFog(c,map,fog);
+    drawFog(c,map,fog,fogColor);
   }
   drawAftermath(c,map,boardEffects?.decals??[],tacticalSight??fog?.visible);
   // Delayed lair / ritual telegraphs live on the live overlay, not the cached

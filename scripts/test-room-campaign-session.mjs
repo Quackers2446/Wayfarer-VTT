@@ -1,7 +1,9 @@
 import {upgradeOpenedRoom,upgradeRoomState} from '../dist/room-upgrades.mjs';
 import {starterRule} from '../dist/spell-rule-schema.mjs';
 import assert from 'node:assert/strict';import {DatabaseSync} from 'node:sqlite';import {readFile,readdir} from 'node:fs/promises';
-import {sessionRequest} from '../worker/session.mjs';import {trainingMap,trainingActors} from '../dist/encounters.mjs';import {newBattle} from '../dist/combat.mjs';import {normalizeRoomState,travelRoom,travelExpedition,roomBattle,commitRoomState} from '../dist/room-state.mjs';
+import {sessionRequest} from '../worker/session.mjs';import {cragmawHideoutMap,trainingMap,trainingActors} from '../dist/encounters.mjs';import {newBattle} from '../dist/combat.mjs';import {normalizeRoomState,travelRoom,travelExpedition,roomBattle,commitRoomState} from '../dist/room-state.mjs';
+import {gridGeometry,savedGridAlignment} from '../dist/map-grid.mjs';
+import {isDungeonOpening,undermountainEntryMap} from '../dist/adventure-library/wdmm/dungeon-level.mjs';
 const sqlite=new DatabaseSync(':memory:');sqlite.exec('PRAGMA foreign_keys=ON');
 for(const file of (await readdir(new URL('../drizzle/',import.meta.url))).filter(file=>file.endsWith('.sql')).sort()) {
   sqlite.exec(await readFile(new URL('../drizzle/'+file,import.meta.url),'utf8'));
@@ -101,3 +103,63 @@ assert.deepEqual(simultaneous.map(response=>response.status).sort(),[200,201]);
 for (const response of simultaneous) assert.equal((await response.json()).id,expeditionId);
 assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM game_sessions WHERE id=?').get(expeditionId).count,1);
 console.log('Two concurrent departure requests resolve to one saved room. Other parties and mismatched rosters cannot launch it.');
+
+// Legacy Cragmaw saves mark migrated coordinates with alignedGrid: true. The
+// saved map still owns the actual alignment after reopening from the tavern.
+const expeditionPath = '/api/sessions/'+expeditionId;
+const beforeHideout = await (await api(expeditionPath)).json();
+const hideout = travelRoom(beforeHideout.state,cragmawHideoutMap);
+const hideoutBattle = roomBattle(hideout);
+hideoutBattle.alignedGrid = true;
+const customAlignment = {...cragmawHideoutMap.printedGrid,x:cragmawHideoutMap.printedGrid.x+4};
+const customMap = {...cragmawHideoutMap,...gridGeometry(cragmawHideoutMap,customAlignment)};
+const oldSave = commitRoomState(hideout,customMap,hideoutBattle,customAlignment);
+assert.equal((await api(expeditionPath,'PUT',{revision:beforeHideout.revision,state:oldSave})).status,200);
+const reopened = await (await api(expeditionPath)).json();
+const moving = roomBattle(reopened.state);
+const mover = moving.actors.find(actor=>actor.id===adventurers[0].id);
+mover.x++;
+const alignment = savedGridAlignment(reopened.map,moving);
+assert.deepEqual(alignment,customAlignment);
+const moved = commitRoomState(reopened.state,reopened.map,moving,alignment);
+assert.equal((await api(expeditionPath,'PUT',{revision:reopened.revision,state:moved})).status,200);
+const afterMove = await (await api(expeditionPath)).json();
+assert.equal(afterMove.state.battle.actors.find(actor=>actor.id===mover.id).x,mover.x);
+assert.deepEqual(afterMove.state.alignment,customAlignment);
+assert.equal(afterMove.state.battle.alignedGrid,true);
+console.log('Reopened Cragmaw expeditions with legacy migrated coordinates can save movement and retain their custom grid.');
+
+const linkPath='/api/sessions/'+hubId;
+const tavern=await (await api(linkPath)).json();
+const delveId=crypto.randomUUID();
+tavern.state.battle.story.hubExpeditions['WDMM:party-1']={id:delveId,mode:'separate',partyIds:['party-1'],
+  fare:{actorId:adventurers[0].id,copper:100}};
+assert.equal((await api(linkPath,'PUT',{revision:tavern.revision,state:tavern.state})).status,200);
+const delve={
+  ...departure,map:undermountainEntryMap,expeditionId:delveId,
+  state:{...departure.state,room:{...departure.state.room,adventure:'WDMM'}},
+};
+assert.equal((await api('/api/sessions','POST',{...delve,controller:companionController})).status,403);
+assert.equal((await api('/api/sessions','POST',{...delve,expeditionId})).status,409,'A Trail reservation cannot open a delving room');
+const openedDelve=await api('/api/sessions','POST',delve);
+assert.equal(openedDelve.status,201,await openedDelve.clone().text());
+assert.equal((await openedDelve.json()).id,delveId);
+assert.equal((await api('/api/sessions','POST',delve)).status,200,'Retries reuse the saved delve');
+const plansAfterDelve=(await (await api(linkPath)).json()).state.battle.story.hubExpeditions;
+assert.equal(plansAfterDelve['party-1'].id,expeditionId);
+assert.ok(plansAfterDelve['WDMM:party-1'].openedAt);
+const delvePath='/api/sessions/'+delveId;
+const beforeOpening=await (await api(delvePath)).json();
+assert.equal(beforeOpening.map.key,undermountainEntryMap.key);
+const openedFloor=await upgradeOpenedRoom(beforeOpening,async (revision,state)=>{
+  const response=await api(delvePath,'PUT',{revision,state,controller});
+  assert.equal(response.status,200,await response.clone().text());
+  return response.json();
+});
+assert.equal(openedFloor.revision,beforeOpening.revision+1);
+assert.ok(isDungeonOpening(openedFloor.map));
+const savedFloor=await (await api(delvePath)).json();
+assert.equal(savedFloor.state.room.hubSession,hubId);
+assert.equal(savedFloor.state.battle.actors.filter(actor=>actor.wdmmSentry).length,2);
+assert.equal(savedFloor.state.battle.controllers[adventurers[0].id],controller);
+console.log('The Worker opens and announces a separate Undermountain room without replacing the party’s Trail expedition.');

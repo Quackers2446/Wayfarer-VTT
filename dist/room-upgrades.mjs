@@ -1,7 +1,11 @@
 import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
-import {normalizeRoomState} from './room-state.mjs';
+import {commitRoomState,normalizeRoomState} from './room-state.mjs';
+import {isDungeonOpening,isLegacyEntryWell,undermountainMap,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {seedUndermountainSentries} from "./undermountain-opening.mjs";
+import {exploredCells,hasExplored,rememberCells,saveExplored} from "./fog-memory.mjs";
+import {segKey} from "./map-walls.mjs";
 
 // Append migrations in order. Each migration must preserve room progress and explicit rules.
 const migrations = [
@@ -20,16 +24,93 @@ export function upgradeRoomState(state, map, {hasArtwork = false} = {}) {
   return next;
 }
 
+const wellOffset={x:82,y:106};
+function shiftedSquare(square) {
+  return Number.isFinite(square?.x) && Number.isFinite(square?.y)
+    ? {...square,x:square.x+wellOffset.x,y:square.y+wellOffset.y} : square;
+}
+function moveWellFog(memory,legacy,oldMap) {
+  if (!memory && !legacy?.length) return undefined;
+  const old=exploredCells({fogMemory:memory,explored:legacy},oldMap), revealed=[];
+  for (let y=0;y<oldMap.rows;y++) for (let x=0;x<oldMap.cols;x++) {
+    if (hasExplored(old,x,y)) revealed.push((x+wellOffset.x)+":"+(y+wellOffset.y));
+  }
+  const next={};
+  rememberCells(exploredCells(next,undermountainMap),revealed);
+  saveExplored(next,undermountainMap);
+  return next.fogMemory;
+}
+
+function updateOpeningLayout(state) {
+  const next=normalizeRoomState(structuredClone(state),state.currentMap), battle=next.battle;
+  const map={...next.currentMap,...structuredClone(undermountainMap)};
+  // Studio walls can override the base map. Apply the authored changes without replacing unrelated edits.
+  const custom=battle.wallData;
+  if (custom) {
+    const previous=new Set((state.currentMap.wallData?.walls ?? []).map(segKey));
+    const current=new Set(map.wallData.walls.map(segKey));
+    const retained=(custom.walls ?? []).filter(wall=>!previous.has(segKey(wall)) || current.has(segKey(wall)));
+    const occupied=new Set(retained.map(segKey));
+    const doors=custom.doors ?? [];
+    const doorIds=new Set(doors.map(door=>door.id));
+    custom.walls=[...retained,...map.wallData.walls.filter(wall=>!previous.has(segKey(wall)) && !occupied.has(segKey(wall)))];
+    custom.doors=[...doors,...map.wallData.doors.filter(door=>!doorIds.has(door.id))];
+    battle.wallRevision=(battle.wallRevision ?? 0)+1;
+  }
+  return commitRoomState(next,map,battle,next.alignment);
+}
+
+export function upgradeUndermountainOpening(state) {
+  const oldMap=state?.currentMap, oldBattle=state?.battle;
+  if (!oldBattle || oldBattle.round || oldBattle.movement || oldBattle.classReaction) return state;
+  if (isDungeonOpening(oldMap) && (oldMap.layoutVersion ?? 0)<undermountainMap.layoutVersion) return updateOpeningLayout(state);
+  if (!isLegacyEntryWell(oldMap) || oldBattle.spellZones?.length) return state;
+  const next=normalizeRoomState(structuredClone(state),oldMap), battle=next.battle;
+  const map=structuredClone(undermountainMap);
+  battle.actors=battle.actors.map(actor=>(actor.sceneKey ?? oldMap.key)===oldMap.key
+    ? {...shiftedSquare(actor),sceneKey:map.key} : actor);
+  battle.features=battle.features?.map(feature=>({...shiftedSquare(feature),anchor:shiftedSquare(feature.anchor)}));
+  battle.markers=battle.markers?.map(shiftedSquare);
+  battle.terrain=Object.fromEntries(Object.entries(battle.terrain).map(([key,value])=>{
+    const [x,y]=key.split(":").map(Number);
+    return [(x+wellOffset.x)+":"+(y+wellOffset.y),value];
+  }));
+  battle.fogMemory=moveWellFog(battle.fogMemory,battle.explored,oldMap);
+  if (battle.fogMemoryByActor) {
+    for (const [id,memory] of Object.entries(battle.fogMemoryByActor)) {
+      const moved=moveWellFog(memory,undefined,oldMap);
+      if (moved) battle.fogMemoryByActor[id]=moved;
+      else delete battle.fogMemoryByActor[id];
+    }
+  }
+  for (const field of ["explored","wallData","wallRevision","gridManual","alignedGrid","artworkFit","templateArtworkId"]) delete battle[field];
+  if (battle.sceneProps?.[oldMap.key]) {
+    battle.sceneProps[map.key]=battle.sceneProps[oldMap.key];
+    delete battle.sceneProps[oldMap.key];
+  }
+  const oldDiscovery=oldMap.key+":"+WELL_AREA;
+  for (const discovery of battle.story?.discoveries ?? []) {
+    if (discovery.key===oldDiscovery) {
+      discovery.key=map.key+":"+WELL_AREA;
+      discovery.map=map.title;
+    }
+  }
+  delete next.world.maps[oldMap.key];
+  seedUndermountainSentries(battle,map);
+  battle.sceneReady=true;
+  return commitRoomState(next,map,battle);
+}
+
 // Every write uses the revision we read. Recompute on a newer snapshot rather
 // than writing a migration over another player's move, roll, or edit.
 export async function upgradeOpenedRoom(snapshot, write, isCurrent = () => true) {
   let latest = snapshot;
   for (let attempt = 0; attempt < 2 && isCurrent(); attempt++) {
     try {
-      const state = upgradeRoomState(latest.state, latest.map, {hasArtwork:latest.hasArtwork});
+      const state = upgradeUndermountainOpening(upgradeRoomState(latest.state, latest.map, {hasArtwork:latest.hasArtwork}));
       if (state === latest.state) return latest;
       const result = await write(latest.revision, state);
-      if (!result.state) return {...latest, state, revision:result.revision};
+      if (!result.state) return {...latest, map:state.currentMap ?? latest.map, state, revision:result.revision};
       latest = {...latest, ...result};
     } catch (error) {
       if (error.status === 404) throw error;

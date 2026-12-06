@@ -40,7 +40,18 @@ export function withSquareFeet(source, squareFt) {
   return {...source, divisions: feet / FIVE_FEET};
 }
 
+function validGridAlignment(alignment) {
+  return Boolean(alignment && [alignment.width,alignment.height].every(value=>Number.isFinite(value) && value>0) &&
+    Number.isFinite(alignment.x) && Number.isFinite(alignment.y));
+}
+
+export function savedGridAlignment(map, battle, sceneAlignment) {
+  // Older battles used alignedGrid: true to mark migrated token coordinates.
+  return [battle.gridManual,battle.alignedGrid,sceneAlignment,map.printedGrid,map.sourceGrid].find(validGridAlignment) ?? null;
+}
+
 export function gridGeometry(map, alignment = map.sourceGrid, squareFt = null) {
+  if (!validGridAlignment(alignment)) alignment = map.sourceGrid;
   const source = squareFt != null ? withSquareFeet(map.sourceGrid, squareFt) : map.sourceGrid;
   const divisions = source.divisions;
   const cellWidth = alignment.width/divisions;
@@ -301,13 +312,13 @@ export function normalizeArtworkFit(fit) {
   };
 }
 
-export function artworkDestination(map, fit) {
+export function artworkDestination(map, fit, bounds) {
   const place = normalizeArtworkFit(fit);
   return {
-    x: place.x,
-    y: place.y,
-    width: map.width * place.scale,
-    height: map.height * place.scale,
+    x: place.x + (bounds?.x ?? 0)*place.scale,
+    y: place.y + (bounds?.y ?? 0)*place.scale,
+    width: (bounds?.width ?? map.width)*place.scale,
+    height: (bounds?.height ?? map.height)*place.scale,
     scale: place.scale,
   };
 }
