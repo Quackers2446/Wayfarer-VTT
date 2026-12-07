@@ -1,3 +1,5 @@
+import {levelOneFloorRows,levelOneRooms} from './level-1-rooms.mjs';
+
 export const ENTRY_WELL = "wdmm-entry-well";
 export const DUNGEON_LEVEL = "wdmm-dungeon-level";
 export const WDMM_REFERENCE_MAP = "adventure/WDMM/002-102.webp";
@@ -60,16 +62,21 @@ const floorRows = {};
 const walls = [];
 for (const key of floorCells) {
   const [x,y] = key.split(":").map(Number);
-  const spans = floorRows[y] ??= [];
-  const last = spans.at(-1);
-  if (last?.[1]===x-1) last[1]=x;
-  else spans.push([x,x]);
   if (!floorCells.has((x-1)+":"+y)) walls.push({x1:x,y1:y,x2:x,y2:y+1});
   if (!floorCells.has((x+1)+":"+y)) walls.push({x1:x+1,y1:y,x2:x+1,y2:y+1});
   if (!floorCells.has(x+":"+(y-1))) walls.push({x1:x,y1:y,x2:x+1,y2:y});
   if (!floorCells.has(x+":"+(y+1))) walls.push({x1:x,y1:y+1,x2:x+1,y2:y+1});
 }
 for (const {from:[x1,y1],to:[x2,y2]} of secretDoors) walls.push({x1,y1,x2,y2});
+// Keep the reviewed opening cells and pillars while enabling the rest of the registered floor.
+for (let y=0;y<232;y++) for (let x=0;x<175;x++) {
+  const key=x+':'+y;
+  if (pillars.has(key) || !floorCells.has(key) && !levelOneFloorRows[y]?.some(([a,b])=>x>=a && x<=b)) continue;
+  const spans=floorRows[y] ??= [];
+  const last=spans.at(-1);
+  if (last?.[1]===x-1) last[1]=x;
+  else spans.push([x,x]);
+}
 
 function area(id,name,points,readAloud) {
   return {id,key:id,points,entry:{name,entries:[{type:"insetReadaloud",entries:[readAloud]}]}};
@@ -78,6 +85,7 @@ const landing = "The rope comes to rest in a chamber far below the taproom. Sand
 
 export const undermountainMap = {
   key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:3,
+  roomContentVersion:1,
   caption:"Waterdeep: Dungeon of the Mad Mage",
   width,height,size,cellWidth:size,cellHeight:size,offsetX,offsetY,cols:175,rows:232,
   fogDefault:true,floorRows,wallData:{manual:true,walls,doors:[
@@ -103,6 +111,9 @@ export const undermountainMap = {
       "A low corridor winds south beneath slabs of dark stone."),
     area(RIGGED_AREA,"6b. Concealed Passage",rect(76,98,82,99),
       "The short stone passage turns toward a narrow recess."),
+    ...levelOneRooms.flatMap(([id,name,text,polygons])=>polygons.map((points,index)=>({
+      ...area(id,name,points,text),key:index ? id+':'+(index+1) : id,
+    }))),
   ],
 };
 
@@ -148,6 +159,13 @@ export function alignUndermountainGrid(map,alignment) {
   return {...map,...grid,regions};
 }
 
+export function refreshUndermountainRooms(map) {
+  if (!isDungeonOpening(map) || map.roomContentVersion>=undermountainMap.roomContentVersion) return map;
+  const alignment={width:map.cellWidth ?? map.size,height:map.cellHeight ?? map.size,x:map.offsetX,y:map.offsetY};
+  const {roomContentVersion,regions,floorRows}=alignUndermountainGrid(undermountainMap,alignment);
+  return {...map,roomContentVersion,regions,floorRows};
+}
+
 export const legacyBlueprint = {
   version:1,module:"WDMM",scene:ENTRY_WELL,mapId:ENTRY_WELL,
   lightingMode:"authored",lighting:{ambient:"dark"},restPolicy:"forbidden",
@@ -177,6 +195,7 @@ export const legacyBlueprint = {
 
 export default {
   ...legacyBlueprint,scene:DUNGEON_LEVEL,mapId:DUNGEON_LEVEL,stealth:true,playable:true,
+  lighting:{...legacyBlueprint.lighting,regions:{"04f":"dim","04f:2":"dim","05a":"dim","05d":"dim","09b":"bright"}},
   props:[
     ...legacyBlueprint.props.filter(prop=>prop.id!=="north-stonework").map(prop=>({...prop,placement:{...prop.placement,
       point:point(82+prop.placement.point[0]*8,106+prop.placement.point[1]*8)}})),

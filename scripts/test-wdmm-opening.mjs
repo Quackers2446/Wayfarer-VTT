@@ -9,15 +9,20 @@ import {runAdventureHooks} from "../dist/adventure-triggers.mjs";
 import {GRELL_AREA,UNDERTAKERS_ALARM,UNDERTAKERS_WARNED,WELL_ROPE,WDMM_PLAYER_BOUNDS,isDungeonOpening,undermountainEntryMap} from "../dist/adventure-library/wdmm/dungeon-level.mjs";
 import {WATCH_POST_WARNING,seedUndermountainSentries} from "../dist/undermountain-opening.mjs";
 import {useRechargeAbility} from "../dist/enemy-ai-roles.mjs";
-import {getWallData} from "../dist/map-walls.mjs";
-import {refreshUndermountainScenery,upgradeUndermountainOpening} from "../dist/room-upgrades.mjs";
-import {moduleMaps,regionAt} from "../dist/encounters.mjs";
+import {getWallData,mapFloor} from "../dist/map-walls.mjs";
+import {refreshUndermountainScenery,upgradeOpenedRoom,upgradeUndermountainOpening} from "../dist/room-upgrades.mjs";
+import {moduleMaps,regionAt,regionCells} from "../dist/encounters.mjs";
 import {alignUndermountainFallback} from "../dist/undermountain-artwork.mjs";
 import {exploredCells,hasExplored} from "../dist/fog-memory.mjs";
 import {sceneRestStatus} from "../dist/rest-manager.mjs";
 import {collectWellAscent,expeditionStateForParties,hubActions,hubDepartureActions,runHubAction,seedYpHubScene,ypDefaultMap} from "../dist/hub-quests.mjs";
 import {commitRoomState,roomBattle,travelExpedition} from "../dist/room-state.mjs";
 import {tavernWallet} from "../dist/tavern-life.mjs";
+import {takeLoot} from "../dist/world-interactions.mjs";
+
+globalThis.document = {addEventListener() {}};
+const {populateScene}=await import("../dist/scene-populate.mjs");
+const {applyMapTemplate,captureTemplateFromBattle,previewBattleFromTemplate}=await import("../dist/map-templates.mjs");
 
 const hubMap=ypDefaultMap();
 const battle=newBattle();
@@ -50,6 +55,78 @@ assert.equal(tavernWallet(hero),300,"Reopening does not take a fare in the taver
 
 const route=travelExpedition(expeditionStateForParties(commitRoomState(null,hubMap,battle),opened.plan,"WDMM"),opened.travelExpedition);
 const map=route.currentMap, below=roomBattle(route);
+{
+  const regions=map.regions.filter(region=>/^[0-9a-f]{3}$/.test(region.id));
+  assert.equal(new Set(regions.map(region=>region.id)).size,71);
+  assert.deepEqual(regions.filter(region=>region.id==='04f').map(region=>region.key),['04f','04f:2']);
+  for (const region of regions) {
+    assert.ok(region.entry.entries[0].entries[0].length>20,region.id);
+    assert.ok(regionCells(map,region).some(({x,y})=>mapFloor(map,x,y) &&
+      regionAt(map,...cellCenter(map,{x,y}))?.key===region.key),region.key);
+  }
+  assert.equal(mapFloor(map,93,168),true,'The corridor outside the Map Room has walkable cells');
+
+  const walls=structuredClone(map.wallData);
+  walls.walls.push({x1:95,y1:168,x2:95,y2:170});
+  const fresh=newBattle();
+  await applyMapTemplate(map,fresh,{version:1,wallData:walls,actors:[],features:[]});
+  await populateScene(map,fresh);
+  assert.deepEqual(fresh.wallData.walls,walls.walls,'Published walls survive the default seed');
+  assert.equal(fresh.actors.length,51);
+  assert.equal(fresh.actors.filter(actor=>actor.origin==='0d2').length,19);
+  assert.equal(fresh.unplacedScene,undefined);
+  assert.equal(fresh.actors.some(actor=>actor.origin==='047' || actor.origin==='040'),false,'Opening encounter triggers own the Grells and ooze');
+  assert.equal(fresh.features.length,23);
+
+  const catalog=captureTemplateFromBattle(fresh);
+  assert.equal(catalog.wdmmPopulationVersion,map.roomContentVersion);
+  const preview=await previewBattleFromTemplate(map,catalog);
+  assert.equal(preview.actors.length,51,'Published default creatures reload with no archive');
+  assert.ok(preview.actors.every(actor=>actor.attacks.length));
+  assert.equal(preview.wdmmPopulationVersion,map.roomContentVersion);
+  const edited=newBattle();
+  await applyMapTemplate(map,edited,{...catalog,actors:[],features:[],markers:[]});
+  await populateScene(map,edited);
+  assert.deepEqual(edited.actors,[],'A newer template can deliberately remove default actors');
+  assert.deepEqual(edited.features,[],'A newer template can deliberately remove default features');
+
+  const oldMap={...map,regions:map.regions.slice(0,9),floorRows:{110:[[82,89]]}};
+  delete oldMap.roomContentVersion;
+  const previous=commitRoomState(null,oldMap,{...newBattle(),sceneReady:true,wallData:walls,
+    actors:[makeActor({id:'saved-pc',name:'Delver',side:'party',x:93,y:168,hp:5,maxHp:22,currency:{gp:7}})],
+    story:{visited:['035'],discoveries:[{key:map.key+':035',name:'Entry Well'}]},
+    sceneProps:{[map.key]:{'north-stonework':{discovered:true,state:'open'}}},
+  });
+  previous.battle.wallData.doors[0].state='open';
+  const concurrent=structuredClone(previous);
+  concurrent.battle.actors[0].hp=4;
+  let writes=0;
+  const upgraded=await upgradeOpenedRoom({revision:5,state:previous,map:oldMap},(revision)=> {
+    writes++;
+    return revision===5 ? {revision:6,state:concurrent} : {revision:7};
+  });
+  assert.equal(writes,2);
+  assert.equal(upgraded.revision,7);
+  assert.equal(upgraded.state.currentMap.roomContentVersion,map.roomContentVersion);
+  assert.deepEqual(upgraded.state.battle.wallData,concurrent.battle.wallData);
+  assert.deepEqual(upgraded.state.battle.sceneProps,concurrent.battle.sceneProps);
+  assert.equal(upgraded.state.world.maps[map.key].environment.wdmmPopulationVersion,map.roomContentVersion);
+  const savedBattle=roomBattle(upgraded.state);
+  const returning=savedBattle.actors.find(actor=>actor.id==='saved-pc');
+  assert.deepEqual([returning.x,returning.y,returning.hp,returning.currency.gp],[93,168,4,7]);
+  assert.equal(savedBattle.actors.length,52);
+  exploreToken(savedBattle,returning,92,168,upgraded.map);
+  const mapRoom=regionAt(upgraded.map,...cellCenter(upgraded.map,returning));
+  assert.equal(mapRoom.entry.name,'37. Map Room');
+  assert.match(mapRoom.entry.entries[0].entries[0],/carved into the west wall/);
+  const axe=savedBattle.markers.find(marker=>marker.id==='wdmm:073:embedded-axe');
+  placeToken(savedBattle,returning,axe.x,axe.y,upgraded.map);
+  takeLoot(savedBattle,returning,axe,upgraded.map);
+  assert.equal(returning.items.find(item=>item.name==='Handaxe').quantity,1);
+  const rejoined=JSON.parse(JSON.stringify(commitRoomState(upgraded.state,upgraded.map,savedBattle)));
+  await upgradeOpenedRoom({revision:8,state:rejoined,map:upgraded.map},()=>assert.fail('The default population must not reapply'));
+  assert.equal(rejoined.battle.markers.find(marker=>marker.id===axe.id).items[0].quantity,0);
+}
 const delver=below.actors.find(actor=>actor.id===hero.id);
 assert.equal(below.actors.length,2);
 assert.equal(tavernWallet(delver),100);

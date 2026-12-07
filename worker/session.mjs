@@ -249,7 +249,7 @@ function validWalls(v){return v==null || record(v) && (v.sceneLighting==null || 
 function validFogSettings(v){return v==null || record(v) && ['sharedVision','remember','blockMovement'].every(k=>v[k]==null || typeof v[k]==='boolean') && optionalRange(v,'opacity',0,1) && optionalRange(v,'exploredOpacity',0,1) && optionalRange(v,'softness',0,5);}
 
 // Keep in sync with room-state.mjs sceneFields (environment snapshots on map travel).
-const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt']);
+const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion']);
 function validPartySizes(actors,room) {
   const counts = new Map(), limit = partyRosterLimit(room);
   for (const actor of actors) {

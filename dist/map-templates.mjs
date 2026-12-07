@@ -9,6 +9,7 @@ import { createSpawnMarker, spawnMarkers } from "./spawn-points.mjs";
 import { normalizeElevation } from "./elevation.mjs";
 import { isDropEdge, normalizeDropEdge, normalizeFloorBands } from "./map-walls.mjs";
 import { alignUndermountainGrid, isDungeonOpening, validUndermountainAlignment } from "./adventure-library/wdmm/dungeon-level.mjs";
+import {dungeonLevelMonster} from "./adventure-library/wdmm/level-1-monsters.mjs";
 
 export const TEMPLATE_VERSION = 1;
 const CACHE_KEY = "wayfarer-map-templates-v1";
@@ -180,6 +181,8 @@ export function normalizeTemplate(raw) {
     markers: raw.markers == null ? null : structuredClone(raw.markers).slice(0, 400),
     elevation,
     notes,
+    ...(Number.isSafeInteger(raw.wdmmPopulationVersion) && raw.wdmmPopulationVersion>0 ?
+      {wdmmPopulationVersion:raw.wdmmPopulationVersion} : {}),
     artworkId: artworkId ?? (typeof raw.artwork_id === "string" ? raw.artwork_id : null),
   };
   if (new TextEncoder().encode(JSON.stringify(template)).byteLength > MAX_TEMPLATE_BYTES) return null;
@@ -251,6 +254,7 @@ export function captureTemplateFromBattle(battle, { notes = "", artworkId = null
     features,
     markers,
     notes,
+    wdmmPopulationVersion:battle.wdmmPopulationVersion,
     artworkId,
   });
 }
@@ -376,9 +380,13 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
   const normalized = normalizeTemplate(template);
   if (!normalized || !battle || !map) return { applied: false };
   const flags = { actors: false, features: false, spawns: false, walls: false, fog: false, grid: false, elevation: false };
+  const wdmm = isDungeonOpening(map);
+  if (wdmm && normalized.wdmmPopulationVersion>=map.roomContentVersion) {
+    flags.wdmmActors=loadActors && normalized.actors!=null;
+    flags.wdmmFeatures=normalized.features!=null;
+  }
 
   if (normalized.grid) {
-    const wdmm = isDungeonOpening(map);
     if (wdmm) {
       const alignment = normalized.grid.gridManual ?? normalized.grid.alignment;
       if (validUndermountainAlignment(alignment)) {
@@ -483,6 +491,7 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
               source: placement.source || "MM",
               side: placement.side,
               hp: placement.maxHp ?? placement.hp,
+              data: wdmm ? dungeonLevelMonster(lookupName,placement.source) : undefined,
             });
             if (base) {
               actor = structuredClone(base);
@@ -573,6 +582,9 @@ export async function previewBattleFromTemplate(map, template) {
   battle.markers = [];
   battle.features = [];
   await applyMapTemplate(map, battle, template);
+  if (isDungeonOpening(map) && template.wdmmPopulationVersion===map.roomContentVersion) {
+    battle.wdmmPopulationVersion=map.roomContentVersion;
+  }
   battle.sceneReady = true;
   return battle;
 }

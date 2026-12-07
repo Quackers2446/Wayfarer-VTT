@@ -24,6 +24,7 @@ import { fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFal
 import {applyEconomy,applyRoomVitals,healingItems} from './character-sync.mjs';
 import {COIN_UNITS, TRADE_REACH_FT, cancelTrade, dropItems, itemKey, normalizeBundle, pruneTrades, setTradeAccepted, setTradeOffer, startTrade, tradeBlocker, tradeFor, tradePartner} from './item-exchange.mjs';
 import {upgradeOpenedRoom, upgradeRoomState, upgradeUndermountainOpening} from './room-upgrades.mjs';
+import {populateUndermountainLevel} from './adventure-library/wdmm/level-1-defaults.mjs';
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom,isVernalbloomWeapon} from './vernalbloom.mjs';
 import {verdantCharges} from './vernalbloom-combat.mjs';
@@ -1427,7 +1428,11 @@ function ensureScene(entry = map, state = battle) {
     const notice = checkGoblinAmbush(state, entry, state.actors.find((actor) => actor.side === "party"));
     if (notice?.toast) presentAmbushResult(notice);
   }
-  if (state.sceneReady && (state.wallData || entry.wallData || entry.module === "YPHub" || isGoblinAmbush(entry))) return Promise.resolve();
+  const needsLocalDefaults = !table && !state.round && !state.movement && !state.classReaction &&
+    isDungeonOpening(entry) && state.sceneReady && entry.roomContentVersion &&
+    !(state.wdmmPopulationVersion>=entry.roomContentVersion);
+  if (state.sceneReady && !needsLocalDefaults &&
+      (state.wallData || entry.wallData || entry.module === "YPHub" || isGoblinAmbush(entry))) return Promise.resolve();
   if (sceneJobs.has(state)) return sceneJobs.get(state);
   const fresh = !state.sceneReady;
   const loading = (async () => {
@@ -1435,6 +1440,7 @@ function ensureScene(entry = map, state = battle) {
     // Do not hub-seed before the template — premature seed NPCs were kept over studio moves.
     if (fresh && !state._fromTemplate) await loadStartingTemplate(entry, state);
     const [baked] = await Promise.all([applyBakedWalls(entry, state), fresh ? populateScene(entry, state) : null]);
+    const defaultsAdded = needsLocalDefaults && await populateUndermountainLevel(entry, state);
     if (fresh) await prepareUndermountainSentries(state,entry);
     if (fresh && isDungeonOpening(entry) && state.templateArtworkId && !table && battle === state && map === entry && !customArtwork) loadArtwork(entry);
     if (entry.module === "YPHub") {
@@ -1448,7 +1454,7 @@ function ensureScene(entry = map, state = battle) {
     runAdventureHooks('ready',state,entry);
     if (isGoblinAmbush(entry)) seedGoblinAmbush(entry, state);
     if (baked && map === entry && battle === state) rememberVision(state, entry);
-    if ((baked || fresh) && !table && battle===state && map.key===entry.key) saveBattle(entry,state);
+    if ((baked || fresh || defaultsAdded) && !table && battle===state && map.key===entry.key) saveBattle(entry,state);
   })().catch(() => {
     if (map === entry && battle === state) status = "Some starting tokens could not be read. Reopen the map to retry.";
   }).finally(() => {
@@ -2614,7 +2620,8 @@ function scheduleSoftRedraw() {
 function canApplyDuringGesture(snapshot) {
   const incoming = snapshot?.state?.currentMap;
   if (!incoming || incoming.key !== map.key || isYpHub(map)) return false;
-  if (isDungeonOpening(map)) return sameUndermountainGrid(map,incoming);
+  if (isDungeonOpening(map)) return map.roomContentVersion===incoming.roomContentVersion &&
+    sameUndermountainGrid(map,incoming);
   const alignment = snapshot.state.world?.maps?.[map.key]?.alignment
     ?? (incoming.key === map.key ? snapshot.state.alignment : null);
   return JSON.stringify(map.printedGrid ?? null) === JSON.stringify(alignment ?? null);
@@ -4983,8 +4990,9 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
     if (map.sourceGrid) Object.assign(map, gridGeometry(map, snapshot.state.alignment ?? map.sourceGrid));
   }
   const wdmm = isDungeonOpening(map);
-  const wdmmGridChanged = wdmm && !sameUndermountainGrid(map,incomingMap);
-  if (wdmmGridChanged) {
+  const wdmmMapChanged = wdmm && (map.roomContentVersion!==incomingMap.roomContentVersion ||
+    !sameUndermountainGrid(map,incomingMap));
+  if (wdmmMapChanged) {
     Object.assign(map,structuredClone(incomingMap));
     room = map.regions.find(region=>region.key===room?.key) ?? startingRegion(map);
     cursor = null;
@@ -4992,7 +5000,7 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
   }
   setSpellRuleContext(snapshot.state.battle.spellRules ?? {});
   const sceneAlignment = snapshot.state.world?.maps?.[map.key]?.alignment ?? (map.key===incomingMap.key ? snapshot.state.alignment : null);
-  const geometryChanged = wdmm ? wdmmGridChanged : JSON.stringify(map.printedGrid ?? null) !== JSON.stringify(sceneAlignment ?? null);
+  const geometryChanged = wdmm ? wdmmMapChanged : JSON.stringify(map.printedGrid ?? null) !== JSON.stringify(sceneAlignment ?? null);
   if (geometryChanged) screenNeedsFullRedraw = true;
   connection.state = snapshot.state;maps=roomMapChoices(snapshot.state,maps);
   connection.revision = snapshot.revision;

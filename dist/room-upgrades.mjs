@@ -2,7 +2,8 @@ import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {commitRoomState,normalizeRoomState} from './room-state.mjs';
-import {isDungeonOpening,isLegacyEntryWell,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {isDungeonOpening,isLegacyEntryWell,refreshUndermountainRooms,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {populateUndermountainLevel} from "./adventure-library/wdmm/level-1-defaults.mjs";
 import {seedUndermountainSentries} from "./undermountain-opening.mjs";
 import {exploredCells,hasExplored,rememberCells,saveExplored} from "./fog-memory.mjs";
 import {segKey} from "./map-walls.mjs";
@@ -63,7 +64,11 @@ function updateOpeningLayout(state) {
 export function upgradeUndermountainOpening(state) {
   const oldMap=state?.currentMap, oldBattle=state?.battle;
   if (!oldBattle || oldBattle.round || oldBattle.movement || oldBattle.classReaction) return state;
-  if (isDungeonOpening(oldMap) && (oldMap.layoutVersion ?? 0)<undermountainMap.layoutVersion) return updateOpeningLayout(state);
+  if (isDungeonOpening(oldMap)) {
+    if ((oldMap.layoutVersion ?? 0)<undermountainMap.layoutVersion) return updateOpeningLayout(state);
+    const map=refreshUndermountainRooms(oldMap);
+    return map===oldMap ? state : commitRoomState(state,map,oldBattle,state.alignment);
+  }
   if (!isLegacyEntryWell(oldMap) || oldBattle.spellZones?.length) return state;
   const next=normalizeRoomState(structuredClone(state),oldMap), battle=next.battle;
   const map=structuredClone(undermountainMap);
@@ -145,6 +150,14 @@ export async function upgradeOpenedRoom(snapshot, write, isCurrent = () => true,
         scenery ??= loadTemplate(state.currentMap);
         const entry = await scenery;
         if (entry) state = refreshUndermountainScenery(state, entry);
+      }
+      if (isDungeonOpening(state.currentMap) && state.battle.sceneReady &&
+          !(state.battle.wdmmPopulationVersion>=state.currentMap.roomContentVersion) &&
+          !state.battle.round && !state.battle.movement && !state.battle.classReaction) {
+        const draft=structuredClone(state.battle);
+        if (await populateUndermountainLevel(state.currentMap,draft)) {
+          state=commitRoomState(state,state.currentMap,draft,state.alignment);
+        }
       }
       if (!isCurrent()) return latest;
       if (state === latest.state) return latest;

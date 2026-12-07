@@ -7,14 +7,14 @@ import { drawGrid, gridPosition, tokenAtPoint } from "./grid-view.mjs";
 import { createWallEditor } from "./wall-editor.mjs";
 import { newBattle, placeToken, canStand, occupies } from "./combat.mjs";
 import { containsCell } from "./actor-space.mjs";
-import { creatureActor, moduleMaps, moduleMapsOrBuiltin } from "./encounters.mjs";
+import { creatureActor, moduleMaps, moduleMapsOrBuiltin, regionAt } from "./encounters.mjs";
 import { alignUndermountainGrid, isDungeonOpening, validUndermountainAlignment } from "./adventure-library/wdmm/dungeon-level.mjs";
 import { alignUndermountainFallback, loadUndermountainArtwork } from "./undermountain-artwork.mjs";
 import { adventurePropsFor, projectAdventureProp } from "./adventure-projection.mjs";
 import { additionalTracedWalls, DEFAULT_TRACE_INSET_FT } from "./wdmm-wall-trace.mjs";
 import { traceMapArtwork, wallReviewImages } from "./wdmm-wall-trace-artwork.mjs";
 import { reviewedWallRemovals } from "./wdmm-wall-cleanup.mjs";
-import { hasArchive, hostedMapImage, mapImage, restoreArchive } from "./rules-library.mjs";
+import { formatEntries, hasArchive, hostedMapImage, mapImage, restoreArchive } from "./rules-library.mjs";
 import {
   FEATURE_KINDS,
   FEATURE_STATES,
@@ -183,6 +183,7 @@ export function mountMapStudio(host) {
   let art = null;
   let camera = null;
   let selected = null;
+  let descriptionArea = "";
   let monsterQuery = "";
   let monsterPick = { name: "Goblin", source: "MM" };
   let featureDraft = { kind: "trap", name: "Pressure plate", surfaceText: "A worn stone looks slightly raised.", truthText: "A dart trap." };
@@ -375,6 +376,7 @@ export function mountMapStudio(host) {
     battle = nextBattle;
     art = null;
     selected = null;
+    descriptionArea = "";
     let nextNotes = "";
     let nextArtworkId = null;
     notes = "";
@@ -910,9 +912,15 @@ export function mountMapStudio(host) {
     if (tool === "select") {
       const monsters = (battle.actors ?? []).filter((a) => a.side !== "party");
       const features = (battle.features ?? []).filter((f) => !isKennelHitch(f));
+      const descriptions = isDungeonOpening(map) ? map.regions.filter(region=>region.id===region.key) : [];
+      const description = descriptions.find(region=>region.id===descriptionArea);
       return `
         <h2>Select / edit</h2>
         <p class="map-studio-hint">Click anything on the board to edit its descriptions, events, and stats. Empty square moves the selection.</p>
+        ${descriptions.length ? `<label>Room description<select name="studio-room-description">
+          <option value="">Choose a room</option>
+          ${descriptions.map(region=>`<option value="${escape(region.id)}"${region===description?" selected":""}>${escape(region.entry.name)}</option>`).join("")}
+        </select></label>${description ? formatEntries(description.entry.entries) : ""}` : ""}
         <h3 class="map-studio-subhead">Creatures</h3>
         <div class="map-studio-entity-list">${monsters.map((a) =>
           `<button type="button" data-select-actor="${escape(a.id)}" aria-pressed="${selected?.id === a.id}">${escape(a.name)} · ${a.x},${a.y}</button>`).join("") || "<p class='map-studio-hint'>No monsters.</p>"}</div>
@@ -1118,6 +1126,15 @@ export function mountMapStudio(host) {
       return true;
     }
     selected = null;
+    if (isDungeonOpening(map)) {
+      const region=regionAt(map,px,py);
+      descriptionArea=region?.id ?? "";
+      if (region) {
+        paintPanels();
+        boardPaint();
+        return true;
+      }
+    }
     setStatus("Nothing on that square (" + cellX + "," + cellY + ").");
     paintPanels();
     boardPaint();
@@ -1430,6 +1447,11 @@ export function mountMapStudio(host) {
   host.addEventListener("change", (event) => {
     const t = event.target;
     if (!(t instanceof HTMLElement)) return;
+    if (t.name === "studio-room-description") {
+      descriptionArea=t.value;
+      paintPanels();
+      return;
+    }
     if (t.dataset.edit === "feature") {
       const feature = liveFeature();
       if (feature) applyFeatureField(feature, t.dataset.field, t.value);

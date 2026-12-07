@@ -13,6 +13,8 @@ import {
 } from "./room-features.mjs";
 import {runAdventureHooks} from "./adventure-triggers.mjs";
 import { applyMapTemplate, loadMapTemplate } from "./map-templates.mjs";
+import {isDungeonOpening} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {populateUndermountainLevel} from "./adventure-library/wdmm/level-1-defaults.mjs";
 
 export const areaKey = (region) => region?.key ?? region?.id;
 
@@ -99,6 +101,12 @@ export async function populateScene(map, battle, random = Math.random) {
     } catch {
       // Offline / unsigned-in: continue with authored populate.
     }
+  }
+  if (isDungeonOpening(map)) {
+    await populateUndermountainLevel(map,battle);
+    battle.sceneReady=true;
+    runAdventureHooks('ready',battle,map);
+    return;
   }
   const fromTemplate = battle._fromTemplate ?? {};
 
