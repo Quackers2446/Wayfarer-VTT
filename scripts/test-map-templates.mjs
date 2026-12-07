@@ -4,6 +4,7 @@ import {readFile, readdir} from 'node:fs/promises';
 import {sessionRequest} from '../worker/session.mjs';
 import {newBattle} from '../dist/combat.mjs';
 import {trainingMap} from '../dist/encounters.mjs';
+import {undermountainMap} from '../dist/adventure-library/wdmm/dungeon-level.mjs';
 
 const memoryStore = new Map();
 globalThis.localStorage = {
@@ -25,6 +26,21 @@ const {
 } = await import('../dist/map-templates.mjs');
 const {populateScene} = await import('../dist/scene-populate.mjs');
 const {spawnMarkers} = await import('../dist/spawn-points.mjs');
+
+{
+  const battle = newBattle();
+  const map = structuredClone(undermountainMap);
+  const gridManual = {width:13.1,height:12.9,x:-9.25,y:-5.5};
+  const artworkId = 'a'.repeat(64);
+  await applyMapTemplate(map,battle,{...emptyTemplate(),grid:{gridManual,alignment:gridManual,gridOverlay:'tactical'},artworkId});
+  assert.deepEqual(battle.gridManual,gridManual);
+  assert.equal(battle.alignedGrid,undefined);
+  assert.deepEqual([map.cellWidth,map.cellHeight,map.offsetX,map.offsetY],[13.1,12.9,-9.25,-5.5]);
+  assert.deepEqual(captureTemplateFromBattle(battle).grid.gridManual,gridManual);
+  assert.deepEqual([map.cols,map.rows],[undermountainMap.cols,undermountainMap.rows]);
+  assert.equal(battle.gridOverlay,'tactical');
+  assert.equal(battle.templateArtworkId,artworkId);
+}
 
 const db = new DatabaseSync(':memory:');
 db.exec('PRAGMA foreign_keys=ON');

@@ -2,7 +2,7 @@ import {lightingZoneActive,lightSignature,movingLightBoard,perceivedLight,sceneL
 import {tokenSize} from './actor-space.mjs';
 import {actorIsUp,condition,hasFeature,occupies,keyAt,canSee} from './combat.mjs';
 import {doorBlocksVision,getWallData,mapWalls,mapFloor} from './map-walls.mjs';
-import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
+import {segmentBoundsIndex,segmentIntersection,segmentEnds,visitSegmentBounds} from './wall-geometry.mjs';
 import {exploredCells,rememberCells,saveExplored} from './fog-memory.mjs';
 import {actorPartyId} from './parties.mjs';
 import {isCenterlineVisionZone,visionSegmentsForZone} from './spell-shapes.mjs';
@@ -67,37 +67,70 @@ function memoryHolder(battle,id) {
   let holder=map.get(id);if(!holder)map.set(id,holder={});
   holder.fogMemory=battle.fogMemoryByActor?.[id];return holder;
 }
-function visibilityEnvironment(battle,map) {
-  const lighting=lightSignature(battle,map);
+function visibilityGeometry(battle,map) {
   return JSON.stringify([map.key,map.cols,map.rows,map.width,map.height,map.size,map.cellWidth,map.cellHeight,map.offsetX,map.offsetY,
-    battle.wallRevision,lighting,lighting && map.regions?.map(({id,key,points})=>[id,key,points]),getWallData(map,battle),battle.terrain,
-    (battle.spellZones??[]).filter(zone=>lightingZoneActive(battle,map,zone))]);
+    battle.wallRevision,getWallData(map,battle),battle.terrain]);
 }
 const viewerPosition=actor=>JSON.stringify([actor.id,actor.x,actor.y,tokenSize(actor),actor.altitudeFt,actor.absoluteAltitudeFt,
   Boolean(actor.astralVisage),hasFeature(actor,"Devil's Sight"),actor.vision,actor.darkvision]);
+
+const rayGeometry=new WeakMap();
+function sightEdges(segments) {
+  if (rayGeometry.has(segments)) return rayGeometry.get(segments);
+  let longest=0;
+  const edges=segments.map(segment=>{
+    const ends=segmentEnds(segment),[a,b]=ends;
+    longest=Math.max(longest,Math.abs(a.x-b.x),Math.abs(a.y-b.y));
+    return {...segment,ends,left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y)};
+  });
+  const geometry={edges,index:edges.length>=48 ? segmentBoundsIndex(edges) : null,longest,viewers:new Map()};
+  rayGeometry.set(segments,geometry);
+  return geometry;
+}
+
 function polygonFor(actor,segments) {
   const settings=visionSettings(actor),radius=clamp(Number(settings.range)||0,0,300)/5;
   if(!radius)return [];
   const size=tokenSize(actor);
   const origin={x:actor.x+size/2,y:actor.y+size/2},facing=(Number(settings.facing)||0)*Math.PI/180,half=clamp(Number(settings.angle)||360,1,360)*Math.PI/360;
-  const edges=segments
-    .filter(s=>Math.min(s.x1,s.x2)<=origin.x+radius && Math.max(s.x1,s.x2)>=origin.x-radius &&
-      Math.min(s.y1,s.y2)<=origin.y+radius && Math.max(s.y1,s.y2)>=origin.y-radius)
-    .map(segmentEnds);
+  const geometry=sightEdges(segments);
+  const position=[origin.x,origin.y,radius,half,facing].join(':');
+  const prior=geometry.viewers.get(actor.id);
+  // Light can change which parts are visible without changing the walls a ray hits.
+  if (prior?.position===position) return prior.polygon;
+  const inRange=edge=>edge.left<=origin.x+radius && edge.right>=origin.x-radius &&
+    edge.top<=origin.y+radius && edge.bottom>=origin.y-radius;
+  const edges=geometry.edges.filter(inRange);
+  // Include the tolerance of segmentIntersection for endpoints and collinear rays.
+  const margin=(1+radius+geometry.longest+1/radius)*1e-7;
   const angles=[];
   for(let i=0;i<=128;i++)angles.push(-half+i*half*2/128);
-  for(const edge of edges)for(const p of edge) {
+  for(const {ends} of edges)for(const p of ends) {
     if(Math.hypot(p.x-origin.x,p.y-origin.y)>radius+1)continue;
     const angle=Math.atan2(p.y-origin.y,p.x-origin.x)-facing;
     for(const offset of [-.00001,0,.00001]) {let a=Math.atan2(Math.sin(angle+offset),Math.cos(angle+offset));if(Math.abs(a)<=half)angles.push(a);}
   }
   angles.sort((a,b)=>a-b);
-  const points=angles.map(angle=>{
+  let previousPoint;
+  const points=angles.map((angle,index)=>{
+    if (index>0 && angle===angles[index-1]) return {...previousPoint};
     const to={x:origin.x+Math.cos(angle+facing)*radius,y:origin.y+Math.sin(angle+facing)*radius};let best=to,distance=1;
-    for(const [a,b] of edges) {const hit=segmentIntersection(origin,to,a,b);if(hit && hit.t>1e-7 && hit.t<distance){distance=hit.t;best=hit;}}
-    return {x:best.x,y:best.y};
+    const left=Math.min(origin.x,to.x)-margin,right=Math.max(origin.x,to.x)+margin;
+    const top=Math.min(origin.y,to.y)-margin,bottom=Math.max(origin.y,to.y)+margin;
+    const cast=edge=>{
+      if (right<edge.left || left>edge.right || bottom<edge.top || top>edge.bottom || !inRange(edge)) return false;
+      const [a,b]=edge.ends;
+      const hit=segmentIntersection(origin,to,a,b);
+      if(hit && hit.t>1e-7 && hit.t<distance){distance=hit.t;best=hit;}
+      return false;
+    };
+    if (geometry.index) visitSegmentBounds(geometry.index,left,top,right,bottom,cast);
+    else edges.forEach(cast);
+    return previousPoint={x:best.x,y:best.y};
   });
-  return half<Math.PI ? [origin,...points] : points;
+  const polygon=half<Math.PI ? [origin,...points] : points;
+  if (actor.id!=null) geometry.viewers.set(actor.id,{position,polygon});
+  return polygon;
 }
 export function lightMasks(battle,map){
   const signature=lightSignature(battle,map);
@@ -132,7 +165,7 @@ function actorVision(battle,map,actor,segments,position) {
   const {x:ox,y:oy}=origin;
   const polygon=inZone
     ? [{x:ox,y:oy},{x:ox+1,y:oy},{x:ox+1,y:oy+1},{x:ox,y:oy+1}]
-    : polygonFor(origin,[...segments,...zones.flatMap(visionSegmentsForZone)]);
+    : polygonFor(origin,zones.length ? [...segments,...zones.flatMap(visionSegmentsForZone)] : segments);
   const visible=new Set(),r=Math.ceil(clamp(Number(visionSettings(actor).range)||0,0,300)/5)+4;
   for(let y=Math.max(0,Math.floor(oy)-r);y<Math.min(map.rows,oy+r+1);y++) {
     // Reuse the polygon intersections across this row; tile-center visibility stays exact.
@@ -178,10 +211,14 @@ function actorVision(battle,map,actor,segments,position) {
 }
 export function visionData(battle,map) {
   const actors=visionActors(battle,null,map),positions=actors.map(viewerPosition);
-  const environment=visibilityEnvironment(battle,map),key=positions.join('/'),old=cache.get(battle);
-  const sameEnvironment=old?.environment===environment;
+  const geometry=visibilityGeometry(battle,map),lighting=lightSignature(battle,map);
+  const environment=JSON.stringify([lighting,lighting && map.regions?.map(({id,key,points})=>[id,key,points]),
+    (battle.spellZones??[]).filter(zone=>lightingZoneActive(battle,map,zone))]);
+  const key=positions.join('/'),old=cache.get(battle);
+  const sameGeometry=old?.geometry===geometry;
+  const sameEnvironment=sameGeometry && old.environment===environment;
   if(sameEnvironment && old.key===key)return old;
-  const segments=sameEnvironment ? old.segments : boardSegments(battle,map);
+  const segments=sameGeometry ? old.segments : boardSegments(battle,map);
   const perActor=new Map(),positionById=new Map(),all=new Set();
   for(const [index,actor] of actors.entries()) {
     const position=positions[index];
@@ -191,7 +228,7 @@ export function visionData(battle,map) {
     positionById.set(actor.id,position);
     for(const cell of view.visible)all.add(cell);
   }
-  const data={environment,key,segments,perActor,positionById,all,views:new Map()};cache.set(battle,data);return data;
+  const data={geometry,environment,key,segments,perActor,positionById,all,views:new Map()};cache.set(battle,data);return data;
 }
 function mergeViews(actors,viewFor) {
   const visible=new Set(),polygons=[],dim=new Set(),bright=new Set();

@@ -1,6 +1,6 @@
 import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
 import {editEncounterPin,sceneDraft} from './encounter-draft.mjs';
-import {gridUnits,normalizedMapPoint} from './adventure-projection.mjs';
+import {gridUnits,normalizedMapPoint,projectAdventureProp} from './adventure-projection.mjs';
 import {validEncounterDraft} from './adventure-schema.mjs';
 import {escape} from './format.mjs';
 import {cleanPoint,samePoint,nearestVertex,nearestWall,moveVertex,splitWall,wallVertices,connectedSegments,segmentEnds,cellsBetweenDropChains} from './wall-geometry.mjs';
@@ -136,6 +136,15 @@ export function createWallEditor({state,commit,change}) {
     if(additive) toggleSelection(entry);
     else selections=[entry];
   }
+  function selectionAtVertex(vertex){
+    const wallData=data();
+    for(const type of ['walls','doors']){
+      const segments=wallData[type] ?? [];
+      const index=segments.findIndex(segment=>segmentEnds(segment).some(end=>samePoint(end,vertex)));
+      if(index>=0) return {type,index,segment:segments[index],point:vertex};
+    }
+    return null;
+  }
   function primarySelection(){
     refreshSelections();
     return selections.at(-1) ?? null;
@@ -176,19 +185,29 @@ export function createWallEditor({state,commit,change}) {
   }
   async function editEncounter(point,verify=false,bar=null) {
     const map=state().map,wallData=data();
-    const candidate=sceneDraft(map,wallData).candidates.find(entry=>entry.id===encounterId);
-    const id=encounterId || 'pin-'+crypto.randomUUID().slice(0,12);
+    const candidates=sceneDraft(map,wallData).candidates;
+    const candidate=candidates.find(entry=>entry.id===encounterId);
+    const id=(verify || encounterTool==='trap' ? encounterId : '') || 'pin-'+crypto.randomUUID().slice(0,12);
     try {
       if (!candidate && verify) return;
       const hit=point && encounterTool!=='trap' ? nearestWall(wallData,point.raw,point.sx,point.sy) : null;
-      const form=verify || encounterTool!=='trap' ? encounterForm(bar) : null;
+      if (hit && encounterTool==='secretDoor') {
+        const existing=candidates.find(entry=>entry.kind==='secretDoor' && projectAdventureProp(entry,map,wallData)?.wall===hit.segment);
+        if (existing) {
+          encounterId=existing.id;encounterFieldsDraft=null;encounterMessage='Edit the discovery rules for this secret door.';
+          change();
+          return;
+        }
+      }
+      const form=verify || encounterTool!=='trap' && !candidate ? encounterForm(bar) : null;
       const next=editEncounterPin(map,wallData,{
         kind:encounterTool,id,point:point ? normalizedMapPoint(map,point.raw.x,point.raw.y) : undefined,
         segment:hit?.segment,index:hit?.index,bucket:hit?.type,form,
       });
       encounterId=encounterTool==='wall' || encounterTool==='door' ? '' : id;
       encounterFieldsDraft=null;
-      encounterMessage=encounterTool==='trap' && !verify ? 'Trap pin placed. Enter its rules, then verify it.' : 'Encounter placement saved.';
+      encounterMessage=encounterTool==='trap' && !verify ? 'Trap pin placed. Enter its rules, then verify it.' :
+        encounterTool==='secretDoor' && !verify ? 'Secret door placed. Edit and save its discovery rules.' : 'Encounter placement saved.';
       await save(next);
     } catch (error) {
       encounterMessage=error.message;
@@ -251,17 +270,28 @@ export function createWallEditor({state,commit,change}) {
     change({hover:true});
     return true;
   }
+  function updateVertexDrag(e,p){
+    const threshold=e.pointerType==='touch' ? 8 : 4;
+    if(!p || !drag.before && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<threshold) return;
+    drag.before ??= clone(data());
+    drag.to=p.point;
+    preview=moveVertex(clone(drag.before),drag.from,p.point);
+  }
   document.addEventListener('pointerdown',e=>{sync();if(!mode || !onGrid(e) || e.button!==0)return;
     // Claim the gesture so the camera does not pan; do not preventDefault (that kills click in Chromium).
     e.stopImmediatePropagation();
-    if(busy)return;
+    if(busy || drag)return;
     const p=position(e); if(!p)return;
     hover=p;tapHandled=false;
     if(mode==='edit'){
       e.preventDefault();
-      const vertex=nearestVertex(data(),p.raw,p.sx,p.sy);
-      if(vertex && !e.shiftKey){drag={from:vertex,to:vertex,pointer:e.pointerId,before:clone(data())};preview=clone(data());}
-      else setSelection(nearestWall(data(),p.raw,p.sx,p.sy),{additive:e.shiftKey});
+      const vertex=p.snap ?? nearestVertex(data(),p.raw,p.sx,p.sy);
+      if(vertex && !e.shiftKey){
+        drag={from:vertex,to:vertex,pointer:e.pointerId,x:e.clientX,y:e.clientY,before:null};
+        change({hover:true});
+        return;
+      }
+      setSelection(vertex ? selectionAtVertex(vertex) : nearestWall(data(),p.raw,p.sx,p.sy),{additive:e.shiftKey});
       change();
       return;
     }
@@ -278,18 +308,21 @@ export function createWallEditor({state,commit,change}) {
   },true);
   document.addEventListener('pointermove',e=>{
     if(!mode || (!onGrid(e) && !drag && !press && !floorStroke))return;
+    if(drag && e.pointerId!==drag.pointer)return;
     if(drag || floorStroke){e.preventDefault();e.stopImmediatePropagation();}
     const p=position(e);if(!p)return;hover=p;
-    if(drag){drag.to=p.point;preview=moveVertex(clone(drag.before),drag.from,p.point);change({hover:true});}
+    if(drag){updateVertexDrag(e,p);change({hover:true});}
     else if(floorStroke && press?.floor){paintFloorCell(e);}
     else change({hover:true});
   },true);
   document.addEventListener('pointerup',async e=>{
     if(drag && e.pointerId===drag.pointer){
       e.preventDefault();e.stopImmediatePropagation();
-      const next=preview,before=drag.before,changed=!samePoint(drag.from,drag.to);
+      updateVertexDrag(e,position(e));
+      const next=preview,{before,from,to}=drag;
       drag=preview=null;
-      if(changed)await save(next,true,before);
+      if(!before) setSelection(selectionAtVertex(from));
+      else if(!samePoint(from,to)) await save(next,true,before);
       change();
       return;
     }
@@ -392,9 +425,27 @@ export function createWallEditor({state,commit,change}) {
   document.addEventListener('click',async e=>{if(!mode || !onGrid(e))return;e.preventDefault();e.stopImmediatePropagation();if(busy || mode==='edit' || mode==='floor' || tapHandled){tapHandled=false;return;}await placeAt(e);},true);
   document.addEventListener('dblclick',e=>{if(mode && onGrid(e)){e.preventDefault();e.stopImmediatePropagation();anchor=null;change();}},true);
   document.addEventListener('contextmenu',e=>{if(mode && onGrid(e)){e.preventDefault();anchor=null;drag=preview=press=null;change();}},true);
-  document.addEventListener('keydown',e=>{if(!mode || e.target.closest?.('input,select,textarea,[contenteditable=true]'))return;if(['Escape','Enter','Delete','Backspace'].includes(e.key)){e.preventDefault();e.stopImmediatePropagation();if(e.key==='Delete' || e.key==='Backspace')void action('delete');else {anchor=null;drag=preview=press=null;if(mode==='edit')selections=[];change();}}else if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d'].includes(e.key)){e.stopImmediatePropagation();}},true);
+  document.addEventListener('keydown',e=>{
+    if(!mode || !state().surface?.isConnected || e.isComposing || e.target.closest?.('input,select,textarea,[contenteditable]:not([contenteditable=false])'))return;
+    if(e.metaKey || e.ctrlKey || e.altKey)return;
+    const shortcut=mode==='edit' && e.key.toLowerCase()==='c' ? 'select-connected' :
+      ['Delete','Backspace'].includes(e.key) ? 'delete' : null;
+    if(shortcut){
+      if(!selections.length || busy || drag)return;
+      e.preventDefault();e.stopImmediatePropagation();
+      if(!e.repeat) return action(shortcut);
+      return;
+    }
+    if(e.key==='Escape' || e.key==='Enter' && onGrid(e)){
+      e.preventDefault();e.stopImmediatePropagation();
+      anchor=null;drag=preview=press=null;
+      if(mode==='edit')selections=[];
+      change();
+    }else if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d'].includes(e.key))e.stopImmediatePropagation();
+  },true);
   async function action(name,bar=null){
     if(busy)return;
+    if (name==='secret-door') {encounterTool='secretDoor';setMode('encounters');return;}
     if (name.startsWith('enc-kind-')) {
       encounterTool=name.slice(9);encounterId='';encounterFieldsDraft=null;encounterMessage='';change();return;
     }
@@ -492,11 +543,11 @@ export function createWallEditor({state,commit,change}) {
   function hint(){
     if(busy) return 'Saving walls…';
     if(mode==='edit') {
-      if(selections.length) return `${selections.length} selected · Shift-click adds/removes · Select connected expands the chain · Esc clears.`;
-      return 'Drag a vertex. Click a line to select it; Shift-click for multi-select. Select connected grabs the whole chain.';
+      if(selections.length) return `${selections.length} selected · C selects connected · Delete or Backspace deletes · Esc clears.`;
+      return 'Click a vertex or line to select it. Drag a vertex to move it. Shift-click adds or removes from the selection.';
     }
     if(mode==='lighting') return 'Select Authored lighting to apply light levels. Click the map to place a light.';
-    if(mode==='encounters') return 'Choose a segment for a door, or place a trap pin on the map.';
+    if(mode==='encounters') return encounterTool==='secretDoor' ? 'Click a wall or door to make it secret. Draw a door across a gap first.' : 'Choose a segment for a door, or place a trap pin on the map.';
     if(mode==='floor') return 'Paint floor cells by dragging. Set name / altitude first. Erase removes cells from that named band. Pass under = bridge deck.';
     if(mode==='delete') return 'Click a segment to erase it.';
     if(mode==='door') return 'Door: click two points. Closed door blocks vision and movement (click in play to open/close).';
@@ -572,7 +623,14 @@ export function createWallEditor({state,commit,change}) {
       <label>Candidate <select data-encounter-select><option value="">New pin</option>
         ${draft.candidates.map(entry=>`<option value="${entry.id}"${entry===chosen?' selected':''}>${escape(entry.name)}
           · ${entry.placement.verified?'Verified':'Draft'}</option>`).join('')}</select></label>
-      ${encounterTool==='secretDoor' ? control('discoveryDC','Discovery DC',chosen?.discoveryDC ?? 15,'number') : ''}
+      ${encounterTool==='secretDoor' ? `<div class="wall-encounter-fields wall-secret-fields">
+        ${control('name','Door name',chosen?.name ?? 'Secret door')}
+        <label>Discovery check<select data-encounter-field="discoverySkill">${[['perception','Perception'],['investigation','Investigation'],['arcana','Arcana']].map(([id,label])=>
+          `<option value="${id}"${val('discoverySkill',chosen?.discoverySkill ?? 'perception')===id ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
+        <label>Discovery DC<input type="number" min="1" max="40" data-encounter-field="discoveryDC" value="${escape(String(val('discoveryDC',chosen?.discoveryDC ?? 15)))}"></label>
+        <label>Nearby hint<textarea data-encounter-field="hint" maxlength="800" rows="2">${escape(val('hint',chosen?.hint ?? ''))}</textarea></label>
+        <label>Discovery message<textarea data-encounter-field="discoveryText" maxlength="800" rows="2">${escape(val('discoveryText',chosen?.discoveryText ?? ''))}</textarea></label>
+        ${chosen ? button('enc-verify','Save discovery rules') : ''}</div>` : ''}
       ${encounterTool==='trap' && chosen ? `<div class="wall-encounter-fields">
         ${control('name','Trap name',chosen.name)}${control('dc','Save DC',chosen.dc ?? 13,'number')}
         ${control('discoveryDC','Discovery DC',chosen.discoveryDC ?? 13,'number')}
@@ -619,11 +677,12 @@ export function createWallEditor({state,commit,change}) {
     sync();
     refreshSelections();
     if(!mode)return '';
-    const button=(name,label,disabled=false,pressed)=>`<button type="button" data-wall-editor="${name}" ${disabled||busy?'disabled':''} aria-pressed="${pressed ?? (mode===(name==='delete-mode'?'delete':name))}">${label}</button>`;
+    const shortcuts={'select-connected':'C',delete:'Delete Backspace'};
+    const button=(name,label,disabled=false,pressed)=>`<button type="button" data-wall-editor="${name}" ${disabled||busy?'disabled':''} aria-pressed="${pressed ?? (mode===(name==='delete-mode'?'delete':name))}"${shortcuts[name] ? ` aria-keyshortcuts="${shortcuts[name]}"` : ''}>${label}</button>`;
     const hasSelection=selections.length>0;
     const canSplit=selections.length===1 && Boolean(primarySelection()?.point) &&
       !segmentEnds(primarySelection().segment).some((end)=>samePoint(end,primarySelection().point));
-    return `<div class="wall-editor-bar" role="toolbar" aria-label="Wall editor"><strong>Walls &amp; edges</strong><div>${button('draw','Wall')}${button('drop','Drop edge')}${button('door','Door')}${button('window','Window')}${button('floor','Floor area')}${button('edit','Edit')}${button('encounters','Encounters')}${button('lighting','Lighting')}${button('delete-mode','Erase')}${button('finish','Finish chain',!anchor||mode==='floor')}${button('select-connected','Select connected',!hasSelection)}${button('clear-selection','Clear selection',!hasSelection)}${button('split','Add vertex',!canSplit)}${button('delete','Delete selected',!hasSelection)}${button('undo','Undo',!undo.length)}${button('redo','Redo',!redo.length)}${button('done','Done')}</div><small>${hint()}</small>${floorPaintInspector()}${dropInspector()}${encounterInspector(button)}${lightingInspector(button)}</div>`;
+    return `<div class="wall-editor-bar" role="toolbar" aria-label="Wall editor"><strong>Walls &amp; edges</strong><div>${button('draw','Wall')}${button('drop','Drop edge')}${button('door','Door')}${button('secret-door','Secret door',false,mode==='encounters' && encounterTool==='secretDoor')}${button('window','Window')}${button('floor','Floor area')}${button('edit','Edit')}${button('encounters','Encounters')}${button('lighting','Lighting')}${button('delete-mode','Erase')}${button('finish','Finish chain',!anchor||mode==='floor')}${button('select-connected','Select connected',!hasSelection)}${button('clear-selection','Clear selection',!hasSelection)}${button('split','Add vertex',!canSplit)}${button('delete','Delete selected',!hasSelection)}${button('undo','Undo',!undo.length)}${button('redo','Redo',!redo.length)}${button('done','Done')}</div><small>${hint()}</small>${floorPaintInspector()}${dropInspector()}${encounterInspector(button)}${lightingInspector(button)}</div>`;
   }
   function strokeForDoor(door){
     if(door.state==='window') return '#7ec8e3';
@@ -694,6 +753,11 @@ export function createWallEditor({state,commit,change}) {
         c.moveTo(...p({x:s.x1,y:s.y1}));
         c.lineTo(...p({x:s.x2,y:s.y2}));
         c.stroke();
+      }
+      for(const {point,segment} of selections){
+        if(!point || !segmentEnds(segment).some(end=>samePoint(end,point))) continue;
+        c.beginPath();c.ellipse(...p(point),5/scaleX,5/scaleY,0,0,Math.PI*2);
+        c.fillStyle='#fff3a0';c.fill();
       }
     }
     c.restore();

@@ -76,7 +76,7 @@ export function validAdventureLighting(settings) {
 }
 
 function validProp(prop) {
-  return only(prop,['id','name','kind','placement','text','discoveryDC','disarmDC','requiresItem','uses','dc','effects','zone','hp','ac','flag','light','opensFrom','obviousFrom']) &&
+  return only(prop,['id','name','kind','placement','text','discoveryDC','discoverySkill','hint','discoveryText','disarmDC','requiresItem','uses','dc','effects','zone','hp','ac','flag','light','opensFrom','obviousFrom']) &&
     propId(prop.id) && shortText(prop.name,120) && kinds.includes(prop.kind) && validPlacement(prop) &&
     (prop.text==null || shortText(prop.text,800)) &&
     (prop.light==null || prop.placement.kind==='point' && only(prop.light,['bright','dim','color','flicker']) &&
@@ -84,6 +84,9 @@ function validProp(prop) {
       (prop.light.color==null || /^#[0-9a-f]{6}$/i.test(prop.light.color)) &&
       (prop.light.flicker==null || typeof prop.light.flicker==='boolean')) &&
     (prop.discoveryDC==null || integer(prop.discoveryDC,1,40)) &&
+    (prop.discoverySkill==null || prop.kind==='secretDoor' && ['perception','investigation','arcana'].includes(prop.discoverySkill)) &&
+    (prop.hint==null || prop.kind==='secretDoor' && shortText(prop.hint,800)) &&
+    (prop.discoveryText==null || prop.kind==='secretDoor' && shortText(prop.discoveryText,800)) &&
     (prop.disarmDC==null || prop.kind==='trap' && integer(prop.disarmDC,1,40)) &&
     (prop.kind!=='secretDoor' || prop.discoveryDC!=null) &&
     (prop.opensFrom==null || doorKinds.includes(prop.kind) && doorSides.includes(prop.opensFrom)) &&
@@ -191,9 +194,10 @@ export function validAdventureDelta(battle) {
     Object.entries(flags).every(([key,value])=>flagId(key) && flagValue(value))) &&
     (sceneProps==null || plainRecord(sceneProps) && Object.keys(sceneProps).length<=128 &&
       Object.entries(sceneProps).every(([scene,props])=>sceneId(scene) && plainRecord(props) && Object.keys(props).length<=128 &&
-        Object.entries(props).every(([id,delta])=>propId(id) && only(delta,['state','discovered','usesLeft','hp']) &&
+        Object.entries(props).every(([id,delta])=>propId(id) && only(delta,['state','discovered','hinted','usesLeft','hp']) &&
           (delta.state==null || states.includes(delta.state)) &&
           (delta.discovered==null || typeof delta.discovered==='boolean') &&
+          (delta.hinted==null || typeof delta.hinted==='boolean') &&
           (delta.usesLeft==null || integer(delta.usesLeft,0,50)) && (delta.hp==null || integer(delta.hp,0,1000)))));
 }
 

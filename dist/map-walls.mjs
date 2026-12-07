@@ -1,5 +1,5 @@
 import {adventureWallView} from "./adventure-projection.mjs";
-import {segmentsBlock} from './wall-geometry.mjs';
+import {segmentBoundsIndex,segmentsBlock,visitSegmentBounds} from './wall-geometry.mjs';
 // Calibrated against the 30 × 21 printed grid in both Cragmaw Hideout images.
 // Each row lists inclusive spans of walkable columns, in source-grid coordinates.
 const hideoutRows = [
@@ -31,11 +31,33 @@ export function getWallData(map, battle) {
   return adventureWallView(map,battle,battle?.wallData ?? map?.wallData ?? null);
 }
 
+const wallQueryMargin=.001;
+
 export function linesIntersect(ax,ay,bx,by,cx,cy,dx,dy) {
-  const margin=.001;
+  const margin=wallQueryMargin;
   if (Math.max(ax,bx)+margin<Math.min(cx,dx) || Math.max(cx,dx)+margin<Math.min(ax,bx) ||
       Math.max(ay,by)+margin<Math.min(cy,dy) || Math.max(cy,dy)+margin<Math.min(ay,by)) return false;
   return segmentsBlock({x:ax,y:ay},{x:bx,y:by},{x:cx,y:cy},{x:dx,y:dy});
+}
+
+const wallIndexes=new WeakMap();
+
+function indexedWalls(data,battle) {
+  const walls=data.walls;
+  // Base map walls are read-only. Editable walls are indexed once per committed revision.
+  const revision=battle?.wallRevision;
+  if (!walls || walls.length<48 || battle?.wallData && !Number.isInteger(revision)) return null;
+  const cached=wallIndexes.get(walls);
+  if (cached?.length===walls.length && cached.revision===revision) return cached.index;
+  const index=segmentBoundsIndex(walls);
+  wallIndexes.set(walls,{index,revision,length:walls.length});
+  return index;
+}
+
+function wallHit(walls,index,ax,ay,bx,by,blocks) {
+  if (!index) return Boolean(walls?.some(blocks));
+  return visitSegmentBounds(index,Math.min(ax,bx)-wallQueryMargin,Math.min(ay,by)-wallQueryMargin,
+    Math.max(ax,bx)+wallQueryMargin,Math.max(ay,by)+wallQueryMargin,blocks);
 }
 
 export function normSeg(x1, y1, x2, y2) {
@@ -293,33 +315,59 @@ export function isFogPlacementChrome(door) {
 }
 
 /** Grid cells that touch a door segment (both sides of the edge). */
-export function doorAdjacentCells(door) {
-  if (!door) return [];
+const doorSightSamples = new WeakMap();
+
+function sampledDoorFaces(door) {
   const {x1,y1,x2,y2} = door;
+  const cached = doorSightSamples.get(door);
+  if (cached && cached.x1===x1 && cached.y1===y1 && cached.x2===x2 && cached.y2===y2) return cached.faces;
   const dx = x2-x1, dy = y2-y1;
   const length = Math.hypot(dx,dy);
-  if (!length) return [];
+  if (!Number.isFinite(length) || !length) return [];
   const nx = -dy/length*.5, ny = dx/length*.5;
-  const samples = Math.max(1,Math.ceil(length*5));
-  const cells = new Map();
+  const samples = Math.max(1,Math.ceil(length*5)), faces = [];
   // Studio doors have free-form coordinates. Sample both faces along the whole leaf,
   // including nearly horizontal/vertical edges that are a few pixels off the grid.
   for(let i=0;i<samples;i++) {
     const t=(i+.5)/samples, x=x1+dx*t, y=y1+dy*t;
-    for (const side of [-1,1]) {
-      const col=Math.floor(x+side*nx), row=Math.floor(y+side*ny);
-      cells.set(col+":"+row,{x:col,y:row});
-    }
+    faces.push([Math.floor(x-nx)+":"+Math.floor(y-ny),Math.floor(x+nx)+":"+Math.floor(y+ny)]);
   }
-  return [...cells.values()];
+  doorSightSamples.set(door,{x1,y1,x2,y2,faces});
+  return faces;
+}
+
+export function doorAdjacentCells(door) {
+  if (!door) return [];
+  return [...new Set(sampledDoorFaces(door).flat())].map(key=>{
+    const [x,y]=key.split(":").map(Number);
+    return {x,y};
+  });
 }
 
 /** True when fog is off, or at least one cell touching the door is currently visible. */
 export function doorInVision(door, sight, fogOn = true) {
   if (!door) return false;
   if (!fogOn || !sight) return true;
-  const keyAt = (x, y) => x + ":" + y;
-  return doorAdjacentCells(door).some((cell) => sight.has(keyAt(cell.x, cell.y)));
+  return sampledDoorFaces(door).some(([a,b])=>sight.has(a) || sight.has(b));
+}
+
+/** Fractional intervals along a leaf with visible floor on either side. */
+export function visibleDoorSpans(door,sight) {
+  if (!door) return [];
+  if (!sight) return [[0,1]];
+  const faces=sampledDoorFaces(door),spans=[];
+  let start=-1;
+  for (let i=0;i<faces.length;i++) {
+    const [a,b]=faces[i];
+    if (sight.has(a) || sight.has(b)) {
+      if (start<0) start=i;
+    } else if (start>=0) {
+      spans.push([start/faces.length,i/faces.length]);
+      start=-1;
+    }
+  }
+  if (start>=0) spans.push([start/faces.length,1]);
+  return spans;
 }
 
 /**
@@ -378,11 +426,11 @@ function cellSharedEdge(a, b) {
   return null;
 }
 
-function edgeBlocked(wallData,a,b,{jump=false}={}) {
+function edgeBlocked(wallData,index,a,b,jump) {
   const ax=a.x+.5,ay=a.y+.5,bx=b.x+.5,by=b.y+.5;
   const blocks=wall=>wall.blocksMovement!==false && (!jump || !isDropEdge(wall) || dropBlocksJump(wall)) &&
     linesIntersect(ax,ay,bx,by,wall.x1,wall.y1,wall.x2,wall.y2);
-  return wallData.walls?.some(blocks) || Boolean(wallData.doors?.some(door=>doorBlocksMovement(door) && blocks(door)));
+  return wallHit(wallData.walls,index,ax,ay,bx,by,blocks) || Boolean(wallData.doors?.some(door=>doorBlocksMovement(door) && blocks(door)));
 }
 
 function crossesScreen(walls, from, to) {
@@ -406,14 +454,15 @@ export function crossesMapWall(map, from, to, battle, {jump=false}={}) {
   if(battle?.fogSettings?.blockMovement===false) return false;
   if (custom && (custom.manual || custom.walls?.length || custom.doors?.length)) {
     if (to.x < 0 || to.y < 0 || to.x >= map.cols || to.y >= map.rows) return true;
+    const index=indexedWalls(custom,battle);
     if (from.x === to.x || from.y === to.y) {
-      return edgeBlocked(custom, from, to, {jump});
+      return edgeBlocked(custom,index,from,to,jump);
     }
     // Diagonal move: blocked if shared corner is pinched by walls
     const across = {x:to.x, y:from.y};
     const down = {x:from.x, y:to.y};
-    return edgeBlocked(custom,from,to,{jump}) || edgeBlocked(custom, from, across,{jump}) || edgeBlocked(custom, across, to,{jump}) ||
-           edgeBlocked(custom, from, down,{jump}) || edgeBlocked(custom, down, to,{jump});
+    return edgeBlocked(custom,index,from,to,jump) || edgeBlocked(custom,index,from,across,jump) ||
+      edgeBlocked(custom,index,across,to,jump) || edgeBlocked(custom,index,from,down,jump) || edgeBlocked(custom,index,down,to,jump);
   }
   const walls = mapWalls(map, battle);
   if (!walls || !walls.rows) return false;
@@ -470,12 +519,8 @@ export function mapLineClear(map, from, to, wallAt, vision, battle) {
         return false;
       }
     }
-    // Check walls
-    for (const w of custom.walls ?? []) {
-      if (w.blocksVision!==false && linesIntersect(rx1, ry1, rx2, ry2, w.x1, w.y1, w.x2, w.y2)) {
-        return false;
-      }
-    }
+    const blocks=w=>w.blocksVision!==false && linesIntersect(rx1,ry1,rx2,ry2,w.x1,w.y1,w.x2,w.y2);
+    if (wallHit(custom.walls,indexedWalls(custom,battle),rx1,ry1,rx2,ry2,blocks)) return false;
     // Also check any painted terrain walls along the ray
     if (wallAt) {
       const dx=rx2-rx1,dy=ry2-ry1,steps=Math.max(1,Math.ceil(Math.hypot(dx,dy)*4));

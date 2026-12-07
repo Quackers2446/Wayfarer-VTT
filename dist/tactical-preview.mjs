@@ -1,7 +1,7 @@
 import {sceneLighting,sceneLightReader,perceivedLight} from './adventure-lighting.mjs';
 import {carriedLights} from './weapon-effects.mjs';
 import {activeHandLight} from './carried-light.mjs';
-import {armorClass,attackMode,canSee,diceTerms,distanceFt,lineClear,moveLeft,previewMovement,
+import {armorClass,attackMode,canSee,diceTerms,distanceFt,exploringMovement,lineClear,moveLeft,previewMovement,
   hasFeature,rangedBlockedByZone,rollModifiersFor,savingThrowProfile,spellcastingScores,spellSaveOptions,threatensOpportunity,weaponAttackProfile,zoneAlongLine} from './combat.mjs';
 import {actorCells,tokenSize} from './actor-space.mjs';
 import {blockingSegments} from './dynamic-fog.mjs';
@@ -145,11 +145,12 @@ export function tacticalCover(battle,map,from,to,segments,visible) {
 export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
   const route=previewMovement(battle,actor,x,y,map,{jump});
   if (!route) return null;
+  const exploring=exploringMovement(battle,actor);
   const oaThreats=[],difficult=[];
   let from=actor;
   for (const step of route.path) {
     if (step.difficult) difficult.push(step);
-    if (battle.round) for (const foe of battle.actors) {
+    if (!exploring) for (const foe of battle.actors) {
       if ((!visible || visible.has(foe.id)) && !oaThreats.some(entry=>entry.enemyId===foe.id) &&
           threatensOpportunity(battle,actor,foe,from,step,map)) {
         oaThreats.push({enemyId:foe.id,fromCell:{x:from.x,y:from.y},toCell:{x:step.x,y:step.y}});
@@ -167,7 +168,7 @@ export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
   const cover=enemies.length ? createCoverReader(battle,map,undefined,visible) : null;
   const sightlines=enemies.map(enemy=>({id:enemy.id,visible:canSee(projected,dest,enemy,map,{readLight:read}),
     cover:cover(dest,enemy),destinationCover:cover(enemy,dest)}));
-  return {...route,difficult,oaThreats,sightlines,light,remaining:battle.round ? moveLeft(battle,actor)-route.cost : null};
+  return {...route,difficult,oaThreats,sightlines,light,remaining:exploring ? null : moveLeft(battle,actor)-route.cost};
 }
 
 export function enemyDetails(actor) {

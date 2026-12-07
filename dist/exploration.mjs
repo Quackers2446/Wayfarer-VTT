@@ -1,6 +1,6 @@
 import {ALERT_REGION} from './adventure-library/lmop/cragmaw-hideout.mjs';
 import {visionData,rememberDynamicVision} from './dynamic-fog.mjs';
-import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, startInitiative} from "./combat.mjs";
+import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, startInitiative, withinCombatReach} from "./combat.mjs";
 import {cellCenter, regionAt} from "./encounters.mjs";
 import {mapWalls} from "./map-walls.mjs";
 import {actorPartyId, isAttackablePc, isCombatFoe, sameParty} from "./parties.mjs";
@@ -62,17 +62,14 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
     // Pull in nearby same-party members so a scrap can include the full groups.
     for (const entry of battle.actors.filter(entry => entry.side === 'party' && occupies(entry) && actorIsUp(entry))) {
       if (!sameParty(entry, actor) && !sameParty(entry, enemy)) continue;
-      if (entry.id === actor.id || entry.id === enemy.id || distanceFt(entry, actor) <= 60 || distanceFt(entry, enemy) <= 60 ||
-        inSight(battle, map, entry, actor, 60) || inSight(battle, map, entry, enemy, 60)) {
+      if (withinCombatReach(battle,map,entry,actor) || withinCombatReach(battle,map,entry,enemy)) {
         participants.add(entry.id);
       }
     }
   } else {
     if (!hostile(enemy)) return false;
     const party = actorPartyId(actor);
-    for (const entry of battle.actors.filter(entry => entry.side === 'party' && occupies(entry))) {
-      if (actorPartyId(entry) === party) participants.add(entry.id);
-    }
+    participants.add(actor.id);
     const enemyRoom = roomId(map,enemy);
     const wallData = mapWalls(map, battle);
     const segmented = Boolean(wallData && ((wallData.walls?.length ?? 0) + (wallData.doors?.length ?? 0) > 0));
@@ -89,9 +86,10 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
         participants.add(entry.id);
       }
     }
-    // Befriended kennel wolves join the scrap on the party's side.
-    for (const ally of battle.actors.filter((entry) => entry.kennelAlly && entry.side === "party" && occupies(entry) && actorIsUp(entry))) {
-      if (actorPartyId(ally) === party) participants.add(ally.id);
+    // Include nearby party members and their allies.
+    const enemies=battle.actors.filter(entry=>participants.has(entry.id) && hostile(entry));
+    for (const ally of battle.actors) {
+      if (actorPartyId(ally)===party && enemies.some(foe=>withinCombatReach(battle,map,ally,foe))) participants.add(ally.id);
     }
   }
   // Surprise before initiative so Surprised is set before the first turn.

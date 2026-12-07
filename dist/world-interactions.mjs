@@ -1,12 +1,11 @@
 import {inventoryKey,lootItem,itemIdentity} from "./magic-inventory.mjs";
-import {adventurePropsFor} from "./adventure-projection.mjs";
 import {perceivedLight,sightPerceptionPenalty} from "./adventure-lighting.mjs";
 import {discoverAdventureProps,useAdventureProp} from "./adventure-props.mjs";
 import {previewingInspiration} from "./inspiration-roll.mjs";
 import {automaticRoom} from './scene-data.mjs';
 import {cellCenter, creatureActor, regionAt, regionCells} from './encounters.mjs';
 import {mapFloor} from './map-walls.mjs';
-import {addInspiration,actorIsUp,canTakeTurn,incapacitated,distanceFt,lineClear,canStand,log,spendObjectAction,rollDice,applyDamage,d20,armorClass,placeToken,keyAt} from './combat.mjs';
+import {addInspiration,actorIsUp,canTakeTurn,incapacitated,distanceFt,lineClear,canStand,log,occupies,spendObjectAction,rollDice,applyDamage,d20,armorClass,placeToken,keyAt} from './combat.mjs';
 import {creatureSize,containsCell,actorCells} from './actor-space.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
 import {sweepDroppedBags} from './item-exchange.mjs';
@@ -279,12 +278,12 @@ function ruleName(actor) {
 }
 
 /** Passive Perception hints when entering / searching a region. */
-export function applyPassiveFeatureHints(battle, map, actor) {
+export function applyPassiveFeatureHints(battle, map, actor, onHint) {
   if (!actor || actor.side !== "party") return [];
   const region = regionAt(map, ...cellCenter(map, actor));
   const passive = Number.isFinite(actor.passivePerception) ? actor.passivePerception
     : 10 + skillModifier(actor, "perception");
-  const hinted = discoverAdventureProps(battle,map,actor,passive);
+  const hinted = discoverAdventureProps(battle,map,actor,passive,{onHint});
   if (!region) return hinted;
   for (const feature of featuresInRegion(battle, areaKey(region))) {
     if (feature.state !== "hidden") continue;
@@ -300,35 +299,35 @@ export function applyPassiveFeatureHints(battle, map, actor) {
 }
 
 /**
- * Search the character's current region. Always returns feedback, including a clear negative.
+ * Search nearby adventure props and features in the character's current region.
  */
 export function searchRegion(battle, actor, map, random = Math.random) {
   awake(battle, actor);
+  if (!occupies(actor)) fail('Choose a character on the map.');
   const region = regionAt(map, ...cellCenter(map, actor));
-  if (!region) fail("Move into a mapped room before searching.");
-  return withActionEvent(battle, actor, { action: "Search", kind: "check", target: region.entry?.name || region.id }, () => {
+  const area=region?.entry?.name || region?.id || "the area";
+  return withActionEvent(battle, actor, { action: "Search", kind: "check", target: area }, () => {
     spendObjectAction(battle, actor, "search");
     const hinted=applyPassiveFeatureHints(battle, map, actor);
     const found=hinted.filter(entry=>entry.id.startsWith("adventure:"));
-    if (adventurePropsFor(map,battle.wallData ?? map.wallData).some(prop=>prop.discoveryDC!=null)) {
-      const modifier=skillModifier(actor,'perception');
-      const roll=d20(modifier,{random,label:'Perception check'});
-      addInspiration(actor,roll,random);
-      let dimmer;
-      const dimCheck=()=>{
-        if(dimmer==null){
-          const second=d20(modifier,{random,label:'Dim light · second Perception die'});
-          dimmer=roll.total+Math.min(0,second.kept-roll.kept);
-        }
-        return dimmer;
-      };
-      found.push(...discoverAdventureProps(battle,map,actor,roll.total,{active:true,dimCheck}));
-    }
-    const regionFeatures = featuresInRegion(battle, areaKey(region))
+    const rolls=new Map();
+    const check=(skill,dim)=>{
+      if (!rolls.has(skill)) {
+        const roll=d20(skillModifier(actor,skill),{random,label:skill[0].toUpperCase()+skill.slice(1)+' check'});
+        addInspiration(actor,roll,random);
+        rolls.set(skill,roll);
+      }
+      const roll=rolls.get(skill);
+      if (!dim) return roll.total;
+      roll.dimTotal ??= roll.total+Math.min(0,d20(0,{random,label:'Dim light · second Perception die'}).kept-roll.kept);
+      return roll.dimTotal;
+    };
+    found.push(...discoverAdventureProps(battle,map,actor,0,{active:true,check}));
+    const regionFeatures = (region ? featuresInRegion(battle, areaKey(region)) : [])
       .filter((feature) => feature.state === "hidden" || feature.state === "hinted");
     if (!regionFeatures.length) {
       if (found.length) return {found,empty:false};
-      log(battle, actor.name + " searches " + (region.entry?.name || "the area") + " and finds nothing of note.");
+      log(battle, actor.name + " searches " + area + " and finds nothing of note.");
       return { found: [], empty: true };
     }
     for (const feature of regionFeatures) {

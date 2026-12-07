@@ -8,6 +8,12 @@ import { createWallEditor } from "./wall-editor.mjs";
 import { newBattle, placeToken, canStand, occupies } from "./combat.mjs";
 import { containsCell } from "./actor-space.mjs";
 import { creatureActor, moduleMaps, moduleMapsOrBuiltin } from "./encounters.mjs";
+import { alignUndermountainGrid, isDungeonOpening, validUndermountainAlignment } from "./adventure-library/wdmm/dungeon-level.mjs";
+import { alignUndermountainFallback, loadUndermountainArtwork } from "./undermountain-artwork.mjs";
+import { adventurePropsFor, projectAdventureProp } from "./adventure-projection.mjs";
+import { additionalTracedWalls, DEFAULT_TRACE_INSET_FT } from "./wdmm-wall-trace.mjs";
+import { traceMapArtwork, wallReviewImages } from "./wdmm-wall-trace-artwork.mjs";
+import { reviewedWallRemovals } from "./wdmm-wall-cleanup.mjs";
 import { hasArchive, hostedMapImage, mapImage, restoreArchive } from "./rules-library.mjs";
 import {
   FEATURE_KINDS,
@@ -57,7 +63,7 @@ import {
   applyMapTemplate,
   captureTemplateFromBattle,
   emptyTemplate,
-  loadMapTemplate,
+  loadMapTemplateEntry,
   listMapTemplates,
   previewBattleFromTemplate,
   saveMapTemplate,
@@ -115,7 +121,7 @@ async function blobToArt(blob) {
   catch { return null; }
 }
 
-async function loadMapArt(entry, artworkId) {
+async function loadMapArt(entry, artworkId, onTile) {
   if (artworkId) {
     try {
       const response = await fetch(templateArtworkUrl(entry.module, entry.key, artworkId), { credentials: "same-origin" });
@@ -125,7 +131,9 @@ async function loadMapArt(entry, artworkId) {
       }
     } catch { /* fall through */ }
   }
-  // Try DM art and player art — whichever decodes first wins.
+  const registered=await loadUndermountainArtwork(entry,blobToArt,{signal:AbortSignal.timeout(12000),onTile});
+  if (registered) return registered;
+  // Archive art also serves maps without a local artwork pack.
   const candidates = [...new Set([entry.asset, entry.playerAsset].filter(Boolean))];
   for (const asset of candidates) {
     if (typeof asset === "string" && asset.startsWith("/assets/")) {
@@ -133,20 +141,20 @@ async function loadMapArt(entry, artworkId) {
         const response = await fetch(asset);
         if (response.ok) {
           const image = await blobToArt(await response.blob());
-          if (image) return image;
+          if (image) return alignUndermountainFallback(entry,image,asset);
         }
       } catch { /* next */ }
     }
     const embedded = await mapImage(asset).catch(() => null);
     if (embedded) {
       const image = await blobToArt(embedded);
-      if (image) return image;
+      if (image) return alignUndermountainFallback(entry,image,asset);
     }
     try {
       const hosted = await hostedMapImage(asset, AbortSignal.timeout(20000));
       if (hosted) {
         const image = await blobToArt(hosted);
-        if (image) return image;
+        if (image) return alignUndermountainFallback(entry,image,asset);
       }
     } catch { /* next candidate */ }
   }
@@ -185,8 +193,66 @@ export function mountMapStudio(host) {
   let wallEditor = null;
   let monsterSuggestions = null;
   let selectGeneration = 0;
+  let traceStyle = "auto", traceTolerance = 12, traceInset = DEFAULT_TRACE_INSET_FT, wallTrace = null, traceRequest = null;
 
   const setStatus = (text) => { statusText = text; paintChrome(); };
+
+  function clearWallTrace() {
+    traceRequest?.abort();
+    traceRequest = null;
+    wallTrace = null;
+  }
+
+  function updateWallPreview() {
+    const {raw,cleanup,cleaned,removals}=wallTrace;
+    let traced=cleaned ? cleanup.walls : raw;
+    if (cleaned && removals.size) {
+      const removed=new Set();
+      for (const {id,start,end} of cleanup.candidates) if (removals.has(id)) {
+        for (let i=start;i<end;i++) removed.add(i);
+      }
+      traced=traced.filter((_,i)=>!removed.has(i));
+    }
+    const data=battle.wallData ?? map.wallData;
+    const doors=[...(data?.doors ?? []),...adventurePropsFor(map,data)
+      .filter(prop=>prop.placement.kind === "wall")
+      .map(prop=>projectAdventureProp(prop,map,data)?.wall).filter(Boolean)];
+    wallTrace.walls=additionalTracedWalls(traced,data?.walls ?? [],doors);
+  }
+
+  function exportWallReview() {
+    const {reviewId,cleanup}=wallTrace;
+    const candidates=wallReviewImages(art,map,battle.artworkFit,cleanup);
+    const report={version:1,reviewId,mapKey:map.key,title:map.title,unlisted:cleanup.unlisted,candidates};
+    const url=URL.createObjectURL(new Blob([JSON.stringify(report)],{type:"application/json"}));
+    const link=document.createElement("a");
+    link.href=url;link.download="wayfarer-wall-review.json";link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }
+
+  async function previewWallTrace() {
+    if (map?.module !== "WDMM" || !art || traceRequest) return;
+    const request = new AbortController();
+    traceRequest = request;
+    wallTrace = null;
+    setStatus("Tracing map artwork…");
+    paintPanels();
+    boardPaint();
+    try {
+      const result = await traceMapArtwork(art,map,battle.artworkFit,{style:traceStyle,tolerance:traceTolerance,insetFt:traceInset,includeCleanup:true},{signal:request.signal});
+      if (traceRequest !== request || !host.isConnected) return;
+      wallTrace = {raw:result.walls,style:result.style,cleanup:result.cleanup,cleaned:false,removals:new Set(),reviewId:crypto.randomUUID()};
+      updateWallPreview();
+      setStatus(wallTrace.walls.length ? "Review the traced walls in turquoise." : "No new wall edges found. Try another background setting.");
+    } catch (error) {
+      if (traceRequest === request) setStatus(error.message || "The map artwork could not be traced.");
+    } finally {
+      if (traceRequest === request) {
+        traceRequest = null;
+        if (host.isConnected) {paintPanels();boardPaint();}
+      }
+    }
+  }
 
   function markDirty() {
     dirty = true;
@@ -299,10 +365,12 @@ export function mountMapStudio(host) {
   }
 
   async function selectMap(entry) {
+    clearWallTrace();
     const request = ++selectGeneration;
     // Work on request-local copies so a slower prior select cannot mutate the newer map.
     const nextMap = structuredClone(entry);
     const nextBattle = blankBattle();
+    if (isDungeonOpening(nextMap)) nextBattle.wallData = structuredClone(nextMap.wallData);
     map = nextMap;
     battle = nextBattle;
     art = null;
@@ -314,10 +382,11 @@ export function mountMapStudio(host) {
     setStatus("Opening " + (entry.title || entry.key) + "…");
     paint();
     // Load artwork and template in parallel so the board is never stuck blank.
-    const artPromise = loadMapArt(nextMap, null).catch(() => null);
+    const onTile=image=>{ if (request===selectGeneration && art===image && host.isConnected) boardPaint(); };
+    const artPromise = loadMapArt(nextMap, null, onTile).catch(() => null);
     let template = null;
     try {
-      template = await loadMapTemplate(entry.module, entry.key);
+      template = (await loadMapTemplateEntry(entry.module,entry.key,{refresh:true}))?.template;
     } catch (error) {
       if (request !== selectGeneration) return;
       setStatus(error.message || "Could not load template; seeding adventure defaults.");
@@ -345,7 +414,7 @@ export function mountMapStudio(host) {
     }
     ensureElevationDefaults(nextBattle, nextMap);
     const loadedArt = nextArtworkId
-      ? await loadMapArt(nextMap, nextArtworkId).catch(() => null)
+      ? await loadMapArt(nextMap, nextArtworkId, onTile).catch(() => null)
       : await artPromise;
     if (request !== selectGeneration) return;
     const resolvedArt = loadedArt || await artPromise;
@@ -379,6 +448,7 @@ export function mountMapStudio(host) {
         scope: (map?.module || "") + ":" + (map?.key || ""),
       }),
       commit: async (_before, next) => {
+        clearWallTrace();
         battle.wallData = structuredClone(next);
         battle.wallRevision = (battle.wallRevision ?? 0) + 1;
         markDirty();
@@ -487,6 +557,7 @@ export function mountMapStudio(host) {
     const markerKey = markers.map((m) => [m.id, m.x, m.y, m.type, m.kind || "", m.state || "", m.studioHidden ? 1 : 0].join(":")).join("|");
     const backgroundKey = [
       map.key || "map",
+      map.offsetX,map.offsetY,map.cellWidth ?? map.size,map.cellHeight ?? map.size,
       art ? "art" : "schematic",
       battle.gridOverlay ?? "printed",
       tool,
@@ -496,8 +567,14 @@ export function mountMapStudio(host) {
       veil > 0 ? "veil:" + veil.toFixed(3) : "noveil",
     ].join(":");
     const tokenImages = collectTokenImages();
+    // Reveal built-in door anchors to the author without recording a discovery in the template.
+    const doorPins=adventurePropsFor(map,battle.wallData).filter(prop=>prop.placement.kind==="wall" && prop.kind==="secretDoor");
+    const paintingBattle=doorPins.length ? {...battle,sceneProps:{...battle.sceneProps,[map.key]:{
+      ...battle.sceneProps?.[map.key],
+      ...Object.fromEntries(doorPins.map(prop=>[prop.id,{discovered:true,state:"secret"}])),
+    }}} : battle;
     camera.paint((canvas, view) => {
-      drawGrid(canvas, view, map, battle, {
+      drawGrid(canvas, view, map, paintingBattle, {
         // drawGrid compares against actor.id strings (same as the room UI).
         room: null, selected: selected?.actor?.id || selected?.id || null, target: null, hovered: null, cursor: null,
         art, path: null, visible: null, fog: false,
@@ -506,6 +583,7 @@ export function mountMapStudio(host) {
         tokenImages, tokenPositions: null, movementLabels: null,
         overlay: art ? (battle.gridOverlay ?? "printed") : "tactical",
         wallEditor: editor,
+        wallPreview: tool === "walls" ? wallTrace?.walls : undefined,
         showWalls: true,
         backgroundKey: [
           backgroundKey,
@@ -562,7 +640,7 @@ export function mountMapStudio(host) {
         `<option value="${escape(id)}"${id === moduleId ? " selected" : ""}>${escape(id)}</option>`).join("")}</select></label>
       <div class="map-studio-map-list">${maps.map((entry) =>
         `<button type="button" data-pick-map="${escape(entry.key)}" aria-pressed="${map?.key === entry.key}">
-          <strong>${escape(entry.title || entry.key)}</strong>
+          <strong>${escape(isDungeonOpening(entry) ? "Map 1 · " + entry.title : entry.title || entry.key)}</strong>
           <small>${escape(entry.caption || entry.id || "")}${catalog.some((t) => t.module === entry.module && t.mapKey === entry.key) ? " · template" : ""}</small>
         </button>`).join("") || "<p class='map-studio-hint'>No maps in this module. Attach the 5etools archive on Overview.</p>"}</div>
       <h2>Tools</h2>
@@ -727,6 +805,24 @@ export function mountMapStudio(host) {
         <p class="map-studio-hint"><strong>Wall</strong> blocks vision + movement. <strong>Door</strong> opens in play. <strong>Window</strong> / <strong>Drop edge</strong> block walking while preserving sight. <strong>Floor area</strong> paints elevation bands by dragging cells (Pass under = bridge deck). Drop edges still support Jump fall/land altitude; Mark floor between remains as a shortcut when two drop chains enclose a ledge.</p>
         ${editor.toolbar()}
         <p class="map-studio-hint">${walls} walls · ${doors} doors · ${windows} windows · ${drops} drop edges</p>
+        ${map.module === "WDMM" ? `
+          <h3 class="map-studio-subhead">Trace walls from artwork</h3>
+          <label>Background<select name="wall-trace-style">${[["auto","Auto"],["gray","Gray backdrop"],["printed","Printed artwork"]]
+            .map(([value,label])=>`<option value="${value}"${traceStyle===value ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+          ${traceStyle !== "printed" ? `<label>Gray tolerance<input type="number" name="wall-trace-tolerance" min="2" max="30" value="${traceTolerance}"></label>
+          <label>Wall inset (ft)<input type="number" name="wall-trace-inset" min="0" max="2" step="0.25" value="${traceInset}"></label>` : ""}
+          <button type="button" class="button outline" data-studio-action="trace-walls" ${!art || traceRequest ? "disabled" : ""}>${traceRequest ? "Tracing…" : "Preview traced walls"}</button>
+          ${wallTrace ? `
+            <p class="map-studio-hint">${wallTrace.walls.length} new segments · ${wallTrace.style === "gray" ? "Gray backdrop" : "Printed artwork"}</p>
+            <button type="button" class="button" data-studio-action="add-traced-walls" ${!wallTrace.walls.length || segments.length+wallTrace.walls.length>2000 ? "disabled" : ""}>Add traced walls</button>
+            ${wallTrace.cleanup ? `<button type="button" class="button outline" data-studio-action="clean-wall-trace">${wallTrace.cleaned ? "Restore raw preview" : "Clean up preview"}</button>` : ""}
+            <button type="button" class="button outline" data-studio-action="cancel-wall-trace">Clear preview</button>
+            ${wallTrace.cleaned && wallTrace.cleanup.candidates.length ? `<details>
+              <summary>Visual review · ${wallTrace.cleanup.candidates.length} candidates</summary>
+              <button type="button" class="button outline" data-studio-action="export-wall-review">Export review</button>
+              <label>Import review results<input type="file" accept=".json,application/json" name="wall-trace-review"></label>
+            </details>` : ""}
+            ${segments.length+wallTrace.walls.length>2000 ? `<p class="map-studio-hint">This preview exceeds the 2,000-wall map limit. Adjust the trace settings to reduce the number of segments.</p>` : ""}` : ""}` : ""}
         <button type="button" class="button outline" data-studio-action="clear-walls">Clear all walls &amp; doors</button>
       `;
     }
@@ -781,6 +877,7 @@ export function mountMapStudio(host) {
     }
     if (tool === "grid") {
       const g = map;
+      const registered = isDungeonOpening(g);
       return `
         <h2>Grid / size</h2>
         <p class="map-studio-hint">${g.cols}×${g.rows} cells · ${g.width}×${g.height}px artwork</p>
@@ -788,21 +885,23 @@ export function mountMapStudio(host) {
           ${[["artwork","Artwork only"],["printed","Artwork guides"],["tactical","5-foot cells"]].map(([v,l]) =>
             `<option value="${v}"${(battle.gridOverlay ?? "printed") === v ? " selected" : ""}>${l}</option>`).join("")}
         </select></label>
+        ${registered ? `<p class="map-studio-hint">Adjust the 5-foot grid to match the artwork. Walls, doors, and tokens follow the grid.</p>` : `
         <label>Feet per printed square<select name="grid-square-ft">
           <option value="5"${(battle.gridSquareFt ?? 5) === 5 ? " selected" : ""}>5 ft</option>
           <option value="10"${battle.gridSquareFt === 10 ? " selected" : ""}>10 ft</option>
-        </select></label>
-        <label>Cell width (px)<input type="number" name="cell-width" value="${g.cellWidth ?? g.size}"></label>
-        <label>Cell height (px)<input type="number" name="cell-height" value="${g.cellHeight ?? g.size}"></label>
-        <label>Offset X<input type="number" name="offset-x" value="${g.offsetX ?? 0}"></label>
-        <label>Offset Y<input type="number" name="offset-y" value="${g.offsetY ?? 0}"></label>
-        <button type="button" class="button" data-studio-action="apply-grid">Apply grid</button>
+        </select></label>`}
+        <label>Cell width (px)<input type="number" name="cell-width" step="0.01" value="${g.cellWidth ?? g.size}"></label>
+        <label>Cell height (px)<input type="number" name="cell-height" step="0.01" value="${g.cellHeight ?? g.size}"></label>
+        <label>Offset X (px)<input type="number" name="offset-x" step="0.01" value="${g.offsetX ?? 0}"></label>
+        <label>Offset Y (px)<input type="number" name="offset-y" step="0.01" value="${g.offsetY ?? 0}"></label>
+        <button type="button" class="button" data-studio-action="apply-grid">Apply alignment</button>
+        ${registered && battle.gridManual ? `<button type="button" class="button outline" data-studio-action="reset-grid">Reset alignment</button>` : ""}
       `;
     }
     if (tool === "upload") {
       return `
         <h2>Upload map</h2>
-        <p class="map-studio-hint">Set default artwork for this template. New rooms use it when no session artwork is set.</p>
+        <p class="map-studio-hint">${isDungeonOpening(map) ? "Set the expedition’s default artwork. A room’s own uploaded artwork takes priority." : "Set default artwork for this template. New rooms use it when no session artwork is set."}</p>
         <input type="file" accept="image/png,image/jpeg,image/webp" name="map-upload">
         <button type="button" class="button" data-studio-action="upload-art">Upload &amp; attach</button>
         ${artworkId ? `<p class="map-studio-hint">Artwork attached (${artworkId.slice(0, 12)}…)</p>` : ""}
@@ -1290,6 +1389,7 @@ export function mountMapStudio(host) {
   }
 
   function clearWalls() {
+    clearWallTrace();
     battle.wallData = { manual: true, walls: [], doors: [] };
     battle.wallRevision = (battle.wallRevision ?? 0) + 1;
     markDirty();
@@ -1379,7 +1479,36 @@ export function mountMapStudio(host) {
       return;
     }
     if (t.name === "module") {
+      clearWallTrace();
       void loadModuleMaps(t.value);
+      return;
+    }
+    if (t.name === "wall-trace-tolerance") {
+      if (Number.isFinite(t.valueAsNumber)) traceTolerance = Math.max(2,Math.min(30,t.valueAsNumber));
+      return;
+    }
+    if (t.name === "wall-trace-inset") {
+      if (Number.isFinite(t.valueAsNumber)) traceInset = Math.max(0,Math.min(2,t.valueAsNumber));
+      return;
+    }
+    if (t.name === "wall-trace-style") {
+      traceStyle = t.value;
+      clearWallTrace();
+      paintPanels();
+      boardPaint();
+      return;
+    }
+    if (t.name === "wall-trace-review") {
+      const file=t.files?.[0], draft=wallTrace;
+      t.value="";
+      if (!file || !draft?.cleaned) return;
+      void file.text().then(text=>{
+        if (draft!==wallTrace || !draft.cleaned) return;
+        draft.removals=reviewedWallRemovals(JSON.parse(text),{id:draft.reviewId,candidates:draft.cleanup.candidates});
+        updateWallPreview();
+        setStatus(`Visual review removed ${draft.removals.size} interior wall candidates from the preview.`);
+        paintPanels();boardPaint();
+      }).catch(error=>setStatus(error.message || "Could not import the wall review."));
       return;
     }
     if (t.name === "monster-name") monsterPick = { ...monsterPick, name: t.value };
@@ -1469,9 +1598,10 @@ export function mountMapStudio(host) {
           : base);
         paintPanels();
       } else if (action === "discard") {
-        await selectMap(map);
+        await selectMap(maps.find(entry=>entry.key===map.key) ?? map);
         setStatus("Discarded unsaved changes.");
       } else if (action === "preview") {
+        clearWallTrace();
         const template = captureTemplateFromBattle(battle, { notes, artworkId });
         const preview = await previewBattleFromTemplate(map, template);
         battle = preview;
@@ -1513,29 +1643,69 @@ export function mountMapStudio(host) {
         clearWalls();
         paintPanels();
         boardPaint();
+      } else if (action === "trace-walls") {
+        await previewWallTrace();
+      } else if (action === "clean-wall-trace" && wallTrace?.cleanup) {
+        wallTrace.cleaned=!wallTrace.cleaned;
+        updateWallPreview();
+        const {removed,straightened}=wallTrace.cleanup;
+        setStatus(wallTrace.cleaned ? `Removed ${removed} likely false interior contours and straightened ${straightened} slight bends.` : "Raw wall preview restored.");
+        paintPanels();boardPaint();
+      } else if (action === "export-wall-review" && wallTrace?.cleaned) {
+        exportWallReview();
+      } else if (action === "cancel-wall-trace") {
+        clearWallTrace();
+        setStatus("Wall preview cleared.");
+        paintPanels();
+        boardPaint();
+      } else if (action === "add-traced-walls" && wallTrace?.walls.length) {
+        const count = wallTrace.walls.length;
+        const data = battle.wallData ?? map.wallData ?? {doors:[]};
+        const walls = [...(data.walls ?? []),...wallTrace.walls];
+        if (walls.length>2000) throw Error("This map can hold up to 2,000 walls.");
+        if (await ensureWallEditor().replace({...data,walls})) setStatus(`Added ${count} traced wall segments. Review and save the template.`);
       } else if (action === "apply-grid") {
-        const cellWidth = Number(host.querySelector('[name="cell-width"]')?.value);
-        const cellHeight = Number(host.querySelector('[name="cell-height"]')?.value);
-        const offsetX = Number(host.querySelector('[name="offset-x"]')?.value);
-        const offsetY = Number(host.querySelector('[name="offset-y"]')?.value);
-        const squareFt = Number(host.querySelector('[name="grid-square-ft"]')?.value) === 10 ? 10 : 5;
-        if (![cellWidth, cellHeight].every((n) => Number.isFinite(n) && n > 0)) throw new Error("Enter positive cell sizes.");
-        map.cellWidth = cellWidth;
-        map.cellHeight = cellHeight;
-        map.size = Math.min(cellWidth, cellHeight);
-        map.offsetX = offsetX;
-        map.offsetY = offsetY;
-        map.cols = Math.ceil((map.width - offsetX) / cellWidth);
-        map.rows = Math.ceil((map.height - offsetY) / cellHeight);
-        battle.gridManual = { width: cellWidth, height: cellHeight, x: offsetX, y: offsetY };
-        battle.gridSquareFt = squareFt;
+        clearWallTrace();
+        const cellWidth = host.querySelector('[name="cell-width"]')?.valueAsNumber;
+        const cellHeight = host.querySelector('[name="cell-height"]')?.valueAsNumber;
+        const offsetX = host.querySelector('[name="offset-x"]')?.valueAsNumber;
+        const offsetY = host.querySelector('[name="offset-y"]')?.valueAsNumber;
+        const alignment = {width:cellWidth,height:cellHeight,x:offsetX,y:offsetY};
+        const wdmm = isDungeonOpening(map);
+        if (wdmm) {
+          if (!validUndermountainAlignment(alignment)) throw new Error("Enter valid cell sizes and offsets within the map’s dimensions.");
+          Object.assign(map,alignUndermountainGrid(map,alignment));
+        } else {
+          if (![cellWidth, cellHeight].every((n) => Number.isFinite(n) && n > 0)) throw new Error("Enter positive cell sizes.");
+          if (![offsetX, offsetY].every(Number.isFinite)) throw new Error("Enter numeric grid offsets.");
+          map.cellWidth = cellWidth;
+          map.cellHeight = cellHeight;
+          map.size = Math.min(cellWidth, cellHeight);
+          map.offsetX = offsetX;
+          map.offsetY = offsetY;
+          map.cols = Math.ceil((map.width - offsetX) / cellWidth);
+          map.rows = Math.ceil((map.height - offsetY) / cellHeight);
+          battle.gridSquareFt = Number(host.querySelector('[name="grid-square-ft"]')?.value) === 10 ? 10 : 5;
+        }
+        battle.gridManual = alignment;
         battle.gridOverlay = host.querySelector('[name="grid-overlay"]')?.value || "printed";
         markDirty();
         setStatus("Grid updated.");
-        paint();
+        if (!wdmm) paint();
+        else { paintPanels(); boardPaint(); }
+      } else if (action === "reset-grid" && isDungeonOpening(map)) {
+        clearWallTrace();
+        delete battle.gridManual;
+        delete battle.alignedGrid;
+        Object.assign(map,alignUndermountainGrid(map));
+        markDirty();
+        setStatus("Original alignment restored.");
+        paintPanels();
+        boardPaint();
       } else if (action === "upload-art") {
         const file = host.querySelector('[name="map-upload"]')?.files?.[0];
         if (!file) throw new Error("Choose an image file first.");
+        clearWallTrace();
         artworkId = await uploadTemplateArtwork(map.module, map.key, file);
         art = await decodeImage(file);
         markDirty();

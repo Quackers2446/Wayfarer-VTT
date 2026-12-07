@@ -9,6 +9,7 @@ import {diceTerms, makeActor, modifier} from "./combat.mjs";
 import {enrichCharacter} from "./character-rules.mjs";
 import {economyOf, healingItems} from "./character-sync.mjs";
 import {bestiaryTokenPath, matchSpell, matchWeapon, monsterRecord, readArchive, ruleKey, spellByKey, spellKey} from "./rules-library.mjs";
+import {undermountainMap,WDMM_REFERENCE_MAP} from "./adventure-library/wdmm/dungeon-level.mjs";
 
 const types = {S:"slashing", P:"piercing", B:"bludgeoning"};
 const damageTypes = "acid|bludgeoning|cold|fire|force|lightning|necrotic|piercing|poison|psychic|radiant|slashing|thunder";
@@ -24,9 +25,13 @@ function *walk(entry) {
 }
 
 export async function moduleMaps(id) {
-  const archive = await readArchive("adventure/adventure-" + id.toLowerCase() + ".json");
+  const opening = id.toUpperCase() === "WDMM" ? structuredClone(undermountainMap) : null;
+  const archive = await readArchive("adventure/adventure-" + id.toLowerCase() + ".json").catch(error=>{
+    if (!opening) throw error;
+    return null;
+  });
   const chapters = archive?.data ?? archive?.adventureData?.find((entry) => entry.id.toLowerCase() === id.toLowerCase())?.data;
-  if (!chapters) return [];
+  if (!chapters) return opening ? [opening] : [];
   const maps = [];
   const seen = new Set();
   // Track player-variant images by their parent DM image id, path, or title.
@@ -100,7 +105,8 @@ export async function moduleMaps(id) {
   // as well as any orphaned bare "Player Version" entries or redundant (Player) variants.
   const pairedPlayerAssets = new Set(maps.filter(m => m.playerAsset).map(m => m.playerAsset));
   const dmTitles = new Set(maps.filter(m => !m.title.includes("(Player)") && m.title !== "Player Version").map(m => m.title));
-  return maps.filter(m => {
+  const choices = maps.filter(m => {
+    if (opening && (m.key === WDMM_REFERENCE_MAP || m.key === opening.playerAsset)) return false;
     if (m.playerAsset) return true;
     if (m.asset && pairedPlayerAssets.has(m.asset)) return false;
     if (m.title === "Player Version") return false;
@@ -116,6 +122,7 @@ export async function moduleMaps(id) {
     }
     return true;
   });
+  return opening ? [opening,...choices] : choices;
 }
 
 const pilotRooms = {

@@ -221,6 +221,26 @@ export function movementGroup(battle) {
   return sharedTurnGroup(battle).filter(actor=>!battle.sharedEnded?.[actor.id] && actorIsUp(actor) && occupies(actor) && !incapacitated(actor));
 }
 
+export const exploringMovement=(battle,actor)=>!battle.round ||
+  actor?.side==='party' && !battle.order.includes(actor.id);
+export const canMoveThisTurn=(battle,actor)=>exploringMovement(battle,actor) || movementGroup(battle).includes(actor);
+
+export function withinCombatReach(battle,board,actor,foe) {
+  return occupies(actor) && occupies(foe) && onBoardFloor(actor,board) && onBoardFloor(foe,board) &&
+    distanceFt(actor,foe)<=60 && lineClear(battle,actor,foe,board);
+}
+
+export function joinNearbyCombat(battle,board,actor,random=Math.random) {
+  if (!battle.round || battle.movement || battle.classReaction || !actorIsUp(actor) ||
+      incapacitated(actor) || !exploringMovement(battle,actor)) return false;
+  const foe=battle.actors.find(other=>battle.order.includes(other.id) && actorIsUp(other) && !other.escaped && !other.surrendered &&
+    (other.side==='hostile' || isPvpCombat(battle) && isCombatFoe(actor,other) && !sameParty(actor,other)) &&
+    withinCombatReach(battle,board,actor,other));
+  if (!foe) return false;
+  joinInitiative(battle,actor,random);
+  return true;
+}
+
 export function newBattle() {
   return {actors:[], order:[], turn:0, round:0, spent:0, dash:0, action:null, attacksMade:0, bonusUsed:false, log:[], terrain:{}, elapsed:0};
 }
@@ -862,7 +882,7 @@ export function approachForInteract(battle, actor, map, inReach) {
   if (typeof inReach !== "function") error("Missing reach check.");
   if (inReach(actor)) return false;
 
-  const exploration = !battle.round;
+  const exploration = exploringMovement(battle,actor);
   if (exploration) {
     if (!actorIsUp(actor)) error("This character cannot move.");
     if (incapacitated(actor)) error("This character is incapacitated.");
@@ -885,7 +905,7 @@ export function approachForInteract(battle, actor, map, inReach) {
     const dest = path.path.slice().reverse().find((cell) => goal(cell) && freeStand(cell));
     if (!dest) error("No path within reach.");
     exploreToken(battle, actor, dest.x, dest.y, map, (moving) => inReach(moving));
-    if (!inReach(actor)) error("Could not get within reach.");
+    if (!battle.round && !inReach(actor)) error("Could not get within reach.");
     return true;
   }
 
@@ -900,23 +920,27 @@ export function approachForInteract(battle, actor, map, inReach) {
 
 export function previewMovement(battle, actor, x, y, board, {jump = false} = {}) {
   if (!actorIsUp(actor) || !occupies(actor) || incapacitated(actor) || battle.movement || battle.classReaction || x < 0 || y < 0 || x >= board.cols || y >= board.rows) return null;
-  if (battle.round && !movementGroup(battle).includes(actor)) return null;
+  if (!canMoveThisTurn(battle,actor)) return null;
+  const exploring=exploringMovement(battle,actor);
+  if (exploring && battle.round && !speedOf(actor)) return null;
   const budget = jump
-    ? Math.min(jumpReachFt(actor), battle.round ? moveLeft(battle, actor) : jumpReachFt(actor))
-    : (battle.round === 0 ? Infinity : moveLeft(battle, actor));
-  try {return findPath(battle, actor, x, y, board, !jump && battle.round === 0, {budget, jump});} catch {return null;}
+    ? Math.min(jumpReachFt(actor), exploring ? Infinity : moveLeft(battle, actor))
+    : (exploring ? Infinity : moveLeft(battle, actor));
+  try {return findPath(battle, actor, x, y, board, !jump && exploring, {budget, jump});} catch {return null;}
 }
 
 export function exploreToken(battle, actor, x, y, board, stopAt) {
   bindAdventureBoard(battle,board);
-  if (battle.round || !actorIsUp(actor) || !occupies(actor)) error("Choose a party member who can explore.");
+  if (battle.movement || battle.classReaction) error("Resolve the pending reaction before moving.");
+  if (!exploringMovement(battle,actor) || !actorIsUp(actor) || !occupies(actor) || incapacitated(actor)) error("Choose a party member who can explore.");
+  if (joinNearbyCombat(battle,board,actor)) return;
   const result = previewMovement(battle, actor, x, y, board);
   if (!result) error("That square is blocked or occupied.");
   const from={x:actor.x,y:actor.y},travelled=[];
   const random=scopedRollRandom();
   let distance = 0, interrupted = false;
   for (const step of result.path) {
-    advanceTime(battle,30/Math.max(5,speedOf(actor)));
+    if (!battle.round) advanceTime(battle,30/Math.max(5,speedOf(actor)));
     const previousSquare={x:actor.x,y:actor.y};
     const prevAbsolute=absoluteAltitude(battle,actor);
     actor.x = step.x; actor.y = step.y;syncCarriedBody(battle,actor,previousSquare);pullStormCord(battle,actor,board);
@@ -933,8 +957,9 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
     if (battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor,...step},other))) continue;
     interrupted = dispatchAdventureEvent('onEnterZone',battle,board,{actor,previous:previousSquare,random}) || interrupted;
     const tripped=fireAdventureTraps(battle,board,actor,previousSquare,random).length;
-    if (!actorIsUp(actor) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped ||
-        stopAt?.(actor,previousSquare)) { interrupted = true; break; }
+    const stop=!actorIsUp(actor) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped ||
+      stopAt?.(actor,previousSquare);
+    if (joinNearbyCombat(battle,board,actor,random) || stop) { interrupted = true; break; }
   }
   if (distance) {
     // Keep move events for token motion; only spam the activity log in combat.
@@ -960,6 +985,7 @@ function reactionWeapons(actor) {
 
 export function threatensOpportunity(battle, mover, foe, from, to, map) {
   if (mover.untargetable || foe.untargetable || isSpectralSummon(mover) || isSpectralSummon(foe)) return false;
+  if (battle.round && foe.side==="party" && exploringMovement(battle,foe)) return false;
   const foes = foe.side !== mover.side || isPvpCombat(battle) && !sameParty(foe, mover);
   if (!foes || foe.side === "neutral" || foe.escaped || foe.surrendered ||
       (foe.sceneKey ?? map?.key) !== (mover.sceneKey ?? map?.key) ||
@@ -1007,7 +1033,7 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
   battle=turnView(battle,actor);
   const walk = battle.movement;
   const start=walk.index,from={x:actor.x,y:actor.y};
-  const bracers = !walk.forced ? battle.actors.filter(reactor=>armedManeuver(reactor,"brace","Brace") &&
+  const bracers = !walk.forced ? battle.actors.filter(reactor=>!exploringMovement(battle,reactor) && armedManeuver(reactor,"brace","Brace") &&
     (actor.side==="hostile" && reactor.side==="party" || isPvpCombat(battle) &&
       !sameParty(reactor,actor) && isCombatFoe(reactor,actor))) : [];
   const jumpOrigin = {x:actor.x,y:actor.y,creatureSize:creatureSize(actor),absoluteAltitudeFt:absoluteAltitude(battle,actor)};
@@ -1088,6 +1114,7 @@ export function moveToken(battle, actor, x, y, board) {
   bindAdventureBoard(battle,board);
   battle=turnView(battle,actor);
   if (!battle.round) return placeToken(battle, actor, x, y, board);
+  if (exploringMovement(battle,actor)) return exploreToken(battle,actor,x,y,board);
   if (battle.movement) error("Resolve the opportunity attack before continuing.");
   if (battle.classReaction) error("Resolve Deflect Missiles before moving.");
   if (!movementGroup(battle).includes(actor)) error("This character cannot move at the current initiative.");
@@ -1136,17 +1163,20 @@ export function jumpToken(battle, actor, x, y, board) {
   battle = turnView(battle, actor);
   if (battle.movement) error("Resolve the opportunity attack before continuing.");
   if (battle.classReaction) error("Resolve Deflect Missiles before jumping.");
-  if (battle.round && !movementGroup(battle).includes(actor)) error("This character cannot jump at the current initiative.");
+  if (!canMoveThisTurn(battle,actor)) error("This character cannot jump at the current initiative.");
   if (!actorIsUp(actor) || !occupies(actor)) error("This character cannot jump.");
   if (incapacitated(actor)) error("This character is incapacitated.");
   const reach = jumpReachFt(actor);
-  const budget = battle.round ? Math.min(reach, moveLeft(battle, actor)) : reach;
+  const exploring=exploringMovement(battle,actor);
+  if (exploring && joinNearbyCombat(battle,board,actor)) return;
+  if (exploring && battle.round && !speedOf(actor)) error("This character cannot move.");
+  const budget = exploring ? reach : Math.min(reach, moveLeft(battle, actor));
   if (budget < 5) error("Not enough movement left to jump.");
   const from = { x: actor.x, y: actor.y };
   const result = findPath(battle, actor, x, y, board, false, { budget, jump: true });
   if (!result) error("That square is beyond jump reach, blocked, or the drop edge forbids jumping.");
   if (!result.cost) return;
-  if (battle.round) {
+  if (!exploring) {
     battle.movement = { actor: actor.id, path: result.path, index: 0, passed: [], jump: true, from };
     walkRemaining(battle, actor, board); // lands the jump itself, now or after a reaction
   } else {
@@ -1168,13 +1198,14 @@ export function jumpToken(battle, actor, x, y, board) {
     log(battle, actor.name + " jumps " + result.cost + " ft.");
     recordAction(battle, actor, { action: "Jumped " + result.cost + " ft", kind: "jump", distance: result.cost, from, path: travelled });
   }
-  if (!battle.round && actorIsUp(actor)) {
+  if (exploring && actorIsUp(actor)) {
     applyJumpFall(battle, actor, board, from, result.path);
     if (actorIsUp(actor)) {
       const random=scopedRollRandom();
       dispatchAdventureEvent("onEnterZone",battle,board,{actor,previous:from,random});
       fireAdventureTraps(battle,board,actor,from,random);
       if (actorIsUp(actor)) runAdventureHooks('step',battle,board,{actor,random});
+      joinNearbyCombat(battle,board,actor,random);
     }
   }
 }
@@ -1713,6 +1744,7 @@ export function canSee(battle,from,to,map,{readLight}={}) {
   if (from.id !== to.id && (condition(to,"Invisible") || condition(to,"Hidden") && from.side !== to.side)) return false;
   if(tokenSize(from)>1 || tokenSize(to)>1) return actorCells(from).some(a=>actorCells(to).some(b=>canSee(battle,{...from,...a,creatureSize:'M'},{...to,...b,creatureSize:'M'},map,{readLight})));
   if (!lineClear(battle,from,to,map,{vision:true})) return false;
+  if (from.blindsight > 0 && distanceFt(from,to)<=from.blindsight) return true;
   if ((from.x!==to.x || from.y!==to.y) && perceivedLight(battle,map,from,to,readLight)==='dark') return false;
   if (!battle.spellZones?.length || from.x === to.x && from.y === to.y) return true;
   const sightZones=battle.spellZones.filter(zone=>zone.blocksVision!==false&&lightingZoneActive(battle,map,zone));
@@ -2142,6 +2174,19 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       const saved = save.total >= dc;
       log(battle,target.name+" Constitution save "+save.total+" vs DC "+dc+(saved ? " · half poison damage." : " · full poison damage."));
       recordDamage(battle,target,saved ? Math.floor(poison.total/2) : poison.total,"poison",poison.breakdown,false,random,attacker,{map:options.map});
+    }
+    if (weapon.poisonParalysisDC && actorIsUp(target) &&
+        !storedDamageTypes(target.conditionImmune).includes("poisoned")) {
+      const dc=weapon.poisonParalysisDC;
+      const save=savingThrow(target,"con",{battle,random});
+      log(battle,target.name+" Constitution save "+save.total+" vs DC "+dc+".");
+      if (save.total<dc) {
+        for (const effect of target.conditions ?? []) {
+          if (effect.name==="Poisoned" && effect.mods?.incapacitated && effect.repeatSave==="con" && effect.dc===dc)
+            removeCondition(target,effect);
+        }
+        addCondition(battle,target,"Poisoned",60,{source:attacker.id,mods:conditionTable.Paralyzed.mods,repeatSave:"con",dc});
+      }
     }
     applyAttackRiders(battle,attacker,target,{weapon,ranged},critical,random);
     vernalbloomHit(battle,attacker,target,weapon,{critical,options,random});

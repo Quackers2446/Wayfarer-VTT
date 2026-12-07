@@ -215,7 +215,7 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       resolveOpportunity(battle,reaction.attacks.length ? 0 : null,random,map);
       continue;
     }
-    const heroes = battle.actors.filter(({side}) => side === "party");
+    const heroes = battle.actors.filter(({id,side}) => side === "party" && battle.order.includes(id));
     // A spectral summon (Spiritual Weapon) cannot be attacked and cannot keep the
     // encounter alive on its own when every real party member is down.
     if (!heroes.some((actor) => !actor.homunculusOwner && !actor.untargetable && !isSpectralSummon(actor) &&

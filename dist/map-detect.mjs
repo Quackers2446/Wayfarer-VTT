@@ -155,7 +155,9 @@ export function floorMask({scores, geometry, regions = [], options = {}}) {
       const x = c + dx, y = r + dy;
       if (x >= 0 && y >= 0 && x < cols && y < rows) near[y * cols + x] = 1;
     }
-  for (let i = 0; i < floor.length; i++) if (!near[i]) floor[i] = 0;
+  if (options.limitToRooms !== false) {
+    for (let i = 0; i < floor.length; i++) if (!near[i]) floor[i] = 0;
+  }
   // Trim one-cell spurs where a wall band was misread as floor.
   for (let pass = 0; pass < 2; pass++) {
     const drop = [];

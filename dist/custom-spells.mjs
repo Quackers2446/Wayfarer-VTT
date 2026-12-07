@@ -1,7 +1,7 @@
 import {settleLightingZone} from './adventure-lighting.mjs';
 import {actorPartyId} from './parties.mjs';
 import {adventureBoard,bindAdventureBoard} from './adventure-triggers.mjs';
-import {cellAt} from './map-grid.mjs';
+import {adventurePointCell} from './adventure-projection.mjs';
 import {noteKennelAttack} from './kennel-wolves.mjs';
 import {empoweredRerolls,prepareMetamagic,spendMetamagic} from "./metamagic.mjs";
 import {deliverChannelMagic,evasionApplies} from "./class-companions.mjs";
@@ -123,7 +123,7 @@ export function applyEnvironmentEffects(battle,map,target,origin,rule,dc,random)
 
 // Environmental zones reuse the spell-zone lifecycle without a fake actor in initiative.
 export function addEnvironmentZone(battle,map,point,rule,dc,zone,{triggeredBy,partyId=null,cells:fixedCells,random=Math.random}={}) {
-  const square=cellAt(map,point[0]*map.width,point[1]*map.height);
+  const square=adventurePointCell(map,point);
   const zoneRule={...rule,shape:zone.radius ? 'circle' : 'point',radius:zone.radius,persistent:true,duration:zone.duration};
   bindAdventureBoard(battle,map);
   const cells=fixedCells ? [...fixedCells] : [...shapeCells(zoneRule,square,square,map)];
@@ -147,8 +147,7 @@ export function addEnvironmentZone(battle,map,point,rule,dc,zone,{triggeredBy,pa
 export function projectEnvironmentZones(battle,map) {
   for (const zone of battle.spellZones ?? []) {
     if (zone.environment?.sceneKey!==map.key) continue;
-    const [u,v]=zone.environment.point;
-    const square=cellAt(map,u*map.width,v*map.height);
+    const square=adventurePointCell(map,zone.environment.point);
     const cells=[...shapeCells(zone.rule,square,square,map)];
     Object.assign(zone,{square,cells});
   }

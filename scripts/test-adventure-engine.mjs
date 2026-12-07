@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
-import {adventureProblems,setAdventureFlag,validAdventureDelta} from '../dist/adventure-schema.mjs';
+import {adventureProblems,setAdventureFlag,validAdventureDelta,validEncounterDraft} from '../dist/adventure-schema.mjs';
 import {adventureScene,registerAdventureScene} from '../dist/adventure-library/index.mjs';
 import {adventureFeatures,discoverAdventureProps,fireAdventureTraps,strikeAdventureProp,toggleAdventureDoor,useAdventureProp} from '../dist/adventure-props.mjs';
-import {newBattle,makeActor,exploreToken,jumpToken,moveToken,startInitiative} from '../dist/combat.mjs';
+import {currentActor,distanceFt,newBattle,makeActor,exploreToken,jumpToken,moveToken,startInitiative} from '../dist/combat.mjs';
 import {getWallData,crossesMapWall,mapLineClear} from '../dist/map-walls.mjs';
 import {viewerVision} from '../dist/dynamic-fog.mjs';
 import {applyStatePatch,computeStatePatch} from '../dist/state-patch.mjs';
 import {commitRoomState,roomBattle,travelRoom} from '../dist/room-state.mjs';
 import {resetSceneBoard} from '../dist/board-reset.mjs';
 import {trainingActors,trainingMap} from '../dist/encounters.mjs';
-import {searchRegion,useFeature} from '../dist/world-interactions.mjs';
+import {applyPassiveFeatureHints,searchRegion,useFeature} from '../dist/world-interactions.mjs';
+import {editEncounterPin} from '../dist/encounter-draft.mjs';
+import {engageEnemy} from '../dist/exploration.mjs';
+import {moveTactics} from '../dist/tactical-preview.mjs';
 import {sessionRequest} from '../worker/session.mjs';
 import {validAdventureDelta as workerValid} from '../worker/adventure-schema.mjs';
 
@@ -139,6 +142,87 @@ assert.equal(jumper.y,7);
 assert.equal(leap.sceneProps[leapMap.key].spikes,undefined,'A jump clears the trap in the intermediate square');
 assert.equal(leap.sceneProps[leapMap.key].landing.state,'triggered');
 
+// Map Studio can turn an existing door or solid wall into a searchable door, even in an untagged corridor.
+const studioMap={...map,key:'studio-corridor',regions:[]};
+const ordinaryDoor={id:'ordinary-door',state:'closed',x1:4,y1:2,x2:4,y2:4};
+const plainWall={x1:6,y1:2,x2:6,y2:4};
+let studioWalls=editEncounterPin(studioMap,{manual:true,walls:[plainWall],doors:[ordinaryDoor]},{
+  kind:'secretDoor',id:'hidden-panel',segment:ordinaryDoor,index:0,bucket:'doors',
+});
+studioWalls=editEncounterPin(studioMap,studioWalls,{
+  kind:'secretDoor',id:'hidden-panel',form:{name:'Rune panel',discoverySkill:'arcana',discoveryDC:16,
+    hint:'Faint lines catch the light.',discoveryText:'The runes outline a hinged panel.'},
+});
+studioWalls=editEncounterPin(studioMap,studioWalls,{
+  kind:'secretDoor',id:'floor-latch',segment:plainWall,index:0,bucket:'walls',
+  form:{name:'Floor latch',discoverySkill:'investigation',discoveryDC:14},
+});
+assert.ok(validEncounterDraft(studioWalls.encounterDraft));
+assert.equal(studioWalls.doors.length,0);
+assert.equal(studioWalls.walls.length,2);
+assert.throws(()=>editEncounterPin(studioMap,studioWalls,{
+  kind:'secretDoor',id:'hidden-panel',form:{discoveryDC:41},
+}),/difficulty classes/);
+const scholar=makeActor({id:'scholar',name:'Scholar',side:'party',x:1,y:2,hp:10,passivePerception:30,
+  skillBonuses:{arcana:5,investigation:0,perception:-5}});
+let corridor={...newBattle(),actors:[scholar],wallData:studioWalls};
+const hints=[];
+assert.deepEqual(applyPassiveFeatureHints(corridor,studioMap,scholar,hint=>hints.push(hint)),[]);
+applyPassiveFeatureHints(corridor,studioMap,scholar,hint=>hints.push(hint));
+assert.deepEqual(hints,['Faint lines catch the light.']);
+assert.equal(corridor.sceneProps[studioMap.key]['hidden-panel'].hinted,true);
+assert.ok(validAdventureDelta(corridor) && workerValid(corridor));
+scholar.x=3;
+assert.ok(crossesMapWall(studioMap,scholar,{x:4,y:2},corridor));
+assert.equal(getWallData(studioMap,corridor).doors.length,0);
+assert.equal(searchRegion(corridor,scholar,studioMap,()=>0).empty,true);
+assert.equal(corridor.log.includes('The runes outline a hinged panel.'),false);
+assert.deepEqual(searchRegion(corridor,scholar,studioMap,()=>.6).found.map(prop=>prop.id),['adventure:hidden-panel']);
+assert.equal(corridor.log.at(-1),'The runes outline a hinged panel.');
+corridor=JSON.parse(JSON.stringify(corridor));
+assert.equal(getWallData(studioMap,corridor).doors.find(door=>door.id==='adventure:hidden-panel').state,'closed');
+assert.ok(crossesMapWall(studioMap,scholar,{x:4,y:2},corridor));
+assert.equal(toggleAdventureDoor(corridor,studioMap,corridor.actors[0],'adventure:hidden-panel').state,'open');
+assert.equal(crossesMapWall(studioMap,scholar,{x:4,y:2},corridor),false);
+corridor.actors[0].x=5;
+assert.deepEqual(searchRegion(corridor,corridor.actors[0],studioMap,()=>.95).found.map(prop=>prop.id),['adventure:floor-latch']);
+
+// Nearby movement joins the fight at the first clear square within 60 feet.
+const field={...map,key:'split-party',cols:45,width:450,regions:[],
+  wallData:{manual:true,walls:[{x1:0,y1:6,x2:45,y2:6}],doors:[]}};
+const fieldActor=(id,x,y,record={})=>makeActor({id,name:id,side:'party',x,y,sceneKey:field.key,hp:15,...record});
+const vanguard=fieldActor('Vanguard',4,4);
+const guard=fieldActor('Guard',5,4,{side:'hostile',initiative:30});
+const scout=fieldActor('Scout',41,4,{initiative:50});
+const behindWall=fieldActor('Behind the wall',12,7);
+const otherFloor=fieldActor('Other floor',12,4,{sceneKey:'other-floor'});
+const jumperOutside=fieldActor('Jumper outside',19,2);
+const split={...newBattle(),actors:[vanguard,guard,scout,behindWall,otherFloor,jumperOutside]};
+assert.ok(engageEnemy(split,field,vanguard,guard,false,()=>.2,{surprise:false}));
+assert.deepEqual(split.order,[guard.id,vanguard.id]);
+split.spent=5;
+const elapsed=split.elapsed;
+assert.equal(moveTactics(split,field,scout,30,4).remaining,null);
+moveToken(split,scout,30,4,field);
+assert.equal(scout.x,30);
+assert.equal(split.order.includes(scout.id),false);
+moveToken(split,behindWall,10,7,field);
+assert.equal(behindWall.x,10);
+assert.equal(split.order.includes(behindWall.id),false);
+split.classReaction={actor:vanguard.id};
+assert.throws(()=>moveToken(split,scout,15,4,field),/pending reaction/);
+delete split.classReaction;
+moveToken(split,scout,15,4,field);
+assert.equal(distanceFt(scout,guard),60);
+assert.ok(split.order.includes(scout.id));
+assert.ok(split.encounterParticipants.includes(scout.id));
+assert.equal(currentActor(split),guard,'Inserting a higher initiative roll preserves the current turn');
+assert.equal(split.spent,5);
+assert.equal(split.elapsed,elapsed);
+assert.throws(()=>moveToken(split,scout,15,4,field),/current initiative/);
+jumpToken(split,jumperOutside,17,2,field);
+assert.equal(jumperOutside.x,17);
+assert.ok(split.order.includes(jumperOutside.id));
 
 assert.equal(validAdventureDelta({}),true);
 assert.equal(validAdventureDelta(portable.battle),true);

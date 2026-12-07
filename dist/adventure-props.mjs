@@ -40,7 +40,8 @@ export function adventureFeatures(battle,map) {
     const state=['broken','disarmed','used'].includes(delta.state) ? 'resolved' :
       delta.state==='triggered' ? 'triggered' : 'revealed';
     return [{...position,id:adventureId(prop.id),adventureKind:prop.kind,kind:prop.kind==='trap' ? 'trap' : 'mechanism',
-      name:prop.name,state,presentAs:position.wall ? 'none' : 'prop',surfaceText:prop.text ?? prop.name,truthText:prop.text ?? prop.name}];
+      name:prop.name,state,presentAs:position.wall ? 'none' : 'prop',
+      surfaceText:prop.discoveryText ?? prop.text ?? prop.name,truthText:prop.discoveryText ?? prop.text ?? prop.name}];
   });
 }
 
@@ -55,31 +56,47 @@ function followFlag(battle,map,prop,actor) {
   });
 }
 
-export function discoverAdventureProps(battle,map,actor,perception,{active=false,dimCheck}={}) {
+export function discoverAdventureProps(battle,map,actor,perception,{active=false,dimCheck,check,onHint}={}) {
   if (actor.side!=='party' || !actorIsUp(actor)) return [];
   const found=[];
   for (const prop of propsFor(battle,map)) {
-    if (prop.discoveryDC==null || propDiscovered(prop,propDelta(battle,map,prop.id))) continue;
+    const delta=propDelta(battle,map,prop.id);
+    if (prop.discoveryDC==null || propDiscovered(prop,delta)) continue;
     const position=projectAdventureProp(prop,map,baseWalls(battle,map));
     if (!position) continue;
+    const skill=prop.discoverySkill ?? 'perception';
+    const succeeds=penalty=>{
+      if (!active) return skill==='perception' && perception-penalty>=prop.discoveryDC;
+      if (check) return check(skill,skill==='perception' && penalty>0)>=prop.discoveryDC;
+      return skill==='perception' && (penalty && dimCheck ? dimCheck() : perception)>=prop.discoveryDC;
+    };
     if (position.wall) {
+      if (!doorWithinReach(actor,position.wall,prop.hint || active ? 15 : 5)) continue;
       const cells=doorAdjacentCells(position.wall).filter(cell=>canSee(battle,actor,cell,map) &&
         perceivedLight(battle,map,actor,cell)!=='dark');
-      if (!cells.length || !doorWithinReach(actor,position.wall,active ? 15 : 5)) continue;
+      if (!cells.length) continue;
       const penalty=Math.min(...cells.map(cell=>sightPerceptionPenalty(battle,map,actor,cell)));
-      if (!onDoorSide(actor,position.wall,prop.obviousFrom) &&
-          (active ? penalty&&dimCheck?dimCheck():perception : perception-penalty)<prop.discoveryDC) continue;
+      const inReach=active || doorWithinReach(actor,position.wall,5);
+      if (!inReach || !onDoorSide(actor,position.wall,prop.obviousFrom) && !succeeds(penalty)) {
+        if (prop.hint && !delta.hinted) {
+          updateProp(battle,map,prop,{hinted:true});
+          log(battle,prop.hint);
+          onHint?.(prop.hint);
+        }
+        continue;
+      }
     } else {
       const litTarget=position.regionId ? actor : position;
       if (perceivedLight(battle,map,actor,litTarget)==='dark' ||
           !(position.regionId ? position.regionId===regionOf(map,actor) :
         sightReach(battle,map,actor,position,active ? 15 : 5,{perception:true}))) continue;
       const penalty=sightPerceptionPenalty(battle,map,actor,litTarget);
-      if ((active ? penalty&&dimCheck?dimCheck():perception : perception-penalty)<prop.discoveryDC) continue;
+      if (!succeeds(penalty)) continue;
     }
     updateProp(battle,map,prop,{discovered:true});
     if (position.wall) battle.wallRevision=(battle.wallRevision ?? 0)+1;
     log(battle,actor.name+' discovers '+prop.name+'.');
+    if (prop.discoveryText) log(battle,prop.discoveryText);
     found.push({id:adventureId(prop.id),name:prop.name});
   }
   return found;

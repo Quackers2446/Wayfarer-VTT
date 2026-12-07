@@ -3,10 +3,11 @@ import {cellAt, gridGeometry} from './map-grid.mjs';
 import {canStand, placeToken} from './combat.mjs';
 import {startingRegion,regionCells} from './encounters.mjs';
 import {cellsNearSpawn, defaultSpawn} from './spawn-points.mjs';
+import {alignUndermountainGrid,isDungeonOpening,validUndermountainAlignment} from './adventure-library/wdmm/dungeon-level.mjs';
 
 // One canonical battle/character ledger belongs to a room. Scenes contain only
 // physical map data; they never contain another battle, party, XP or inventory.
-export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision'];
+export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt'];
 const clone=value=>structuredClone(value);
 const savedMap=map=>({...map,regions:map.regions.map(region=>({...region,entry:region.entry?{name:region.entry.name,entries:(region.entry.entries??[]).filter(entry=>entry?.type==='insetReadaloud')}:undefined}))});
 export function roomMapChoices(state,available=[]){
@@ -37,6 +38,10 @@ export function actorsOnFloor(actors,mapKey,fallbackKey=mapKey){
 }
 
 export function commitRoomState(previous,map,battle,alignment=null){
+ if(isDungeonOpening(map)){
+  alignment=validUndermountainAlignment(battle.gridManual) ? battle.gridManual : null;
+  map=alignUndermountainGrid(map,alignment);
+ }
  const state={...previous},oldKey=previous?.currentMap?.key ?? map.key;
  const party=battle.actors.filter(actor=>actor.side==='party').map(actor=>({
   ...actor,
@@ -116,6 +121,7 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
   const squareFt=next.battle.gridSquareFt ?? null;
   nextMap={...nextMap,...gridGeometry(nextMap,scene?.alignment ?? nextMap.sourceGrid, squareFt)};
  }
+ if(isDungeonOpening(nextMap))nextMap=alignUndermountainGrid(nextMap,next.battle.gridManual);
  next.currentMap=clone(nextMap);next.alignment=scene?.alignment ?? null;
  // Hub floors keep the tavern name; same-adventure map hops keep the campaign room name.
  // Expeditions (allowModuleChange) rename to the destination map below.

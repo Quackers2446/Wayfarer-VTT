@@ -14,9 +14,49 @@ export function segmentIntersection(a,b,c,d) {
   return t>=-eps && t<=1+eps && u>=-eps && u<=1+eps ? {x:a.x+t*rx,y:a.y+t*ry,t} : null;
 }
 export const segmentsBlock=(a,b,c,d)=>{const hit=segmentIntersection(a,b,c,d);return Boolean(hit && (hit.endT??hit.t)>eps && hit.t<1-eps);};
+
+// Keep authored coordinates and intersection rules intact while pruning distant segments.
+export function segmentBoundsIndex(segments) {
+  if (!segments.length) return null;
+  function partition(entries) {
+    let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+    for (const segment of entries) {
+      left=Math.min(left,segment.x1,segment.x2);
+      top=Math.min(top,segment.y1,segment.y2);
+      right=Math.max(right,segment.x1,segment.x2);
+      bottom=Math.max(bottom,segment.y1,segment.y2);
+    }
+    const bounds={left,top,right,bottom};
+    if (entries.length<=8) return {...bounds,entries};
+    entries.sort(right-left>=bottom-top
+      ? (a,b)=>a.x1+a.x2-b.x1-b.x2 : (a,b)=>a.y1+a.y2-b.y1-b.y2);
+    const middle=entries.length>>1;
+    return {...bounds,first:partition(entries.slice(0,middle)),second:partition(entries.slice(middle))};
+  }
+  return partition([...segments]);
+}
+
+export function visitSegmentBounds(node,left,top,right,bottom,visit) {
+  if (!node || right<node.left || left>node.right || bottom<node.top || top>node.bottom) return false;
+  if (node.entries) return node.entries.some(visit);
+  return visitSegmentBounds(node.first,left,top,right,bottom,visit) ||
+    visitSegmentBounds(node.second,left,top,right,bottom,visit);
+}
+
 export function wallVertices(data) {
-  const points=[];
-  for(const segment of [...(data?.walls ?? []),...(data?.doors ?? [])]) for(const point of segmentEnds(segment)) if(!points.some(p=>samePoint(p,point)))points.push(point);
+  const points=[], buckets=new Map();
+  for (const segment of [...(data?.walls ?? []),...(data?.doors ?? [])]) for (const point of segmentEnds(segment)) {
+    const x=Math.floor(point.x*10000), y=Math.floor(point.y*10000);
+    let found=false;
+    for (let dy=-1;dy<=1 && !found;dy++) for (let dx=-1;dx<=1 && !found;dx++) {
+      found=buckets.get((x+dx)+':'+(y+dy))?.some(vertex=>samePoint(vertex,point));
+    }
+    if (found) continue;
+    const key=x+':'+y;
+    if (!buckets.has(key)) buckets.set(key,[]);
+    buckets.get(key).push(point);
+    points.push(point);
+  }
   return points;
 }
 export function nearestVertex(data,point,scaleX,scaleY,radius=12,exclude) {

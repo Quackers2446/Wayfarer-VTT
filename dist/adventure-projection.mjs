@@ -1,8 +1,11 @@
 import {adventureScene} from './adventure-library/index.mjs';
 import {validEncounterDraft} from './adventure-schema.mjs';
 import {cellAt} from './map-grid.mjs';
+import {isDungeonOpening,undermountainMap} from './adventure-library/wdmm/dungeon-level.mjs';
 
 const noAuthoredProps=[];
+// WDMM placements use the authored grid even when its display alignment changes.
+const placementGrid = map => isDungeonOpening(map) ? undermountainMap : map;
 export const adventureId = id => 'adventure:'+id;
 export const propDiscovered = (prop,delta) => delta.discovered ?? (prop.discoveryDC==null && prop.kind!=='secretDoor');
 export function propDelta(battle,map,id) {
@@ -10,10 +13,16 @@ export function propDelta(battle,map,id) {
 }
 
 export function gridUnits(map,[u,v]) {
+  map = placementGrid(map);
   return {
     x:(u*map.width-(map.offsetX ?? 0))/(map.cellWidth ?? map.size),
     y:(v*map.height-(map.offsetY ?? 0))/(map.cellHeight ?? map.size),
   };
+}
+
+export function adventurePointCell(map,[u,v]) {
+  const grid = placementGrid(map);
+  return cellAt(grid,u*grid.width,v*grid.height);
 }
 
 const near = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)<=.002;
@@ -27,6 +36,7 @@ function pinnedWall(prop,map,walls) {
 }
 
 export function normalizedMapPoint(map,x,y) {
+  map = placementGrid(map);
   const clamp=n=>Math.max(0,Math.min(1,n));
   return [clamp(((map.offsetX ?? 0)+x*(map.cellWidth ?? map.size))/map.width),
     clamp(((map.offsetY ?? 0)+y*(map.cellHeight ?? map.size))/map.height)];
@@ -86,7 +96,7 @@ export function projectAdventureProp(prop,map,wallData) {
     return {wall,x:Math.floor((wall.x1+wall.x2)/2),y:Math.floor((wall.y1+wall.y2)/2)};
   }
   const point=placement.point ?? placement.points[0];
-  const {x,y}=cellAt(map,point[0]*map.width,point[1]*map.height);
+  const {x,y}=adventurePointCell(map,point);
   return x>=0 && y>=0 && x<map.cols && y<map.rows ? {x,y} : null;
 }
 
@@ -97,6 +107,7 @@ export function inAdventureFootprint(prop,map,x,y) {
     return cell?.x===x && cell.y===y;
   }
   const points=prop.placement.points;
+  map = placementGrid(map);
   const u=((map.offsetX ?? 0)+(x+.5)*(map.cellWidth ?? map.size))/map.width;
   const v=((map.offsetY ?? 0)+(y+.5)*(map.cellHeight ?? map.size))/map.height;
   let inside=false;

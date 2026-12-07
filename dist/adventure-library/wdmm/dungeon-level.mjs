@@ -1,16 +1,19 @@
 export const ENTRY_WELL = "wdmm-entry-well";
 export const DUNGEON_LEVEL = "wdmm-dungeon-level";
+export const WDMM_REFERENCE_MAP = "adventure/WDMM/002-102.webp";
 export const WELL_AREA = "035";
 export const RELIEFS_AREA = "03b";
 export const PILLAR_AREA = "03d";
 export const SLANTED_AREA = "040";
 export const SWORD_AREA = "044";
+export const GRELL_AREA = "047";
 export const RIGGED_AREA = "04b";
 export const UNDERTAKERS_WARNED = "wdmm_undertakers_warned";
 export const UNDERTAKERS_ALARM = "wdmm_undertakers_plates_broken";
 export const WELL_ROPE = {x:86,y:110};
 export const PILLAR_EXIT = {x:53,y:121};
 export const WDMM_OVERVIEW = "/assets/DungeonOfTheMadMageL1/level-1-overview.webp";
+export const WDMM_PLAYER_BOUNDS = Object.freeze({x:150,y:185,width:2175*.9,height:2925*.9});
 export const WDMM_ARTWORK = Object.freeze({
   width:4480,height:5916,tileSize:512,scale:35/13,x:-747,y:-1234,
   tiles:"/assets/DungeonOfTheMadMageL1/tiles/",
@@ -32,8 +35,10 @@ const secretDoors = [
     text:"A shallow groove around the stone marks the edge of a concealed door."},
 ];
 const openings = {
-  95:[[76,77]], 96:[[76,77]], 97:[[76,77]], 98:[[76,81]], 99:[[80,81]],
-  100:[[52,73],[80,81]], 101:[[52,73],[80,81]], 102:[[52,53],[72,83]],
+  90:[[24,25]], 91:[[24,25]], 92:[[24,31]], 93:[[24,31]],
+  94:[[24,33]], 95:[[24,33],[76,77]], 96:[[24,31],[76,77]],
+  97:[[24,31],[76,77]], 98:[[24,31],[76,81]], 99:[[24,31],[80,81]],
+  100:[[30,73],[80,81]], 101:[[30,73],[80,81]], 102:[[52,53],[72,83]],
   103:[[52,53],[72,83]], 104:[[52,53],[82,83]], 105:[[52,53],[82,83]],
   106:[[52,67],[82,89]], 107:[[52,67],[82,89]],
   108:[[52,53],[58,67],[82,89]], 109:[[52,53],[58,67],[82,89]],
@@ -45,7 +50,10 @@ const openings = {
   124:[[71,71]], 125:[[71,71]], 126:[[64,67],[71,71]], 127:[[64,67],[71,71]],
   128:[[62,73]], 129:[[62,73]], 130:[[62,73]], 131:[[62,73]], 132:[[62,63]], 133:[[62,63]],
 };
-const pillars = new Set(["50:114","52:115","54:114","52:116","55:117","50:117"]);
+const pillars = new Set([
+  "26:93","30:93","28:95","26:97","30:97",
+  "50:114","52:115","54:114","52:116","55:117","50:117",
+]);
 const floorCells = new Set(Object.entries(openings).flatMap(([y,spans])=>
   spans.flatMap(([first,last])=>Array.from({length:last-first+1},(_,i)=>(first+i)+":"+y))).filter(key=>!pillars.has(key)));
 const floorRows = {};
@@ -69,7 +77,7 @@ function area(id,name,points,readAloud) {
 const landing = "The rope comes to rest in a chamber far below the taproom. Sand crunches underfoot. Old shields hang from the stone, and the tavern sounds have faded to a faint murmur overhead.";
 
 export const undermountainMap = {
-  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:2,
+  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:3,
   caption:"Waterdeep: Dungeon of the Mad Mage",
   width,height,size,cellWidth:size,cellHeight:size,offsetX,offsetY,cols:175,rows:232,
   fogDefault:true,floorRows,wallData:{manual:true,walls,doors:[
@@ -86,6 +94,11 @@ export const undermountainMap = {
       "Sewer water pools at the low end of a sloping chamber. A purple glow outlines a one-armed statue in an alcove."),
     area(SWORD_AREA,"4. With Sword in Hand",rect(58,106,68,112),
       "A faintly glowing longsword stands in a wooden frame. A skeletal hand lies at its base."),
+    area(GRELL_AREA,"5. Bone Pillars",
+      [[24,90],[26,90],[26,92],[32,92],[32,94],[34,94],[34,96],[32,96],[32,100],[24,100]].map(([x,y])=>cellPoint(x,y)),
+      "The hall ends at a chamber with five blackened columns. Deep alcoves break up the north and east walls."),
+    area("wdmm-west-passage","West passage",rect(30,100,52,102),
+      "A long stone passage runs west, then bends out of sight."),
     area("wdmm-north-passage","North passage",rect(72,100,84,106),
       "A low corridor winds south beneath slabs of dark stone."),
     area(RIGGED_AREA,"6b. Concealed Passage",rect(76,98,82,99),
@@ -107,6 +120,33 @@ export const isLegacyEntryWell = map => map?.module === "WDMM" && map.id === ENT
 export const isDungeonOpening = map => map?.module === "WDMM" && map.key === DUNGEON_LEVEL;
 export const isEntryWell = map => isLegacyEntryWell(map) || isDungeonOpening(map);
 export const wellRope = map => isLegacyEntryWell(map) ? {x:4,y:4} : WELL_ROPE;
+
+const defaultAlignment = {width:size,height:size,x:offsetX,y:offsetY};
+
+export function validUndermountainAlignment(alignment) {
+  if (!alignment) return false;
+  const {width:cellWidth,height:cellHeight,x,y} = alignment;
+  return Number.isFinite(cellWidth) && cellWidth >= 1 && cellWidth <= width &&
+    Number.isFinite(cellHeight) && cellHeight >= 1 && cellHeight <= height &&
+    Number.isFinite(x) && Math.abs(x) <= width && Number.isFinite(y) && Math.abs(y) <= height;
+}
+
+export function sameUndermountainGrid(a,b) {
+  return a.offsetX === b.offsetX && a.offsetY === b.offsetY &&
+    a.cellWidth === b.cellWidth && a.cellHeight === b.cellHeight;
+}
+
+export function alignUndermountainGrid(map,alignment) {
+  const {width:cellWidth,height:cellHeight,x,y} = validUndermountainAlignment(alignment) ? alignment : defaultAlignment;
+  const grid = {size:Math.min(cellWidth,cellHeight),cellWidth,cellHeight,offsetX:x,offsetY:y};
+  if (sameUndermountainGrid(map,grid)) return map;
+  // Authored cell indices stay fixed. Region outlines are the map data stored in pixels.
+  const scaleX=cellWidth/(map.cellWidth ?? map.size), scaleY=cellHeight/(map.cellHeight ?? map.size);
+  const regions=map.regions.map(region=>({...region,points:region.points.map(([px,py])=>[
+    x+(px-map.offsetX)*scaleX,y+(py-map.offsetY)*scaleY,
+  ])}));
+  return {...map,...grid,regions};
+}
 
 export const legacyBlueprint = {
   version:1,module:"WDMM",scene:ENTRY_WELL,mapId:ENTRY_WELL,
@@ -159,9 +199,12 @@ export default {
     {id:"pillar-warning",kind:"inspection",name:"Scored warning",
       placement:{kind:"point",verified:true,point:point(53.5,119.5)},
       text:"Someone carved a warning into the stone and pointed it toward the southern passage."},
+    {id:"grell-bones",kind:"inspection",name:"Gnawed bones",placement:{kind:"room",regionId:GRELL_AREA},
+      text:"Gnawed bones fill the alcoves. Some match goblins, while others look like the remains of gricks."},
   ],
   hooks:[
     {event:"ready",handler:"undermountain-sentries"},
+    {event:"step",handler:"undermountain-grells"},
     {event:"approach",handler:"undermountain-sentries"},
     {event:"defeated",handler:"undermountain-sentries"},
   ],

@@ -2,7 +2,7 @@ import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {commitRoomState,normalizeRoomState} from './room-state.mjs';
-import {isDungeonOpening,isLegacyEntryWell,undermountainMap,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {isDungeonOpening,isLegacyEntryWell,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {seedUndermountainSentries} from "./undermountain-opening.mjs";
 import {exploredCells,hasExplored,rememberCells,saveExplored} from "./fog-memory.mjs";
 import {segKey} from "./map-walls.mjs";
@@ -101,13 +101,52 @@ export function upgradeUndermountainOpening(state) {
   return commitRoomState(next,map,battle);
 }
 
+export function refreshUndermountainScenery(state, {template, updatedAt}) {
+  const map = state.currentMap, previous = state.battle;
+  if (!isDungeonOpening(map) || !previous.sceneReady || previous.round || previous.movement || previous.classReaction ||
+      !template || !(updatedAt > (previous._wdmmTemplateUpdatedAt ?? 0))) return state;
+  const battle = {...previous, _wdmmTemplateUpdatedAt:updatedAt};
+  if (template.wallData) {
+    const currentDoors = new Map((previous.wallData ?? map.wallData)?.doors?.map(door => [door.id, door]));
+    const walls = structuredClone(template.wallData);
+    for (const door of walls.doors ?? []) {
+      const current = currentDoors.get(door.id);
+      if (current?.state === "open" && door.state === "closed" && segKey(current) === segKey(door)) door.state = "open";
+    }
+    battle.wallData = {...walls, manual:true};
+    battle.wallRevision = (previous.wallRevision ?? 0) + 1;
+  }
+  if (template.elevation) {
+    battle.ceilingFt = template.elevation.ceilingFt;
+    battle.regionCeilings = {...template.elevation.regions};
+  }
+  if (state.artworkMapKey !== map.key) {
+    if (template.grid?.artworkFit) battle.artworkFit = structuredClone(template.grid.artworkFit);
+    else delete battle.artworkFit;
+  }
+  if (template.grid?.gridOverlay != null) battle.gridOverlay = template.grid.gridOverlay;
+  const alignment = template.grid?.gridManual ?? template.grid?.alignment;
+  if (validUndermountainAlignment(alignment)) battle.gridManual = structuredClone(alignment);
+  else delete battle.gridManual;
+  if (template.artworkId) battle.templateArtworkId = template.artworkId;
+  else delete battle.templateArtworkId;
+  return commitRoomState(state,map,battle,state.alignment);
+}
+
 // Every write uses the revision we read. Recompute on a newer snapshot rather
 // than writing a migration over another player's move, roll, or edit.
-export async function upgradeOpenedRoom(snapshot, write, isCurrent = () => true) {
+export async function upgradeOpenedRoom(snapshot, write, isCurrent = () => true, loadTemplate) {
   let latest = snapshot;
+  let scenery;
   for (let attempt = 0; attempt < 2 && isCurrent(); attempt++) {
     try {
-      const state = upgradeUndermountainOpening(upgradeRoomState(latest.state, latest.map, {hasArtwork:latest.hasArtwork}));
+      let state = upgradeUndermountainOpening(upgradeRoomState(latest.state, latest.map, {hasArtwork:latest.hasArtwork}));
+      if (loadTemplate && isDungeonOpening(state.currentMap)) {
+        scenery ??= loadTemplate(state.currentMap);
+        const entry = await scenery;
+        if (entry) state = refreshUndermountainScenery(state, entry);
+      }
+      if (!isCurrent()) return latest;
       if (state === latest.state) return latest;
       const result = await write(latest.revision, state);
       if (!result.state) return {...latest, map:state.currentMap ?? latest.map, state, revision:result.revision};

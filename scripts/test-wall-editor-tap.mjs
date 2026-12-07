@@ -139,6 +139,37 @@ await editor.action("select-connected");
 assert.ok(editor.selections.length >= 2, "select-connected expands shared-vertex chain");
 assert.match(editor.toolbar(), /data-wall-editor="select-connected"/);
 
+await editor.action("clear-selection");
+const beforeVertexEdit = structuredClone(battle.wallData);
+await fire("pointerdown", { clientX: 100, clientY: 20 });
+await fire("pointermove", { clientX: 102, clientY: 21 });
+await fire("pointerup", { clientX: 102, clientY: 21 });
+assert.deepEqual(editor.selection?.point, { x: 5, y: 1 }, "a tap with slight jitter selects the shared vertex");
+assert.deepEqual(battle.wallData, beforeVertexEdit, "a tap leaves the wall geometry in place");
+assert.doesNotMatch(editor.toolbar(), /data-wall-editor="select-connected"[^>]*disabled/);
+assert.match(editor.toolbar(), /aria-keyshortcuts="C"/);
+assert.equal((await fire("keydown", {key:"c",ctrlKey:true})).defaultPrevented, undefined);
+assert.equal(editor.selections.length, 1);
+await fire("keydown", {key:"c"});
+assert.deepEqual(editor.selections.map(entry => entry.index).sort(), [1, 2]);
+await fire("keydown", {key:"Delete",repeat:true});
+assert.deepEqual(battle.wallData, beforeVertexEdit);
+await fire("keydown", {key:"Backspace"});
+assert.deepEqual(battle.wallData.walls, [drop]);
+await editor.action("undo");
+assert.deepEqual(battle.wallData, beforeVertexEdit);
+
+await editor.action("clear-selection");
+await fire("pointerdown", { clientX: 100, clientY: 20 });
+await fire("pointermove", { clientX: 109, clientY: 38, altKey: true });
+await fire("pointerup", { clientX: 115, clientY: 46, altKey: true });
+assert.deepEqual(battle.wallData.walls.slice(1), [
+  { x1: 1, y1: 1, x2: 5.75, y2: 2.3 },
+  { x1: 5.75, y1: 2.3, x2: 9, y2: 1 },
+], "dragging moves both ends attached to the vertex to the release position");
+await editor.action("undo");
+assert.deepEqual(battle.wallData, beforeVertexEdit);
+
 assert.ok(painted > 0);
 
 await editor.action("floor");

@@ -1,9 +1,9 @@
-import {adventurePropsFor,propDelta} from './adventure-projection.mjs';
+import {adventurePointCell,adventurePropsFor,propDelta} from './adventure-projection.mjs';
 import {adventureScene} from './adventure-library/index.mjs';
 import {validAdventureLighting} from './adventure-schema.mjs';
 import {distanceFt,hasFeature,occupies} from './combat.mjs';
 import {regionAt} from './encounters.mjs';
-import {cellAt,cellCenter} from './map-grid.mjs';
+import {cellCenter} from './map-grid.mjs';
 import {mapLineClear} from './map-walls.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {carriedLights} from './weapon-effects.mjs';
@@ -69,7 +69,7 @@ function emitters(battle,map,config){
   const props=adventurePropsFor(map,battle.wallData??map.wallData).filter(prop=>prop.light&&propDelta(battle,map,prop.id).state!=='broken');
   const fixed=[...(config.sources??[]),...props.map(prop=>({...prop.light,point:prop.placement.point}))]
     .map(({point,bright,dim,color='#ffad61',flicker=true})=>({
-      ...cellAt(map,point[0]*map.width,point[1]*map.height),bright,dim,color,flicker,
+      ...adventurePointCell(map,point),bright,dim,color,flicker,
     }));
   return [...fixed,...list];
 }

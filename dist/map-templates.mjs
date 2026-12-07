@@ -8,6 +8,7 @@ import { normalizeFeature, markerFromFeature } from "./room-features.mjs";
 import { createSpawnMarker, spawnMarkers } from "./spawn-points.mjs";
 import { normalizeElevation } from "./elevation.mjs";
 import { isDropEdge, normalizeDropEdge, normalizeFloorBands } from "./map-walls.mjs";
+import { alignUndermountainGrid, isDungeonOpening, validUndermountainAlignment } from "./adventure-library/wdmm/dungeon-level.mjs";
 
 export const TEMPLATE_VERSION = 1;
 const CACHE_KEY = "wayfarer-map-templates-v1";
@@ -308,11 +309,11 @@ export async function listMapTemplates() {
 
 const remoteMiss = new Set();
 
-export async function loadMapTemplateEntry(module,mapKey,{refresh=false}={}) {
+export async function loadMapTemplateEntry(module,mapKey,{refresh=false,publishedOnly=false}={}) {
   if (!module || !mapKey) return null;
   const key = templateStorageKey(module,mapKey);
-  const local = readLocalTemplateEntry(module,mapKey);
-  if (!accountState().user || (!refresh && (local || remoteMiss.has(key)))) return local;
+  const local = publishedOnly ? null : readLocalTemplateEntry(module,mapKey);
+  if (!accountState().user || (!refresh && !publishedOnly && (local || remoteMiss.has(key)))) return local;
   try {
     const remote = await accountRequest(templateApiPath(module,mapKey));
     const template = normalizeTemplate(remote.template ?? remote);
@@ -320,7 +321,7 @@ export async function loadMapTemplateEntry(module,mapKey,{refresh=false}={}) {
     const updatedAt = remote.updatedAt ?? 0;
     if (local && local.updatedAt > updatedAt) return local;
     remoteMiss.delete(key);
-    cacheTemplateLocally(module,mapKey,template,updatedAt);
+    if (!publishedOnly) cacheTemplateLocally(module,mapKey,template,updatedAt);
     return {module,mapKey,updatedAt,template};
   } catch (error) {
     if (error?.status === 404) remoteMiss.add(key);
@@ -377,11 +378,20 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
   const flags = { actors: false, features: false, spawns: false, walls: false, fog: false, grid: false, elevation: false };
 
   if (normalized.grid) {
-    if (normalized.grid.gridManual) battle.gridManual = structuredClone(normalized.grid.gridManual);
-    if (normalized.grid.alignment) battle.alignedGrid = structuredClone(normalized.grid.alignment);
+    const wdmm = isDungeonOpening(map);
+    if (wdmm) {
+      const alignment = normalized.grid.gridManual ?? normalized.grid.alignment;
+      if (validUndermountainAlignment(alignment)) {
+        battle.gridManual = structuredClone(alignment);
+        Object.assign(map,alignUndermountainGrid(map,alignment));
+      }
+    } else {
+      if (normalized.grid.gridManual) battle.gridManual = structuredClone(normalized.grid.gridManual);
+      if (normalized.grid.alignment) battle.alignedGrid = structuredClone(normalized.grid.alignment);
+    }
     if (normalized.grid.artworkFit) battle.artworkFit = structuredClone(normalized.grid.artworkFit);
     if (normalized.grid.gridOverlay != null) battle.gridOverlay = normalized.grid.gridOverlay;
-    if (normalized.grid.gridSquareFt === 5 || normalized.grid.gridSquareFt === 10) {
+    if (!wdmm && (normalized.grid.gridSquareFt === 5 || normalized.grid.gridSquareFt === 10)) {
       battle.gridSquareFt = normalized.grid.gridSquareFt;
     }
     flags.grid = true;

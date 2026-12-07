@@ -65,6 +65,10 @@ The well door opens from its north face. The kenku skeleton hints at the nalfesh
 
 During later room passes, use the marked edges on Map 1 for the door to Area 7, the east wall in 14b, the north walls in 28a and 28c, both ends of the 30b–31 tunnel, the northeast corner in 36c, and both ends of the 37–38–39a route. Give each edge an authored door with its own reveal and open state. Keep 30b's elemental alert and Halleth's clue in Area 37 tied to their source areas.
 
+### Grell Hideout
+
+Area 5 opens from the Pillar Forest's northern stair and west hall. Five columns provide cover. Entering the chamber stops exploration for separate Perception contests against two Grells in their alcoves. Their initiative, defeats, and lack of treasure persist with the expedition. Tentacles have paralyzing venom with a repeat save. Grapple and drag behavior is pending.
+
 ### Build with the supplied artwork
 
 Generate the registered overview and the 512-pixel detail tiles from the composite on the machine with the supplied map files.

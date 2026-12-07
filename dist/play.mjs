@@ -43,8 +43,8 @@ import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualRea
 import { resetSceneBoard } from "./board-reset.mjs";
 import { clientFloorBattle, commitHubFloorState, commitRoomState, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
 import {hubExpeditionsForParty} from "./hub-expeditions.mjs";
-import {isDungeonOpening,isEntryWell,WDMM_ARTWORK,WDMM_OVERVIEW} from "./adventure-library/wdmm/dungeon-level.mjs";
-import {mapArtworkTiles} from "./map-artwork-tiles.mjs";
+import {alignUndermountainGrid,isDungeonOpening,isEntryWell,sameUndermountainGrid} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {alignUndermountainFallback,loadUndermountainArtwork} from "./undermountain-artwork.mjs";
 import {prepareUndermountainSentries} from "./undermountain-opening.mjs";
 import { blackjackActive, blackjackHands, runTavernGame, tavernGameState } from "./tavern-games.mjs";
 import { ROULETTE_DURATION } from "./tavern-games-view.mjs";
@@ -84,7 +84,7 @@ import { enrichCharacter, loadCharacterRules } from "./character-rules.mjs";
 import { characterProfile, initials } from "./character-view.mjs";
 import { alignArtwork, artworkFitIsDefault, defaultSquareFeet, fitsCurrentGrid, gridGeometry, migrateGridState, normalizeArtworkFit, savedGridAlignment } from "./map-grid.mjs";
 import { areaKey, populateScene, rosterTokens } from "./scene-populate.mjs";
-import { applyMapTemplate, loadMapTemplate, templateArtworkUrl } from "./map-templates.mjs";
+import { applyMapTemplate, loadMapTemplate, loadMapTemplateEntry, templateArtworkUrl } from "./map-templates.mjs";
 import { commitQuartermasterTrade, accountState } from "./account-client.mjs";
 import { gameScreen, patchGameScreen } from "./game-screen.mjs";
 import { perfBegin, perfCount } from "./perf.mjs";
@@ -137,8 +137,8 @@ import {
 } from "./session-commands.mjs";
 import {
   actorIsUp, advanceTime, applyDamage, armorClass, breathTypes, castSpell, checkSpellTethers, condition, currentActor, deathSave, finishDeathSaveTurn, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
-  endConcentration, endInitiative, endTurn, fallingDamage, hasFeature, incapacitated, joinInitiative, keyAt, moveLeft,
-  approachForInteract, approachForStrike, canSee, exploreToken, heal, jumpReachFt, jumpToken, lineClear, log, movementGroup, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
+  endConcentration, endInitiative, endTurn, fallingDamage, hasFeature, incapacitated, joinInitiative, joinNearbyCombat, keyAt, moveLeft,
+  approachForInteract, approachForStrike, canSee, canMoveThisTurn, exploreToken, exploringMovement, heal, jumpReachFt, jumpToken, lineClear, log, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
   rollStrike, sneakAttackStatus, slotRank, spellCells, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
   canFly, changeAltitude, clampAltitude, syncAbsoluteAltitude,
 } from "./combat.mjs";
@@ -1384,17 +1384,22 @@ function paintTokenPreviews(images) {
   }
 }
 
+async function loadStartingTemplate(entry, state) {
+  try {
+    const wdmm = isDungeonOpening(entry);
+    const latest = await loadMapTemplateEntry(entry.module, entry.key, {refresh:wdmm,publishedOnly:wdmm && Boolean(table)});
+    if (!latest) return;
+    const {applied} = await applyMapTemplate(entry, state, latest.template);
+    if (wdmm && applied) state._wdmmTemplateUpdatedAt = latest.updatedAt;
+  } catch { /* offline / unsigned-in */ }
+}
+
 /** Load Map Studio template + populate + baked walls; fog defaults on (hub included). */
 async function prepareExpeditionScene(destination, active) {
   const fresh = !active.sceneReady;
   // Template first (incl. YPHub), then authored populate / hub seed — same order as Map Studio.
   if (fresh && destination.module !== "training" && !isGoblinAmbush(destination)) {
-    if (!active._fromTemplate) {
-      try {
-        const template = await loadMapTemplate(destination.module, destination.key);
-        if (template) await applyMapTemplate(destination, active, template);
-      } catch { /* offline / unsigned-in */ }
-    }
+    if (!active._fromTemplate) await loadStartingTemplate(destination, active);
     await populateScene(destination, active);
     await prepareUndermountainSentries(active,destination);
   }
@@ -1428,14 +1433,10 @@ function ensureScene(entry = map, state = battle) {
   const loading = (async () => {
     // Seed Map Studio walls/fog/grid/actors before baked walls so studio edits win.
     // Do not hub-seed before the template — premature seed NPCs were kept over studio moves.
-    if (fresh && !state._fromTemplate) {
-      try {
-        const template = await loadMapTemplate(entry.module, entry.key);
-        if (template) await applyMapTemplate(entry, state, template);
-      } catch { /* offline / unsigned-in */ }
-    }
+    if (fresh && !state._fromTemplate) await loadStartingTemplate(entry, state);
     const [baked] = await Promise.all([applyBakedWalls(entry, state), fresh ? populateScene(entry, state) : null]);
     if (fresh) await prepareUndermountainSentries(state,entry);
+    if (fresh && isDungeonOpening(entry) && state.templateArtworkId && !table && battle === state && map === entry && !customArtwork) loadArtwork(entry);
     if (entry.module === "YPHub") {
       seedYpHubScene(entry, state);
 
@@ -1752,6 +1753,7 @@ function paintBoard(fog = sampleBoardFog()) {
       visible:tacticalSight,visibleActors:tacticalEnemies(visible,tacticalSight),
     }) : [],
     wallEditor: wallEditor.active ? wallEditor : null,
+    showDoorHints: context.game,
     // Hide 5etools room outlines while artwork is loading — show a loader instead of the schematic.
     footprint:tacticalAim?.footprint ?? footprint, committedFootprint:footprint, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
     markers: (() => {
@@ -2093,7 +2095,8 @@ async function loadArtwork(entry, file, sharedURL) {
   const preferredAsset = (useDm ? entry.asset : (entry.playerAsset ?? entry.asset)) ?? entry.asset;
   const fallbackAsset = preferredAsset === entry.playerAsset ? entry.asset : (entry.playerAsset ?? null);
   const displayAsset = preferredAsset;
-  if (!displayAsset && !file && !sharedURL) {
+  const studioURL = isDungeonOpening(entry) && templateArtworkUrl(entry.module,entry.key,battle.templateArtworkId);
+  if (!displayAsset && !file && !sharedURL && !studioURL) {
     art = null;
     customArtwork = null;
     artworkLoading = false;
@@ -2109,19 +2112,25 @@ async function loadArtwork(entry, file, sharedURL) {
   updateArtwork();
   const timeout = setTimeout(() => request.abort(), 12000);
   try {
-    let image, wdmmPreview=false;
+    let image, wdmmPreview=false, studioArtwork=false, archiveAsset=displayAsset;
     if (sharedURL) {
       const response = await fetch(sharedURL, { signal: request.signal });
       if (response.ok) image = await decodeMapImage(await response.blob(), entry);
     } else if (file) {
       image = await decodeMapImage(file, entry);
     } else {
-      if (isDungeonOpening(entry)) {
-        image=await fetch(WDMM_OVERVIEW,{signal:request.signal}).then(async response=>response.ok
+      if (studioURL) {
+        image=await fetch(studioURL,{signal:request.signal}).then(async response=>response.ok
           ? decodeMapImage(await response.blob(),entry) : null).catch(()=>null);
+        studioArtwork=Boolean(image);
+      }
+      if (!image && current()) {
+        image=await loadUndermountainArtwork(entry,decodeMapImage,{signal:request.signal,onTile:loaded=>{
+          if (art===loaded && current()) scheduleBoardPaint();
+        }});
         wdmmPreview=Boolean(image);
       }
-      if (typeof displayAsset === "string" && displayAsset.startsWith("/assets/")) {
+      if (!image && typeof displayAsset === "string" && displayAsset.startsWith("/assets/")) {
         // Hub assets are shared via hubArtCache — do not abort the fetch with this request's
         // signal or a floor-switch abort poisons the cache and leaves a black board.
         image = await cachedHubImage(displayAsset, async () => {
@@ -2139,6 +2148,7 @@ async function loadArtwork(entry, file, sharedURL) {
       }
       // Resilient fallback: if the preferred variant fails to load, fall back to the alternate
       if (!image && fallbackAsset && fallbackAsset !== displayAsset && current()) {
+        archiveAsset = fallbackAsset;
         if (typeof fallbackAsset === "string" && fallbackAsset.startsWith("/assets/")) {
           image = await cachedHubImage(fallbackAsset, async () => {
             const response = await fetch(fallbackAsset);
@@ -2156,17 +2166,13 @@ async function loadArtwork(entry, file, sharedURL) {
     }
     if (!current()) return;
     if (image) {
-      if (wdmmPreview) image.detailTiles=mapArtworkTiles(WDMM_ARTWORK,()=>{
-        if (art===image && isDungeonOpening(map)) scheduleBoardPaint();
-      });
-      if (isDungeonOpening(entry) && !wdmmPreview && !file && !sharedURL) {
-        image.artworkBounds={x:150,y:185,width:2175*.9,height:2925*.9};
-      }
+      if (!wdmmPreview && !studioArtwork && !file && !sharedURL) alignUndermountainFallback(entry,image,archiveAsset);
       art = image;
       customArtwork = file;
       if (!table) alignImage(image);
       artworkNote = sharedURL ? "Shared map artwork." : file ? "Using your map image." : (entry.playerAsset && !useDm) ? "Player map artwork (hidden DM notes)" + (entry.artist ? " by " + entry.artist : "") + "." : (entry.playerAsset && useDm) ? "DM map artwork with annotations" + (entry.artist ? " by " + entry.artist : "") + "." : entry.artist ? "Map artwork by " + entry.artist + "." : displayAsset?.startsWith?.("/assets/") ? "Hub map artwork loaded." : "Map artwork loaded from 5etools.";
       if (wdmmPreview) artworkNote="Map artwork by Tych Maps.";
+      if (studioArtwork) artworkNote="Map Studio artwork.";
       if (file && map.sourceGrid && !table) {
         calibrateGrid = true;
         if ((battle.gridOverlay ?? "artwork") === "artwork") battle.gridOverlay = "printed";
@@ -2405,6 +2411,7 @@ function useMap(entry,{fresh=false}={}) {
   else if(!fresh && !previewState && battles[entry.key])saved=structuredClone(battles[entry.key]);
   else previewState=null;
   battle=saved ?? {...newBattle(),authoredLighting:true};battle.spellRules=loadSpellRules();
+  if (isDungeonOpening(entry)) map = alignUndermountainGrid({...entry},battle.gridManual);
   battle.actors.forEach(applyHestiasFury);battle.actors.forEach(applyVernalbloom);battle.actors.forEach(actor=>applyThundersmith(actor));battle.actors.forEach(syncItemSpells);
   const migrated = map.sourceGrid && saved && !saved.alignedGrid;
   if (map.sourceGrid) {
@@ -2420,8 +2427,8 @@ function useMap(entry,{fresh=false}={}) {
   pathPreview = null; previewMessage = ""; spellSquare = null; pendingSquare = null;
   saveBattle();
   if (map.module !== "training") {
-    loadArtwork(entry);
-    ensureScene(entry, battle);
+    loadArtwork(map);
+    ensureScene(map, battle);
   }
 }
 
@@ -2452,12 +2459,14 @@ function repairWallPlacement(entry, state) {
 
 function selectedActor() {
   if (battle.classReaction) return battle.actors.find(actor => actor.id === battle.classReaction.actor) ?? currentActor(battle);
+  const selected = battle.actors.find(({id})=>id===selectedId);
+  if (context?.game && battle.round && canControl(selected) && exploringMovement(battle,selected)) return selected;
   const active = currentActor(battle);
   if (context?.game && active?.side === "party") {
     const group = sharedTurnGroup(battle).filter(canControl), ready = group.filter(actor => !battle.sharedEnded?.[actor.id]);
     return ready.find(({ id }) => id === selectedId) ?? ready[0] ?? group.find(({ id }) => id === selectedId) ?? group[0] ?? active;
   }
-  return active ?? battle.actors.find(({ id }) => id === selectedId);
+  return active ?? selected;
 }
 function canControl(actor) {
   if (actor?.side !== "party") return false;
@@ -2605,6 +2614,7 @@ function scheduleSoftRedraw() {
 function canApplyDuringGesture(snapshot) {
   const incoming = snapshot?.state?.currentMap;
   if (!incoming || incoming.key !== map.key || isYpHub(map)) return false;
+  if (isDungeonOpening(map)) return sameUndermountainGrid(map,incoming);
   const alignment = snapshot.state.world?.maps?.[map.key]?.alignment
     ?? (incoming.key === map.key ? snapshot.state.alignment : null);
   return JSON.stringify(map.printedGrid ?? null) === JSON.stringify(alignment ?? null);
@@ -2999,7 +3009,7 @@ function playOptions(actor) {
   if (context.game && category === "dominate" && actorIsUp(actor) && !incapacitated(actor)) return dominateOptions(actor);
   if (battle.round && !canTakeTurn(battle, actor)) return '<div class="play-action-row">' +
     (pendingSquare ? actionButton("Move here", "commit-move", { primary: true }) : "") +
-    "<p>Waiting for this character’s next turn.</p></div>";
+    (exploringMovement(battle,actor) ? "<p>Exploring freely. Move closer to join the fight.</p>" : "<p>Waiting for this character’s next turn.</p>") + "</div>";
   if (actor.hp === 0) return battle.round && actor.resolveDeath
     ? `<p>${actor.stable ? "Stable at 0 HP" : "Unconscious · " + actor.successes + " successes, " + actor.failures + " failures"}</p>
       ${actor.stable || turnView(battle, actor).deathRolled ? "" : actionButton("Roll death save", "death", { primary: true })}` : "";
@@ -3731,7 +3741,8 @@ function redraw({ soft = false } = {}) {
   const myReady = context.game && battle.round
     ? battle.actors.filter((actor) => canControl(actor) && canTakeTurn(battle, actor) && actorIsUp(actor) && occupies(actor))
     : [];
-  const yourTurn = myReady.length > 0;
+  const selectedExplorer=battle.round && exploringMovement(battle,battle.actors.find(actor=>actor.id===selectedId));
+  const yourTurn = myReady.length > 0 && !selectedExplorer;
   if (yourTurn) {
     const preferred = myReady.find((actor) => actor.id === selectedId) ?? myReady[0];
     if (preferred) selectedId = preferred.id;
@@ -4125,7 +4136,7 @@ function partyManagement() {
  <label class="play-field" for="session-party">Join party<select id="session-party">${partyOptions.join('')}</select></label>
  ${spawnField("session-spawn", selectedSpawnId)}
  <button class="button primary small" type="submit">Add to party</button></form>` : `<p class="party-help">${eligible.length ? 'There are no open spots in these parties.' : context.characters.length ? 'All your imported characters are already in this adventure.' : 'No character sheets imported yet. Use Import character sheet above to get started.'}</p>`}
- ${battle.round ? '<p class="party-help">New characters roll initiative and join this encounter.</p>' : ''}
+ ${battle.round ? '<p class="party-help">New characters join initiative when they get close enough to the fight.</p>' : ''}
  ${parties.map(party => {
    const roster = partyMembers(battle, party.id);
    return `<h3>${escape(party.name)} · ${roster.length}/${limit}</h3>
@@ -4338,7 +4349,7 @@ function checkGameCell(x, y, region, token) {
     selectPartyMember(token);
     return;
   }
-  if (battle.round && category === "move" && token?.side === "party" && canControl(token) && movementGroup(battle).includes(token)) {
+  if (battle.round && category === "move" && token?.side === "party" && canControl(token) && canMoveThisTurn(battle,token)) {
     selectPartyMember(token);
     return;
   }
@@ -4402,9 +4413,10 @@ function checkGameCell(x, y, region, token) {
     return;
   }
   if (!actor) throw new Error("Choose a party member to move.");
+  const outsideCombat = battle.round && exploringMovement(battle,actor);
   if (category === "jump") {
     jumpToken(battle, actor, x, y, map);
-    status = battle.log.at(-1) ?? "";
+    status = outsideCombat && !exploringMovement(battle,actor) ? actor.name + " joins initiative." : battle.log.at(-1) ?? "";
     const ledge=takeLedgeResult(battle);
     if (ledge) presentLedgeResult(ledge);
     else if (!battle.round && !presentAdventureApproach(actor)) detectNearby(actor,{moved:true});
@@ -4413,22 +4425,24 @@ function checkGameCell(x, y, region, token) {
     return;
   }
   let stairs;
-  if (battle.round) {
+  if (!exploringMovement(battle,actor)) {
     moveToken(battle, actor, x, y, map);
     presentLedgeResult(takeLedgeResult(battle));
   } else exploreToken(battle, actor, x, y, map, (moving, previousSquare) => {
-    rememberVision(battle, map);
+    if (!outsideCombat) rememberVision(battle, map);
     discoverStory(battle, map, moving);
     const sprung = triggerFeaturesAt(battle, moving, map);
     if (sprung.length) {
       log(battle, moving.name + " triggers " + sprung.map((feature) => feature.name).join(", ") + "!");
       return true;
     }
-    const hinted = applyPassiveFeatureHints(battle, map, moving);
+    const hinted = applyPassiveFeatureHints(battle, map, moving,
+      text=>storyToasts.show(text,{force:true,duration:8000}));
     if (hinted.length) log(battle, moving.name + " senses something odd nearby.");
     for (const entry of featureProximityEvents(battle, moving, { mapKey: map.key })) {
       storyToasts.show(entry, { force: true, duration: 8000 });
     }
+    if (battle.round) return false;
     const watcher=usesAdventureStealth(map) ? adventureObserver(moving) : null;
     if (presentAdventureApproach(moving)) return true;
     const ambush = checkGoblinAmbush(battle, map, moving);
@@ -4441,6 +4455,7 @@ function checkGameCell(x, y, region, token) {
     return Boolean(stairs);
   });
   presentLedgeResult(takeLedgeResult(battle));
+  if (outsideCombat && !exploringMovement(battle,actor)) status = actor.name + " joins initiative.";
   if (stairs) return completeYpFloorTravel(actor, stairs, { walking: true });
   followKennelAllies(battle, map, actor);
   if (actor.hubSitting) {
@@ -4619,7 +4634,8 @@ function add(actor, area = room, partyId = DEFAULT_PARTY_ID, spawnId = null) {
   actor.sceneKey = map.key;
   if (spawn) actor.spawnId = spawn.id;
   battle.actors.push(actor);
-  if(battle.round && actor.side!=="neutral")joinInitiative(battle,actor);
+  if (battle.round && actor.side==="party") joinNearbyCombat(battle,map,actor);
+  if (battle.round && actor.side==="hostile") joinInitiative(battle,actor);
   selectedId = actor.id;
   tool = "move";
 }
@@ -4897,6 +4913,7 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
   perfCount("applyState");
   const endApply = perfBegin("applyState");
   const priorBattle = connection.state?.battle;
+  const priorArtworkKey = connection.state?.artworkMapKey;
   const turn = selectedActor()?.id;
   const round = battle.round;
   const storyBefore = connection.state ? storyVersion(battle) : 0;
@@ -4939,10 +4956,6 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
     category = "move";
     const sceneAlign = snapshot.state.world?.maps?.[map.key]?.alignment ?? (map.key === incomingMap.key ? snapshot.state.alignment : null);
     if (map.sourceGrid) Object.assign(map, gridGeometry(map, sceneAlign ?? map.sourceGrid));
-    // Hub artwork (floor or roof) loads after actors are applied via syncViewerArtwork.
-    if (!hub && (map.asset || map.playerAsset || snapshot.state.artworkMapKey === map.key)) {
-      loadArtwork(map, null, snapshot.state.artworkMapKey === map.key ? artworkURL(connection.id) : null);
-    }
   } else if (!hub && incomingMap.key !== map.key) {
     // Non-hub: room currentMap still drives the shared board.
     screenNeedsFullRedraw = true;
@@ -4968,13 +4981,18 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
     tool = "move";
     category = "move";
     if (map.sourceGrid) Object.assign(map, gridGeometry(map, snapshot.state.alignment ?? map.sourceGrid));
-    if (map.asset || map.playerAsset || snapshot.state.artworkMapKey === map.key) {
-      loadArtwork(map, null, snapshot.state.artworkMapKey === map.key ? artworkURL(connection.id) : null);
-    }
+  }
+  const wdmm = isDungeonOpening(map);
+  const wdmmGridChanged = wdmm && !sameUndermountainGrid(map,incomingMap);
+  if (wdmmGridChanged) {
+    Object.assign(map,structuredClone(incomingMap));
+    room = map.regions.find(region=>region.key===room?.key) ?? startingRegion(map);
+    cursor = null;
+    pathPreview = null;
   }
   setSpellRuleContext(snapshot.state.battle.spellRules ?? {});
   const sceneAlignment = snapshot.state.world?.maps?.[map.key]?.alignment ?? (map.key===incomingMap.key ? snapshot.state.alignment : null);
-  const geometryChanged = JSON.stringify(map.printedGrid ?? null) !== JSON.stringify(sceneAlignment ?? null);
+  const geometryChanged = wdmm ? wdmmGridChanged : JSON.stringify(map.printedGrid ?? null) !== JSON.stringify(sceneAlignment ?? null);
   if (geometryChanged) screenNeedsFullRedraw = true;
   connection.state = snapshot.state;maps=roomMapChoices(snapshot.state,maps);
   connection.revision = snapshot.revision;
@@ -5059,6 +5077,15 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
   }
   queueCombatVictory(round);
   if (hub) followOpenedHubExpedition(connection,priorBattle,snapshot.state.battle);
+  else {
+    const sharedArtwork = snapshot.state.artworkMapKey === map.key;
+    const templateChanged = isDungeonOpening(map) && !sharedArtwork && priorBattle?.templateArtworkId !== battle.templateArtworkId;
+    const sharedArtworkChanged = (priorArtworkKey === map.key) !== sharedArtwork;
+    if ((!priorBattle || switchMap || templateChanged || sharedArtworkChanged) &&
+        (map.asset || map.playerAsset || sharedArtwork || templateChanged)) {
+      loadArtwork(map,null,sharedArtwork ? artworkURL(connection.id) : null);
+    }
+  }
   endApply();
 }
 
@@ -5371,7 +5398,8 @@ async function connectTable(connection, username) {
     if (table !== connection) return;
     let snapshot = await upgradeOpenedRoom(original,
       (revision, state) => writeSession(connection.id, revision, state),
-      () => table === connection);
+      () => table === connection,
+      entry => loadMapTemplateEntry(entry.module,entry.key,{refresh:true,publishedOnly:true}));
     if (table !== connection) return;
     if (isYpHub(snapshot.state.currentMap ?? snapshot.map)) {
       for (let attempt=0;attempt<2;attempt++) {
@@ -5403,11 +5431,7 @@ async function connectTable(connection, username) {
     tableOpen = showInvitation === connection.id;
     showInvitation = null;
     // Hub: syncViewerArtwork already chose floor vs roof. A second floor fetch would finish later and steal the roof.
-    if(!isYpHub(map) && (map.asset || map.playerAsset || snapshot.state.artworkMapKey===map.key)) {
-      loadArtwork(map,null,snapshot.state.artworkMapKey===map.key?artworkURL(connection.id):null);
-    } else if (isYpHub(map)) {
-      prefetchHubArtwork();
-    }
+    if (isYpHub(map)) prefetchHubArtwork();
     void loadRoomMaps(connection);
     startSessionLive(connection);
     // Fallback polls stay armed only while the live socket is down.
@@ -5627,7 +5651,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
       syncRewardSheets(battle);
       if (connection !== table) return;
       if (!cosmetic && context?.game && battle.round) {
-        const heroes = battle.actors.filter((actor) => actor.side === "party");
+        const heroes = battle.actors.filter((actor) => actor.side === "party" && battle.order.includes(actor.id));
         for (const enemy of battle.actors.filter((actor) => actor.side === "hostile" && !battle.order.includes(actor.id))) {
           if (heroes.some((hero) => noticesEnemy(battle, map, hero, enemy))) joinInitiative(battle, enemy);
         }
@@ -5801,13 +5825,13 @@ function interactCell(x, y, region, { step = false } = {}) {
     return interact(() => executeCombatSelection(form), { command: commandForCombatForm(form) });
   }
   const mover = context.game && ["move", "interact"].includes(category) && tool === "move" ? selectedActor() : null;
-  if (table?.writing && mover && canControl(mover) && (!battle.round || movementGroup(battle).includes(mover))) { queuedMove = { x, y, actor: mover.id, map: map.key, round: battle.round, step }; return; }
+  if (table?.writing && mover && canControl(mover) && canMoveThisTurn(battle,mover)) { queuedMove = { x, y, actor: mover.id, map: map.key, round: battle.round, step }; return; }
   const { round } = battle;
   const destinationFree = () => !battle.actors.some((actor) => occupies(actor) && containsCell(actor, x, y));
   const retryMove = mover && destinationFree() ? () => {
     const current = selectedActor();
     return battle.round === round && current?.id === mover.id && current.x === originX && current.y === originY &&
-      canControl(current) && (!battle.round || movementGroup(battle).includes(current)) && !battle.movement && destinationFree();
+      canControl(current) && canMoveThisTurn(battle,current) && !battle.movement && destinationFree();
   } : undefined;
   const originX = mover?.x, originY = mover?.y;
   // Command id + immutable intent are fixed before interact()'s retry recursion.
@@ -5940,7 +5964,7 @@ function inspectActor(id) {
 }
 
 function canSelectPartyMember(actor) {
-  return actorIsUp(actor) && canControl(actor) && (!battle.round || movementGroup(battle).includes(actor));
+  return actorIsUp(actor) && canControl(actor) && canMoveThisTurn(battle,actor);
 }
 
 function selectPartyMember(actor) {
@@ -7060,7 +7084,7 @@ function moveWithKey(event) {
     document.querySelector('dialog[open]') || ['wall', 'door', 'erase-wall'].includes(tool)) return false;
   const actor = battle.actors.find(actor => actor.id === selectedId) ?? selectedActor();
   if (!actor || !canControl(actor) || !actorIsUp(actor) || !occupies(actor) || incapacitated(actor) || battle.movement || battle.classReaction ||
-    battle.round && !movementGroup(battle).includes(actor)) return false;
+    !canMoveThisTurn(battle,actor)) return false;
   event.preventDefault();
   const now = performance.now();
   if (event.repeat && now - lastMovementKeyAt < 140) return true;
@@ -7652,7 +7676,12 @@ function featureReachCheck(feature, kind) {
  */
 function approachThenAct(actor, inReach, job) {
   if (!actor || inReach(actor)) return false;
+  const outsideCombat = battle.round && exploringMovement(battle,actor);
   const moved = approachForInteract(battle, actor, map, inReach);
+  if (outsideCombat && !exploringMovement(battle,actor)) {
+    status = actor.name + " joins initiative.";
+    return true;
+  }
   if (moved && battle.movement) {
     queuePendingInteract({ ...job, actorId: actor.id });
     status = actor.name + " moves into reach…";
@@ -8423,18 +8452,17 @@ async function changeRoomMap(entry) {
     const destination = next.currentMap;
     const active = roomBattle(next, destination);
     // Match ensureScene: Map Studio template first, then populate / hub seed.
-    if (!active.sceneReady && destination.module !== "training") {
-      if (!active._fromTemplate) {
-        try {
-          const template = await loadMapTemplate(destination.module, destination.key);
-          if (template) await applyMapTemplate(destination, active, template);
-        } catch { /* offline / unsigned-in */ }
+    if (isDungeonOpening(destination)) {
+      await prepareExpeditionScene(destination,active);
+    } else {
+      if (!active.sceneReady && destination.module !== "training") {
+        if (!active._fromTemplate) await loadStartingTemplate(destination, active);
+        await populateScene(destination, active);
       }
-      await populateScene(destination, active);
+      await applyBakedWalls(destination, active);
+      if (destination.module === "YPHub") seedYpHubScene(destination, active);
+      applySceneFogDefault(destination, active);
     }
-    await applyBakedWalls(destination, active);
-    if (destination.module === "YPHub") seedYpHubScene(destination, active);
-    applySceneFogDefault(destination, active);
     for (const actor of active.actors.filter((a) => a.side === "party")) discoverStory(active, destination, actor);
     rememberVision(active, destination);
     for (const actor of active.actors.filter((a) => a.side === "party")) {

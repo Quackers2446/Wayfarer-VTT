@@ -4,6 +4,7 @@ import {mapLineClear,crossesMapWall} from '../dist/map-walls.mjs';
 import {nearestVertex,moveVertex,splitWall,wallVertices,segmentIntersection} from '../dist/wall-geometry.mjs';
 import {createMovingFog,viewerVision,viewerMemory,rememberDynamicVision,visionData} from '../dist/dynamic-fog.mjs';
 import {hasExplored,forgetExploration} from '../dist/fog-memory.mjs';
+import {drawVisibleDoorHints} from '../dist/grid-view.mjs';
 const map={key:'fog-test',cols:20,rows:12,width:1000,height:600,size:50,offsetX:0,offsetY:0,regions:[]};
 const a=makeActor({id:'a',side:'party',name:'A',hp:20,x:2,y:5}),b=makeActor({id:'b',side:'party',name:'B',hp:20,x:15,y:5});
 const battle={...newBattle(),actors:[a,b],controllers:{a:'one',b:'two'},fogSettings:{sharedVision:false},wallData:{manual:true,walls:[{x1:8.25,y1:0,x2:8.25,y2:12}],doors:[]}};
@@ -20,6 +21,31 @@ splitWall(data,{type:'walls',index:0,point:{x:3,y:3}});assert.equal(data.walls.l
 assert(segmentIntersection({x:0,y:0},{x:10,y:10},{x:2,y:2},{x:3,y:3}));
 battle.wallData={manual:true,walls:[],doors:[{id:'door',state:'closed',x1:8,y1:0,x2:8,y2:12}]};assert(!mapLineClear(map,a,b,()=>false,true,battle));battle.wallData.doors[0].state='open';assert(mapLineClear(map,a,b,()=>false,true,battle));
 forgetExploration(battle);assert.equal(battle.fogMemory,undefined);
+
+{
+  const strokes=[];
+  const canvas={
+    save(){}, restore(){}, setLineDash(dash){this.dash=dash;}, beginPath(){this.points=[];},
+    moveTo(x,y){this.points.push([x,y]);}, lineTo(x,y){this.points.push([x,y]);},
+    stroke(){strokes.push({color:this.strokeStyle,points:this.points.slice(),dash:this.dash});},
+  };
+  const door=(x,state,y1=2,y2=3)=>({x1:x,y1,x2:x,y2,state});
+  const doors=[door(3,'closed',2,5),door(5,'open'),door(7,'secret'),door(9,'window'),door(11,'locked')];
+  const scene={wallData:{walls:[],doors}};
+  const fog={visible:new Set(['2:2','4:2','6:2','8:2'])};
+  drawVisibleDoorHints(canvas,map,scene,fog,1);
+  assert.deepEqual(strokes.map(({points})=>points),[
+    [[150,100],[150,150]],[[150,100],[150,150]],[[250,100],[250,150]],[[250,100],[250,150]],
+  ],'Only currently visible door spans are outlined, even when they share an edge with fog');
+  assert.equal(strokes[1].dash.length,0,'Closed door has a solid hint');
+  assert.ok(strokes[3].dash.length>0,'Open door has a dashed hint');
+  strokes.length=0;
+  doors[0].x1=doors[0].x2=12;
+  drawVisibleDoorHints(canvas,map,scene,{visible:new Set(['2:2'])},1);
+  assert.equal(strokes.length,0,'Moving a door invalidates its visibility samples');
+  drawVisibleDoorHints(canvas,map,scene,{visible:new Set(['11:2'])},1);
+  assert.deepEqual(strokes[1].points,[[600,100],[600,150],[550,100],[550,150]],'A visible locked door uses the same hint as a closed door');
+}
 
 const movingMap={...map,key:'moving',cols:12,rows:8,width:600,height:400};
 const scout=makeActor({id:'scout',side:'party',name:'Scout',hp:20,x:2,y:3,vision:{range:20}});
@@ -43,4 +69,42 @@ assert(firstStep.visible.has('0:3') && !secondStep.visible.has('0:3'),'Fog follo
 assert.deepEqual(secondStep.polygons[1],firstStep.polygons[1],'The second viewer keeps its sight during the slide');
 walking.wallData.walls.push({x1:8,y1:0,x2:8,y2:8});
 assert.notEqual(visionData(walking,movingMap).perActor.get(lookout.id),afterMove.perActor.get(lookout.id),'An edited wall invalidates stationary sight');
+
+{
+  const largeMap={...map,key:'large-walls',cols:90,rows:48,width:4500,height:2400};
+  const barrier={x1:8.25,y1:0,x2:8.25,y2:12};
+  const wallData={manual:true,walls:[barrier,...Array.from({length:72},(_,i)=>({
+    x1:12+i,y1:2+i%9,x2:12.5+i,y2:4+i%9,blocksMovement:i%3!==1,blocksVision:i%4!==2,
+  }))],doors:[{id:'window',state:'window',x1:5,y1:0,x2:5,y2:8}]};
+  const indexed={...newBattle(),wallData,wallRevision:1};
+  const linear={...newBattle(),wallData};
+  const clearTerrain=()=>false;
+  for(const [x,y] of [[4,4],[7,6],[8,6],[12,3],[20,7],[51,10]]) {
+    const from={x,y};
+    for(const [dx,dy] of [[1,0],[-1,1],[1,1],[0,1],[-1,-1],[14,6]]) {
+      const to={x:x+dx,y:y+dy};
+      assert.equal(crossesMapWall(largeMap,from,to,indexed),crossesMapWall(largeMap,from,to,linear));
+      assert.equal(mapLineClear(largeMap,from,to,clearTerrain,true,indexed),mapLineClear(largeMap,from,to,clearTerrain,true,linear));
+    }
+  }
+  assert.equal(mapLineClear(largeMap,{x:7,y:6},{x:8,y:6},clearTerrain,true,indexed),false);
+  barrier.x1=barrier.x2=2;
+  indexed.wallRevision++;
+  assert.equal(mapLineClear(largeMap,{x:7,y:6},{x:8,y:6},clearTerrain,true,indexed),true);
+  wallData.doors[0].state='closed';
+  assert.equal(mapLineClear(largeMap,{x:4,y:4},{x:5,y:4},clearTerrain,true,indexed),false,'Door state is read on each query');
+}
+
+{
+  const torch=makeActor({id:'torch',side:'party',hp:12,x:5,y:3,handLight:{bright:20,dim:20,expires:3600}});
+  const watcher=makeActor({id:'watcher',side:'party',hp:12,x:2,y:3});
+  const lit={...newBattle(),actors:[torch,watcher],wallData:{manual:true,walls:[],doors:[],
+    sceneLighting:{mode:'authored',ambient:'dark',regions:{},sources:[]}}};
+  const before=visionData(lit,movingMap).perActor.get(watcher.id);
+  assert.ok(before.visible.has('5:3'));
+  torch.x=10;
+  const after=visionData(lit,movingMap).perActor.get(watcher.id);
+  assert.equal(after.polygon,before.polygon,'Moving torchlight can reuse stationary wall rays');
+  assert.ok(!after.visible.has('5:3'),'Reusing wall rays still updates which squares the torch illuminates');
+}
 console.log('Free walls, shared vertices, snapping, splitting, doors, wall-bounded polygons, personal/shared vision and exploration memory verified.');

@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import "../dist/adventure-effects.mjs";
-import {applyDamage,canSee,canStand,exploreToken,makeActor,newBattle,placeToken,previewMovement} from "../dist/combat.mjs";
+import {applyDamage,canSee,canStand,condition,endInitiative,exploreToken,incapacitated,makeActor,newBattle,placeToken,previewMovement,repeatConditionSaves,rollStrike,startInitiative} from "../dist/combat.mjs";
 import {adventureFeatures,discoverAdventureProps,toggleAdventureDoor} from "../dist/adventure-props.mjs";
-import {sceneLighting} from "../dist/adventure-lighting.mjs";
+import {sceneLighting,sceneLightSources} from "../dist/adventure-lighting.mjs";
+import {adventurePointCell,normalizedMapPoint} from "../dist/adventure-projection.mjs";
+import {cellCenter} from "../dist/map-grid.mjs";
 import {runAdventureHooks} from "../dist/adventure-triggers.mjs";
-import {UNDERTAKERS_ALARM,UNDERTAKERS_WARNED,WELL_ROPE,isDungeonOpening,undermountainEntryMap} from "../dist/adventure-library/wdmm/dungeon-level.mjs";
+import {GRELL_AREA,UNDERTAKERS_ALARM,UNDERTAKERS_WARNED,WELL_ROPE,WDMM_PLAYER_BOUNDS,isDungeonOpening,undermountainEntryMap} from "../dist/adventure-library/wdmm/dungeon-level.mjs";
 import {WATCH_POST_WARNING,seedUndermountainSentries} from "../dist/undermountain-opening.mjs";
 import {useRechargeAbility} from "../dist/enemy-ai-roles.mjs";
 import {getWallData} from "../dist/map-walls.mjs";
-import {upgradeUndermountainOpening} from "../dist/room-upgrades.mjs";
+import {refreshUndermountainScenery,upgradeUndermountainOpening} from "../dist/room-upgrades.mjs";
+import {moduleMaps,regionAt} from "../dist/encounters.mjs";
+import {alignUndermountainFallback} from "../dist/undermountain-artwork.mjs";
 import {exploredCells,hasExplored} from "../dist/fog-memory.mjs";
 import {sceneRestStatus} from "../dist/rest-manager.mjs";
 import {collectWellAscent,expeditionStateForParties,hubActions,hubDepartureActions,runHubAction,seedYpHubScene,ypDefaultMap} from "../dist/hub-quests.mjs";
@@ -89,6 +93,50 @@ assert.ok(hasExplored(exploredCells(migrated.battle,migrated.currentMap),85,110)
 assert.equal(migrated.battle.sceneProps[migrated.currentMap.key]["old-shields"].discovered,true);
 assert.equal(migrated.battle.story.discoveries[0].key,migrated.currentMap.key+":035");
 assert.equal(upgradeUndermountainOpening(migrated),migrated);
+
+{
+  const [studioMap] = await moduleMaps("WDMM");
+  assert.deepEqual(studioMap,map,"Map Studio and the expedition use the same floor with no archive attached");
+  assert.deepEqual(alignUndermountainFallback(studioMap,{},studioMap.playerAsset).artworkBounds,WDMM_PLAYER_BOUNDS);
+  const artworkId = "a".repeat(64);
+  const gridManual = {width:13.25,height:12.9,x:-8.5,y:-4};
+  const template = {wallData:structuredClone(map.wallData),artworkId,
+    elevation:{ceilingFt:20},grid:{gridOverlay:"tactical",gridManual}};
+  const previous = structuredClone(migrated);
+  previous.battle.wallData = structuredClone(map.wallData);
+  previous.battle.wallData.doors[0].state = "open";
+  previous.battle.fogEnabled = true;
+  template.wallData.walls.push({x1:85,y1:112,x2:86,y2:112});
+  const revised = refreshUndermountainScenery(previous,{template,updatedAt:50});
+  assert.deepEqual(revised.battle.actors,previous.battle.actors);
+  assert.deepEqual(revised.battle.fogMemory,previous.battle.fogMemory);
+  assert.deepEqual(revised.battle.sceneProps,previous.battle.sceneProps);
+  assert.equal(revised.battle.fogEnabled,true);
+  assert.equal(revised.battle.ceilingFt,20);
+  assert.equal(revised.battle.wallData.doors[0].state,"open");
+  assert.equal(revised.battle.wallData.walls.length,previous.battle.wallData.walls.length+1);
+  assert.equal(revised.world.maps[map.key].environment.templateArtworkId,artworkId);
+  const aligned = revised.currentMap;
+  assert.deepEqual(revised.world.maps[map.key].alignment,gridManual);
+  assert.deepEqual([aligned.size,aligned.cellWidth,aligned.cellHeight,aligned.offsetX,aligned.offsetY],[12.9,13.25,12.9,-8.5,-4]);
+  assert.notDeepEqual(aligned.regions[0].points,map.regions[0].points);
+  assert.equal(regionAt(aligned,...cellCenter(aligned,{x:84,y:110})).key,"035");
+  assert.ok(hasExplored(exploredCells(revised.battle,aligned),85,110));
+  assert.deepEqual(sceneLightSources(revised.battle,aligned),sceneLightSources(revised.battle,map));
+  assert.deepEqual(adventurePointCell(aligned,normalizedMapPoint(map,84.5,110.5)),{x:84,y:110});
+  revised.battle.sceneProps[map.key]["north-stonework"]={discovered:true,state:"open"};
+  const secret = getWallData(aligned,revised.battle).doors.find(door=>door.id==="adventure:north-stonework");
+  assert.equal(secret?.state,"open");
+  assert.deepEqual([secret.x1,secret.y1,secret.x2,secret.y2],[82,106,84,106]);
+  assert.notEqual(aligned.offsetX+secret.x1*aligned.cellWidth,map.offsetX+secret.x1*map.cellWidth);
+  const reset = refreshUndermountainScenery(revised,{template:{...template,grid:null},updatedAt:70});
+  assert.equal(reset.currentMap.offsetX,map.offsetX);
+  assert.equal(reset.currentMap.cellWidth,map.cellWidth);
+  assert.equal(reset.alignment,null);
+  assert.equal(refreshUndermountainScenery(revised,{template,updatedAt:50}),revised);
+  const inCombat = {...revised,battle:{...revised.battle,round:1}};
+  assert.equal(refreshUndermountainScenery(inCombat,{template,updatedAt:60}),inCombat);
+}
 
 {
   const scout=makeActor({id:"door-scout",side:"party",x:83,y:106,darkvision:60,hp:12,maxHp:30});
@@ -192,3 +240,68 @@ function sentryScene({darkvision=60,passive=20}={}) {
   assert.equal(runAdventureHooks("approach",state,map,{actor:scout}).length,0);
 }
 console.log("The corridor, secret doors, one-way latch, trapped passage, ooze, save upgrades, and sentry encounters are verified.");
+
+{
+  const scout=makeActor({id:"grell-scout",name:"Delver",side:"party",x:53,y:110,hp:80,maxHp:80,darkvision:60});
+  const state={...newBattle(),actors:[scout]};
+  const oldRows=Object.fromEntries(Object.entries(map.floorRows).map(([row,spans])=>
+    [row,spans.filter(([,last])=>last>=52).map(([first,last])=>[Number(row)<102 ? Math.max(first,52) : first,last])]));
+  const oldMap={...map,layoutVersion:2,floorRows:oldRows,regions:map.regions.filter(region=>region.id!==GRELL_AREA)};
+  const saved=commitRoomState(null,oldMap,state);
+  assert.equal(previewMovement(saved.battle,scout,27,96,oldMap),null);
+  const upgraded=upgradeUndermountainOpening(saved);
+  const active=roomBattle(upgraded), delver=active.actors.find(actor=>actor.id===scout.id);
+  assert.equal(upgraded.currentMap.layoutVersion,3);
+  assert.deepEqual([delver.x,delver.y,delver.hp],[53,110,80]);
+  assert.ok(previewMovement(active,delver,27,96,map).path.some(({x,y})=>x<40 && y>=100 && y<=101));
+  assert.equal(canStand(active,delver,26,93,map),false,"Bone columns occupy the mapped cells");
+
+  exploreToken(active,delver,27,96,map);
+  assert.deepEqual([delver.x,delver.y],[30,99],"The encounter interrupts a movement command at the room entrance");
+  const grells=active.actors.filter(actor=>actor.origin===GRELL_AREA);
+  assert.equal(grells.length,2);
+  assert.ok(grells.every(actor=>active.order.includes(actor.id) && actor.loot.length===0));
+  assert.deepEqual(grells.map(({x,y})=>[x,y]),[[24,90],[33,94]]);
+
+  const rejoined=roomBattle(JSON.parse(JSON.stringify(commitRoomState(upgraded,map,active))));
+  endInitiative(rejoined);
+  for(const grell of rejoined.actors.filter(actor=>actor.origin===GRELL_AREA)) grell.dead=true;
+  const returning=rejoined.actors.find(actor=>actor.id===scout.id);
+  assert.equal(runAdventureHooks("step",rejoined,map,{actor:returning}).length,0);
+  assert.equal(rejoined.actors.filter(actor=>actor.origin===GRELL_AREA).length,2,"Returning keeps defeated Grells defeated");
+}
+
+{
+  const scout=makeActor({id:"watchful-delver",name:"Delver",side:"party",x:25,y:91,hp:80,maxHp:80,
+    darkvision:60,skillBonuses:{perception:21}});
+  const state={...newBattle(),actors:[scout]};
+  assert.match(runAdventureHooks("step",state,map,{actor:scout,random:()=>.8})[0].status,/spot a grell/);
+  const north=state.actors.find(actor=>actor.id==="wdmm:grell:north");
+  const east=state.actors.find(actor=>actor.id==="wdmm:grell:east");
+  assert.ok(!condition(north,"Hidden"));
+  assert.ok(condition(east,"Hidden"),"The blocked alcove stays hidden even on a high Perception roll");
+
+  const attacker={...north,initiative:30};
+  const target=makeActor({id:"venom-target",name:"Delver",side:"party",x:24,y:91,hp:80,maxHp:80});
+  const combat={...newBattle(),actors:[attacker,target]};
+  startInitiative(combat,()=>.5,undefined,map);
+  assert.ok(canSee(combat,attacker,target,map),"The Grell can sense prey in the dark");
+  const rolls=[.7,.7,.3,.0];
+  rollStrike(combat,attacker,target,attacker.attacks[0],{map},()=>rolls.shift() ?? 0);
+  assert.ok(condition(target,"Poisoned") && incapacitated(target),"A failed save makes tentacle venom paralyzing");
+  repeatConditionSaves(combat,target,"end",()=>.99);
+  assert.ok(!condition(target,"Poisoned") && !incapacitated(target),"A successful repeat save ends both effects");
+}
+
+{
+  const scout=makeActor({id:"escaping-delver",name:"Delver",side:"party",x:31,y:99,hp:80,maxHp:80});
+  const pursuer=makeActor({id:"pursuer",name:"Pursuer",x:31,y:100,hp:10});
+  const state={...newBattle(),actors:[scout,pursuer]};
+  startInitiative(state,()=>.5,undefined,map);
+  const combatId=state.combatId;
+  runAdventureHooks("step",state,map,{actor:scout,random:()=>.8});
+  assert.equal(state.combatId,combatId,"Entering during combat keeps the current initiative");
+  assert.equal(state.order.filter(id=>id.startsWith("wdmm:grell:")).length,2);
+  assert.equal(runAdventureHooks("step",state,map,{actor:scout}).length,0,"Further steps do not interrupt the same fight");
+}
+console.log("Area 5 route, movement interruption, separate Grell detection, venom, and saved encounter state verified.");

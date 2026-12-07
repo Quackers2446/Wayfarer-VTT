@@ -10,6 +10,7 @@ import {
   occupies,
   removeCondition,
   startInitiative,
+  withinCombatReach,
 } from "./combat.mjs";
 import { engageEnemy } from "./exploration.mjs";
 import { passivePerception, resolveEncounterSurprise } from "./surprise.mjs";
@@ -268,7 +269,6 @@ export function checkGoblinAmbush(battle, map, mover, random = Math.random) {
   const goblinsNow = ambushGoblins(battle);
   const seats = goblinsNow.map((goblin) => ({ id: goblin.id, x: goblin.x, y: goblin.y }));
   const foe = goblinsNow[0] ?? goblins[0];
-  const participants = new Set([...heroes.map((hero) => hero.id), ...goblinsNow.map((goblin) => goblin.id)]);
   // Engage while still Hidden so the shared surprise rules can apply; LMoP: party cannot surprise goblins.
   let engaged = null;
   try {
@@ -282,7 +282,9 @@ export function checkGoblinAmbush(battle, map, mover, random = Math.random) {
   // start initiative, resolve surprise and roll it here before revealing the goblins.
   if (!battle.round) {
     try {
-      if (!heroes.some((hero) => condition(hero, "Surprised"))) {
+      const nearby=heroes.filter(hero=>hero===nearCart || goblinsNow.some(goblin=>withinCombatReach(battle,map,hero,goblin)));
+      const participants=new Set([...nearby,...goblinsNow].map(actor=>actor.id));
+      if (!nearby.some((hero) => condition(hero, "Surprised"))) {
         resolveEncounterSurprise(battle, map, participants, {
           random, noticed: story.noticed, initiator: nearCart, denySurpriseFrom: ["party"],
         });

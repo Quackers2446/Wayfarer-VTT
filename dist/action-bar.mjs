@@ -4,7 +4,7 @@ import {carriesSpellItem} from "./weapon-effects.mjs";
 import {reactionManeuvers} from "./class-core.mjs";
 import {canQuicken} from "./metamagic.mjs";
 import {wildShapeCastReason} from "./wild-shape.mjs";
-import {turnView, canTakeTurn, actorIsUp, concentrationRemaining, condition, currentActor, distanceFt, handsOccupied, hasFeature, incapacitated, moveLeft, movementGroup, speedOf, spellNeedsHands, supportedSpell, weaponTurnReason} from "./combat.mjs";
+import {turnView, canTakeTurn, actorIsUp, canMoveThisTurn, concentrationRemaining, condition, currentActor, distanceFt, exploringMovement, handsOccupied, hasFeature, incapacitated, moveLeft, speedOf, spellNeedsHands, supportedSpell, weaponTurnReason} from "./combat.mjs";
 import {thrallsOf} from "./dominate.mjs";
 import {classActions} from "./class-actions.mjs";
 import {abilityReason} from "./class-abilities.mjs";
@@ -159,7 +159,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     if(!thrallsOf(battle,actor).some((thrall) => thrall.id === entry.thrallId)) return "That creature is no longer dominated.";
     return "";
   }
-  if(entry.mode==='move' && canAct && actorIsUp(actor) && !incapacitated(actor) && !battle.classReaction && !battle.movement && (!battle.round || movementGroup(battle).includes(actor))) return battle.round && moveLeft(battle,actor)<=0 ? 'No movement remains.' : '';
+  if(entry.mode==='move' && canAct && actorIsUp(actor) && !incapacitated(actor) && !battle.classReaction && !battle.movement && canMoveThisTurn(battle,actor)) return !exploringMovement(battle,actor) && moveLeft(battle,actor)<=0 ? 'No movement remains.' : '';
   const blocked=baseReason(actor,battle,canAct);
   if(blocked) return blocked;
   if(entry.mode==="move") return battle.round && moveLeft(battle,actor)<=0 ? "No movement remains." : "";

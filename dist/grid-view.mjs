@@ -10,7 +10,7 @@ import {regionAt} from "./encounters.mjs";
 import {hasExplored} from "./fog-memory.mjs";
 import {artworkDestination, cellAt, cellBounds, cellCenter, firstLine} from "./map-grid.mjs";
 import {actorCells,tokenSize,tokenRadius,containsCell} from './actor-space.mjs';
-import {getWallData} from "./map-walls.mjs";
+import {getWallData,visibleDoorSpans} from "./map-walls.mjs";
 import {perfCount} from "./perf.mjs";
 import {pingNames} from "./tactical-overlays.mjs";
 
@@ -780,7 +780,7 @@ function drawCarriedLight(c,map,battle,actor,light,fog,mask) {
   c.restore();
 }
 
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, showWalls = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -798,7 +798,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   if (art?.detailTiles && backgroundKey) backgroundKey += "/art-tiles:"+art.detailTiles.revision;
   const cached=backgroundFrames.get(canvas),viewKey=[view.x,view.y,view.width,view.height,view.mapWidth,view.mapHeight,ratio].join(':');
   const layered=backgroundKey && canvas.parentElement;
-  const reuse=layered && cached?.key===backgroundKey && cached.viewKey===viewKey;
+  const reuse=layered && cached?.key===backgroundKey && cached.viewKey===viewKey && cached.art===art;
   // Profile how often a paint has to rebuild artwork+fog instead of reusing the baked
   // background: `boardPanRebuild` is the camera exposing new pixels, `boardKeyRebuild`
   // is a real state/art/fog change.
@@ -910,8 +910,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.fillRect(...cellBounds(map,{x,y}));
   }
 
-  // Walls only while editing / explicitly shown. Play hides FOW door/window placement chrome;
-  // interactable doors get a Use-style hover highlight on the live overlay instead.
+  // Placement strokes belong to the artwork layer. Player door hints are drawn after fog.
   if (wallEditor || showWalls) drawWallsAndDoors(c, map, battle, fog);
   else drawWallsAndDoors(c, map, battle, fog, { doorsOnly: true });
 
@@ -967,7 +966,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     if (cached?.viewKey!==viewKey) overlay.style.cssText=canvas.style.cssText;
     if(overlay.width!==canvas.width)overlay.width=canvas.width;if(overlay.height!==canvas.height)overlay.height=canvas.height;
     c=overlay.getContext('2d');c.clearRect(0,0,overlay.width,overlay.height);c.imageSmoothingQuality='high';
-    backgroundFrames.set(canvas,{key:backgroundKey,viewKey,overlay});
+    backgroundFrames.set(canvas,{key:backgroundKey,viewKey,overlay,art});
   }else if(cached){cached.overlay?.remove();backgroundFrames.delete(canvas);}
   c.save();c.setTransform(rasterScaleX*mapScaleX,0,0,rasterScaleY*mapScaleY,-view.x*rasterScaleX,-view.y*rasterScaleY);
   if (roofCutaway && roofArt?.naturalWidth) {
@@ -1016,6 +1015,9 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   drawAllyAims(c,map,transients?.ghosts,tokens);
   if(path?.length || cursor?.movement&&!hovered&&!overToken)drawMovement(c,map,cursor,path,scale,fog);
   drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog);
+  if (showDoorHints && !wallEditor && !showWalls) {
+    drawVisibleDoorHints(c,map,battle,fog,scale,{left,top,right:left+width,bottom:top+height});
+  }
   const highlight=actor=>actor.id===selected?'#ffe7a6':actor.id===target?'#ffb6a6':actor.id===hovered?'#fff7dc':'';
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.
   for (const actor of tokens.filter(defeatedCreature)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale);
@@ -1037,7 +1039,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   // Door Use-style hover lives on the live overlay so it never bakes into the artwork cache.
   if (typeof hovered === "string" && hovered.startsWith("door:")) {
     const door = getWallData(map, battle)?.doors?.find((entry) => entry.id === hovered.slice(5));
-    if (door) drawDoorInteractHighlight(c, map, door);
+    if (door) drawDoorInteractHighlight(c,map,door,fog?.visible);
   }
 
   if (cursor) {
@@ -1066,6 +1068,17 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   }
   drawTacticalPings(c,map,transients?.pings);
   wallEditor?.draw(c,map,mapScaleX,mapScaleY);
+  if (wallPreview?.length) {
+    const cw=map.cellWidth ?? map.size, ch=map.cellHeight ?? map.size;
+    c.beginPath();
+    for (const {x1,y1,x2,y2} of wallPreview) {
+      c.moveTo(map.offsetX+x1*cw,map.offsetY+y1*ch);
+      c.lineTo(map.offsetX+x2*cw,map.offsetY+y2*ch);
+    }
+    c.strokeStyle="#45ffd4";
+    c.lineWidth=Math.max(map.size*.08,1.25/Math.min(mapScaleX,mapScaleY));
+    c.stroke();
+  }
   c.restore();
 }
 
@@ -1183,21 +1196,64 @@ function drawTacticalPings(c,map,pings) {
   }
 }
 
-/** Use-style interact glow along a door leaf (play hover / Use aiming). */
-export function drawDoorInteractHighlight(c, map, door) {
-  if (!door) return;
+function doorEndpoints(map,door) {
   const cw = map.cellWidth ?? map.size;
   const ch = map.cellHeight ?? map.size;
-  const p1x = map.offsetX + door.x1 * cw, p1y = map.offsetY + door.y1 * ch;
-  const p2x = map.offsetX + door.x2 * cw, p2y = map.offsetY + door.y2 * ch;
+  return [map.offsetX+door.x1*cw,map.offsetY+door.y1*ch,map.offsetX+door.x2*cw,map.offsetY+door.y2*ch];
+}
+
+function appendDoorSpans(c,[x1,y1,x2,y2],spans) {
+  const dx=x2-x1, dy=y2-y1;
+  for (const [from,to] of spans) {
+    c.moveTo(x1+dx*from,y1+dy*from);
+    c.lineTo(x1+dx*to,y1+dy*to);
+  }
+}
+
+export function drawVisibleDoorHints(c,map,battle,fog,scale,viewBounds) {
+  if (fog && !fog.visible) return;
+  const closed=[],open=[];
+  for (const door of getWallData(map,battle)?.doors ?? []) {
+    if (door.state==="secret" || door.state==="window") continue;
+    const points=doorEndpoints(map,door), [x1,y1,x2,y2]=points;
+    if (viewBounds && (Math.max(x1,x2)<viewBounds.left || Math.min(x1,x2)>viewBounds.right ||
+        Math.max(y1,y2)<viewBounds.top || Math.min(y1,y2)>viewBounds.bottom)) continue;
+    const spans=visibleDoorSpans(door,fog?.visible);
+    if (spans.length) (door.state==="open" ? open : closed).push({points,spans});
+  }
+  if (!closed.length && !open.length) return;
+  const edgeWidth=Math.max(1.4/scale,map.size*.06);
+  c.save();
+  c.lineCap="round";
+  for (const [isOpen,doors] of [[false,closed],[true,open]]) {
+    if (!doors.length) continue;
+    c.setLineDash(isOpen ? [Math.max(2/scale,map.size*.12),Math.max(2/scale,map.size*.10)] : []);
+    c.beginPath();
+    for (const {points,spans} of doors) appendDoorSpans(c,points,spans);
+    c.strokeStyle="#211a13dc";
+    c.lineWidth=edgeWidth+1.6/scale;
+    c.stroke();
+    c.strokeStyle=isOpen ? "#d5c4a4" : "#e8c58e";
+    c.lineWidth=edgeWidth;
+    c.stroke();
+  }
+  c.restore();
+}
+
+/** Use-style interact glow along a door leaf (play hover / Use aiming). */
+export function drawDoorInteractHighlight(c,map,door,sight) {
+  const spans=visibleDoorSpans(door,sight);
+  if (!spans.length) return;
   c.save();
   c.lineCap = "round";
+  c.beginPath();
+  appendDoorSpans(c,doorEndpoints(map,door),spans);
   c.strokeStyle = "#ffe7a688";
   c.lineWidth = Math.max(3, map.size * 0.12);
-  c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
+  c.stroke();
   c.strokeStyle = "#fff3c8";
   c.lineWidth = Math.max(1.5, map.size * 0.055);
-  c.beginPath(); c.moveTo(p1x, p1y); c.lineTo(p2x, p2y); c.stroke();
+  c.stroke();
   c.restore();
 }
 
@@ -1240,8 +1296,7 @@ export function drawWallsAndDoors(c, map, battle, fog, { doorsOnly = false } = {
     c.restore();
   }
 
-  // Draw doors. Play mode (doorsOnly): map art already shows doors/windows — draw nothing
-  // except secret-as-wall under fog. Hover highlight still paints on the live overlay.
+  // In play mode, secret doors keep their wall treatment here. Visible doors are drawn later.
   for (const door of wallData.doors ?? []) {
     const [p1x, p1y] = toPx(door.x1, door.y1);
     const [p2x, p2y] = toPx(door.x2, door.y2);

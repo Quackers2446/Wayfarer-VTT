@@ -3,8 +3,7 @@ import {setAuthoredPropState} from './adventure-props.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {addEnvironmentZone,applyEnvironmentEffects} from './custom-spells.mjs';
 import {actorIsUp,canStand,joinInitiative,log,occupies,placeToken} from './combat.mjs';
-import {normalizedMapPoint} from './adventure-projection.mjs';
-import {cellAt} from './map-grid.mjs';
+import {adventurePointCell,normalizedMapPoint} from './adventure-projection.mjs';
 import {beginParley,nearbyParleys} from './parley-engine.mjs';
 import {withActionEvent} from './action-events.mjs';
 import {shapeCells} from './spell-shapes.mjs';
@@ -13,7 +12,7 @@ registerTriggerAction('setPropState',(battle,map,action)=>setAuthoredPropState(b
 registerTriggerAction('spawnReinforcements',(battle,map,action,{random})=>{
   const actor=battle.actors.find(actor=>actor.id===action.actorId && (actor.sceneKey ?? map.key)===map.key);
   if (!actorIsUp(actor) || actor.escaped || actor.side!=='hostile' || actor.x!=null || actor.y!=null) return;
-  const cell=cellAt(map,action.point[0]*map.width,action.point[1]*map.height);
+  const cell=adventurePointCell(map,action.point);
   if (!canStand(battle,actor,cell.x,cell.y,map)) return;
   placeToken(battle,actor,cell.x,cell.y,map);
   if (battle.round) joinInitiative(battle,actor,random);

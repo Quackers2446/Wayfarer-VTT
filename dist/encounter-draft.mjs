@@ -8,6 +8,12 @@ export function sceneDraft(map,wallData) {
     {version:1,module:map.module,scene:map.key,candidates:[]};
 }
 
+function secretDoorRules(form,old) {
+  const optional=(key)=>String(form?.[key] ?? old?.[key] ?? '').trim() || undefined;
+  return {name:optional('name') ?? 'Secret door',discoveryDC:Number(form?.discoveryDC ?? old?.discoveryDC ?? 15),
+    discoverySkill:optional('discoverySkill') ?? 'perception',hint:optional('hint'),discoveryText:optional('discoveryText')};
+}
+
 export function editEncounterPin(map,wallData,{kind,point,segment,index,bucket,id,form}) {
   const next=structuredClone(wallData);
   const draft=sceneDraft(map,next);
@@ -37,6 +43,8 @@ export function editEncounterPin(map,wallData,{kind,point,segment,index,bucket,i
     }
     draft.candidates=draft.candidates.filter(candidate=>candidate.id!==id);
     draft.candidates.push(prop);
+  } else if (kind==='secretDoor' && !segment && old?.kind==='secretDoor') {
+    Object.assign(old,secretDoorRules(form,old));
   } else {
     if (!segment || segment.blocksVision===false || segment.blocksMovement===false) throw Error('Choose a solid segment.');
     const from=normalizedMapPoint(map,segment.x1,segment.y1),to=normalizedMapPoint(map,segment.x2,segment.y2);
@@ -52,7 +60,7 @@ export function editEncounterPin(map,wallData,{kind,point,segment,index,bucket,i
     if (!next[dest].some(entry=>segKey(entry)===segKey(base))) next[dest].push(result);
     if (kind==='secretDoor' || kind==='lockedDoor') {
       draft.candidates.push({id,kind,name:kind==='secretDoor' ? 'Secret door' : 'Locked door',
-        placement:{kind:'wall',verified:true,from,to},...(kind==='secretDoor' ? {discoveryDC:Number(form?.discoveryDC ?? 15)} : {})});
+        placement:{kind:'wall',verified:true,from,to},...(kind==='secretDoor' ? secretDoorRules(form) : {})});
     }
   }
   if (!validEncounterDraft(draft)) throw Error('Check the pin, difficulty classes and damage formula.');
