@@ -12,6 +12,7 @@ import {abilityDefinitions, abilityIds, abilityVisible, activeSmiteWindow, resol
 import {RAGE, RECKLESS, hasClassTrait, isRaging, levelOf, superiorityFaces, superiorityResource} from "./class-core.mjs";
 import {sameParty} from "./parties.mjs";
 import {weaponProperties} from './weapon-properties.mjs';
+import {loreholdCheck,syncLoreholdLessons} from './lorehold-play.mjs';
 
 export function migratePactResources(actor) {
   if(!actor.classRules?.pact || actor.resources?.pactMagic) return;
@@ -253,14 +254,14 @@ function resolveClassAction(battle,actor,id,options,random) {
 
 export function classSkillCheck(battle,actor,name,map,random = Math.random,inspirationChoice) {
   return withActionEvent(battle,actor,{action:name+" check",kind:"check"},() => {
-    const result = rollClassSkillCheck(actor,name,random);
+    const result = rollClassSkillCheck(actor,name,random,battle);
     addInspiration(actor,result,random,inspirationChoice);
     log(battle,actor.name+" "+name+" check — "+result.breakdown+" = "+result.total+".");
     return result;
   });
 }
 
-export function rollClassSkillCheck(actor,name,random = Math.random) {
+export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   if (!actorIsUp(actor) || incapacitated(actor)) throw new Error("This character cannot make this check.");
   let modifier = actor.skillBonuses?.[name];
   if (!Number.isFinite(modifier)) throw new Error("Complete this skill’s modifier on the character sheet.");
@@ -268,7 +269,9 @@ export function rollClassSkillCheck(actor,name,random = Math.random) {
   const astral = actor.astralVisage && ["insight","intimidation"].includes(name);
   const acrobatics = actor.bladesong && name === "acrobatics";
   const raging = name === "athletics" && isRaging(actor);
-  const result = d20(modifier,{advantage:Boolean(astral || acrobatics || raging),random,label:name+" check"});
+  const lorehold=loreholdCheck(battle,actor,name);
+  const result = d20(modifier+lorehold.bonus,{actor,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage),
+    random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.
   if (name === "athletics" && hasClassTrait(actor,"Indomitable Might") && Number.isFinite(actor.strength) && result.total < actor.strength) {
     result.total = actor.strength;
@@ -310,6 +313,10 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
   for (const actor of heroes) {
     withActionEvent(battle,actor,{action:long ? "Long rest · 8 hours" : "Short rest · 1 hour",kind:"rest"},()=>{
     if (actor.wildShape && (long || actor.wildShape.expires <= (battle.elapsed ?? 0)+3600)) endWildShape(battle,actor);
+    if (hasClassTrait(actor,"Ancient Companion")) {
+      actor.loreholdRestReady=true;
+      syncLoreholdLessons(battle,actor);
+    }
     const beforeHp=actor.hp;
     for (const pool of Object.values(actor.resources ?? {})) {
       // Dawn pools (Vernal Bloom's charges) regain 1d3 per long rest instead of refilling.

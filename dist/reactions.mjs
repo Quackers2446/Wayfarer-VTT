@@ -6,19 +6,22 @@ import {carriesSpellItem} from "./weapon-effects.mjs";
 // Manual Reaction during dice theatre: after a roll is known the presentation can pause so a player picks a known
 // reaction spell (Counterspell, Shield, Hellish Rebuke, …). Armed auto-fire still runs at engine time; the pause path
 // casts from the sheet and, where possible, undoes committed hit/spell results (Shield miss, Counterspell interrupt).
-import {castSpell, actorIsUp, armorClass, log, distanceFt, d20, addInspiration, occupies, canTakeTurn, endConcentration} from './combat.mjs';
+import {castSpell, actorIsUp, armorClass, log, distanceFt, d20, addInspiration, occupies, canTakeTurn, endConcentration, rollDice, canSee, lineClear} from './combat.mjs';
 import {canReact, modsOf} from './conditions.mjs';
 import {customSpellRule} from './spell-rule-store.mjs';
 import {ruleKey} from './spell-rule-schema.mjs';
 import {dismissSummons} from './summons.mjs';
+import {sameParty} from './parties.mjs';
+import {adventureBoard} from './adventure-triggers.mjs';
 
 const running = new WeakSet();
+export const silveryBarbsRef='scc|silvery barbs';
 export const reactionTriggerNames = {hit: 'when hit by an attack', damage: 'when about to take damage', damaged: 'after taking damage', falling: 'when falling', spellCast: 'when a creature casts a spell', magicMissile: 'when targeted by Magic Missile'};
 const triggerList = rule => Array.isArray(rule.reactionTrigger) ? rule.reactionTrigger : rule.reactionTrigger != null ? [rule.reactionTrigger] : [];
 
-export function armReaction(actor, reference, {slot} = {}) {
+export function armReaction(actor, reference, {slot, beneficiaryId} = {}) {
   const list = (actor.reactions ??= []).filter(entry => entry.reference !== reference);
-  list.push(slot ? {reference, slot} : {reference});
+  list.push({reference,...(slot ? {slot} : {}),...(beneficiaryId ? {beneficiaryId} : {})});
   actor.reactions = list;
 }
 export function disarmReaction(actor, reference) {
@@ -29,7 +32,9 @@ export const isArmed = (actor, reference) => (actor.reactions ?? []).some(entry 
 
 // Reaction spells a character could arm: spells on the sheet whose rule has timing 'reaction'.
 export function reactionSpells(actor, rules) {
-  return (actor.spells ?? []).map(spell => ({spell, rule: customSpellRule(spell.reference || spell.key, rules)})).filter(({rule}) => rule?.timing === 'reaction');
+  return (actor.spells ?? []).filter(spell=>spell.prepared!==false)
+    .map(spell=>({spell,rule:customSpellRule(spell.reference || spell.key,rules)}))
+    .filter(({rule})=>rule?.timing==='reaction');
 }
 
 const pickSlot = (reactor, rule, armed = {}, spell) => {
@@ -40,8 +45,11 @@ const pickSlot = (reactor, rule, armed = {}, spell) => {
   }
   if (!rule.level) return 0;
   const preferred = Number(armed.slot);
-  if (preferred >= rule.level && reactor.slots[preferred]?.current > 0) return preferred;
-  return Object.keys(reactor.slots ?? {}).map(Number).sort((a, b) => a - b).find(rank => rank >= rule.level && reactor.slots[rank]?.current > 0);
+  const pact=reactor.resources?.pactMagic;
+  const ranks=Object.keys(reactor.slots ?? {}).map(Number).filter(rank=>reactor.slots[rank].current>0);
+  if(pact?.current>0) ranks.push(pact.slotLevel);
+  if (preferred >= rule.level && ranks.includes(preferred)) return preferred;
+  return ranks.sort((a,b)=>a-b).find(rank=>rank>=rule.level);
 };
 // Would the reaction's AC bonus turn this hit into a miss?  Avoids wasting Shield on hits it cannot stop.
 // Self-shape spells (Shield) apply their status to the caster even when the block has no explicit `to`.
@@ -59,6 +67,49 @@ const spellCards = (reactor, rule, reference) => {
 function armedCast(reactor,rule,armed) {
   return spellCards(reactor,rule,armed.reference).map(spell=>({spell,slot:pickSlot(reactor,rule,armed,spell)}))
     .find(entry=>entry.slot !== undefined);
+}
+
+/** Resolve an armed Silvery Barbs reaction before the successful roll has any effects. */
+export function rerollSuccessfulD20(battle,actor,roll,trigger,map,random=Math.random) {
+  if (!battle?.actors || actor.side==='neutral' || !occupies(actor) || roll.barbed) return roll;
+  map ??= adventureBoard(battle);
+  let rule;
+  for (const reactor of battle.actors) {
+    const armed=reactor.reactions?.find(entry=>entry.reference===silveryBarbsRef);
+    if (!armed || reactor.side===actor.side && (reactor.side!=='party' || sameParty(reactor,actor)) ||
+        running.has(reactor) || !actorIsUp(reactor) || !occupies(reactor) || !canReact(reactor)) continue;
+    rule ??= customSpellRule(silveryBarbsRef,battle.spellRules);
+    if (!rule || rule.timing!=='reaction' || !triggerList(rule).includes(trigger)) return roll;
+    if (distanceFt(reactor,actor)>rule.range ||
+        !canSee(battle,reactor,actor,map) || !lineClear(battle,reactor,actor,map)) continue;
+    const cast=armedCast(reactor,rule,armed);
+    if (!cast) continue;
+    const {spell,slot}=cast;
+    if (!reactor.spells?.includes(spell) || spell.prepared===false) continue;
+    const chosen=battle.actors.find(candidate=>candidate.id===armed.beneficiaryId && candidate!==actor &&
+      (reactor.side==='party' ? sameParty(candidate,reactor) : candidate.side===reactor.side) &&
+      !candidate.dead && occupies(candidate) && distanceFt(reactor,candidate)<=rule.range &&
+      canSee(battle,reactor,candidate,map) && lineClear(battle,reactor,candidate,map) &&
+      !candidate.conditions?.some(condition=>condition.spell===silveryBarbsRef));
+    const beneficiary=chosen ?? reactor;
+    running.add(reactor);
+    try {
+      const alreadyBenefiting=beneficiary.conditions?.some(condition=>condition.spell===silveryBarbsRef);
+      castSpell(battle,reactor,beneficiary,spell,slot,{map,reaction:{trigger,source:actor,
+        silveryBarbs:true,skipBuff:alreadyBenefiting}},random);
+      const prior=roll.kept,reroll=rollDice('d20',{random,label:'Silvery Barbs reroll'}).total;
+      roll.barbed=true;
+      roll.kept=Math.min(prior,reroll);
+      const floor=roll.dice?.abilityFloor ?? 0;
+      roll.total+=Math.max(floor,roll.kept)-Math.max(floor,prior);
+      roll.breakdown+=' (Silvery Barbs '+prior+' → '+roll.kept+')';
+      log(battle,actor.name+' rerolls '+prior+' as '+reroll+' and keeps '+roll.kept+'.');
+      break;
+    } catch (error) {
+      log(battle,reactor.name+' cannot use '+rule.name+': '+error.message);
+    } finally {running.delete(reactor);}
+  }
+  return roll;
 }
 
 /** Triggers that make sense for a committed action-event while the dice theatre is up. */
@@ -233,8 +284,9 @@ export function resolveManualReaction(battle, choice, event, {map, random = Math
     let cancelled = (spell.castUsage?.itemId ? spell.level : slot) >= spellLevel;
     if (!cancelled) {
       const mod = reactor.ability?.[spell.castingAbility] ?? (Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0);
-      const check = d20(mod, {random, label: 'Counterspell check'});
+      const check = d20(mod, {actor:reactor,random,label:'Counterspell check'});
       addInspiration(reactor, check, random);
+      if (check.total>=10+spellLevel) rerollSuccessfulD20(battle,reactor,check,'checkSuccess',map,random);
       cancelled = check.total >= 10 + spellLevel;
       log(battle, reactor.name + ' Counterspell check — ' + check.breakdown + ' = ' + check.total + ' vs DC ' + (10 + spellLevel) + (cancelled ? ', succeeds.' : ', fails.'));
     }
@@ -334,8 +386,9 @@ export function tryCounterspell(battle, caster, rule, spellLevel, map, random = 
       let cancelled = (spell.castUsage?.itemId ? spell.level : slot) >= spellLevel;
       if (!cancelled) {
         const mod = reactor.ability?.[spell.castingAbility] ?? (Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0);
-        const check = d20(mod, {random, label: 'Counterspell check'});
+        const check = d20(mod, {actor:reactor,random,label:'Counterspell check'});
         addInspiration(reactor, check, random);
+        if (check.total>=10+spellLevel) rerollSuccessfulD20(battle,reactor,check,'checkSuccess',map,random);
         cancelled = check.total >= 10 + spellLevel;
         log(battle, reactor.name + ' Counterspell check — ' + check.breakdown + ' = ' + check.total + ' vs DC ' + (10 + spellLevel) + (cancelled ? ', succeeds.' : ', fails.'));
       }

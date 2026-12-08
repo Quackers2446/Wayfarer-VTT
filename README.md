@@ -150,6 +150,7 @@ The physics check covers every result on all six standard dice, mixed pools, and
 
 - Rules mechanics are grounded in the System Reference Document 5.1 / 5.2. See [dist/assets/srd-attribution.txt](dist/assets/srd-attribution.txt).
 - Bundles third-party libraries: SheetJS ([license](dist/assets/sheetjs-license.txt)) and JSZip ([license](dist/assets/jszip-license.txt)).
+- Interface icons use Intrinsical's D&D 5e Icon Set by David Kor Kian Wei under CC BY-SA 4.0. [Icon credits](dist/assets/tw-dnd/credits.txt) · [License](dist/assets/tw-dnd/LICENSE.txt).
 - Built-in illustrations come from the original 5etools publication references, with no generated artwork. [Artwork sources](dist/assets/artwork-sources.json) records each local data reference, image path, and SHA-256. The build rejects unlisted or modified raster artwork. The supplied release omits image binaries, so the matching source images are fetched once and bundled unchanged.
 - Typography: DM Sans and Playfair Display under the SIL Open Font License.
 

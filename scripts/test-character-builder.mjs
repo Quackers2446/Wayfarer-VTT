@@ -198,3 +198,17 @@ console.log('Prepared spells metadata enrichment, level grouping (tabs), tags, a
 const describedSpell=structuredClone(w24.raw);describedSpell.spells=[{name:'Fireball (A description selected from the source.)',level:3,prepared:true,source:'XPHB'}];
 assert.equal(partyActor(describedSpell).spells.find(spell=>spell.name==='Fireball')?.reference,'xphb|fireball','Source-selected spells with description notes retain the chosen edition in play');
 console.log('Manually added spell source stays accurate when the sheet includes description notes.');
+
+const epicDraft=newBuilderDraft();
+Object.assign(epicDraft,{name:'Level Twenty',classId:'fighter|phb',level:20});
+let epic=complete(epicDraft);
+const spread=['str','dex','con','int','wis','cha'];
+let pick=0;
+for(const info of epic.abilityInfo.filter(i=>i.id.startsWith('asi:'))){
+  const ability=spread[Math.floor(pick++/4)];
+  for(const g of info.groups)epicDraft.allocations[g.id]=ability;
+}
+epic=complete(epicDraft);
+assert.deepEqual(builderProblems(epicDraft,epic),[]);
+assert.equal(partyActor(epic.raw).level,20);
+console.log('Level-20 character creation completes cleanly.');

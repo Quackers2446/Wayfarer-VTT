@@ -2,6 +2,9 @@
 import {spell, dmg, damage, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Silvery Barbs', 1, {source:'SCC',range:60,sight:true,timing:'reaction',duration:60,
+    reactionTrigger:['attackSuccess','save','checkSuccess'],
+    effects:[status({attack:'adv',check:'adv',save:{all:'adv'},ends:{onAttack:true,onCheck:true,onSave:true}})]}),
   spell('Chromatic Orb', 1, {range: 90, attack: 'ranged',
     effects: [damage(dmg('3d8', 'fire', {upcast: '1d8'}))]}),
   spell('Inflict Wounds', 1, {range: 5, attack: 'melee',

@@ -35,6 +35,19 @@ export function captureImpact(battle, actor, details) {
   if (capture?.battle === battle) capture.impacts.push({actor:actor.id,x:actor.x,y:actor.y,creatureSize:creatureSize(actor),...details});
 }
 
+export function captureSave(battle, actor, ability, saved, dc, roll) {
+  if (capture?.battle !== battle || !actor) return;
+  capture.saves.push({
+    actor: actor.id,
+    name: actor.name,
+    side: actor.side,
+    ability,
+    saved: Boolean(saved),
+    dc,
+    ...(roll?.kept != null ? {kept: roll.kept, total: roll.total, modifier: roll.total - roll.kept} : {}),
+  });
+}
+
 function append(battle, actor, event) {
   if (!actor) return;
   const events = battle.actionEvents ??= [...(battle.monsterEvents ?? [])];
@@ -55,7 +68,7 @@ export function withActionEvent(battle, actor, details, run) {
   const healthBefore = new Map(battle.actors.map(actor=>[actor.id,healthState(actor)]));
   // pending holds nested events that finished while this action was open. They flush after
   // the parent so dice/cues stack chronologically (attack → damage → concentration, etc.).
-  const current = {battle,actor,details:{...details},messages:[],rolls:[],impacts:[],pending:[]};
+  const current = {battle,actor,details:{...details},messages:[],rolls:[],impacts:[],saves:[],pending:[]};
   capture = current;
   const flush = (batch) => {
     if (previous?.battle === battle) previous.pending.push(...batch);
@@ -68,7 +81,7 @@ export function withActionEvent(battle, actor, details, run) {
       total:result.total,breakdown:result.breakdown.slice(0,600),
       ...(result.kept != null ? {kept:result.kept,modifier:result.total-result.kept} : {}),
     }));
-    const event = {...current.details,rolls,messages:current.messages.slice(-8).map(message=>message.slice(0,700)),impacts:current.impacts.slice(0,24),healthChanges:battle.actors.flatMap(actor=>{const before=healthBefore.get(actor.id),after=healthState(actor);return before && JSON.stringify(before)!==JSON.stringify(after) ? [{actor:actor.id,name:actor.name,side:actor.side,x:actor.x,y:actor.y,creatureSize:creatureSize(actor),before,after}] : [];})};
+    const event = {...current.details,rolls,messages:current.messages.slice(-8).map(message=>message.slice(0,700)),impacts:current.impacts.slice(0,24),...(current.saves.length ? {saves:current.saves.slice(0,24)} : {}),healthChanges:battle.actors.flatMap(actor=>{const before=healthBefore.get(actor.id),after=healthState(actor);return before && JSON.stringify(before)!==JSON.stringify(after) ? [{actor:actor.id,name:actor.name,side:actor.side,x:actor.x,y:actor.y,creatureSize:creatureSize(actor),before,after}] : [];})};
     flush([{actor, event}, ...current.pending]);
     current.pending.length = 0;
     return result;

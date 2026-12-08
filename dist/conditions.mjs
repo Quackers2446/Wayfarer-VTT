@@ -12,6 +12,10 @@
 export const advantageModes = ['adv', 'dis'];
 export const abilities = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 
+export function putToStartingSleep(battle,actor) {
+  (actor.conditions ??= []).push({name:'Asleep',expires:(battle.elapsed ?? 0)+8*3600,startingSleep:true});
+}
+
 // Mechanical presets.  Keys use the same vocabulary as `status` blocks in spell rules.
 export const conditionTable = {
   Blinded: {summary: 'Attacks against you have advantage; your attacks have disadvantage.', mods: {attack: 'dis', attackedBy: 'adv'}},
@@ -58,6 +62,7 @@ const merge = (target, mods) => {
   if (!mods) return;
   if (mods.incapacitated) target.incapacitated = true;
   if (mods.noReactions) target.noReactions = true;
+  if (mods.noOpportunityAttacks) target.noOpportunityAttacks = true;
   if (mods.speedZero) target.speedZero = true;
   if (mods.autoCritNear) target.autoCritNear = true;
   if (mods.resistAll) target.resistAll = true;
@@ -88,7 +93,7 @@ const merge = (target, mods) => {
 };
 
 export const emptyMods = () => ({
-  incapacitated: false, noReactions: false, speedZero: false, speedBonus: 0, flySpeed: 0, speedMultiplier: 1, acBonus: 0, acBases: [], acBase: 0,
+  incapacitated: false, noReactions: false, noOpportunityAttacks: false, speedZero: false, speedBonus: 0, flySpeed: 0, speedMultiplier: 1, acBonus: 0, acBases: [], acBase: 0,
   autoFail: new Set(), autoCritNear: false, resistAll: false, negateFall: false, extraAction: false, blockMagicMissile: false, maxHpBonus: 0,
   attackAdv: false, attackDis: false, attackedAdv: false, attackedDis: false, checkAdv: false, checkDis: false,
   attackedNearAdv: false, attackedNearDis: false, attackedFarAdv: false, attackedFarDis: false,
@@ -177,6 +182,7 @@ export function conditionSummary(entry) {
   for (const [key, value] of Object.entries(entry.rollModifiers ?? {})) parts.push(value + ' ' + key);
   if (mods.attack) parts.push((mods.attack === 'adv' ? 'advantage' : 'disadvantage') + ' on attacks');
   if (mods.attackedBy) parts.push('attacks against: ' + (mods.attackedBy === 'adv' ? 'advantage' : 'disadvantage'));
+  if (mods.noOpportunityAttacks) parts.push('no opportunity attacks');
   for (const key of ['resist', 'immune', 'vulnerable']) if (mods[key]?.length) parts.push(key + ' ' + mods[key].join('/'));
   return parts.join(', ');
 }

@@ -3,7 +3,7 @@
 // into the hotbar list and calls `resolveAbility` after its own turn and action validation.
 import {
   actorIsUp, addCondition, advanceTime, applyDamage, canSee, canStand, condition, distanceFt, endConcentration, endWildShape, heal, lineClear, log, occupies,
-  recordDamage, removeCondition, rollDice, savingThrow,
+  recordDamage, removeCondition, rollDice, rollStrike, savingThrow,
 } from "./combat.mjs";
 import {afflictionKind} from "./conditions.mjs";
 import {sameParty} from "./parties.mjs";
@@ -15,6 +15,8 @@ import {
 
 import {createHomunculus,homunculusFields,homunculusOf,orderHomunculus} from "./class-companions.mjs";
 import {applyWildShape,eligibleWildShapes} from "./wild-shape.mjs";
+import {bindLoreholdCompanion,hasLoreholdStrike,historyBenefits,loreholdCompanion,loreholdSpirits,
+  orderLoreholdCompanion,restoreLoreholdCompanion,useHistoryWhims} from './lorehold-play.mjs';
 
 export const abilityDefinitions = [
   {id:"rage",name:"Rage",feature:"Rage",timing:"bonus",resource:"rage",cost:1},
@@ -34,6 +36,13 @@ export const abilityDefinitions = [
   {id:"homunculus-create",name:"Infuse Homunculus Servant",feature:"Homunculus Servant",timing:"free",fields:"homunculus-gem",outOfCombat:true},
   {id:"homunculus-order",name:"Command Homunculus",feature:"Homunculus Servant",timing:"bonus",target:"enemy",fields:"homunculus-order"},
   {id:"homunculus-mend",name:"Mend Homunculus",feature:"Homunculus Servant",timing:"free",outOfCombat:true},
+  {id:"lorehold-bind",name:"Bond Ancient Companion",feature:"Ancient Companion",timing:"free",fields:"lorehold-spirit",point:true,outOfCombat:true},
+  {id:"lorehold-order",name:"Command Ancient Companion",feature:"Ancient Companion",timing:"bonus",fields:"lorehold-order",target:"enemy"},
+  {id:"lorehold-light",name:"Command Healer’s Light",feature:"Ancient Companion",timing:"bonus",target:"party"},
+  {id:"lorehold-restore",name:"Restore Ancient Companion",feature:"Ancient Companion",timing:"action",fields:"slot-rank",outOfCombat:true},
+  {id:"lorehold-strike",name:"Lessons of the Past · Weapon strike",feature:"Lessons of the Past",timing:"free",target:"enemy",fields:"lorehold-weapon"},
+  {id:"lorehold-history",name:"History’s Whims",feature:"History’s Whims",timing:"bonus",fields:"lorehold-history"},
+  {id:"lorehold-history-renew",name:"History’s Whims · Choose next benefit",feature:"History’s Whims",timing:"free",fields:"lorehold-history"},
   {id:"turn-undead",name:"Channel Divinity · Turn Undead",feature:"Channel Divinity: Turn Undead",timing:"action",resource:"channelDivinity",cost:1},
 ];
 export const abilityIds = new Set(abilityDefinitions.map(({id}) => id));
@@ -48,6 +57,8 @@ export function abilityVisible(actor,definition) {
   if (definition.id === "homunculus-mend") return actor.spells?.some(spell => /^mending$/i.test(spell.name));
   if (definition.id === "beast-multiattack") return Boolean(actor.wildShape && actor.beastMultiattack?.length);
   if (["end-wild-shape","wild-shape-heal"].includes(definition.id)) return Boolean(actor.wildShape);
+  if (definition.id==="lorehold-light") return actor.loreholdLessons==='Healer';
+  if (definition.id==="lorehold-strike") return actor.loreholdLessons==='Warrior';
   return true;
 }
 
@@ -125,6 +136,22 @@ export function abilityReason(actor,battle,definition,map) {
       if (!actor.homunculusInfusionReady) return "Finish a long rest before applying this infusion.";
       return homunculusFields(actor).length ? "" : "You need a gem or crystal worth at least 100 gp.";
     case "homunculus-order": return homunculusOf(battle,actor) ? "" : "Infuse a Homunculus Servant first.";
+    case "lorehold-bind": return !battle.round && actor.loreholdRestReady ? "" : "Finish a short or long rest first.";
+    case "lorehold-order":
+    case "lorehold-light": return loreholdCompanion(battle,actor) ? "" : "Bond with an Ancient Companion first.";
+    case "lorehold-restore": {
+      const companion=loreholdCompanion(battle,actor);
+      if (!companion || companion.hp===companion.maxHp) return "There is no injured Ancient Companion to restore.";
+      return smiteSlots(actor).length ? "" : "No spell slot remains.";
+    }
+    case "lorehold-strike": return hasLoreholdStrike(battle,actor) ? "" : "Cast a cantrip with your action first.";
+    case "lorehold-history": {
+      if (actor.historyWhims?.expires>(battle.elapsed??0)) return "History’s Whims is already active.";
+      return pool(actor,"historyWhims")?.current>0 || smiteSlots(actor).some(slot=>slot.rank>=4)
+        ? "" : "No use or spell slot of level 4 or higher remains.";
+    }
+    case "lorehold-history-renew": return actor.historyWhims?.expires>(battle.elapsed??0) ?
+      "" : "Activate History’s Whims first.";
     case "homunculus-mend": {
       if (battle.round) return "Mending takes one minute. Finish combat first.";
       const servant = homunculusOf(battle,actor);
@@ -156,8 +183,22 @@ export function abilityFields(actor,battle,definition) {
       ];
     }
     case "slot-rank": {
-      const options = ["divine-smite","wild-shape-heal"].includes(definition.id) ? smiteSlots(actor) : definition.id === "slot-to-points" ? convertibleSlots(actor) : affordableSlots(actor);
-      return [{id:"ability-rank",label:["divine-smite","wild-shape-heal"].includes(definition.id) ? "Spell slot" : definition.id === "slot-to-points" ? "Slot to expend" : "Slot to create",type:"select",options}];
+      const spellSlots=["divine-smite","wild-shape-heal","lorehold-restore"].includes(definition.id);
+      const options=spellSlots ? smiteSlots(actor) : definition.id === "slot-to-points" ? convertibleSlots(actor) : affordableSlots(actor);
+      return [{id:"ability-rank",label:spellSlots ? "Spell slot" : definition.id === "slot-to-points" ? "Slot to expend" : "Slot to create",type:"select",options}];
+    }
+    case "lorehold-spirit": return [{id:"ability-spirit",label:"Spirit",type:"select",options:loreholdSpirits.map(name=>({value:name,label:name}))}];
+    case "lorehold-order": return [{id:"ability-order",label:"Command",type:"select",options:[
+      {value:"strike",label:"Spirit Strike · selected enemy"},{value:"dodge",label:"Dodge"},{value:"disengage",label:"Disengage"},{value:"dash",label:"Dash"},
+    ]}];
+    case "lorehold-weapon": return [{id:"ability-weapon",label:"Weapon",type:"select",options:actor.attacks.map((weapon,index)=>({value:String(index),label:weapon.name}))}];
+    case "lorehold-history": {
+      const renew=definition.id==='lorehold-history-renew';
+      const benefits=historyBenefits.filter(benefit=>!renew || benefit!==actor.historyWhims?.benefit);
+      const fields=[{id:"ability-benefit",label:"Benefit",type:"select",options:benefits.map(benefit=>({value:benefit,label:benefit}))}];
+      if (!renew && !(pool(actor,"historyWhims")?.current>0)) fields.push({id:"ability-rank",label:"Spell slot",
+        type:"select",options:smiteSlots(actor).filter(slot=>slot.rank>=4)});
+      return fields;
     }
     case "homunculus-gem": return [{id:"ability-gem",label:"Gem heart",type:"select",options:homunculusFields(actor)}];
     case "homunculus-order": return [{id:"ability-order",label:"Command",type:"select",options:[
@@ -183,6 +224,10 @@ export function readAbilityOptions(definition,read) {
     case "slot-rank": return {rank:read("ability-rank")};
     case "homunculus-gem": return {gem:read("ability-gem")};
     case "homunculus-order": return {order:read("ability-order")};
+    case "lorehold-spirit": return {spirit:read("ability-spirit")};
+    case "lorehold-order": return {order:read("ability-order")};
+    case "lorehold-weapon": return {weapon:read("ability-weapon")};
+    case "lorehold-history": return {benefit:read("ability-benefit"),rank:read("ability-rank")};
     case "wild-shape": return {form:read("ability-form")};
     case "recovery": return {recover:Object.fromEntries([1,2,3,4,5].map((rank) => [rank,Number(read("ability-recover-"+rank) || 0)]))};
     default: return {};
@@ -380,6 +425,21 @@ export function resolveAbility(battle,actor,definition,options,random) {
     case "points-to-slot": pointsToSlot(battle,actor,options); consume(); break;
     case "homunculus-create": createHomunculus(battle,actor,options.gem,options.map); break;
     case "homunculus-order": orderHomunculus(battle,actor,options.order,options.target); consume(); break;
+    case "lorehold-bind": bindLoreholdCompanion(battle,actor,options.spirit,options.square,options.map); break;
+    case "lorehold-order": orderLoreholdCompanion(battle,actor,options.order,options.target); consume(); break;
+    case "lorehold-light": orderLoreholdCompanion(battle,actor,'light',options.target); consume(); break;
+    case "lorehold-restore": restoreLoreholdCompanion(battle,actor,options.rank,options.map); consume(); break;
+    case "lorehold-strike": {
+      const weapon=actor.attacks[options.weapon];
+      if (!weapon || !options.target) throw Error('Choose a weapon and a target.');
+      rollStrike(battle,actor,options.target,weapon,{map:options.map,loreholdStrike:true},random);
+      break;
+    }
+    case "lorehold-history":
+    case "lorehold-history-renew":
+      useHistoryWhims(battle,actor,options.benefit,options.rank,{renew:definition.id==="lorehold-history-renew"});
+      consume();
+      break;
     case "homunculus-mend": {
       const servant = homunculusOf(battle,actor);
       if (actor.wildShape || !occupies(actor) || !occupies(servant) || distanceFt(actor,servant) > 5 || !lineClear(battle,actor,servant,options.map)) {

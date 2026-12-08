@@ -10,6 +10,8 @@ import {addEnvironmentZone,applyEnvironmentEffects} from './custom-spells.mjs';
 import {doorAdjacentCells,doorWithinReach} from './map-walls.mjs';
 import {cellCenter} from './map-grid.mjs';
 import {regionAt} from './encounters.mjs';
+import {rerollSuccessfulD20} from './reactions.mjs';
+import {loreholdCheck} from './lorehold-play.mjs';
 
 const baseWalls=(battle,map)=>battle.wallData ?? map.wallData;
 const propsFor=(battle,map)=>map ? adventurePropsFor(map,baseWalls(battle,map)) : [];
@@ -67,7 +69,7 @@ export function discoverAdventureProps(battle,map,actor,perception,{active=false
     const skill=prop.discoverySkill ?? 'perception';
     const succeeds=penalty=>{
       if (!active) return skill==='perception' && perception-penalty>=prop.discoveryDC;
-      if (check) return check(skill,skill==='perception' && penalty>0)>=prop.discoveryDC;
+      if (check) return check(skill,skill==='perception' && penalty>0,prop.discoveryDC)>=prop.discoveryDC;
       return skill==='perception' && (penalty && dimCheck ? dimCheck() : perception)>=prop.discoveryDC;
     };
     if (position.wall) {
@@ -141,9 +143,11 @@ function reachableProp(battle,map,actor,id,feet=5) {
   return {prop,delta,position};
 }
 
-function checkProp(battle,actor,skill,dc,random) {
+function checkProp(battle,actor,skill,dc,random,map) {
   const mod=actor.skillBonuses?.[skill] ?? actor.ability?.dex ?? 0;
-  const roll=d20(mod,{random,label:skill+' check'});
+  const lorehold=loreholdCheck(battle,actor,skill);
+  const roll=d20(mod+lorehold.bonus,{actor,advantage:lorehold.advantage,random,label:skill+' check'});
+  if (roll.total>=dc) rerollSuccessfulD20(battle,actor,roll,'checkSuccess',map,random);
   const success=roll.total>=dc;
   log(battle,actor.name+' rolls '+roll.total+' vs DC '+dc+(success ? ' and succeeds.' : ' and fails.'));
   return success;
@@ -164,11 +168,11 @@ export function useAdventureProp(battle,map,actor,id,random=Math.random) {
   return withActionEvent(battle,actor,{action:'Use '+prop.name,kind:position.wall&&!hasItem?'lockpick':position.wall?'door':'ability'},()=>{
     spendObjectAction(battle,actor,'adventure-prop');
     if (position.wall) {
-      if (!hasItem && !checkProp(battle,actor,'sleight of hand',15,random)) return {success:false};
+      if (!hasItem && !checkProp(battle,actor,'sleight of hand',15,random,map)) return {success:false};
       updateProp(battle,map,prop,{state:'closed'});
       battle.wallRevision=(battle.wallRevision ?? 0)+1;
     } else if (prop.kind==='trap') {
-      if (!checkProp(battle,actor,'sleight of hand',prop.disarmDC,random)) return {success:false};
+      if (!checkProp(battle,actor,'sleight of hand',prop.disarmDC,random,map)) return {success:false};
       updateProp(battle,map,prop,{state:'disarmed'});
     } else if (prop.kind==='lever') {
       const usesLeft=(delta.usesLeft ?? prop.uses ?? 1)-1;

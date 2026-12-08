@@ -2,6 +2,7 @@ import {superiorityResource} from "./class-core.mjs";
 import {ruleKey} from "./rules-library.mjs";
 import {choiceValues, preparedCount, prerequisiteProblems, sourceAllowed, sourceProficiencies} from "./class-choice-rules.mjs";
 import {additionalSpellChoices} from "./class-spell-choices.mjs";
+import {loreholdSource} from './lorehold-rules.mjs';
 
 export const UNLIMITED_USES = 99;
 let database = {optionalFeatures:[],feats:[],spells:[]};
@@ -110,6 +111,8 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   const levels = {};
   const tables = {};
   const pools = {};
+  let lorehold;
+  const bonusBookSpells=[];
   const grantSources = (character.creation?.spellSources ?? []).map(source => ({...source,grantLevel:character.level}));
   if(character.creation?.fixedFeats?.length){
     const records=database.feats.filter(f=>character.creation.fixedFeats.includes(idOf(f))).map(f=>{const variant=character.creation.featVariants?.[idOf(f)];return variant?{...f,additionalSpells:f.additionalSpells?.filter(b=>b.name?.toLowerCase().includes(variant))}:f;});
@@ -128,10 +131,12 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     details.push({id:key,name:rules.name,source:rules.source,hitDie:rules.hitDie,level,subclass:subclass?.name,
       subclassId:subclass ? subclassKey(subclass) : "",subclassTitle:rules.subclassTitle ?? "Subclass",
       subclassLevel:Math.min(...(rules.subclasses.flatMap(entry=>entry.featureDetails.map(feature=>feature.level)))),
-      subclasses:rules.subclasses.map((entry) => ({id:subclassKey(entry),name:entry.name,source:entry.source})),
+      subclasses:rules.subclasses.filter(entry=>edition==='2014' || entry.source!==loreholdSource)
+        .map((entry) => ({id:subclassKey(entry),name:entry.name,source:entry.source})),
       tables:tableValues(rules,level)});
     if (!level) continue;
     levels[rules.name] = level;
+    if (subclass?.source===loreholdSource) lorehold={level,ability:rules.spellcastingAbility};
     Object.assign(tables,tableValues(rules,level),subclass ? tableValues(subclass,level) : {});
     const unlocked = (rules.featureDetails ?? []).filter((feature) => feature.level <= level);
     const subFeatures = (subclass?.featureDetails ?? []).filter((feature) => feature.level <= level);
@@ -213,6 +218,10 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     const additional = additionalSpellChoices(character,sourceGrants,edition,database,pb);
     const expandedIds = new Set(additional.expanded.map(idOf));
     const bonusSpellIds = new Set(additional.grants.map(idOf));
+    const grantedBook=new Set(subclass?.grantedSpellbook?.filter(spell=>spell.level<=level).map(spell=>spell.reference));
+    for (const spell of additional.expanded.filter(entry=>grantedBook.has(idOf(entry)))) {
+      bonusBookSpells.push({...spell,prepared:false,castingAbility:rules.spellcastingAbility,grantedBy:subclass.name});
+    }
     const cantrips = (subclass?.cantripProgression ?? rules.cantripProgression)?.[level-1] ?? 0;
     const known = (subclass?.spellsKnownProgression ?? rules.spellsKnownProgression)?.[level-1];
     const catalog = database.spells.filter((spell) => sourceAllowed(spell,edition) &&
@@ -237,7 +246,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     const bookMinimum=rules.spellsKnownProgressionFixed?.slice(0,level).reduce((sum,count)=>sum+count,0);
     let book;
     if(bookMinimum && catalog.length) {
-      const options=catalog.filter(spell=>spell.level>0 && spell.level<=maxRank).map(spell=>({id:idOf(spell),...spell}));
+      const options=catalog.filter(spell=>spell.level>0 && spell.level<=maxRank && !grantedBook.has(idOf(spell))).map(spell=>({id:idOf(spell),...spell}));
       const inferred=character.spells.filter(spell=>spell.level>0).flatMap(spell=>options.find(option=>ruleKey(spell.name.split(" (")[0])===ruleKey(option.name))?.id ?? []);
       book={id:key+"|spellbook",label:rules.name+" spellbook · minimum learned",level,count:bookMinimum,minimum:true,kind:"spellbook",options,inferred:unique(inferred),
         castingAbility:rules.spellcastingAbility};
@@ -247,7 +256,8 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
       const count = preparedCount(subclass ?? {},level,mod) ?? preparedCount(rules,level,mod);
       if (count == null) continue;
       const learned=book && choiceValues(character,book);
-      const options=catalog.filter(spell=>spell.level>0 && spell.level<=maxRank && !bonusSpellIds.has(idOf(spell)) && (!learned || learned.includes(idOf(spell))));
+      const options=catalog.filter(spell=>spell.level>0 && spell.level<=maxRank && !bonusSpellIds.has(idOf(spell)) &&
+        (grantedBook.has(idOf(spell)) || !learned || learned.includes(idOf(spell))));
       choices.push({id:key+"|prepared",label:rules.name+" prepared spells",level,count,kind:"prepared",optional:true,
         castingAbility:subclass?.spellcastingAbility ?? rules.spellcastingAbility,
         options:options.map((entry) => ({id:idOf(entry),...entry})),
@@ -331,6 +341,8 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   if (traitNames.has("Action Surge")) pools.actionSurge = {name:"Action Surge",maximum:levels.Fighter >= 17 ? 2 : 1,rest:"short"};
   if (edition === "2014" && traitNames.has("Wholeness of Body")) pools.wholeness = {name:"Wholeness of Body",maximum:1,rest:"long"};
   if (traitNames.has("Bladesong")) pools.bladesong = {name:"Bladesong",maximum:pb,rest:"long"};
+  if (traitNames.has("War Echoes")) pools.warEchoes={name:"War Echoes",maximum:pb,rest:"long"};
+  if (traitNames.has("History’s Whims")) pools.historyWhims={name:"History’s Whims",maximum:1,rest:"long"};
   // The source gives Rage counts as strings ("2", "Unlimited"); unlimited keeps a large counter so saves and sheet edits stay numeric.
   const rageText = String(tables["Rages"] ?? "").trim();
   const rages = /^unlimited$/i.test(rageText) ? UNLIMITED_USES : Number(rageText);
@@ -361,13 +373,13 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     const die=feature.name.match(/\bd(6|8|10|12)\b/) ?? feature.entries.find(entry=>typeof entry==='string' && /\bd6\b/.test(entry))?.match(/\bd(6)\b/);
     return Number(die?.[1] ?? 6);
   });
-  return {classes:details,needsStartingClass:classes.length>1 && !starting,features:[...features,...validSelected],choices,pools,grantedSpells,spellGrants:grantData.grants,traits:[...traitNames],fixedProficiencies,
+  return {classes:details,needsStartingClass:classes.length>1 && !starting,features:[...features,...validSelected],choices,pools,grantedSpells,spellGrants:[...grantData.grants,...bonusBookSpells],traits:[...traitNames],fixedProficiencies,
     mechanics:{levels,edition,traits:[...traitNames],martialDie:martial?.faces,sneakDice:sneak?.number,
       movement:tables["Unarmored Movement"]?.value ?? 0,swings:extraAttack ? fighterSwings : 1,
       kiDC:Number.isFinite(mod.wis) && Number.isFinite(pb) ? 8+pb+mod.wis : null,
       inspirationDie:Math.max(6,...inspirationDice),featureCosts,
       dedicatedWeapon:dedicated?.options.find(option=>dedicated.selected.includes(option.id))?.name,
-      rageDamage:tables["Rage Damage"],resources:pools,pact:classes.some(({rules}) => rules.casterProgression === "pact")}};
+      ...(lorehold ? {lorehold} : {}),rageDamage:tables["Rage Damage"],resources:pools,pact:classes.some(({rules}) => rules.casterProgression === "pact")}};
 }
 
 export function classChosenSpells(details) {
@@ -379,7 +391,7 @@ export function classChosenSpells(details) {
     if (spell) result.push({name:spell.name,level:spell.level,prepared:true,source:spell.source,grantedByClass:true});
   }
   for (const spell of details.spellGrants ?? []) {
-    result.push({name:spell.name,source:spell.source,level:spell.level,prepared:true,castUsage:spell.castUsage,
+    result.push({name:spell.name,source:spell.source,level:spell.level,prepared:spell.prepared!==false,castUsage:spell.castUsage,
       castingAbility:spell.castingAbility,grantedByClass:true,grantedBy:spell.grantedBy});
   }
   const merged=new Map();

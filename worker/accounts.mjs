@@ -250,9 +250,9 @@ export const accounts=(()=>{
     if(request.method==='PUT'){const input=await jsonBody(request);if(!Number.isSafeInteger(input.revision)||input.revision<0||!validWorkspace(input.workspace))return response({message:'The character library or spell rules are invalid or exceed the 1.5 MB account limit.'},400);const newBuilt=input.workspace.characters.filter(c=>c.creation?.version===1&&c.level>1);
       if(newBuilt.length){
         const stored=await env.DB.prepare('SELECT data FROM account_workspaces WHERE user_id=?').bind(user.id).first();
-        const cap=creationLevelCap(levelFromEarnedXp(await campaignEarnedXp(env,user.id)));
+        const cap=isAdminEmail(env,user.email)?20:creationLevelCap(levelFromEarnedXp(await campaignEarnedXp(env,user.id)));
         const previous=new Set((stored?JSON.parse(stored.data).characters:[]).map(c=>c.id));
-        if(newBuilt.some(c=>!previous.has(c.id)&&(!Number.isInteger(c.level)||c.level>cap)))return response({message:'New characters can start at level '+cap+' or lower.'},400);
+        if(newBuilt.some(c=>!previous.has(c.id)&&(!Number.isInteger(c.level)||c.level<1||c.level>cap)))return response({message:'New characters can start at level '+cap+' or lower.'},400);
       }
       const value={characters:input.workspace.characters,spellRules:input.workspace.spellRules??{},active:input.workspace.active??null,preferredCharacter:preferredId(input.workspace)};const refs=[...new Set(value.characters.map(c=>c.tokenImage).filter(Boolean))];const available=await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=?').bind(user.id).all();if(refs.some(hash=>!available.results.some(row=>row.token_id===hash)))return response({message:'Upload missing character token images before saving the library.'},400);await env.DB.prepare('INSERT INTO account_workspaces(user_id,data,revision,updated_at) VALUES (?,?,0,?) ON CONFLICT(user_id) DO NOTHING').bind(user.id,JSON.stringify(blank()),Date.now()).run();const result=await env.DB.prepare('UPDATE account_workspaces SET data=?,revision=revision+1,updated_at=? WHERE user_id=? AND revision=? RETURNING revision').bind(JSON.stringify(value),Date.now(),user.id,input.revision).first();if(!result)return response({...await workspace(env,user),message:'This account changed on another device.'},409);return response({revision:result.revision});}
    }

@@ -1,9 +1,10 @@
 import {diceTerms, rollDice} from "./combat.mjs";
 import {ruleKey} from "./rules-library.mjs";
 import {normalizeFeature} from "./room-features.mjs";
+import {treasureMention} from "./scene-treasure.mjs";
 
 const creatureTags = /\{@creature\s+([^|}]+)(?:\|([^|}]*))?(?:\|([^}]+))?\}/gi;
-const markerTags = /\{@(item|object|trap|hazard)\s+([^|}]+)(?:\|([^|}]*))?(?:\|([^}]+))?\}/gi;
+const markerTags = /\{@(object|trap|hazard)\s+([^|}]+)(?:\|([^|}]*))?(?:\|([^}]+))?\}/gi;
 const dcTag = /\{@dc\s+(\d+)\}/gi;
 const skillTag = /\{@skill\s+([^}]+)\}/gi;
 const excludedSection = /development|reinforcement|random|wandering|tactics|roleplaying|award|experience points|background|history|further encounters/i;
@@ -12,15 +13,19 @@ const countPattern = new RegExp("\\b(\\d+|" + countWords.join("|") + "|a|an)\\s+
 const conditional = /\b(?:if|unless|once|after|whenever|summons?|reinforcements?|wandering|for example|might|could)\b/i;
 const immediate = /\b(?:occup(?:y|ies|ied)|inhabit\w*|confined|rests?|resting|stationed|stand(?:s|ing)? (?:guard|watch)|guard(?:s|ing)? (?:this|the|here|inside)|live[sd]?|lives?|dwell\w*|lurk\w*|lying|sleep\w*|asleep|wait\w*|hidden among|inside|here|in this (?:room|area|cave|chamber)|are animated|contains?|are trapped|held prisoner|imprisoned|has been praying|prays?|arranged|sit(?:s|ting)?|captive\w*)\b/i;
 const ambushPresence = /\b(?:cling\w*|disguis\w*|camouflag\w*|ambush\w*|hid(?:e|es|den|ing)|wait\w*|lurk\w*|perch\w*|blend\w*|masquerad\w*|appear(?:s|ing)? (?:to be|as)|looks like|posing as)\b/i;
+const disguise = /\b(?:disguis(?:e[ds]?|ing)|masquerad\w*|pos(?:es|ing) as)\b/i;
+const concealment = /\b(?:cling\w*|hidden|hiding|camouflag\w*|waiting to (?:drop|spring|ambush))\b/i;
+const inanimateDisguise = /\b(?:chest|door|floor|furniture|pillar|rug|statue|wall|weapon)\b/i;
+const sleepQualifier = /^Unless (?:awakened|woken)\b[^,]*,\s*/i;
+const personalName = /(?:^|[,:;]\s+)([\p{Lu}][\p{L}'’-]+(?:\s+[\p{Lu}][\p{L}'’-]+){1,3})\s*$/u;
 const neutral = /\b(?:prisoners?|captives?|hostages?|commoners?|noncombatants?|chained|friendly|harmless|neutral|unless provoked|unless attacked|doesn['’]t attack unless)\b/i;
-const container = /\b(?:satchel|chest|cache|coffer|box|locker|sarcophag\w*|pedestal|cupboard|hidden under|hidden behind|hidden in|buried|stash|shelf|shelves|concealed|stored|lying on|lies on)\b/i;
-const carried = /\b(?:wears?|wearing|each carries|carried|has a belt pouch|their pouches|on [a-z]+['’]s person|wields?|armor and weapons)\b/i;
 const secretWords = /\b(?:secret (?:door|doorway|passage|compartment|panel|cache)|hidden (?:door|lever|switch|compartment|cache|alcove)|concealed (?:door|entrance|passage)|false (?:bottom|wall|panel))\b/i;
 const trapWords = /\b(?:pressure plate|tripwire|snare|pit trap|poisoned (?:needle|dart)|trapped|the trap)\b/i;
 
 function *sentences(node, mappedIds, headings = []) {
   if (typeof node === "string") {
-    for (const text of node.match(/(?:\{@[^}]+\}|[^.!?])+[.!?]?/g) ?? []) yield {text:text.trim(), headings};
+    const context=/^\s*\{@b (?:Treasure|Loot)\}/i.test(node) ? [...headings,'Treasure'] : headings;
+    for (const text of node.match(/(?:\{@[^}]+\}|\d\.\d|[^.!?])+[.!?]?/g) ?? []) yield {text:text.trim(), headings:context};
   } else if (Array.isArray(node)) {
     for (const entry of node) yield *sentences(entry,mappedIds,headings);
   } else if (node && typeof node === "object") {
@@ -64,10 +69,11 @@ function parseCheck(text) {
   };
 }
 
-function creatureSpecs(snippet, title) {
+function creatureMentions(snippet, title) {
   const {text,headings} = snippet;
-  const specs = [];
+  const mentions = [];
   const area = headings.join(" ") + " " + title;
+  let previousStartEnd = null;
   for (const match of text.matchAll(creatureTags)) {
     const [tag,name,source,display] = match;
     const before = text.slice(0,match.index);
@@ -75,26 +81,42 @@ function creatureSpecs(snippet, title) {
     const description = before.slice(-95) + " " + after.slice(0,190);
     const paren = inParentheses(before);
     const parenText = paren ? parentheticalContext(text, match.index) : "";
-    // Skip conditional / cross-area. Parenthetical tags only auto-spawn when the inset
-    // itself asserts presence (otherwise they become creature_hint features).
-    if (conditional.test(before) || /^\s*(?:from|in|at)\s+(?:\{@area|(?:area|room)\s+[A-Z]?\d)/i.test(after)) continue;
-    // Ambush / disguised parentheticals become creature_hint features, never starting roster.
-    if (paren && ambushPresence.test(parenText)) continue;
-    if (paren && !immediate.test(parenText)) continue;
     const amount = countBefore(before);
+    const costume = after.match(/^\s*\(([^()]*)\)/);
+    const afterParenthesis = paren ? text.slice(before.lastIndexOf("(")+parenText.length) : after.slice(costume?.[0].length ?? 0);
+    const qualifier = costume?.[1] ?? "";
+    const disguised = disguise.test(qualifier);
+    const concealed = concealment.test(qualifier) || disguised && inanimateDisguise.test(qualifier);
+    const asleep = /^\s*(?:is asleep|sleeps?|is sleeping)\b/i.test(afterParenthesis);
+    const prefix = asleep ? before.replace(sleepQualifier, "") : before;
+    const outsidePresence = asleep || /^\s*(?:stands?|sits?|waits?|rests?|lies|guards?|lives?|is stationed)\b/i.test(afterParenthesis);
+    const person = paren && outsidePresence && prefix.slice(0,prefix.lastIndexOf("(")).match(personalName)?.[1];
+    const tail = previousStartEnd == null ? "" : before.slice(previousStartEnd).replace(/^\s*\([^()]*\)/,"");
+    // A comma or conjunction can extend an already established list of occupants.
+    const sameGroup = !paren && Boolean(amount.count || amount.formula) &&
+      /^\s*(?:,\s*(?:and\s+)?|and\s+)(?:\d+|[a-z-]+)(?:\s+[a-z-]+){0,2}\s*$/i.test(tail);
+    const remote = /^\s*(?:from|in|at)\s+(?:\{@area|(?:area|room)\s+[A-Z]?\d)/i.test(after);
+    const remains = /\b(?:dead|slain)\s+(?:[a-z'-]+\s+){0,2}$/i.test(before) ||
+      /^\s*(?:(?:'s|’s)\s+(?:corpse|remains|bones|skeleton)|(?:is|lies)\s+dead)\b/i.test(afterParenthesis);
     const named = /^[A-Z]/.test(name) && Boolean(source) && !["MM","XMM"].includes(source);
-    const local = immediate.test(description) || (paren && immediate.test(parenText));
-    if (!local || (!amount.count && !amount.formula && (!named || before.length>60 || /\{@creature/.test(before)))) continue;
+    const local = person || sameGroup || (paren ? !ambushPresence.test(parenText) && immediate.test(parenText) : immediate.test(description));
+    const counted = person || amount.count || amount.formula || named && before.length<=60 && !/\{@creature/.test(before);
+    const mention = {index:match.index,name,source:source || "MM"};
+    mentions.push(mention);
+    if (conditional.test(prefix) || remote || remains || concealed || !local || !counted) continue;
+    previousStartEnd=match.index+tag.length;
     const placement = before.slice(-65) + " " + after.split(/\b(?:though|but|while)\b/i)[0].slice(0,145);
     const disarmed = /\b(?:bound|chained|unarmed|imprisoned|prisoner|captive)\b/i.test(placement);
-    specs.push({
-      name,source:source || "MM",count:amount.count ?? 1,formula:amount.formula,
+    mention.starting={
+      name,source:mention.source,count:amount.count ?? 1,formula:amount.formula,
       side:neutral.test(placement) || neutral.test(display ?? name) || /\b(?:prisoners|captives)\b/i.test(area) ? "neutral" : undefined,
       named,disarmed,perPolygon:/\beach (?:of these|of the|room)\b/i.test(description),detail:text,
-      nickname:named && display && !amount.formula && (amount.count ?? 1)===1 ? display : undefined,
-    });
+      nickname:person || (named && display && !amount.formula && (amount.count ?? 1)===1 ? display : undefined),
+      ...(asleep ? {startsAsleep:true} : {}),
+      ...(disguised ? {disguised:true} : {}),
+    };
   }
-  return specs;
+  return mentions;
 }
 
 function markerSpecs(snippet) {
@@ -106,21 +128,18 @@ function markerSpecs(snippet) {
     const after = text.slice(match.index+tag.length);
     if (/\b(?:see|in|at|from)\s+(?:the\s+)?(?:area\s+\w+|\{@area)\b/i.test(before) ||
         /^\s*(?:in|at|from)\s+(?:area\s+|\{@area)/i.test(after)) continue;
-    const treasureSection = headings.some((entry) => /treasure|loot/i.test(entry));
-    if (kind==="item" && (carried.test(text) || (!container.test(text) && !treasureSection))) continue;
-    if (kind !== "item" && !/\b(?:in this room|here|contains?|trap|hazard|room|floor|door|fil(?:l|led)|coats?|cover\w*|stands?|lurks?|locked|sits?|hidden|attack\w*|animatronic|statue|mounted|bolted|set into)\b/i.test(text)) continue;
-    const type = kind==="item" ? "treasure" : kind;
-    const hidden = type==="trap" || /\b(?:hidden|concealed|secret|locked|buried|search)\b/i.test(text+" "+headings.join(" "));
-    const quantity=countBefore(before).count ?? 1;
-    markers.push({type,name:display || name,detail:text,hidden,...(kind==='item'?{items:[{name:display || name,reference:(match[3] || 'DMG').toLowerCase()+'|'+name.toLowerCase(),quantity}]}:{})});
+    if (!/\b(?:in this room|here|contains?|trap|hazard|room|floor|door|fil(?:l|led)|coats?|cover\w*|stands?|lurks?|locked|sits?|hidden|attack\w*|animatronic|statue|mounted|bolted|set into)\b/i.test(text)) continue;
+    const hidden = kind==="trap" || /\b(?:hidden|concealed|secret|locked|buried|search)\b/i.test(text+" "+headings.join(" "));
+    markers.push({type:kind,name:display || name,detail:text,hidden});
   }
   return markers;
 }
 
-function creatureHintFeatures(snippet, regionId) {
+function creatureHintFeatures(snippet, regionId, startingIndexes) {
   const {text, headings} = snippet;
   const features = [];
   for (const match of text.matchAll(creatureTags)) {
+    if (startingIndexes.has(match.index)) continue;
     const [tag, name, source, display] = match;
     const before = text.slice(0, match.index);
     if (!inParentheses(before) && !ambushPresence.test(before.slice(-80) + text.slice(match.index, match.index + 120))) continue;
@@ -220,36 +239,45 @@ function featuresFromMarkers(markers, regionId) {
     items: marker.items,
     lootCurrency: marker.lootCurrency,
     sourceExcerpt: marker.detail,
-    check: marker.hidden ? { skill: marker.type === "trap" ? "perception" : "investigation", dc: 13, inferredDC: true } : undefined,
-    inferredDC: marker.hidden,
+    check: marker.hidden ? marker.check ?? { skill: marker.type === "trap" ? "perception" : "investigation", dc: 13, inferredDC: true } : undefined,
+    inferredDC: marker.hidden && (marker.check?.inferredDC ?? true),
   }, { regionId }));
 }
 
-export function automaticRoom(region, mappedIds) {
+export function automaticRoom(region, mappedIds, {equipment}={}) {
   const creatures = new Map();
   const markers = new Map();
   const featureMap = new Map();
+  const unresolvedCreatures = new Map();
+  const treasure=[];
+  const unresolvedTreasure=[];
+  const treasureText=new Set();
+  const treasureNames=new Map();
   const regionId = region.key ?? region.id;
   for (const snippet of sentences(region.entry?.entries,mappedIds)) {
-    for (const spec of creatureSpecs(snippet,region.entry?.name ?? "")) {
-      const key = ruleKey(spec.name)+"|"+spec.source.toLowerCase();
+    const startingIndexes = new Set();
+    for (const {index,name,source,starting:spec} of creatureMentions(snippet,region.entry?.name ?? "")) {
+      const type = ruleKey(name)+"|"+source.toLowerCase();
+      if (!spec) {
+        unresolvedCreatures.set(type+"|"+snippet.text,{name,source,detail:snippet.text});
+        continue;
+      }
+      startingIndexes.add(index);
+      const key = type+"|"+ruleKey(spec.nickname ?? "");
       const previous = creatures.get(key);
       if (!previous || spec.count>previous.count) creatures.set(key,spec);
     }
-    const treasureSection=snippet.headings.some(heading=>/treasure|loot/i.test(heading));
-    if(treasureSection && !carried.test(snippet.text) && !conditional.test(snippet.text)){
-      const currency={};for(const match of snippet.text.matchAll(/([\d,]+)\s*(cp|sp|ep|gp|pp)\b/gi)){
-        const prefix=snippet.text.slice(Math.max(0,match.index-30),match.index);if(/worth|valued|value|sell|cost|price/i.test(prefix))continue;
-        const unit=match[2].toLowerCase();currency[unit]=(currency[unit]??0)+Number(match[1].replaceAll(',',''));
-      }
-      if(Object.keys(currency).length){const key='coins|'+snippet.text;markers.set(key,{type:'treasure',name:'Coins',detail:snippet.text,items:[],lootCurrency:currency,hidden:/hidden|concealed|locked|buried/i.test(snippet.text)});}
-    }
-    if(treasureSection && !carried.test(snippet.text) && !conditional.test(snippet.text) && !/\{@item/.test(snippet.text)){
-      const valuables=[];
-      for(const match of snippet.text.matchAll(/\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|an)\s+((?:(?:small|large|silver|gold|golden|jeweled|carved|ivory|jade)\s+){0,3}(?:gemstones?|gems?|pearls?|diamonds?|emeralds?|sapphires?|rubies|rings?|necklaces?|bracelets?|combs?|art objects?))\b/gi)){
-        const amount=match[1].toLowerCase(),quantity=Number(amount)||Math.max(1,countWords.indexOf(amount)+1);valuables.push({name:match[2],quantity,notes:snippet.text});
-      }
-      if(valuables.length)markers.set('valuables|'+snippet.text,{type:'treasure',name:'Valuables',detail:snippet.text,items:valuables,hidden:/hidden|concealed|locked|buried/i.test(snippet.text)});
+    const explicit=snippet.headings.some(heading=>/\b(?:treasure|loot)\b/i.test(heading));
+    const {marker:stash,unresolved}=treasureMention(snippet.text,{explicit,equipment});
+    if (unresolved && !unresolvedTreasure.some(entry=>entry.detail===unresolved.detail)) unresolvedTreasure.push(unresolved);
+    if (stash && !treasureText.has(stash.detail)) {
+      treasureText.add(stash.detail);
+      const key=ruleKey(stash.name);
+      const instance=(treasureNames.get(key) ?? 0)+1;
+      treasureNames.set(key,instance);
+      if (instance>1) stash.name+=' '+instance;
+      if (stash.hidden) stash.check=parseCheck(snippet.text) ?? undefined;
+      treasure.push(stash);
     }
     for (const marker of markerSpecs(snippet)) {
       const key = marker.type+"|"+ruleKey(marker.name);
@@ -257,17 +285,19 @@ export function automaticRoom(region, mappedIds) {
       markers.set(key,previous ? {...previous, detail:previous.detail.includes(marker.detail)
         ? previous.detail : previous.detail+" "+marker.detail, hidden:previous.hidden || marker.hidden} : marker);
     }
-    for (const feature of [...creatureHintFeatures(snippet, regionId), ...proseFeatures(snippet, regionId)]) {
+    for (const feature of [...creatureHintFeatures(snippet, regionId, startingIndexes), ...proseFeatures(snippet, regionId)]) {
+      if (feature.kind==='treasure' && (stash || unresolved)) continue;
       const key = feature.kind + "|" + ruleKey(feature.name) + "|" + (feature.sourceExcerpt || feature.truthText).slice(0, 48);
       if (!featureMap.has(key)) featureMap.set(key, feature);
     }
   }
-  const markerList = [...markers.values()];
+  const markerList = [...markers.values(),...treasure];
   for (const feature of featuresFromMarkers(markerList, regionId)) {
     const key = feature.kind + "|" + ruleKey(feature.name);
     if (!featureMap.has(key)) featureMap.set(key, feature);
   }
-  return {creatures:[...creatures.values()],markers:markerList,features:[...featureMap.values()]};
+  return {creatures:[...creatures.values()],unresolvedCreatures:[...unresolvedCreatures.values()],treasure,unresolvedTreasure,
+    markers:markerList,features:[...featureMap.values()]};
 }
 
 /** Deterministic feature extraction for a region (used by populate + offline compiler fallback). */

@@ -655,7 +655,8 @@ export function useRechargeAbility(battle,map,actor,targets,random=Math.random) 
     for (const target of victims) {
       let amount=rolled;
       if (ability.save && ability.dc) {
-        const saved=!autoFailsSave(target,ability.save) && savingThrow(target,ability.save,{battle,random}).total>=ability.dc;
+        const saved=!autoFailsSave(target,ability.save) && savingThrow(target,ability.save,{battle,map,dc:ability.dc,
+          damaging:true,random}).total>=ability.dc;
         log(battle,target.name+(saved ? ' resists ' : ' fails the save against ')+ability.name+'.');
         if (saved) amount=ability.half ? Math.floor(rolled/2) : 0;
       }
@@ -703,7 +704,8 @@ function applyHazardToActor(battle, map, hazard, actor, random) {
     rollDice(String(hazard.damage), {random, label: hazard.name + ' damage'}).total;
   let dealt = amount;
   if (hazard.save && hazard.dc) {
-    const saved = !autoFailsSave(actor,hazard.save) && savingThrow(actor,hazard.save,{battle,random}).total>=hazard.dc;
+    const saved = !autoFailsSave(actor,hazard.save) && savingThrow(actor,hazard.save,{battle,map,dc:hazard.dc,
+      damaging:true,random}).total>=hazard.dc;
     log(battle, actor.name + (saved ? ' resists ' : ' fails the save against ') + hazard.name + '.');
     if (saved) dealt = hazard.half ? Math.floor(dealt / 2) : 0;
   }

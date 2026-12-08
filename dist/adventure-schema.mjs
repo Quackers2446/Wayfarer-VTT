@@ -8,7 +8,7 @@ const shortText = (value,max) => typeof value === 'string' && value.trim().lengt
 const propId = value => typeof value === 'string' && /^[a-z][a-z0-9_-]{0,79}$/.test(value) && value !== 'constructor';
 const sceneId = value => shortText(value,240) && value===value.trim() && !/[\u0000-\u001f\u007f]/.test(value) &&
   !value.split(/[/:|]/).some(part=>part==='..' || part==='prototype' || Object.hasOwn(Object.prototype,part));
-const hookEvents = ['ready','step','approach','actions','use','defeated'];
+const hookEvents = ['ready','step','approach','actions','use','defeated','combatStart'];
 const flagId = value => typeof value === 'string' && /^(?:party-\d{1,3}:)?[a-z][a-z0-9_-]{0,79}$/.test(value) &&
   !value.endsWith(':constructor') && value!=='constructor';
 const flagValue = value => typeof value === 'boolean' || integer(value,-1_000_000,1_000_000);

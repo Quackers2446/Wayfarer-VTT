@@ -1,6 +1,6 @@
-import {isDungeonOpening,PILLAR_AREA,PILLAR_EXIT,RELIEFS_AREA,SLANTED_AREA,UNDERTAKERS_WARNED,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {HARRIA_AREA,isDungeonOpening,PILLAR_AREA,PILLAR_EXIT,RELIEFS_AREA,SLANTED_AREA,UNDERTAKERS_WARNED,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {registerAdventureHandler,writeSceneFlag} from "./adventure-triggers.mjs";
-import {actorIsUp,canSee,canStand,condition,d20,distanceFt,exploreToken,joinInitiative,lineClear,log,makeActor,occupies,placeToken,previewMovement} from "./combat.mjs";
+import {actorIsUp,canSee,canStand,condition,d20,distanceFt,exploreToken,joinInitiative,lineClear,log,makeActor,occupies,placeToken,previewMovement,removeCondition} from "./combat.mjs";
 import {cellCenter,creatureActor,regionAt} from "./encounters.mjs";
 import {engageEnemy} from "./exploration.mjs";
 import {scopedRollRandom} from "./inspiration-roll.mjs";
@@ -8,6 +8,7 @@ import {sameParty} from "./parties.mjs";
 import {cellsNearSpawn} from "./spawn-points.mjs";
 import {passivePerception} from "./surprise.mjs";
 import "./undermountain-grells.mjs";
+import "./undermountain-floor-one.mjs";
 
 export const WATCH_POST_WARNING = "wdmm_worgs_eye_alerted";
 const posts=[{x:51,y:114},{x:55,y:116}];
@@ -131,4 +132,13 @@ function releaseDevourer(battle,map,{target,random}) {
   log(battle,"An intellect devourer slips out of the fallen bugbear.");
 }
 
-registerAdventureHandler("undermountain-sentries",{ready:openingReady,approach:sentryApproach,defeated:releaseDevourer});
+function wakeHarria(battle,map) {
+  const participants=battle.actors.filter(actor=>battle.order.includes(actor.id));
+  const harria=participants.find(actor=>actor.origin===HARRIA_AREA && actor.name==="Harria Valashtar");
+  const sleep=condition(harria,"Asleep");
+  if (!sleep?.startingSleep || !participants.some(actor=>actor.origin===HARRIA_AREA && actor.statName==="Flesh Golem")) return;
+  removeCondition(harria,sleep);
+  log(battle,"The noise of the fight wakes "+harria.name+".");
+}
+
+registerAdventureHandler("undermountain-sentries",{ready:openingReady,approach:sentryApproach,defeated:releaseDevourer,combatStart:wakeHarria});

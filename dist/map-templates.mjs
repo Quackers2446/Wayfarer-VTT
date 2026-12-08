@@ -4,6 +4,7 @@ import { accountRequest, accountState } from "./account-client.mjs";
 import { makeActor, newBattle, placeToken, canStand, keyAt } from "./combat.mjs";
 import { actorCells } from "./actor-space.mjs";
 import { creatureActor } from "./encounters.mjs";
+import { putToStartingSleep } from "./conditions.mjs";
 import { normalizeFeature, markerFromFeature } from "./room-features.mjs";
 import { createSpawnMarker, spawnMarkers } from "./spawn-points.mjs";
 import { normalizeElevation } from "./elevation.mjs";
@@ -110,6 +111,8 @@ function validActorPlacement(entry) {
     (entry.statName == null || (typeof entry.statName === "string" && entry.statName.length <= 120)) &&
     (entry.marker == null || (typeof entry.marker === "string" && entry.marker.length <= 4)) &&
     (entry.chained == null || typeof entry.chained === "boolean") &&
+    (entry.startsAsleep == null || typeof entry.startsAsleep === "boolean") &&
+    (entry.disguised == null || typeof entry.disguised === "boolean") &&
     (entry.studioNotes == null || (typeof entry.studioNotes === "string" && entry.studioNotes.length <= 4000)) &&
     (entry.altitudeFt == null || (Number.isFinite(entry.altitudeFt) && entry.altitudeFt >= 0 && entry.altitudeFt <= 10000)) &&
     (entry.flySpeed == null || (Number.isFinite(entry.flySpeed) && entry.flySpeed >= 0 && entry.flySpeed <= 1000)) &&
@@ -165,6 +168,8 @@ export function normalizeTemplate(raw) {
       ...(a.statName ? { statName: String(a.statName).slice(0, 120) } : {}),
       ...(a.marker ? { marker: String(a.marker).slice(0, 4) } : {}),
       ...(a.chained ? { chained: true } : {}),
+      ...(a.startsAsleep ? { startsAsleep: true } : {}),
+      ...(a.disguised ? { disguised: true } : {}),
       ...(a.studioNotes ? { studioNotes: String(a.studioNotes).slice(0, 4000) } : {}),
       ...(Number.isFinite(a.altitudeFt) && a.altitudeFt > 0 ? { altitudeFt: Number(a.altitudeFt) } : {}),
       ...(a.onDeck ? { onDeck: true } : {}),
@@ -210,6 +215,8 @@ export function captureTemplateFromBattle(battle, { notes = "", artworkId = null
         ...(lookup ? { statName: lookup } : {}),
         ...(a.marker ? { marker: a.marker } : {}),
         ...(a.chained ? { chained: true } : {}),
+        ...(a.conditions?.some(effect=>effect.name === "Asleep" && effect.startingSleep) ? { startsAsleep: true } : {}),
+        ...(a.disguised ? { disguised: true } : {}),
         ...(a.studioNotes || a.notes ? { studioNotes: a.studioNotes || a.notes } : {}),
         ...(Number.isFinite(a.altitudeFt) && a.altitudeFt > 0 ? { altitudeFt: a.altitudeFt } : {}),
         ...(a.onDeck ? { onDeck: true } : {}),
@@ -381,9 +388,9 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
   if (!normalized || !battle || !map) return { applied: false };
   const flags = { actors: false, features: false, spawns: false, walls: false, fog: false, grid: false, elevation: false };
   const wdmm = isDungeonOpening(map);
-  if (wdmm && normalized.wdmmPopulationVersion>=map.roomContentVersion) {
-    flags.wdmmActors=loadActors && normalized.actors!=null;
-    flags.wdmmFeatures=normalized.features!=null;
+  if (wdmm && normalized.wdmmPopulationVersion) {
+    if (loadActors && normalized.actors!=null) flags.wdmmActorVersion=normalized.wdmmPopulationVersion;
+    if (normalized.features!=null) flags.wdmmFeatureVersion=normalized.wdmmPopulationVersion;
   }
 
   if (normalized.grid) {
@@ -541,6 +548,11 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
           if (placement.origin) actor.origin = placement.origin;
           if (placement.marker) actor.marker = placement.marker;
           if (placement.chained) actor.chained = true;
+          if (placement.startsAsleep) putToStartingSleep(battle,actor);
+          if (placement.disguised) {
+            actor.disguised = true;
+            actor.tokenArt = null;
+          }
           if (placement.studioNotes) actor.studioNotes = placement.studioNotes;
           if (Number.isFinite(placement.flySpeed) && placement.flySpeed > 0) actor.flySpeed = placement.flySpeed;
           if (Number.isFinite(placement.altitudeFt) && placement.altitudeFt > 0) actor.altitudeFt = placement.altitudeFt;

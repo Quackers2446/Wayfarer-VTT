@@ -1,15 +1,19 @@
 // node scripts/build-adventure-draft.mjs --module LMoP --map "Cragmaw Hideout" --out draft.json
 // Optional: --data /path/to/5etools --dm dm.webp --player player.webp --overlay draft.png
+// --roster writes starting creatures, treasure, and unresolved mentions without loading map artwork.
 import {mkdir,readFile,readdir,writeFile} from 'node:fs/promises';
 import {createRequire} from 'node:module';
 import {dirname,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {validEncounterDraft} from '../dist/adventure-schema.mjs';
+import {automaticRoom} from '../dist/scene-data.mjs';
+import {treasureEquipment} from '../dist/scene-treasure.mjs';
 
 const {values:args}=parseArgs({options:{
   module:{type:'string'},map:{type:'string'},data:{type:'string'},out:{type:'string'},
   overlay:{type:'string'},dm:{type:'string'},player:{type:'string'},walls:{type:'string'},
+  roster:{type:'boolean'},
 }});
 if (!args.module || !args.map || !args.out) throw Error('Use --module ID --map TITLE --out draft.json.');
 const here=dirname(fileURLToPath(import.meta.url)),workspace=resolve(here,'../..');
@@ -47,6 +51,28 @@ const maps=entries.filter(entry=>entry.imageType==='map' && entry.mapRegions?.le
   [entry.title,entry.href?.path].some(text=>text?.toLowerCase().includes(args.map.toLowerCase())));
 const map=maps.find(entry=>entry.title?.toLowerCase()===args.map.toLowerCase()) ?? (maps.length===1 ? maps[0] : null);
 if (!map) throw Error('Choose one exact DM map title or path.');
+if (args.roster) {
+  const mappedIds=new Set(map.mapRegions.map(region=>region.area));
+  const baseItems=await optionalRead(join(dataRoot,'data','items-base.json'));
+  const equipment=treasureEquipment(baseItems ? JSON.parse(baseItems).baseitem : undefined);
+  const rooms=[...mappedIds].map(id=>{
+    const entry=entries.find(item=>item.id===id && (item.entries || item.entry));
+    if (!entry) throw Error('No source text found for mapped area '+id+'.');
+    const {creatures,unresolvedCreatures,treasure,unresolvedTreasure}=automaticRoom({
+      id,entry:{...entry,entries:entry.entries ?? entry.entry},
+    },mappedIds,{equipment});
+    return {id,name:entry.name,creatures,unresolvedCreatures,treasure,unresolvedTreasure};
+  });
+  const output=resolve(args.out);
+  await mkdir(dirname(output),{recursive:true});
+  await writeFile(output,JSON.stringify({module:args.module,map:map.href.path,rooms},null,2)+'\n');
+  const starting=rooms.filter(room=>room.creatures.length).length;
+  const unresolved=rooms.filter(room=>room.unresolvedCreatures.length).length;
+  const loot=rooms.filter(room=>room.treasure.length).length;
+  const lootReview=rooms.filter(room=>room.unresolvedTreasure.length).length;
+  console.log(`Found starting creatures in ${starting} areas and treasure in ${loot}. Review creature mentions in ${unresolved} areas and treasure in ${lootReview}. Wrote ${output}`);
+  process.exit(0);
+}
 const player=entries.find(entry=>entry.imageType==='mapPlayer' && (entry.mapParent?.id ?? entry.mapParent)===map.id);
 const [dmBytes,playerBytes,wallBytes]=await Promise.all([
   imageBytes(dataRoot,map.href.path,args.dm),imageBytes(dataRoot,player?.href?.path,args.player),

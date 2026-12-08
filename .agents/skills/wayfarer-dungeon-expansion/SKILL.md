@@ -10,7 +10,9 @@ Work in a connected group of rooms with a playable route from the current entran
 ## Read the source
 
 - Read the local `adventure-<module>.json` chapter and its DM map. Match `mapRegions` to source area IDs, including nested rooms, untagged corridors, and areas with multiple polygons. Record exits, clues, doors and triggers, lighting, starting and conditional creatures, and loot. Check DM text and map symbols for features the parser missed.
-- Use `dist/scene-data.mjs`, `dist/scene-populate.mjs`, and the deterministic mode of `scripts/compile-features.mjs` for a draft. Review room placement, DCs, creature variants, counts, and player-facing text against the source.
+- Start with `node scripts/build-adventure-draft.mjs --module WDMM --map "<DM map title or path>" --roster --out /tmp/roster.json`. Review the extracted roster and every `unresolvedCreatures` entry. Count sleeping residents and creatures visible under a disguise. Verify when concealed creatures, reinforcements, and shared rosters appear.
+- Review the same draft’s `treasure` and `unresolvedTreasure` for each room. Check item quantities, coin denominations, appraisal values, and access. Use authored triggers for carried, locked, and puzzle-gated loot.
+- Use `dist/scene-populate.mjs` and the deterministic mode of `scripts/compile-features.mjs` for placement and feature drafts. Review DCs, creature variants, counts, and player-facing text against the source.
 
 ## Build the playable area
 

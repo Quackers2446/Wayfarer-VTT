@@ -1,3 +1,5 @@
+import {icon} from "./icons.mjs";
+
 // Accessible, custom-themed select dropdown controller matching Wayfarer's fantasy parchment aesthetic.
 // Seamlessly prevents jarring OS native picker popups while maintaining native select value and events.
 
@@ -161,7 +163,7 @@ export function openSelectMenu(select) {
       const check = document.createElement('span');
       check.className = 'wayfarer-select-check';
       if (item.selected) {
-        check.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+        check.innerHTML = icon("check", 14);
       }
 
       const label = document.createElement('span');

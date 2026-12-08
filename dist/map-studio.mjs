@@ -3,7 +3,7 @@ import { accountState } from "./account-client.mjs";
 import { escape } from "./format.mjs";
 import { icon } from "./icons.mjs";
 import { createCamera, mapControls, mapHint, mapViewport } from "./map-camera.mjs";
-import { drawGrid, gridPosition, tokenAtPoint } from "./grid-view.mjs";
+import { boardMarkerPaintKey, drawGrid, gridPosition, tokenAtPoint } from "./grid-view.mjs";
 import { createWallEditor } from "./wall-editor.mjs";
 import { newBattle, placeToken, canStand, occupies } from "./combat.mjs";
 import { containsCell } from "./actor-space.mjs";
@@ -357,12 +357,16 @@ export function mountMapStudio(host) {
     if (isGoblinAmbush(forMap)) seedGoblinAmbush(forMap, forBattle);
   }
 
+  const editableCreatures = () => (battle.actors ?? []).filter(actor=>actor.side!=="party" &&
+    (!actor.wdmmEncounter || Number.isInteger(actor.x)));
+
   function boardSummary() {
-    const monsters = (battle.actors ?? []).filter((a) => a.side !== "party").length;
+    const monsters = editableCreatures().length;
+    const scripted = battle.actors.filter(actor=>actor.wdmmEncounter && actor.x==null).length;
     const features = (battle.features ?? []).length;
     const spawns = spawnMarkers(battle).length;
     const walls = (battle.wallData?.walls?.length ?? 0) + (battle.wallData?.doors?.length ?? 0);
-    return `${monsters} monsters · ${features} features · ${spawns} spawns · ${walls} walls/doors`;
+    return `${monsters} monsters${scripted ? ` · ${scripted} in scripted encounters` : ""} · ${features} features · ${spawns} spawns · ${walls} walls/doors`;
   }
 
   async function selectMap(entry) {
@@ -556,7 +560,7 @@ export function mountMapStudio(host) {
       ? Math.min(0.96, Math.max(0, Number(settings.opacity) || 0))
       : 0;
     // Bust background cache when art/markers/fog veil change (veil is baked into the cached layer).
-    const markerKey = markers.map((m) => [m.id, m.x, m.y, m.type, m.kind || "", m.state || "", m.studioHidden ? 1 : 0].join(":")).join("|");
+    const markerKey = markers.map(boardMarkerPaintKey).join("|");
     const backgroundKey = [
       map.key || "map",
       map.offsetX,map.offsetY,map.cellWidth ?? map.size,map.cellHeight ?? map.size,
@@ -767,7 +771,7 @@ export function mountMapStudio(host) {
         <datalist id="studio-monster-list">${(monsterSuggestions ?? []).slice(0, 40).map((m) =>
           `<option value="${escape(m.name)}">${escape(m.source)}</option>`).join("")}</datalist>
         <p class="map-studio-hint">Click empty cells to place. Click a creature to edit name, HP, notes, and more.</p>
-        <div class="map-studio-entity-list">${(battle.actors ?? []).filter((a) => a.side !== "party").map((a) =>
+        <div class="map-studio-entity-list">${editableCreatures().map((a) =>
           `<button type="button" data-select-actor="${escape(a.id)}" aria-pressed="${selected?.id === a.id}">${escape(a.name)} · ${a.x},${a.y}</button>`).join("") || "<p class='map-studio-hint'>No monsters placed.</p>"}</div>
       `;
     }
@@ -910,7 +914,7 @@ export function mountMapStudio(host) {
       `;
     }
     if (tool === "select") {
-      const monsters = (battle.actors ?? []).filter((a) => a.side !== "party");
+      const monsters = editableCreatures();
       const features = (battle.features ?? []).filter((f) => !isKennelHitch(f));
       const descriptions = isDungeonOpening(map) ? map.regions.filter(region=>region.id===region.key) : [];
       const description = descriptions.find(region=>region.id===descriptionArea);
@@ -934,7 +938,7 @@ export function mountMapStudio(host) {
       `;
     }
     const counts = {
-      monsters: (battle.actors ?? []).filter((a) => a.side !== "party").length,
+      monsters: editableCreatures().length,
       spawns: spawnMarkers(battle).length,
       features: (battle.features ?? []).length,
       walls: (battle.wallData?.walls?.length ?? 0) + (battle.wallData?.doors?.length ?? 0),

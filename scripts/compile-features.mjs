@@ -29,7 +29,7 @@ RULES:
 2. SURFACE VS. TRUTH SPLIT:
    - "surfaceText": What players immediately perceive upon entering or looking at the object (player-safe, no spoilers).
    - "truthText": What is revealed upon a successful Search/Investigate check or interaction.
-3. HIDDEN CREATURES: If a monster is disguised, clinging to a ceiling/statue, or waiting in ambush, emit it as kind "creature_hint" with state "hidden" and an onSuccess/onTrigger outcome of "spawn_creature" using the exact {@creature} name.
+3. HIDDEN CREATURES: When a creature's physical presence is concealed (for example, it clings to a ceiling or appears to be furniture), emit a hidden "creature_hint" with a "spawn_creature" outcome using the exact {@creature} name. Omit spawn features for visible residents using a costume or a false identity, and for sleeping residents in plain view.
 4. DCs & SKILLS: Use exact {@dc N} and {@skill X} values when present. If a secret/trap is described without an explicit DC, infer a standard 5e DC (10 easy, 13 moderate, 15 hard) and set "inferredDC": true.
 5. SPARSE ROOMS: If a room has no interactive environmental elements, secrets, traps, or hidden threats, return an empty features array [].
 

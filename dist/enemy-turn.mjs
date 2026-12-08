@@ -5,7 +5,8 @@ import {
   actorIsUp, approachPath, canStand, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, isSpectralSummon, lineClear,
   log, moveLeft, moveToken, occupies, opportunity, resolveOpportunity, rollStrike, speedOf, turnAction,
 } from "./combat.mjs";
-import {ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
+import {companionInitiativeOwner,ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
+import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
 import {overlaps} from './actor-space.mjs';
 import {
@@ -218,7 +219,7 @@ export function runEnemyTurns(battle, map, random = Math.random) {
     const heroes = battle.actors.filter(({id,side}) => side === "party" && battle.order.includes(id));
     // A spectral summon (Spiritual Weapon) cannot be attacked and cannot keep the
     // encounter alive on its own when every real party member is down.
-    if (!heroes.some((actor) => !actor.homunculusOwner && !actor.untargetable && !isSpectralSummon(actor) &&
+    if (!heroes.some((actor) => !companionInitiativeOwner(actor) && !actor.untargetable && !isSpectralSummon(actor) &&
         occupies(actor) && (actorIsUp(actor) || waitingForSave(actor)))) {
       endInitiative(battle);
       const message = heroes.length ? "The party can no longer continue." : "Add a party member to start combat.";
@@ -238,8 +239,9 @@ export function runEnemyTurns(battle, map, random = Math.random) {
     }
     if (!battle.actors.some((actor) => actor.side === "hostile" && !actor.escaped && !actor.surrendered &&
         battle.order.includes(actor.id) && canAct(actor))) break;
-    if (actor?.homunculusOwner) {
-      runHomunculusTurn(battle,map,actor,random);
+    if (companionInitiativeOwner(actor)) {
+      if (actor.loreholdOwner) runLoreholdCompanionTurn(battle,map,actor,random);
+      else runHomunculusTurn(battle,map,actor,random);
       lastEnemy = actor.name;
       if (battle.movement || battle.classReaction) break;
       endTurn(battle,random,actor);

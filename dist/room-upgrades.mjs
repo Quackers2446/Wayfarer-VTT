@@ -5,6 +5,7 @@ import {commitRoomState,normalizeRoomState} from './room-state.mjs';
 import {isDungeonOpening,isLegacyEntryWell,refreshUndermountainRooms,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {populateUndermountainLevel} from "./adventure-library/wdmm/level-1-defaults.mjs";
 import {seedUndermountainSentries} from "./undermountain-opening.mjs";
+import {runAdventureHooks} from "./adventure-triggers.mjs";
 import {exploredCells,hasExplored,rememberCells,saveExplored} from "./fog-memory.mjs";
 import {segKey} from "./map-walls.mjs";
 
@@ -156,6 +157,7 @@ export async function upgradeOpenedRoom(snapshot, write, isCurrent = () => true,
           !state.battle.round && !state.battle.movement && !state.battle.classReaction) {
         const draft=structuredClone(state.battle);
         if (await populateUndermountainLevel(state.currentMap,draft)) {
+          runAdventureHooks('ready',draft,state.currentMap);
           state=commitRoomState(state,state.currentMap,draft,state.alignment);
         }
       }

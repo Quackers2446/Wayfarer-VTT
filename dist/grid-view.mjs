@@ -1,4 +1,5 @@
 import {visibleHazardTelegraphs} from './adventure-triggers.mjs';
+import {dndPaths} from './assets/tw-dnd/paths.mjs';
 import {carriedLights} from "./weapon-effects.mjs";
 import {movingLightBoard,sceneLighting} from './adventure-lighting.mjs';
 import {itemLightPolygon,lightMasks} from "./dynamic-fog.mjs";
@@ -18,6 +19,7 @@ const maxRasterEdge = 4096;
 const maxRasterPixels = 8 * 1024 * 1024;
 const fogTextures = new WeakMap();
 const fogDark = "#101a19";
+const boardIconPaths = new Map();
 
 function isKennelTetherMarker(marker) {
   if (!marker) return false;
@@ -281,7 +283,7 @@ function drawTokenOutline(c,portrait,x,y,size,color,stroke) {
   c.drawImage(rim,x-full/2,y-full/2,full,full);
 }
 
-function drawMovement(c,map,cursor,path,scale,fog) {
+function drawMovement(c,map,cursor,path,scale,fog,showDestinationIcon) {
   const known=cell=>!fog||fog.visible.has(keyAt(cell.x,cell.y))||hasExplored(fog.memory,cell.x,cell.y);
   const unit=Math.min(map.cellWidth??map.size,map.cellHeight??map.size);
   const px=1/Math.max(.01,scale);
@@ -310,11 +312,10 @@ function drawMovement(c,map,cursor,path,scale,fog) {
     for(const square of squares)if(known(square)){
       tile(square,blocked?'#bf74564d':'#a6efc579',blocked?'#edb196':'#bdf7d7');
     }
-    // Footprints glyph centered on the destination (mirrors aim cursors for Use/etc).
-    if(!blocked){
+    if(!blocked && showDestinationIcon){
       const [cx,cy]=cellCenter(map,destination);
       const size=Math.min(unit*.55,Math.max(14,18*px));
-      drawFootprintsGlyph(c,cx,cy-unit*.06,size,'#e8f8ee');
+      drawBoardIcon(c,"movement/walking",cx,cy-unit*.06,size,'#e8f8ee');
     }
     const label=blocked?"Can't move here":cursor?.label;
     if(label){
@@ -333,23 +334,23 @@ function drawMovement(c,map,cursor,path,scale,fog) {
   c.restore();
 }
 
-/** Compact footprints mark for movement hover (24×24 design space). */
-function drawFootprintsGlyph(c,cx,cy,size,color){
+function drawBoardIcon(c, source, x, y, size, color, outlined = false) {
+  let path = boardIconPaths.get(source);
+  if (!path) {
+    path = new Path2D(dndPaths[source]);
+    boardIconPaths.set(source, path);
+  }
   c.save();
-  c.translate(cx-size/2,cy-size/2);
-  c.scale(size/24,size/24);
-  c.strokeStyle=color;
-  c.fillStyle=color;
-  c.lineWidth=1.5;
-  c.lineCap='round';
-  c.lineJoin='round';
-  c.globalAlpha=.95;
-  // Left foot: ball + heel
-  c.beginPath();c.ellipse(8.2,7.2,2.6,3.4,-.15,0,Math.PI*2);c.stroke();
-  c.beginPath();c.ellipse(7.4,14.2,2.2,3.1,-.1,0,Math.PI*2);c.stroke();
-  // Right foot
-  c.beginPath();c.ellipse(16.2,11.2,2.6,3.4,.15,0,Math.PI*2);c.stroke();
-  c.beginPath();c.ellipse(15.4,18.2,2.2,3.1,.1,0,Math.PI*2);c.stroke();
+  c.translate(x - size / 2, y - size / 2);
+  c.scale(size / 100, size / 100);
+  if (outlined) {
+    c.strokeStyle = "#17221e";
+    c.lineWidth = 8;
+    c.lineJoin = "round";
+    c.stroke(path);
+  }
+  c.fillStyle = color;
+  c.fill(path);
   c.restore();
 }
 
@@ -405,21 +406,13 @@ function drawToken(c,map,actor,portrait,highlight,scale) {
     c.strokeStyle = actor.dead ? "#efe6d1" : "#efe6c7";
     c.stroke();
     if (actor.dead) {
-      c.font='700 '+map.size*.30+'px system-ui';c.fillStyle='#eee0c9';c.fillText('☠',bx,by);
+      drawBoardIcon(c, "monster/undead", bx, by, map.size * 0.29, "#eee0c9");
     } else {
       c.font = "700 " + map.size*.19 + "px system-ui";
       c.fillStyle = "#fff9e8";
       c.fillText(actor.marker,bx,by);
     }
   }
-}
-
-/** Stable 0–1 noise from a marker id (keeps speckles still across paints). */
-function featureNoise(id = "", salt = 0) {
-  let h = (2166136261 ^ salt) >>> 0;
-  const text = String(id);
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-  return ((h >>> 0) % 1000) / 1000;
 }
 
 function featureKindOf(marker) {
@@ -438,50 +431,6 @@ function featurePhase(marker) {
   return "revealed";
 }
 
-/** Soft floor bloom — reads as light catching something, not a HUD badge. */
-function drawFloorBloom(c, x, y, radius, color, alpha = 0.35) {
-  const glow = c.createRadialGradient(x, y, radius * 0.12, x, y, radius);
-  const rgb = color.match(/\w\w/g).map((hex) => parseInt(hex, 16));
-  glow.addColorStop(0, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`);
-  glow.addColorStop(0.55, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha * 0.35})`);
-  glow.addColorStop(1, `rgba(${rgb[0]},${rgb[1]},${rgb[2]},0)`);
-  c.fillStyle = glow;
-  c.beginPath();
-  c.arc(x, y, radius, 0, Math.PI * 2);
-  c.fill();
-}
-
-function drawDustMotes(c, map, x, y, id, color, count = 5, spread = 1) {
-  const reach = map.size * 0.28 * spread;
-  for (let i = 0; i < count; i++) {
-    const px = x + (featureNoise(id, 11 + i) - 0.5) * reach * 2;
-    const py = y + (featureNoise(id, 41 + i) - 0.5) * reach * 1.6;
-    const r = map.size * (0.018 + featureNoise(id, 71 + i) * 0.028);
-    c.fillStyle = color;
-    c.beginPath();
-    c.arc(px, py, r, 0, Math.PI * 2);
-    c.fill();
-  }
-}
-
-function drawCrack(c, map, x, y, id, color, weight = 0.02) {
-  c.strokeStyle = color;
-  c.lineWidth = Math.max(1, map.size * weight);
-  c.lineCap = "round";
-  c.lineJoin = "round";
-  c.beginPath();
-  const span = map.size * 0.32;
-  let cx = x - span * 0.7;
-  let cy = y + (featureNoise(id, 3) - 0.5) * span * 0.4;
-  c.moveTo(cx, cy);
-  for (let i = 1; i <= 4; i++) {
-    cx = x - span * 0.7 + (span * 1.4 * i) / 4;
-    cy = y + (featureNoise(id, 3 + i) - 0.5) * span * 0.9;
-    c.lineTo(cx, cy);
-  }
-  c.stroke();
-}
-
 function presentAsOf(marker) {
   if (marker.presentAs) return marker.presentAs;
   const kind = featureKindOf(marker);
@@ -496,195 +445,91 @@ function presentAsOf(marker) {
   return "prop";
 }
 
-function drawTreasureChest(c, x, y, s, spent) {
-  const w = s * 0.3, h = s * 0.18;
-  c.fillStyle = spent ? "#4a3a2888" : "#6b4a28";
-  c.strokeStyle = spent ? "#8a7a5a88" : "#e2c27a";
-  c.lineWidth = Math.max(1, s * 0.02);
-  c.beginPath();
-  c.roundRect(x - w / 2, y - h * 0.1, w, h, s * 0.03);
-  c.fill();
-  c.stroke();
-  if (!spent) {
-    c.beginPath();
-    c.moveTo(x - w / 2, y + h * 0.08);
-    c.quadraticCurveTo(x, y - h * 0.55, x + w / 2, y + h * 0.08);
-    c.strokeStyle = "#f0d48a";
-    c.stroke();
-    c.fillStyle = "#e8b348";
-    c.beginPath();
-    c.arc(x, y + h * 0.28, s * 0.035, 0, Math.PI * 2);
-    c.fill();
-  }
+const featureIcons = {
+  creature_hint: "game/monster",
+  destructible: "weapon/hammer",
+  hazard: "game/hazard",
+  inspection: "util/search",
+  lever: "util/cog",
+  lore: "entity/book",
+  mechanism: "util/cog",
+  secret: "game/lock",
+  trap: "game/trap",
+  treasure: "entity/loot",
+};
+
+function featureMarkerVisible(marker, present, phase) {
+  if (marker.studioHidden) return true;
+  if (present === "none" || phase === "hidden") return false;
+  return present !== "trapMark" || ["revealed", "triggered", "resolved"].includes(phase);
 }
 
-function drawTreasureBag(c, x, y, s, spent) {
-  c.fillStyle = spent ? "#5a4a3888" : "#7a5a38";
-  c.strokeStyle = spent ? "#a0907088" : "#e2c27a";
-  c.lineWidth = Math.max(1, s * 0.018);
-  c.beginPath();
-  c.moveTo(x - s * 0.12, y + s * 0.02);
-  c.quadraticCurveTo(x - s * 0.14, y - s * 0.12, x, y - s * 0.16);
-  c.quadraticCurveTo(x + s * 0.14, y - s * 0.12, x + s * 0.12, y + s * 0.02);
-  c.quadraticCurveTo(x, y + s * 0.1, x - s * 0.12, y + s * 0.02);
-  c.closePath();
-  c.fill();
-  c.stroke();
-  c.strokeStyle = spent ? "#8a7a5a66" : "#c4a35a";
-  c.beginPath();
-  c.moveTo(x, y - s * 0.16);
-  c.lineTo(x, y - s * 0.22);
-  c.stroke();
+export function boardMarkerPaintKey(marker) {
+  return [
+    marker.id, marker.x, marker.y, marker.type, featureKindOf(marker), marker.adventureKind,
+    presentAsOf(marker), featurePhase(marker), marker.looted ? 1 : 0, marker.studioHidden ? 1 : 0,
+    marker.type === "spawn" || marker.studioHidden ? marker.name : "",
+  ].join(":");
 }
 
-function drawTrapMark(c, x, y, s, spent) {
-  const arm = s * 0.28;
-  c.strokeStyle = spent ? "#c0392bcc" : "#e74c3c";
-  c.lineWidth = Math.max(2.2, s * 0.055);
-  c.lineCap = "round";
-  c.beginPath();
-  c.moveTo(x - arm, y - arm);
-  c.lineTo(x + arm, y + arm);
-  c.moveTo(x + arm, y - arm);
-  c.lineTo(x - arm, y + arm);
-  c.stroke();
+function drawMarkerLabel(c, x, y, size, text, color) {
+  c.font = "600 " + Math.max(8, size * 0.16) + "px system-ui";
+  c.fillStyle = color;
+  c.textAlign = "center";
+  c.textBaseline = "top";
+  c.fillText(text, x, y + size * 0.22);
 }
 
-/** Map Studio only — features with presentAs "none" (stairs, well, etc.). */
-function drawStudioHiddenMark(c, x, y, s, label) {
-  const r = s * 0.2;
+function drawStudioHiddenMark(c, x, y, size, source, label) {
+  const radius = size * 0.2;
   c.strokeStyle = "#9ec5ff";
-  c.fillStyle = "#3a5a8888";
-  c.lineWidth = Math.max(1.2, s * 0.028);
-  c.setLineDash([Math.max(2, s * 0.05), Math.max(2, s * 0.04)]);
+  c.fillStyle = "#263b51";
+  c.lineWidth = Math.max(1.2, size * 0.025);
+  c.setLineDash([Math.max(2, size * 0.05), Math.max(2, size * 0.04)]);
   c.beginPath();
-  c.arc(x, y, r, 0, Math.PI * 2);
+  c.arc(x, y, radius, 0, Math.PI * 2);
   c.fill();
   c.stroke();
   c.setLineDash([]);
-  c.fillStyle = "#d7e8ff";
-  c.font = "600 " + Math.max(8, s * 0.14) + "px system-ui";
-  c.textAlign = "center";
-  c.textBaseline = "middle";
-  const text = String(label || "·").slice(0, 10);
-  c.fillText(text, x, y);
+  drawBoardIcon(c, source, x, y, size * 0.23, "#d7e8ff");
+  drawMarkerLabel(c, x, y, size, label.slice(0, 10), "#d7e8ff");
 }
 
-function drawProp(c, x, y, s, spent, kind) {
-  if (kind === "mechanism") {
-    const post = s * 0.07;
-    c.fillStyle = "#3a4048";
-    c.strokeStyle = "#c5cdd8";
-    c.lineWidth = Math.max(1, s * 0.018);
-    c.beginPath();
-    c.roundRect(x - post * 0.45, y - post * 1.1, post * 0.9, post * 2.2, post * 0.2);
-    c.fill();
-    c.stroke();
-    c.strokeStyle = spent ? "#8a9098" : "#d7dde8";
-    c.lineWidth = Math.max(1.2, s * 0.03);
-    c.lineCap = "round";
-    c.beginPath();
-    c.moveTo(x, y - post * 0.5);
-    c.lineTo(x + (spent ? -post * 1.4 : post * 1.5), y - post * (spent ? 0.1 : 1.1));
-    c.stroke();
-    c.fillStyle = "#e8d7a8";
-    c.beginPath();
-    c.arc(x + (spent ? -post * 1.4 : post * 1.5), y - post * (spent ? 0.1 : 1.1), post * 0.35, 0, Math.PI * 2);
-    c.fill();
-    return;
-  }
-  // Generic interactable / board / crate prop
-  const w = s * 0.22, h = s * 0.24;
-  c.fillStyle = spent ? "#3a455088" : "#3a4a58cc";
-  c.strokeStyle = spent ? "#8a9aa888" : "#c5d4e0";
-  c.lineWidth = Math.max(1, s * 0.018);
-  c.beginPath();
-  c.moveTo(x - w * 0.35, y - h * 0.35);
-  c.lineTo(x + w * 0.35, y - h * 0.35);
-  c.lineTo(x + w * 0.45, y + h * 0.45);
-  c.lineTo(x - w * 0.45, y + h * 0.45);
-  c.closePath();
-  c.fill();
-  c.stroke();
-}
-
-/**
- * Board discovery props: chest/bag treasure, trap red X, interactable props.
- * No floor blooms — area lore uses proximity toasts instead.
- */
 function drawWorldFeature(c, map, marker) {
   const [x, y] = cellCenter(map, marker);
-  const kind = featureKindOf(marker);
-  const phase = featurePhase(marker);
-  const hinted = phase === "hinted" || marker.type === "hint";
-  const spent = phase === "triggered" || phase === "resolved" || marker.looted;
-  const known = phase === "revealed" || phase === "triggered" || phase === "resolved" || marker.studioHidden;
-  const s = map.size;
-  c.save();
-
+  const size = map.size;
   if (marker.type === "spawn") {
-    c.strokeStyle = "#8fd6a8";
-    c.lineWidth = Math.max(1.2, s * 0.028);
-    c.globalAlpha = 0.85;
-    c.beginPath();
-    c.ellipse(x, y + s * 0.02, s * 0.22, s * 0.14, 0, 0, Math.PI * 2);
-    c.stroke();
-    if (marker.name) {
-      c.font = "600 " + s * 0.16 + "px system-ui";
-      c.fillStyle = "#d9ffe6";
-      c.textAlign = "center";
-      c.textBaseline = "top";
-      c.fillText(marker.name, x, y + s * 0.22);
-    }
+    c.save();
+    drawBoardIcon(c, "entity/location", x, y, size * 0.3, "#9ce4b5", true);
+    if (marker.name) drawMarkerLabel(c, x, y, size, marker.name, "#d9ffe6");
     c.restore();
     return;
   }
 
   const present = presentAsOf(marker);
+  const phase = featurePhase(marker);
+  if (!featureMarkerVisible(marker, present, phase)) return;
+
+  const kind = marker.adventureKind ?? featureKindOf(marker);
+  const hinted = phase === "hinted" || marker.type === "hint";
+  const spent = phase === "triggered" || phase === "resolved" || marker.looted;
+  const source = Object.hasOwn(featureIcons, kind) ? featureIcons[kind] : "entity/object";
+  c.save();
   if (present === "none") {
-    // Play: invisible. Map Studio sets studioHidden so authors can see/move these.
-    if (!marker.studioHidden) {
-      c.restore();
-      return;
-    }
     c.globalAlpha = 0.75;
-    drawStudioHiddenMark(c, x, y, s, marker.name || kind);
-    c.restore();
-    return;
-  }
-
-  if (present === "trapMark") {
-    // Hidden/hinted traps stay invisible until revealed or sprung.
-    if (!(known || phase === "triggered") && !marker.studioHidden) {
-      c.restore();
-      return;
-    }
+    drawStudioHiddenMark(c, x, y, size, source, String(marker.name || kind));
+  } else if (present === "trapMark") {
     c.globalAlpha = spent ? 0.55 : 1;
-    drawTrapMark(c, x, y, s, spent);
-    c.restore();
-    return;
-  }
-
-  if (present === "chest" || present === "bag") {
-    // Invisible until noticed or revealed (Map Studio forces known via studioHidden).
-    if (phase === "hidden" && !marker.studioHidden) {
-      c.restore();
-      return;
-    }
+    drawBoardIcon(c, kind === "hazard" ? "game/hazard" : "game/trap", x, y, size * 0.36, "#ff9f8a", true);
+  } else if (present === "bag" || present === "chest") {
     c.globalAlpha = hinted ? 0.55 : spent ? 0.45 : 1;
-    if (present === "bag") drawTreasureBag(c, x, y, s, spent);
-    else drawTreasureChest(c, x, y, s, spent);
-    c.restore();
-    return;
+    drawBoardIcon(c, present === "bag" ? "entity/pack" : "entity/loot", x, y, size * 0.3, "#f4d689", true);
+  } else {
+    c.globalAlpha = hinted ? 0.6 : spent ? 0.45 : 1;
+    const glyph = hinted && !marker.studioHidden ? "entity/object" : source;
+    const color = kind === "trap" || kind === "hazard" ? "#ff9f8a" : "#d8e7f1";
+    drawBoardIcon(c, glyph, x, y, size * 0.29, color, true);
   }
-
-  // prop
-  if (phase === "hidden" && !marker.studioHidden) {
-    c.restore();
-    return;
-  }
-  c.globalAlpha = hinted ? 0.6 : spent ? 0.45 : 1;
-  drawProp(c, x, y, s, spent, kind);
   c.restore();
 }
 
@@ -699,10 +544,7 @@ export function featureAtPoint(map, markers, px, py) {
     if (!Number.isInteger(marker.x) || !Number.isInteger(marker.y)) continue;
     if (marker.type === "spawn") continue;
     const present = presentAsOf(marker);
-    if (present === "none" && !marker.studioHidden) continue;
-    const phase = featurePhase(marker);
-    if (present === "trapMark" && phase !== "revealed" && phase !== "triggered" && phase !== "resolved" && !marker.studioHidden) continue;
-    if ((present === "chest" || present === "bag" || present === "prop") && phase === "hidden" && !marker.studioHidden) continue;
+    if (!featureMarkerVisible(marker, present, featurePhase(marker))) continue;
     const [cx, cy] = cellCenter(map, marker);
     const dist = Math.hypot(px - cx, py - cy);
     const reach = map.size * (present === "trapMark" ? 0.42 : present === "none" ? 0.4 : 0.36);
@@ -1013,7 +855,10 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   }
   const transients=tacticalOverlay?.frame(tacticalSight);
   drawAllyAims(c,map,transients?.ghosts,tokens);
-  if(path?.length || cursor?.movement&&!hovered&&!overToken)drawMovement(c,map,cursor,path,scale,fog);
+  if (path?.length || cursor?.movement && !hovered && !overToken) {
+    const hoveringFeature = typeof hovered === "string" && hovered.startsWith("feature:");
+    drawMovement(c, map, cursor, path, scale, fog, !hoveringFeature);
+  }
   drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog);
   if (showDoorHints && !wallEditor && !showWalls) {
     drawVisibleDoorHints(c,map,battle,fog,scale,{left,top,right:left+width,bottom:top+height});

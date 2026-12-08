@@ -5,6 +5,7 @@ import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.m
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
 import {applySpellGrantEdits, storedSpellRows} from "./character-spells.mjs";
 import {applySpellChoices, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
+import {loreholdSource,withLoreholdSubclasses} from './lorehold-rules.mjs';
 import {abilityModifiers, attackContext, proficiencyFor, scaleAttack} from "./attack-scaling.mjs";
 import {ruleKey} from "./rules-library.mjs";
 
@@ -43,7 +44,7 @@ export function loadCharacterRules() {
   return loading ??= fetch("character-rules.json").then((response) => {
     if (!response.ok) throw new Error("Character rules unavailable.");
     return response.json();
-  }).then((data) => {
+  }).then(withLoreholdSubclasses).then((data) => {
     const {species,backgrounds,classes} = data;
     library = {species:index(species),backgrounds:index(backgrounds),classes:index(classes)};
     loadFeatureData(data);
@@ -72,6 +73,7 @@ function editionOf(value) {
 
 function parseClasses(character, edition) {
   const parts = String(character.characterClass ?? "").split(/\s*[/+|,]\s*|\s+and\s+/i).filter(Boolean);
+  let lorehold=false;
   return parts.map((part) => {
     const name = normalize(part);
     const options = [...library.classes.entries()].filter(([key]) => ` ${name} `.includes(` ${key} `));
@@ -81,13 +83,17 @@ function parseClasses(character, edition) {
     if (!rules) return null;
     const selectedSubclass = character.sheetEdits?.subclasses?.[classKey(rules)];
     const hasSubclassChoice=Object.hasOwn(character.sheetEdits?.subclasses ?? {},classKey(rules));
-    const subclass = rules.subclasses.find((entry) => hasSubclassChoice ? subclassKey(entry) === selectedSubclass : [entry.name,entry.shortName].some((value) => {
+    let subclass = rules.subclasses.find((entry) => hasSubclassChoice ? subclassKey(entry) === selectedSubclass : [entry.name,entry.shortName].some((value) => {
         const key = normalize(value);
         return key.length > 2 && ` ${name} `.includes(` ${key} `);
     }));
     const explicit = Number(name.match(/(?:^| )(\d+)(?: [a-z][a-z\d]+)?$/)?.[1]);
     const chosenLevel = character.sheetEdits?.classLevels?.[classKey(rules)];
     const level = chosenLevel ?? (parts.length === 1 && levelNumber(character.level) ? character.level : levelNumber(explicit) ? explicit : null);
+    if (subclass?.source===loreholdSource) {
+      if (edition!=='2014' || lorehold || !(level>=subclass.featureDetails[0].level)) subclass=undefined;
+      else lorehold=true;
+    }
     return {rules,subclass,level};
   });
 }

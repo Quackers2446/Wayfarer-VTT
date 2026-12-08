@@ -3,7 +3,8 @@ import {keyAt, occupies, placeToken, canStand} from "./combat.mjs";
 import {authoredRoster, creatureActor, regionAt, regionCells, cellCenter} from "./encounters.mjs";
 import {mapFloor} from "./map-walls.mjs";
 import {automaticRoom, startingCount} from "./scene-data.mjs";
-import {ruleKey} from "./rules-library.mjs";
+import {treasureEquipment} from "./scene-treasure.mjs";
+import {readArchive, ruleKey} from "./rules-library.mjs";
 import {authoredFeatureOverrides} from "./feature-overrides.mjs";
 import {
   markerFromFeature,
@@ -86,7 +87,7 @@ function alreadyPresent(battle, map, region, record) {
     const actorName = ruleKey(actor.name.replace(/\s\d+$/, ""));
     return existingRoom === areaKey(region) && (!actor.source || actor.source.toLowerCase() === source) &&
       (record.nickname ? actorName === names[1] : names.includes(ruleKey(actor.statName ?? actorName)) &&
-        (!actor.statName || actorName === names[0] || !actorName));
+        (!actor.statName || actorName === names[0] || !actorName || record.disguised && actor.disguised));
   }).length;
 }
 
@@ -112,11 +113,14 @@ export async function populateScene(map, battle, random = Math.random) {
 
   const mappedIds = new Set(map.regions.map(({id}) => id));
   const facts = new Map();
-  const compiledBundle = fromTemplate.features ? null : await loadCompiledFeatures(map.module);
+  const [compiledBundle, baseItems] = fromTemplate.features ? [] : await Promise.all([
+    loadCompiledFeatures(map.module), readArchive("items-base.json").catch(()=>null),
+  ]);
+  const equipment = treasureEquipment(baseItems?.baseitem);
   const compiled = compiledForMap(compiledBundle, map);
   const overrides = fromTemplate.features ? [] : authoredFeatureOverrides(map.module, map);
   const plans = map.regions.map((region) => {
-    if (!facts.has(region.id)) facts.set(region.id,automaticRoom(region,mappedIds));
+    if (!facts.has(region.id)) facts.set(region.id,automaticRoom(region,mappedIds,{equipment}));
     const result = facts.get(region.id);
     const first = areaKey(region) === region.id;
     const special = map.module === "LMoP" && map.id === "1ab" && region.id === "029"
@@ -170,7 +174,7 @@ export async function populateScene(map, battle, random = Math.random) {
         }
         for (let index=count-needed; index<count; index++) {
           const actor = structuredClone(base);
-          const nickname = record.nickname ?? base.statName ?? base.name;
+          const nickname = record.nickname ?? (record.disguised ? "Figure" : base.statName ?? base.name);
           actor.id = "scene:"+areaKey(plan.region)+":"+recordKey(record)+":"+(record.nickname ?? "")+":"+index;
           actor.name = count>1 ? nickname+" "+(index+1) : nickname;
           actor.marker = count>1 ? String(index+1) : undefined;
@@ -179,6 +183,10 @@ export async function populateScene(map, battle, random = Math.random) {
           actor.maxHp = record.hp ?? base.maxHp;
           actor.hp = record.currentHp ?? actor.maxHp;
           actor.attacks = record.disarmed ? [] : base.attacks;
+          if (record.disguised) {
+            actor.disguised = true;
+            actor.tokenArt = null;
+          }
           actors.push(actor);
         }
       }
@@ -187,7 +195,7 @@ export async function populateScene(map, battle, random = Math.random) {
       region: plan.region,
       actors,
       markers,
-      features: fromTemplate.features ? [] : (featuresByRegion.get(areaKey(plan.region)) ?? featuresByRegion.get(plan.region.id) ?? []),
+      features: fromTemplate.features ? [] : (featuresByRegion.get(areaKey(plan.region)) ?? []),
     });
   }
 

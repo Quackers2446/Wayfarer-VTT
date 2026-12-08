@@ -25,15 +25,17 @@ import {awardDefeatXP} from "./encounter-rewards.mjs";
 import {crossesMapWall, jumpFallHeight, jumpLandAltitude, mapFloor, mapLineClear, mapWalls} from "./map-walls.mjs";
 import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {tokenSize,sizeRank,actorCells,containsCell,overlaps,spaceDistance,touchesArea,creatureSize} from './actor-space.mjs';
-import {captureImpact, captureMessage, captureRoll, recordAction, withActionEvent} from "./action-events.mjs";
+import {captureImpact, captureMessage, captureRoll, captureSave, recordAction, withActionEvent} from "./action-events.mjs";
 import {afflictionKind, modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, endStatuses, syncStatusHp, conditionTable} from "./conditions.mjs";
-import {fireReactions} from "./reactions.mjs";
+import {fireReactions,rerollSuccessfulD20,silveryBarbsRef} from "./reactions.mjs";
 import {forcedMove} from "./forced-movement.mjs";
 import {RECKLESS, brutalCriticalDice, hasClassTrait, isRaging, rageDamageBonus, rageEntry, rageLapses, recklessEntry, usesStrength, weaponDieFaces, maneuverDC, superiorityFaces, weaponManeuvers, astralBodyActive, awakenedAstral, isAstralArm} from "./class-core.mjs";
 import {dismissSummons, pruneDismissed} from "./summons.mjs";
 import {expireWildShapeAid,revertWildShape,wildShapeCastReason} from "./wild-shape.mjs";
 import {isCombatFoe,isPvpCombat,sameParty} from "./parties.mjs";
-import {channelMagicOrigin,deliverChannelMagic,dismissHomunculiOnDeath,evasionApplies,ownInitiativeAlly} from "./class-companions.mjs";
+import {channelMagicOrigin,companionInitiativeOwner,deliverChannelMagic,dismissHomunculiOnDeath,evasionApplies,ownInitiativeAlly} from "./class-companions.mjs";
+import {dismissLoreholdCompanion,hasLoreholdStrike,loreholdHealing,loreholdSageDamage,loreholdSaveBonus,
+  markLoreholdCantrip,tryWarEchoes,withLoreholdSpellRank} from './lorehold-play.mjs';
 import {empoweredRerolls,prepareMetamagic,spendMetamagic,spendSeekingSpell} from "./metamagic.mjs";
 import {scaledTargets} from "./spell-scaling.mjs";
 import {
@@ -104,15 +106,19 @@ export function rollDice(expression, {doubleDice = false, random = Math.random, 
   return result;
 }
 
-export function d20(modifier, {advantage = false, disadvantage = false, random = Math.random, label = "D20 roll", abilityFloor = 0} = {}) {
+export function d20(modifier, {advantage = false, disadvantage = false, random = Math.random, label = "D20 roll", abilityFloor = 0, actor} = {}) {
   if (!Number.isFinite(modifier)) error("Enter a numeric roll modifier.");
+  if (actor?.conditions?.some(entry=>entry.spell===silveryBarbsRef)) {
+    advantage=true;
+    actor.conditions=actor.conditions.filter(entry=>entry.spell!==silveryBarbsRef);
+  }
   const rolls = Array.from({length:advantage === disadvantage ? 1 : 2}, () => rollDice("d20", {random,capture:false}).total);
   const kept = advantage && !disadvantage ? Math.max(...rolls) : Math.min(...rolls);
   const bonus = modifier >= 0 ? " + " + modifier : " − " + Math.abs(modifier);
   const raised=Math.max(abilityFloor,kept);
   const result = {kept, total:raised+modifier, breakdown:rolls.join("/") + bonus +
     (raised>kept ? " + "+(raised-kept)+" Reliable Talent" : "")};
-  Object.defineProperty(result,"dice",{value:{rolls,preferHigher:advantage && !disadvantage}});
+  Object.defineProperty(result,"dice",{value:{rolls,preferHigher:advantage && !disadvantage,abilityFloor}});
   let used = false;
   const dice = rolls.map((value) => {
     const discarded = value !== kept || used;
@@ -320,6 +326,8 @@ export function addCondition(battle,actor,name,duration,properties = {}) {
   if (incapacitated(actor)) {
     clearAstralForm(actor);
     delete actor.bladesong;
+    delete actor.historyWhims;
+    removeCondition(actor,condition(actor,'History’s Whims'));
     endConcentration(battle,actor);
   }
 }
@@ -399,7 +407,7 @@ export function repeatConditionSaves(battle,actor,when,random = Math.random) {
   for (const effect of [...(actor.conditions ?? [])]) {
     if (!effect.repeatSave || (effect.repeatWhen ?? "end") !== when || !actorIsUp(actor)) continue;
     const passed = withActionEvent(battle,actor,{action:effect.name+" saving throw",kind:"save"},() => {
-      const save = savingThrow(actor,effect.repeatSave,{battle,random});
+      const save = savingThrow(actor,effect.repeatSave,{battle,dc:effect.dc,random});
       const passed = save.total >= effect.dc;
       log(battle,actor.name + " repeats the save against " + effect.name + " — " + save.total + " vs DC " +
         effect.dc + (passed ? ", succeeds." : ", fails."));
@@ -446,7 +454,7 @@ function resetTurn(battle,random = Math.random) {
 /** Feral Instinct: advantage on initiative. Superior Inspiration: a Bard with no Bardic Inspiration left regains one die. */
 function rollInitiative(battle,actor,random) {
   const initiative = actor.initiative+(hasClassTrait(actor,"Rakish Audacity") ? actor.ability.cha ?? 0 : 0);
-  const roll = d20(initiative,{advantage:hasClassTrait(actor,"Feral Instinct"),random,label:"Initiative"});
+  const roll = d20(initiative,{actor,advantage:hasClassTrait(actor,"Feral Instinct"),random,label:"Initiative"});
   const superiority = actor.resources?.["superiority-dice"];
   if (superiority?.current === 0 && hasClassTrait(actor,"Relentless")) {
     superiority.current = 1;
@@ -464,35 +472,40 @@ export function startInitiative(battle, random = Math.random, participantIds = n
   bindAdventureBoard(battle,map);
   if (battle.round) error("Initiative is already running.");
   const ready = battle.actors.filter((actor) => occupies(actor) && actor.side !== "neutral" &&
-    !actor.surrendered && (!participantIds || participantIds.has(actor.id)));
+    !actor.surrendered && (!participantIds || participantIds.has(actor.id) ||
+      actor.loreholdOwner && participantIds.has(actor.loreholdOwner)));
   if (ready.length < 2) error("Place at least two tokens on the grid.");
   // Delayed hazards are encounter state; never carry them into a new fight.
   battle.hazardTelegraphs = [];
   battle.combatId=crypto.randomUUID();
-  const scores = ready.map((actor) => {
+  const readyIds=new Set(ready.map(actor=>actor.id));
+  const ancientCompanions=ready.filter(actor=>readyIds.has(actor.loreholdOwner));
+  const scores = ready.filter(actor=>!readyIds.has(actor.loreholdOwner)).map((actor) => {
     const roll = withActionEvent(battle,actor,{action:"Initiative",kind:"initiative"},
       () => rollInitiative(battle,actor,random));
     actor.initiativeRoll = roll.total;
     return actor;
   }).sort((a, b) => b.initiativeRoll - a.initiativeRoll || (b.dex ?? 0) - (a.dex ?? 0));
-  const ordinary = scores.filter(actor => !actor.homunculusOwner);
-  const parts = ordinary.flatMap(actor => [actor,...scores.filter(servant => servant.homunculusOwner === actor.id)]);
-  for (const servant of scores.filter(entry => entry.homunculusOwner)) {
-    const owner = ordinary.find(actor => actor.id === servant.homunculusOwner);
+  const ordinary = scores.filter(actor => !companionInitiativeOwner(actor));
+  const servants=[...scores.filter(companionInitiativeOwner),...ancientCompanions];
+  const parts = ordinary.flatMap(actor => [actor,...servants.filter(servant => companionInitiativeOwner(servant) === actor.id)]);
+  for (const servant of servants) {
+    const owner = ordinary.find(actor => actor.id === companionInitiativeOwner(servant));
     if (owner) servant.initiativeRoll = owner.initiativeRoll;
     else parts.push(servant);
   }
   battle.order = parts.map(({id}) => id);
-  battle.encounterParticipants=ready.filter(actor=>actor.side==='party' && !actor.homunculusOwner).map(actor=>actor.id);
+  battle.encounterParticipants=ready.filter(actor=>actor.side==='party' && !companionInitiativeOwner(actor)).map(actor=>actor.id);
   battle.round = 1;
   battle.turn = 0;
   battle.deathRolled = false;
   delete battle.earlyMovement;delete battle.truceVotes;
-  const pcs=ready.filter(actor=>actor.side==='party' && !actor.homunculusOwner);
+  const pcs=ready.filter(actor=>actor.side==='party' && !companionInitiativeOwner(actor));
   const hostiles=ready.filter(actor=>actor.side==='hostile');
   battle.combatKind=pcs.length>=2 && !hostiles.length ? 'pvp' : hostiles.length ? 'encounter' : 'pvp';
+  runAdventureHooks('combatStart',battle,map,{random});
   resetTurn(battle,random);
-  log(battle, "Initiative — " + scores.map((actor) => actor.name + " " + actor.initiativeRoll).join(", ") + ".");
+  log(battle, "Initiative — " + parts.map((actor) => actor.name + " " + actor.initiativeRoll).join(", ") + ".");
   dispatchAdventureEvent("onRoundStart",battle,map,{round:1,actor:currentActor(battle),random});
   return currentActor(battle);
 }
@@ -511,6 +524,14 @@ export function joinInitiative(battle, actor, random = Math.random) {
   else {
     battle.order.splice(index,0,actor.id);
     if (index <= battle.turn) battle.turn += 1;
+  }
+  const companion=battle.actors.find(entry=>entry.loreholdOwner===actor.id && actorIsUp(entry) && occupies(entry) &&
+    (entry.sceneKey??actor.sceneKey)===actor.sceneKey && !battle.order.includes(entry.id));
+  if (companion) {
+    const companionIndex=battle.order.indexOf(actor.id)+1;
+    companion.initiativeRoll=actor.initiativeRoll;
+    battle.order.splice(companionIndex,0,companion.id);
+    if (companionIndex<=battle.turn) battle.turn++;
   }
   log(battle,actor.name+" joins initiative with "+actor.initiativeRoll+".");
 }
@@ -990,7 +1011,7 @@ export function threatensOpportunity(battle, mover, foe, from, to, map) {
   if (!foes || foe.side === "neutral" || foe.escaped || foe.surrendered ||
       (foe.sceneKey ?? map?.key) !== (mover.sceneKey ?? map?.key) ||
       !actorIsUp(foe) || !occupies(foe) || incapacitated(foe) || charmedBy(foe, mover) ||
-      condition(mover, "Invisible") || !canReact(foe) || mover.disengaged) return false;
+      condition(mover, "Invisible") || !canReact(foe) || mover.disengaged || modsOf(mover).noOpportunityAttacks) return false;
   const origin = {...mover, x:from.x, y:from.y, absoluteAltitudeFt:from.absolute ?? mover.absoluteAltitudeFt};
   const destination = {...mover, x:to.x, y:to.y};
   return reactionWeapons(foe).some(weapon => {
@@ -1246,7 +1267,8 @@ export function escapeCondition(battle,actor,random = Math.random) {
   if (!effect) error("Nothing is holding this character.");
   return withActionEvent(battle,actor,{action:"Break free · "+effect.name,kind:"save"},() => {
     const ability = effect.escape.ability ?? "str";
-    const roll = d20(actor.ability?.[ability] ?? 0,{random,label:actor.name+" · "+ability.toUpperCase()+" check"});
+    const roll = d20(actor.ability?.[ability] ?? 0,{actor,random,label:actor.name+" · "+ability.toUpperCase()+" check"});
+    if (roll.total>=effect.escape.dc) rerollSuccessfulD20(battle,actor,roll,'checkSuccess',adventureBoard(battle),random);
     const freed = roll.total >= effect.escape.dc;
     log(battle,actor.name+" tries to break free of "+effect.name+" — "+roll.total+" vs DC "+effect.escape.dc+(freed ? ", succeeds." : ", fails."));
     if (freed) removeCondition(actor,effect);
@@ -1312,7 +1334,7 @@ function relentlessRage(battle,actor,random) {
   const dc = 10+5*(actor.relentlessUses ?? 0);
   actor.relentlessUses = (actor.relentlessUses ?? 0)+1;
   return withActionEvent(battle,actor,{action:"Relentless Rage",kind:"save"},() => {
-    const save = savingThrow(actor,"con",{battle,random});
+    const save = savingThrow(actor,"con",{battle,dc,random});
     const kept = save.total >= dc;
     log(battle,actor.name+" Relentless Rage Constitution save "+save.total+" vs DC "+dc+(kept ? " — drops to 1 HP instead." : " — fails."));
     recordAction(battle,actor,{outcome:kept ? "Stays at 1 HP" : "Falls",total:save.total,dc});
@@ -1394,7 +1416,18 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   if (raging && damage > 0) raging.hurt = true;
   if (!actor.hp && remaining > 0 && raging && before > 0 && remaining-before < actor.maxHp && hasClassTrait(actor,"Relentless Rage") &&
       relentlessRage(battle,actor,random)) actor.hp = 1;
+  if (!actor.hp && actor.loreholdOwner && before>0 && !critical && remaining>0) {
+    const dc=5+damage;
+    if (savingThrow(actor,'con',{battle,random,dc,map:properties.map}).total>=dc) {
+      actor.hp=1;
+      log(battle,actor.name+' endures the blow with Ancient Fortitude.');
+    }
+  }
   if (!actor.hp) {clearAstralForm(actor);delete actor.bladesong;}
+  if (!actor.hp && actor.historyWhims) {
+    delete actor.historyWhims;
+    removeCondition(actor,condition(actor,'History’s Whims'));
+  }
   if (raging && !actor.hp) {
     removeCondition(actor,raging);
     log(battle,actor.name+"’s rage ends as they fall.");
@@ -1428,7 +1461,7 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
         // concentrator gets a clear Maintained/Broken cue even when damage came from another creature's action.
         const dc = Math.max(10,Math.floor(damage/2));
         withActionEvent(battle,actor,{action:"Concentration",kind:"save"},() => {
-          const save = savingThrow(actor,"con",{battle,random,extra:actor.bladesong ? actor.ability.int ?? 0 : 0});
+          const save = savingThrow(actor,"con",{battle,random,dc,extra:actor.bladesong ? actor.ability.int ?? 0 : 0});
           const kept = save.total >= dc;
           log(battle,actor.name + " concentration save — " + save.total + " vs DC " + dc + ".");
           recordAction(battle,actor,{outcome:kept ? "Maintained" : "Broken",total:save.total,dc});
@@ -1449,6 +1482,7 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   if((actor.dead || actor.hp===0) && actor.dragging){const body=battle.actors.find(body=>body.id===actor.dragging);if(body){body.draggedBy=null;body.x=actor.x;body.y=actor.y;}actor.dragging=null;}
   if (actor.dead && !wasDead) {
     dismissHomunculiOnDeath(battle,actor);
+    dismissLoreholdCompanion(battle,actor);
     dispatchAdventureEvent('onActorDefeated',battle,properties.map,{actor:source,target:actor,random});
     runAdventureHooks('defeated',battle,properties.map ?? adventureBoard(battle),{actor:source,target:actor,random});
   }
@@ -1456,6 +1490,11 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   captureImpact(battle,actor,{amount:damage,type,critical,defeated:outcome.defeated,absorbed});
   if (damage > 0 && actor.reactions?.length && source && !properties.noReaction) fireReactions(battle,'damaged',{reactor:actor,source,damageType:type,amount:damage,properties,map:properties.map},random);
   if (damage > 0) noteKennelAttack(battle,source,actor);
+  if (damage>0 && properties.spell && actorIsUp(actor)) {
+    const sage=loreholdSageDamage(battle,source,properties.spellLevel,random);
+    if (sage) recordDamage(battle,actor,sage.total,'force','Lessons of the Past · '+sage.breakdown,false,random,source,
+      {magical:true,map:properties.map});
+  }
   return outcome;
 }
 
@@ -1573,7 +1612,7 @@ function resolveDeathSave(battle, actor, random, outsideCombat = false) {
       !outsideCombat && (!battle.round || currentActor(battle)?.id !== actor.id || !canTakeTurn(battle,actor) || battle.deathRolled)) {
     error("This character cannot make a death save right now.");
   }
-  const result = savingThrow(actor,null,{battle,random});
+  const result = savingThrow(actor,null,{battle,dc:10,random});
   if (!outsideCombat) battle.deathRolled = true;
   if (result.kept === 20) heal(actor, 1);
   else if (result.kept === 1) actor.failures += 2;
@@ -1583,6 +1622,7 @@ function resolveDeathSave(battle, actor, random, outsideCombat = false) {
     actor.dead = true;
     actor.defeatedAt = Math.max(Date.now(),(actor.resurrectedAt ?? 0) + 1);
     dismissHomunculiOnDeath(battle,actor);
+    dismissLoreholdCompanion(battle,actor);
     captureImpact(battle,actor,{amount:0,defeated:true});
   }
   if (actor.successes >= 3) {
@@ -1641,18 +1681,28 @@ export function savingThrowProfile(actor, ability, {battle,extra=0,advantage=fal
     disadvantage:disadvantage || Boolean(mode.disadvantage)};
 }
 
-export function savingThrow(actor,ability,{random=Math.random,...options}={}) {
+export function savingThrow(actor,ability,{random=Math.random,dc,map,damaging=false,...options}={}) {
   const profile=savingThrowProfile(actor,ability,options);
   const {aura}=profile;
-  const result = d20(profile.bonus,{...profile,random,label:actor.name+" · "+(ability ? ability.toUpperCase()+" save" : "Death save")});
+  const result = d20(profile.bonus,{...profile,actor,random,label:actor.name+" · "+(ability ? ability.toUpperCase()+" save" : "Death save")});
   addInspiration(actor,result,random);
   if (aura) result.breakdown += " (includes +"+aura+" Aura of Protection)";
   addSpellRollModifiers(actor,result,'save',random);
+  const loreholdBonus=loreholdSaveBonus(options.battle,actor,ability,damaging,random);
+  if (loreholdBonus) {
+    result.total+=loreholdBonus;
+    result.breakdown+=" + Lorehold "+loreholdBonus;
+  }
   if (actor.sliver) {
     actor.sliver = null;
     const penalty = rollDice("1d4",{random});
     result.total -= penalty.total;
     result.breakdown += " − Mind Sliver " + penalty.total;
+  }
+  const {battle}=options;
+  if (battle && Number.isFinite(dc)) {
+    if (result.total>=dc) rerollSuccessfulD20(battle,actor,result,'save',map ?? adventureBoard(battle),random);
+    captureSave(battle,actor,ability,result.total>=dc,dc,result);
   }
   return result;
 }
@@ -1841,6 +1891,8 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   const stormReason = stormWeaponReason(attacker,weapon);
   if (stormReason) error(stormReason);
   const bonusStrike = options.bonusStrike;
+  const loreholdStrike=Boolean(options.loreholdStrike);
+  if (loreholdStrike && !hasLoreholdStrike(battle,attacker)) error("Cast a cantrip with your action before making a Lorehold weapon strike.");
   let stormExtra = 0;
   if (bonusStrike) {
     if (options.kiFueled) {
@@ -1852,7 +1904,7 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
       if (!battle.flurry && (!attacker.classRules?.unarmoredMonk || !battle.martialAttack)) error("Use the Attack action with a monk weapon first.");
     }
     if (!battle.flurry && battle.bonusUsed) error("This token has used its bonus action.");
-  } else if (!opening) {
+  } else if (!opening && !loreholdStrike) {
     if (battle.action && battle.action !== "attack") error("This token has used its action.");
     if (!attacksLeft(battle,attacker)) error("This token has used its attacks.");
     const blocked = weaponTurnReason(battle,attacker,weapon);
@@ -1877,6 +1929,8 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   if (bonusStrike) {
     if (battle.flurry && !options.kiFueled) battle.flurry -= 1;
     else battle.bonusUsed = true;
+  } else if (loreholdStrike) {
+    delete attacker.loreholdCantrip;
   } else if (!opening) {
     battle.action = "attack";
     stormExtra = weapon.stormcharged ? Math.max(0,attacksLeft(battle,attacker)-1) : 0;
@@ -1951,6 +2005,15 @@ export function weaponAttackProfile(battle,attacker,target,weapon,options={}) {
   return {mode,bonus:attackBonus};
 }
 
+export function resolveAttackHit(battle,attacker,target,roll,{cover=0,map,weapon,spell}={},random=Math.random) {
+  const hits=()=>roll.kept===20 || roll.kept!==1 && roll.total>=armorClass(target)+cover;
+  if (hits()) rerollSuccessfulD20(battle,attacker,roll,'attackSuccess',map,random);
+  if (hits() && roll.kept!==20 && target.reactions?.length) {
+    fireReactions(battle,'hit',{reactor:target,source:attacker,attackTotal:roll.total,cover,map,weapon,spell},random);
+  }
+  return hits();
+}
+
 function weaponRoll(battle, attacker, target, weapon, options, random) {
   noteKennelAttack(battle,attacker,target);
   weapon = weaponProperties(weapon);
@@ -1973,7 +2036,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
 
   delete attacker.smiteWindow;
   const {mode,bonus:attackBonus}=weaponAttackProfile(battle,attacker,target,weapon,options);
-  const roll = d20(attackBonus, {...mode, random,label:"Attack roll"});
+  const roll = d20(attackBonus, {...mode, actor:attacker,random,label:"Attack roll"});
   // Rage upkeep: attacking a hostile creature counts whether or not the attack lands.
   const rageMark = rageEntry(attacker);
   if (rageMark && target.side !== attacker.side && target.side !== "neutral") rageMark.attacked = true;
@@ -2013,12 +2076,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   attacker.steadyAim = false;
   breakInvisibility(battle,attacker);
   attacker.mocked = false;
-  let hit = roll.kept === 20 || (roll.kept !== 1 && roll.total >= armorClass(target) + (Number(options.cover) || 0));
-  // Reactions such as Shield can turn a hit into a miss before damage is rolled.
-  if (hit && roll.kept !== 20 && target.reactions?.length) {
-    fireReactions(battle,'hit',{reactor:target,source:attacker,attackTotal:roll.total,cover:Number(options.cover) || 0,map:options.map,weapon},random);
-    hit = roll.kept === 20 || (roll.kept !== 1 && roll.total >= armorClass(target) + (Number(options.cover) || 0));
-  }
+  let hit = resolveAttackHit(battle,attacker,target,roll,{cover:Number(options.cover)||0,map:options.map,weapon},random);
   const diverted = hit && roll.kept !== 20 && deflectMirrorImage(battle,target,random);
   if (diverted) hit = false;
   endStatuses(target,'onAttacked');endStatuses(attacker,'onAttack');
@@ -2044,6 +2102,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       breakdown,false,random,attacker,{damageParts:parts,attack:true,magical:true,map:options.map});
   }
   if (hit) {
+    tryWarEchoes(battle,attacker,target,weapon.type,options.map,random);
     if (weapon.stormHarpoon && !Object.hasOwn(attacker.stormHarpoon ?? {},"target")) {
       attacker.stormHarpoon={target:target.id};
       log(battle,target.name+" is caught by the harpoon.");
@@ -2055,6 +2114,11 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     let totalDamage = raw.total;
     let breakdown = raw.breakdown;
     const extraTypes = [];
+    if (options.loreholdStrike) {
+      const radiant=rollDice('1d8',{doubleDice:critical,random,label:'Lessons of the Past · Warrior'});
+      extraTypes.push({type:'radiant',amount:radiant.total});
+      breakdown+=" + "+radiant.breakdown+" radiant";
+    }
     if (storm) {
       extraTypes.push({type:storm.type,amount:storm.amount});
       breakdown += " + "+storm.breakdown;
@@ -2169,7 +2233,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       {damageParts,attack:true,meleeAttack:!ranged,magical:weapon.magical || weapon.spellAttack || weapon.unarmed && hasFeature(attacker,"Ki-Empowered Strikes"),silvered:weapon.silvered,adamantine:weapon.adamantine,map:options.map});
     if (weapon.poisonSave && actorIsUp(target)) {
       const {dc,damage:expression} = weapon.poisonSave;
-      const save = savingThrow(target,"con",{battle,random});
+      const save = savingThrow(target,"con",{battle,dc,map:options.map,damaging:true,random});
       const poison = rollDice(expression,{random,label:weapon.name+" poison"});
       const saved = save.total >= dc;
       log(battle,target.name+" Constitution save "+save.total+" vs DC "+dc+(saved ? " · half poison damage." : " · full poison damage."));
@@ -2178,7 +2242,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     if (weapon.poisonParalysisDC && actorIsUp(target) &&
         !storedDamageTypes(target.conditionImmune).includes("poisoned")) {
       const dc=weapon.poisonParalysisDC;
-      const save=savingThrow(target,"con",{battle,random});
+      const save=savingThrow(target,"con",{battle,dc,map:options.map,random});
       log(battle,target.name+" Constitution save "+save.total+" vs DC "+dc+".");
       if (save.total<dc) {
         for (const effect of target.conditions ?? []) {
@@ -2201,8 +2265,8 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     if (options.stun && actorIsUp(target) && attacker.resources.ki.current>=1) {
       attacker.resources.ki.current -= 1;
       if(!options.bonusStrike && !options.reaction) battle.kiAction=true;
-      const save = savingThrow(target,"con",{battle,random});
       const dc = attacker.classRules.kiDC;
+      const save = savingThrow(target,"con",{battle,dc,map:options.map,random});
       log(battle,target.name+" Constitution save "+save.total+" vs Ki DC "+dc+".");
       if (save.total < dc) addCondition(battle,target,"Stunned",60,{untilTurn:attacker.id,untilRound:battle.round+1});
     }
@@ -2213,7 +2277,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
         });
       } else {
         const ability=options.openHand==="push"?"str":"dex",dc=attacker.classRules.kiDC;
-        const save=savingThrow(target,ability,{battle,random});
+        const save=savingThrow(target,ability,{battle,dc,map:options.map,random});
         const passed=save.total>=dc;
         log(battle,target.name+" "+ability.toUpperCase()+" save "+save.total+" vs DC "+dc+" · "+(passed?"succeeds.":"fails."));
         if (!passed && options.openHand==="prone") {target.prone=true;prone=true;}
@@ -2225,7 +2289,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
         (rider.id !== "pushing" || sizeRank(target) <= sizeRank({creatureSize:"L"}))) {
       const stat = rider.id === "pushing" ? "str" : "wis";
       const dc = maneuverDC(attacker);
-      const save = savingThrow(target,stat,{battle,random});
+      const save = savingThrow(target,stat,{battle,dc,map:options.map,random});
       const passed = save.total >= dc;
       log(battle,target.name+" "+stat.toUpperCase()+" save "+save.total+" vs DC "+dc+" · "+(passed?"succeeds.":"fails."));
       if (!passed) {
@@ -2242,7 +2306,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     const tripDC = rider?.id === "trip" && sizeRank(target) <= sizeRank({creatureSize:"L"}) ? maneuverDC(attacker) : null;
     if ((weapon.proneDC || tripDC) && actorIsUp(target)) {
       const dc = Math.max(weapon.proneDC ?? 0,tripDC ?? 0);
-      const save = savingThrow(target,"str",{battle,random});
+      const save = savingThrow(target,"str",{battle,dc,map:options.map,random});
       if (save.total < dc) {
         prone = true;
         target.prone = true;
@@ -2376,7 +2440,8 @@ function spellSave(battle, caster, target, effect, options, random) {
   const dex = effect.save === "dex";
   const cover = dex && !effect.ignoresCover ? Number(options.cover) || 0 : 0;
   const profile = spellSaveOptions(battle,caster,target,effect,options,cover);
-  const result = profile.autoFail ? null : savingThrow(target,effect.save,{...profile,random});
+  const result = profile.autoFail ? null : savingThrow(target,effect.save,{...profile,dc:caster.spellDC,map:options.map,random,
+    damaging:Boolean(effect.damage || effect.faces)});
   const passed = Boolean(result && result.total >= caster.spellDC);
   log(battle,target.name+" save — "+(result ? result.breakdown+" = "+result.total : "automatic failure")+
     " vs DC "+caster.spellDC+(passed ? ", succeeds." : ", fails."));
@@ -2420,23 +2485,20 @@ function rangedSpellAttack(battle,caster,target,effect,expression,options,random
   noteKennelAttack(battle,caster,target);
   const distance = distanceFt(options.delivery ?? caster,target);
   const mode = attackMode(battle,caster,target,options,!options.delivery,distance);
-  const result = d20(caster.spellAttack,{...mode,random,label:"Spell attack"});
+  const result = d20(caster.spellAttack,{...mode,actor:caster,random,label:"Spell attack"});
   addInspiration(caster,result,random);
   addSpellRollModifiers(caster,result,'attack',random);
   seekSpellAttack(battle,caster,result,armorClass(target)+(Number(options.cover)||0),options.seeking,random);
   if (target.helped?.side === caster.side) delete target.helped;
   breakInvisibility(battle,caster);
   caster.mocked = false;
-  let hit = result.kept === 20 || (result.kept !== 1 && result.total >= armorClass(target) + (Number(options.cover) || 0));
-  if (hit && result.kept !== 20 && target.reactions?.length) {
-    fireReactions(battle,'hit',{reactor:target,source:caster,attackTotal:result.total,cover:Number(options.cover) || 0,map:options.map,spell:true},random);
-    hit = result.kept === 20 || (result.kept !== 1 && result.total >= armorClass(target) + (Number(options.cover) || 0));
-  }
+  const hit = resolveAttackHit(battle,caster,target,result,{cover:Number(options.cover)||0,map:options.map,spell:true},random);
   endStatuses(target,'onAttacked');
   const critical = hit && (result.kept === 20 || Boolean(mode.autoCrit));
   log(battle,"Spell attack on "+target.name+" — "+result.breakdown+" = "+result.total+(critical ? ", critical hit." : hit ? ", hit." : ", miss."));
   recordAction(battle,caster,{outcome:critical ? "Critical hit" : hit ? "Hit" : "Miss",roll:result.breakdown,total:result.total});
   if (hit) {
+    tryWarEchoes(battle,caster,target,effect.type,options.map,random);
     let damageExpression = expression;
     // Agonizing Blast adds the warlock's spellcasting ability modifier to every beam.
     if (effect.beams && hasFeature(caster,"Agonizing Blast") && Number.isFinite(caster.spellAbility)) {
@@ -2667,7 +2729,9 @@ export function castSpell(battle,caster,target,spell,slotLevel,options = {},rand
       ...(Number.isFinite(shotFeet)?{attackDistance:shotFeet}:{}),
       ...(runtime?.teleport&&visual?.url?{visualDeparture:{x:caster.x,y:caster.y,creatureSize:creatureSize(caster)}}:{})},
       () => {
-        const result=resolveSpell(battle,caster,target,spell,usage ? spell.level : slotLevel,options,random,usage);
+        const result=withLoreholdSpellRank(caster,spell.level,
+          ()=>resolveSpell(battle,caster,target,spell,usage ? spell.level : slotLevel,options,random,usage));
+        markLoreholdCantrip(battle,caster,spell,options);
         if (departure && caster.resources?.[usage?.resource]?.current < jumpUses) {
           if (battle.round) caster.thundermongerSpent=true;
           if (caster.x!==departure.x || caster.y!==departure.y) {
@@ -2680,7 +2744,7 @@ export function castSpell(battle,caster,target,spell,slotLevel,options = {},rand
             if (nearby.length) {
               const damage=rollDice("3d10",{random,label:"Thunder Jump · departure"});
               for (const entry of nearby) {
-                const save=savingThrow(entry,"con",{battle,random});
+                const save=savingThrow(entry,"con",{battle,dc:caster.spellDC,map:options.map,damaging:true,random});
                 log(battle,entry.name+" Constitution save "+save.total+" vs DC "+caster.spellDC+".");
                 recordDamage(battle,entry,save.total>=caster.spellDC ? Math.floor(damage.total/2) : damage.total,
                   "thunder",damage.breakdown,false,random,departure,{spell:true,magical:true,map:options.map});
@@ -2829,7 +2893,7 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
   } else if (healing) {
     const amount = rollDice(slotLevel+"d"+effect.faces+(caster.spellAbility>=0 ? "+" : "")+caster.spellAbility,{random,label:"Healing"});
     for (const creature of targets) {
-      const restored = heal(creature,amount.total);
+      const restored = heal(creature,loreholdHealing(creature,amount.total,random));
       captureImpact(battle,creature,{amount:restored,healing:true});
       log(battle,creature.name+" regains "+restored+" HP ("+amount.breakdown+").");
     }

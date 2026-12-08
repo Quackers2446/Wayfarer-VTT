@@ -10,6 +10,7 @@ scripts/map-bake/cache/
 # Downloaded third-party media (BLFX / packs) — keep out of git
 vendor/
 /dist/assets/DungeonOfTheMadMageL1/
+/tw-dnd/
 
 # Animation binary assets (JB2A / BLFX WebMs, opaque backups, keying workdirs).
 # Keep credits.json (text hashes / license metadata) tracked.

@@ -11,7 +11,7 @@ import {abilityReason} from "./class-abilities.mjs";
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
 import {cachedSpell, primeSpells, spellByKey} from "./rules-library.mjs";
-import {isArmed, reactionSpells} from "./reactions.mjs";
+import {isArmed, reactionSpells, silveryBarbsRef} from "./reactions.mjs";
 import {hasVernalbloom, vernalbloomResources, verdantShotMaximum} from "./vernalbloom.mjs";
 import {momentumReady, verdantDC} from "./vernalbloom-combat.mjs";
 
@@ -313,10 +313,15 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   }
   if(hasFeature(actor,"Deflect Missiles")) entries.push({id:"passive:deflect-hand",actionId:"deflect-hand",name:"Free hand",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.freeHand),symbol:"fist",description:"Keep a hand free to catch a missile reduced to zero damage by Deflect Missiles."});
   if(hasFeature(actor,"Cutting Words")) entries.push({id:"passive:cutting-words",actionId:"cutting-words",name:"Cutting Words",mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.cuttingWords),symbol:"award",description:"Toggle automatic Cutting Words reactions. Each use spends one Bardic Inspiration die and your reaction."});
+  if(hasFeature(actor,"War Echoes")) entries.push({id:"passive:war-echoes",actionId:"war-echoes",name:"War Echoes",mode:"passive",
+    tab:"passive",timing:"reaction",instant:true,toggled:Boolean(actor.warEchoesArmed),symbol:"award",
+    description:"Arm War Echoes to react when a visible ally hits a foe. The foe makes a Wisdom save against vulnerability to the attack’s primary damage type."});
   const reactionRules = new Map(reactionSpells(actor,battle.spellRules).map(({rule})=>[rule.reference,rule]));
   for(const rule of reactionRules.values()) {
     const ref=rule.reference,armed=isArmed(actor,ref);
-    entries.push({id:"passive:reaction:"+ref,actionId:armed?"disarm-reaction":"arm-reaction",reactionRef:ref,name:rule.name,mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:armed,symbol:"shield",description:"Arm this reaction spell so it fires automatically when its trigger happens (Shield on a hit, Absorb Elements on elemental damage, Counterspell when a foe casts, and so on)."});
+    entries.push({id:"passive:reaction:"+ref,actionId:armed?"disarm-reaction":"arm-reaction",reactionRef:ref,name:rule.name,mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:armed,symbol:"shield",
+      description:ref===silveryBarbsRef ? "Arm to reroll a visible foe’s successful attack, check, or save within 60 feet. Choose the advantage recipient in Checks." :
+        "Arm this reaction spell so it fires automatically when its trigger happens."});
   }
   for (const maneuver of reactionManeuvers.filter(({name})=>hasFeature(actor,name))) {
     entries.push({id:"passive:maneuver-"+maneuver.id,actionId:"maneuver-"+maneuver.id,name:maneuver.name,mode:"passive",tab:"passive",

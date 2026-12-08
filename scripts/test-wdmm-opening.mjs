@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import "../dist/adventure-effects.mjs";
-import {applyDamage,canSee,canStand,condition,endInitiative,exploreToken,incapacitated,makeActor,newBattle,placeToken,previewMovement,repeatConditionSaves,rollStrike,startInitiative} from "../dist/combat.mjs";
+import {advanceTime,applyDamage,canSee,canStand,condition,endInitiative,exploreToken,incapacitated,makeActor,newBattle,placeToken,previewMovement,repeatConditionSaves,rollStrike,startInitiative} from "../dist/combat.mjs";
 import {adventureFeatures,discoverAdventureProps,toggleAdventureDoor} from "../dist/adventure-props.mjs";
 import {sceneLighting,sceneLightSources} from "../dist/adventure-lighting.mjs";
 import {adventurePointCell,normalizedMapPoint} from "../dist/adventure-projection.mjs";
 import {cellCenter} from "../dist/map-grid.mjs";
 import {runAdventureHooks} from "../dist/adventure-triggers.mjs";
-import {GRELL_AREA,UNDERTAKERS_ALARM,UNDERTAKERS_WARNED,WELL_ROPE,WDMM_PLAYER_BOUNDS,isDungeonOpening,undermountainEntryMap} from "../dist/adventure-library/wdmm/dungeon-level.mjs";
+import {GRELL_AREA,HARRIA_AREA,UNDERTAKERS_TABLE_AREA,UNDERTAKERS_ALARM,UNDERTAKERS_WARNED,WELL_ROPE,WDMM_PLAYER_BOUNDS,isDungeonOpening,undermountainEntryMap} from "../dist/adventure-library/wdmm/dungeon-level.mjs";
+import {populateUndermountainLevel} from "../dist/adventure-library/wdmm/level-1-defaults.mjs";
 import {WATCH_POST_WARNING,seedUndermountainSentries} from "../dist/undermountain-opening.mjs";
 import {useRechargeAbility} from "../dist/enemy-ai-roles.mjs";
 import {getWallData,mapFloor} from "../dist/map-walls.mjs";
 import {refreshUndermountainScenery,upgradeOpenedRoom,upgradeUndermountainOpening} from "../dist/room-upgrades.mjs";
 import {moduleMaps,regionAt,regionCells} from "../dist/encounters.mjs";
+import {engageEnemy} from "../dist/exploration.mjs";
 import {alignUndermountainFallback} from "../dist/undermountain-artwork.mjs";
 import {exploredCells,hasExplored} from "../dist/fog-memory.mjs";
 import {sceneRestStatus} from "../dist/rest-manager.mjs";
@@ -72,23 +74,66 @@ const map=route.currentMap, below=roomBattle(route);
   await applyMapTemplate(map,fresh,{version:1,wallData:walls,actors:[],features:[]});
   await populateScene(map,fresh);
   assert.deepEqual(fresh.wallData.walls,walls.walls,'Published walls survive the default seed');
-  assert.equal(fresh.actors.length,51);
+  assert.equal(fresh.actors.length,126);
+  assert.equal(fresh.actors.filter(actor=>actor.x!=null).length,93);
   assert.equal(fresh.actors.filter(actor=>actor.origin==='0d2').length,19);
   assert.equal(fresh.unplacedScene,undefined);
   assert.equal(fresh.actors.some(actor=>actor.origin==='047' || actor.origin==='040'),false,'Opening encounter triggers own the Grells and ooze');
-  assert.equal(fresh.features.length,23);
+  assert.equal(fresh.features.length,29);
+  const harria=fresh.actors.find(actor=>actor.name==='Harria Valashtar');
+  const golem=fresh.actors.find(actor=>actor.statName==='Flesh Golem');
+  const table=fresh.actors.filter(actor=>actor.origin===UNDERTAKERS_TABLE_AREA);
+  const disguises=actor=>actor.origin===HARRIA_AREA || actor.origin===UNDERTAKERS_TABLE_AREA;
+  assert.equal(harria.statName,'Bandit Captain');
+  assert.deepEqual([harria.x,harria.y,golem.x,golem.y],[40,65,40,63]);
+  assert.ok(condition(harria,'Asleep')?.startingSleep);
+  assert.equal(golem.swings,2);
+  assert.equal(table.filter(actor=>actor.statName==='Bandit').length,5);
+  const double=table.find(actor=>actor.statName==='Doppelganger');
+  assert.equal(double.name,'Undertaker 6');
+  assert.equal(double.tokenArt,table[0].tokenArt);
+  for (const actor of fresh.actors.filter(disguises)) {
+    assert.equal(regionAt(map,...cellCenter(map,actor))?.id,actor.origin);
+  }
 
   const catalog=captureTemplateFromBattle(fresh);
   assert.equal(catalog.wdmmPopulationVersion,map.roomContentVersion);
   const preview=await previewBattleFromTemplate(map,catalog);
-  assert.equal(preview.actors.length,51,'Published default creatures reload with no archive');
-  assert.ok(preview.actors.every(actor=>actor.attacks.length));
+  assert.equal(preview.actors.length,93,'Published default creatures reload with no archive');
+  assert.ok(preview.actors.every(actor=>actor.attacks.length || actor.statName==='Shrieker'));
   assert.equal(preview.wdmmPopulationVersion,map.roomContentVersion);
+  const previewHarria=preview.actors.find(actor=>actor.name===harria.name);
+  const previewGolem=preview.actors.find(actor=>actor.statName===golem.statName);
+  const visitor=makeActor({id:'room-scout',name:'Scout',side:'party',x:40,y:62,hp:30,maxHp:30});
+  preview.actors.push(visitor);
+  assert.ok(condition(previewHarria,'Asleep')?.startingSleep,'Studio retains the starting sleep condition');
+  engageEnemy(preview,map,visitor,previewGolem,false,()=>.5,{surprise:false});
+  assert.ok(preview.order.includes(previewHarria.id));
+  assert.equal(condition(previewHarria,'Asleep'),undefined,'The fight with the guard wakes Harria');
   const edited=newBattle();
   await applyMapTemplate(map,edited,{...catalog,actors:[],features:[],markers:[]});
   await populateScene(map,edited);
-  assert.deepEqual(edited.actors,[],'A newer template can deliberately remove default actors');
+  assert.ok(edited.actors.every(actor=>actor.x==null && actor.wdmmEncounter),'A newer template can deliberately remove placed default actors');
   assert.deepEqual(edited.features,[],'A newer template can deliberately remove default features');
+
+  const versionOneMap={...map,roomContentVersion:1};
+  const customBandit={...structuredClone(table[0]),id:'custom-bandit',name:'Custom bandit',hp:3};
+  const versionOneCatalog={...catalog,wdmmPopulationVersion:1,features:[],markers:[],actors:[customBandit]};
+  const oldTemplate=newBattle();
+  await applyMapTemplate(map,oldTemplate,versionOneCatalog);
+  await populateScene(map,oldTemplate);
+  assert.equal(oldTemplate.actors.length,75,'Earlier Studio templates acquire only the newly authored cast');
+  assert.equal(oldTemplate.actors.find(actor=>actor.name===customBandit.name).hp,3);
+  assert.equal(oldTemplate.features.length,6,'Earlier templates receive only newer room features');
+  assert.ok(oldTemplate.features.some(feature=>feature.name==='Petrified figures'));
+
+  const versionOneBattle={...newBattle(),wdmmPopulationVersion:1,sceneReady:true,wallData:walls,actors:[customBandit]};
+  const versionOneSave=commitRoomState(null,versionOneMap,versionOneBattle);
+  const upgradedCast=await upgradeOpenedRoom({revision:1,state:versionOneSave,map:versionOneMap},()=>({revision:2}));
+  assert.equal(upgradedCast.state.battle.actors.length,75);
+  assert.deepEqual(upgradedCast.state.battle.actors[0],versionOneSave.battle.actors[0]);
+  assert.deepEqual(upgradedCast.state.battle.wallData,walls);
+  assert.deepEqual(upgradedCast.state.battle.features.map(feature=>feature.name),oldTemplate.features.map(feature=>feature.name));
 
   const oldMap={...map,regions:map.regions.slice(0,9),floorRows:{110:[[82,89]]}};
   delete oldMap.roomContentVersion;
@@ -114,7 +159,7 @@ const map=route.currentMap, below=roomBattle(route);
   const savedBattle=roomBattle(upgraded.state);
   const returning=savedBattle.actors.find(actor=>actor.id==='saved-pc');
   assert.deepEqual([returning.x,returning.y,returning.hp,returning.currency.gp],[93,168,4,7]);
-  assert.equal(savedBattle.actors.length,52);
+  assert.equal(savedBattle.actors.length,127);
   exploreToken(savedBattle,returning,92,168,upgraded.map);
   const mapRoom=regionAt(upgraded.map,...cellCenter(upgraded.map,returning));
   assert.equal(mapRoom.entry.name,'37. Map Room');
@@ -126,6 +171,139 @@ const map=route.currentMap, below=roomBattle(route);
   const rejoined=JSON.parse(JSON.stringify(commitRoomState(upgraded.state,upgraded.map,savedBattle)));
   await upgradeOpenedRoom({revision:8,state:rejoined,map:upgraded.map},()=>assert.fail('The default population must not reapply'));
   assert.equal(rejoined.battle.markers.find(marker=>marker.id===axe.id).items[0].quantity,0);
+}
+
+{
+  const versionThreeMap={...map,roomContentVersion:3};
+  const oldBattle=newBattle();
+  await populateUndermountainLevel(versionThreeMap,oldBattle);
+  const getNest=battle=>battle.markers.find(marker=>marker.id==='wdmm:076:nest-treasure');
+  const nest=getNest(oldBattle);
+  nest.items=nest.items.filter(item=>item.name!=='Pouch').map(({valueCp,...item})=>item);
+  oldBattle.sceneReady=true;
+  const original=commitRoomState(null,versionThreeMap,oldBattle);
+  const refreshed=await upgradeOpenedRoom({revision:3,state:original,map:versionThreeMap},()=>({revision:4}));
+  const newNest=getNest(refreshed.state.battle);
+  assert.equal(newNest.items.find(item=>item.name==='Pouch').quantity,2);
+  assert.equal(newNest.items.find(item=>item.name==='Flute').valueCp,200);
+  assert.equal(newNest.items.find(item=>item.name.includes('necklace')).valueCp,25000);
+  assert.deepEqual(newNest.lootCurrency,{gp:21,sp:14,cp:29});
+
+  const taken=JSON.parse(JSON.stringify(original));
+  const partiallyLooted=getNest(taken.battle);
+  partiallyLooted.items.find(item=>item.name==='Flail').quantity=0;
+  partiallyLooted.lootCurrency.gp=0;
+  const afterPartial=await upgradeOpenedRoom({revision:3,state:taken,map:versionThreeMap},()=>({revision:4}));
+  const remaining=getNest(afterPartial.state.battle);
+  assert.equal(remaining.items.find(item=>item.name==='Flail').quantity,0);
+  assert.equal(remaining.lootCurrency.gp,0);
+  assert.equal(remaining.items.some(item=>item.name==='Pouch'),false,'Migration never adds items to a disturbed cache');
+  await upgradeOpenedRoom(afterPartial,()=>assert.fail('Reopening cannot import these stashes again'));
+}
+
+{
+  const v2Map={...map,roomContentVersion:2};
+  const savedCast=newBattle();
+  await populateUndermountainLevel(v2Map,savedCast);
+  const removed=savedCast.actors.find(actor=>actor.origin==='0d2');
+  savedCast.actors=savedCast.actors.filter(actor=>actor!==removed);
+  const captain=savedCast.actors.find(actor=>actor.name==='Harria Valashtar');
+  captain.hp=12;
+  savedCast.sceneReady=true;
+  const old=commitRoomState(null,v2Map,savedCast);
+  const result=await upgradeOpenedRoom({revision:1,state:old,map:v2Map},()=>({revision:2}));
+  assert.equal(result.state.battle.actors.find(actor=>actor.id===captain.id).hp,12);
+  assert.equal(result.state.battle.actors.some(actor=>actor.id===removed.id),false);
+  assert.equal(result.state.battle.actors.length,125);
+  assert.ok(Buffer.byteLength(JSON.stringify(result.state)) < 768*1024,'The expanded floor fits the room payload limit');
+  await upgradeOpenedRoom(result,()=>assert.fail('Version 3 rejoin must not reseed the level'));
+}
+
+{
+  const baseline=newBattle();
+  await populateScene(map,baseline);
+  for (const [area,name,count] of [
+    ['04c','Bandit Captain',1],['04c','Bandit',2],['04c','Doppelganger',1],
+    ['04f','Bandit',4],['04f','Doppelganger',1],['090','Goblin',9],['0b1','Air Elemental',1],
+    ['0b2','Wererat',1],['0b9','Wererat',1],['0b9','Giant Rat',10],['0c2','Grick Alpha',1],['0ce','Shrieker',1],
+  ]) assert.equal(baseline.actors.filter(actor=>actor.origin===area && actor.statName===name && actor.x!=null).length,count,area+' '+name);
+  assert.equal(baseline.actors.filter(actor=>actor.origin==='090' && condition(actor,'Asleep')).length,9);
+  assert.ok(baseline.actors.filter(actor=>actor.origin==='04f' && actor.statName==='Bandit').every(actor=>condition(actor,'Asleep')?.startingSleep));
+  const scoutAt=(x,y,record={})=>{
+    const state=structuredClone(baseline);
+    const actor=makeActor({id:'floor-scout',name:'Scout',side:'party',x,y,hp:70,maxHp:70,darkvision:60,...record});
+    state.actors.push(actor);
+    return {state,actor};
+  };
+  const remaining=(state,key)=>state.actors.filter(actor=>actor.wdmmEncounter===key && actor.x==null);
+  const triggered=(state,key)=>state.actors.filter(actor=>actor.wdmmEncounter===key && actor.x!=null);
+  {
+    const {state,actor}=scoutAt(86,110);
+    const original=state.actors.filter(guard=>['04c','04f'].includes(guard.origin) || guard.name==='Well Lookout');
+    runAdventureHooks('ready',state,map,{actor});
+    runAdventureHooks('ready',state,map,{actor});
+    assert.equal(original.length,10);
+    assert.ok(original.every(guard=>regionAt(map,...cellCenter(map,guard))?.id==='049' && !condition(guard,'Asleep')));
+    assert.equal(state.actors.length,127,'The alert moves the existing cast');
+  }
+  for (const [key,x,y,name,count,side] of [
+    ['basilisk-corpse',96,74,'Giant Centipede',2,'hostile'],['glossy-statue',100,92,'Black Pudding',1,'hostile'],
+    ['kelim-closet',135,141,'Spy',1,'neutral'],['map-room-pit',89,167,'Revenant',1,'neutral'],
+    ['golden-spear',111,177,'Mimic',1,'hostile'],['stone-box',79,44,'Sahuagin Baron',1,'hostile'],
+  ]) {
+    const {state,actor}=scoutAt(x,y,{ability:{str:5}});
+    const action='wdmm:'+key;
+    assert.equal(remaining(state,key).length,count,key);
+    if (key==='basilisk-corpse') assert.ok(!state.markers.some(marker=>marker.id==='wdmm:07b:driftglobe'));
+    assert.ok(runAdventureHooks('actions',state,map,{actor}).flat().some(entry=>entry.id===action),key);
+    assert.ok(runAdventureHooks('use',state,map,{actor,action,random:()=>.99}).length,key);
+    const placed=triggered(state,key);
+    assert.equal(placed.length,count,key);
+    assert.ok(placed.every(creature=>creature.statName===name && creature.side===side),key);
+    assert.equal(Boolean(state.round),side==='hostile',key);
+    if (key==='basilisk-corpse') assert.equal(state.markers.filter(marker=>marker.id==='wdmm:07b:driftglobe').length,1);
+    if (state.round) endInitiative(state);
+    const rejoined=JSON.parse(JSON.stringify(commitRoomState(null,map,state))).battle;
+    assert.equal(runAdventureHooks('use',rejoined,map,{actor:rejoined.actors.find(a=>a.id===actor.id),action}).length,0,key);
+    assert.equal(triggered(rejoined,key).length,count,key);
+  }
+  {
+    const {state,actor}=scoutAt(40,182,{passivePerception:14});
+    runAdventureHooks('step',state,map,{actor,random:()=>.5});
+    assert.equal(triggered(state,'clean-tunnel').length,1);
+    assert.ok(condition(actor,'Surprised'));
+    const aware=scoutAt(40,182,{passivePerception:15});
+    runAdventureHooks('step',aware.state,map,{actor:aware.actor,random:()=>.5});
+    assert.equal(condition(aware.actor,'Surprised'),undefined);
+  }
+  {
+    const {state,actor}=scoutAt(33,116);
+    runAdventureHooks('step',state,map,{actor,random:()=>.5});
+    const shades=triggered(state,'mirror-shadows');
+    assert.equal(shades.length,2);
+    assert.ok(shades.every(shade=>shade.name==='Scout’s reflection' && shade.creatureType==='construct'));
+    endInitiative(state);
+    advanceTime(state,60);
+    assert.equal(triggered(state,'mirror-shadows').length,0);
+  }
+  {
+    const {state,actor}=scoutAt(126,191);
+    assert.equal(runAdventureHooks('step',state,map,{actor,random:()=>.5}).length,0);
+    actor.spellLights=[{bright:20,dim:40,expires:600}];
+    runAdventureHooks('step',state,map,{actor,random:()=>.5});
+    assert.equal(triggered(state,'ceiling-stirges').length,20);
+    assert.equal(state.order.filter(id=>id.includes(':stirge:')).length,20);
+  }
+  {
+    const {state,actor}=scoutAt(44,122);
+    const bear=state.actors.find(entry=>entry.origin==='08e' && entry.statName==='Bugbear');
+    applyDamage(state,bear,100,'radiant',false,()=>.5,actor,{map});
+    assert.equal(triggered(state,'watch-post-devourers').length,1);
+    const host=state.actors.find(entry=>entry.origin==='0d1' && entry.statName==='Bugbear');
+    applyDamage(state,host,100,'radiant',false,()=>.5,actor,{map});
+    assert.equal(triggered(state,'big-ears-devourer').length,0);
+    assert.ok(state.actors.find(entry=>entry.wdmmEncounter==='big-ears-devourer')?.escaped);
+  }
 }
 const delver=below.actors.find(actor=>actor.id===hero.id);
 assert.equal(below.actors.length,2);

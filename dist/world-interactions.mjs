@@ -10,6 +10,8 @@ import {creatureSize,containsCell,actorCells} from './actor-space.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
 import {sweepDroppedBags} from './item-exchange.mjs';
 import {FEATURE_STATES, featuresInRegion, setFeatureState, syncMarkerForFeature} from './room-features.mjs';
+import {rerollSuccessfulD20} from './reactions.mjs';
+import {loreholdCheck} from './lorehold-play.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
@@ -171,8 +173,10 @@ function rollFeatureCheck(battle, actor, feature, random, map) {
   const modifier = skillModifier(actor, skill);
   const target=Number.isInteger(feature.x)?feature:actor;
   const disadvantage=skill.toLowerCase()==='perception'&&perceivedLight(battle,map,actor,target)==='dim';
-  const result = d20(modifier, { random, disadvantage, label: skill + " check" });
+  const lorehold=loreholdCheck(battle,actor,skill.toLowerCase());
+  const result = d20(modifier+lorehold.bonus, { actor,random,advantage:lorehold.advantage,disadvantage,label:skill+" check" });
   addInspiration(actor,result,random);
+  if (result.total>=dc) rerollSuccessfulD20(battle,actor,result,'checkSuccess',map,random);
   log(battle, actor.name + " " + skill + " check (DC " + dc + ") — " + result.breakdown + " = " + result.total + ".");
   return { ...result, skill, dc, success: result.total >= dc };
 }
@@ -311,16 +315,24 @@ export function searchRegion(battle, actor, map, random = Math.random) {
     const hinted=applyPassiveFeatureHints(battle, map, actor);
     const found=hinted.filter(entry=>entry.id.startsWith("adventure:"));
     const rolls=new Map();
-    const check=(skill,dim)=>{
+    const check=(skill,dim,dc)=>{
       if (!rolls.has(skill)) {
-        const roll=d20(skillModifier(actor,skill),{random,label:skill[0].toUpperCase()+skill.slice(1)+' check'});
+        const lorehold=loreholdCheck(battle,actor,skill);
+        const roll=d20(skillModifier(actor,skill)+lorehold.bonus,{actor,advantage:lorehold.advantage,
+          random,label:skill[0].toUpperCase()+skill.slice(1)+' check'});
         addInspiration(actor,roll,random);
         rolls.set(skill,roll);
       }
       const roll=rolls.get(skill);
+      if (!dim && roll.total>=dc) rerollSuccessfulD20(battle,actor,roll,'checkSuccess',map,random);
       if (!dim) return roll.total;
-      roll.dimTotal ??= roll.total+Math.min(0,d20(0,{random,label:'Dim light · second Perception die'}).kept-roll.kept);
-      return roll.dimTotal;
+      if (!roll.dimRoll) {
+        const kept=roll.dice.preferHigher ? roll.dice.rolls[0] :
+          Math.min(roll.kept,d20(0,{random,label:'Dim light · second Perception die'}).kept);
+        roll.dimRoll={kept,total:roll.total+kept-roll.kept,breakdown:roll.breakdown,barbed:roll.barbed};
+      }
+      if (roll.dimRoll.total>=dc) rerollSuccessfulD20(battle,actor,roll.dimRoll,'checkSuccess',map,random);
+      return roll.dimRoll.total;
     };
     found.push(...discoverAdventureProps(battle,map,actor,0,{active:true,check}));
     const regionFeatures = (region ? featuresInRegion(battle, areaKey(region)) : [])

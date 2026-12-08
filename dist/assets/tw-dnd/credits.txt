@@ -1,0 +1,11 @@
+Intrinsical's D&D 5e Icon Set
+Artwork by David Kor Kian Wei (https://github.com/intrinsical).
+Source: https://github.com/intrinsical/tw-dnd/tree/6e5928176496f95d78874b273a840850a4317c70/icons
+
+Licensed under Creative Commons Attribution-ShareAlike 4.0 International.
+https://creativecommons.org/licenses/by-sa/4.0/
+See LICENSE.txt for the full license.
+
+Wayfarer extracts the original paths from the SVGs and uses its own colors
+and sizing. The directional controls use the Upcast arrow rotated without
+its frame. The adapted artwork is distributed under the same license.

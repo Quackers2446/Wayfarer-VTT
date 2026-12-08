@@ -56,6 +56,7 @@ assert.equal((await api('/api/sessions',{method:'POST',as:'alice',body:{controll
 assert.equal((await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:hubState,freshHub:true}})).status,403);
 
 const desk=await(await api('/api/account/workspace',{as:'alice-two'})).json();
+assert.deepEqual(await(await api('/api/character-level-limit?controller='+alice.id,{as:'alice'})).json(),{highestLevel:1,maxLevel:1});
 const built={id:'creation-cap-check',name:'New adventurer',level:3,creation:{version:1}};
 const rosterWithBuilt={...desk.workspace,characters:[...desk.workspace.characters,built]};
 assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{revision:desk.revision,workspace:rosterWithBuilt}})).status,400);
@@ -64,6 +65,13 @@ assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{
 console.log('Cross-device tavern reuse, admin-only extra/test taverns, and the server-side character creation cap verified.');
 
 env.BETA_ADMIN_EMAILS=(await (await api('/api/auth/session',{as:'alice'})).json()).user.email;
+assert.deepEqual(await(await api('/api/character-level-limit?controller='+alice.id,{as:'alice'})).json(),{highestLevel:1,maxLevel:20,uncapped:true});
+const adminDesk=await(await api('/api/account/workspace',{as:'alice'})).json();
+const adminBadLevel={...adminDesk.workspace,characters:[...adminDesk.workspace.characters,{id:'admin-over-20',name:'Too high',level:21,creation:{version:1}}]};
+assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{revision:adminDesk.revision,workspace:adminBadLevel}})).status,400);
+const adminHighLevel={...adminDesk.workspace,characters:[...adminDesk.workspace.characters,{id:'admin-level-20',name:'Epic hero',level:20,creation:{version:1}}]};
+assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{revision:adminDesk.revision,workspace:adminHighLevel}})).status,200);
+console.log('Admin character creation level limit bypass (1-20) verified.');
 const freshCreated=await api('/api/sessions',{method:'POST',as:'alice',body:{controller:alice.id,map:hubMap,state:{...hubState,room:{...hubState.room,name:'Extra tavern'}},freshHub:true}});
 assert.equal(freshCreated.status,201);
 const freshId=(await freshCreated.json()).id;

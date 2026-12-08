@@ -10,6 +10,8 @@ export const SLANTED_AREA = "040";
 export const SWORD_AREA = "044";
 export const GRELL_AREA = "047";
 export const RIGGED_AREA = "04b";
+export const HARRIA_AREA = "05a";
+export const UNDERTAKERS_TABLE_AREA = "05d";
 export const UNDERTAKERS_WARNED = "wdmm_undertakers_warned";
 export const UNDERTAKERS_ALARM = "wdmm_undertakers_plates_broken";
 export const WELL_ROPE = {x:86,y:110};
@@ -85,7 +87,7 @@ const landing = "The rope comes to rest in a chamber far below the taproom. Sand
 
 export const undermountainMap = {
   key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:3,
-  roomContentVersion:1,
+  roomContentVersion:4,
   caption:"Waterdeep: Dungeon of the Mad Mage",
   width,height,size,cellWidth:size,cellHeight:size,offsetX,offsetY,cols:175,rows:232,
   fogDefault:true,floorRows,wallData:{manual:true,walls,doors:[
@@ -223,9 +225,16 @@ export default {
   ],
   hooks:[
     {event:"ready",handler:"undermountain-sentries"},
+    {event:"ready",handler:"undermountain-floor-one"},
+    {event:"combatStart",handler:"undermountain-sentries"},
+    {event:"combatStart",handler:"undermountain-floor-one"},
     {event:"step",handler:"undermountain-grells"},
+    {event:"step",handler:"undermountain-floor-one"},
     {event:"approach",handler:"undermountain-sentries"},
+    {event:"actions",handler:"undermountain-floor-one"},
+    {event:"use",handler:"undermountain-floor-one"},
     {event:"defeated",handler:"undermountain-sentries"},
+    {event:"defeated",handler:"undermountain-floor-one"},
   ],
   triggers:[
     {id:"undertakers-plates",once:true,when:{event:"onPropUsed",prop:"undertakers-rigged-door"},do:[

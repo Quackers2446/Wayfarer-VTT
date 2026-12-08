@@ -71,7 +71,7 @@ function legacyRuleProblems(rule){
 // ───────────────────────── Rule schema v2 ─────────────────────────
 // Everything below is data validation only (no code execution).  See SPELL_ENGINE.md for the full reference.
 export const spellShapes=['creature','self','point','circle','cube','cone','line','wall','ring','aura','movable'];
-export const reactionTriggers=['hit','damage','damaged','falling','spellCast','magicMissile'];
+export const reactionTriggers=['hit','damage','damaged','falling','spellCast','magicMissile','attackSuccess','save','checkSuccess'];
 export const blockKinds=['damage','healing','effect','teleport','summon','dispel','sleep'];
 export const blockTriggers=['cast','enter','start','end','ram','step','beam'];
 export const blockTargets=['targets','self','source'];
@@ -88,7 +88,7 @@ const ruleInt=(value,min,max)=>Number.isInteger(value)&&value>=min&&value<=max;
 const ruleModes=['adv','dis'];
 const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','effects','visual','importNotes','nativeKey','notes','revision','updatedAt'];
 const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','always','damage','cure','condition','conditionDuration','repeatSave','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated'];
-const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone'];
+const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone'];
 
 function ruleDamageProblems(rule,list,label){
  const problems=[];
@@ -120,7 +120,7 @@ function ruleStatusProblems(status,label){
  if(status.saveBonus!=null&&(!ruleObject(status.saveBonus)||Object.entries(status.saveBonus).some(([key,value])=>!abilityKeys.includes(key)||!ruleInt(value,-10,10))))problems.push(label+': save bonuses use an ability and -10 to 10.');
  if(status.rollModifiers!=null&&(!ruleObject(status.rollModifiers)||!Object.keys(status.rollModifiers).length||Object.entries(status.rollModifiers).some(([key,value])=>!['attack','save','check','damage'].includes(key)||!formulaValid(value))))problems.push(label+': roll modifiers are attack/save/check/damage dice.');
  for(const key of ['resist','immune','vulnerable'])if(status[key]!=null&&(!Array.isArray(status[key])||status[key].length>13||status[key].some(type=>!damageTypes.includes(type)&&!(key==='resist'&&type==='triggering'))))problems.push(label+': '+key+' lists damage types.');
- for(const key of ['resistAll','noReactions','incapacitated','speedZero','negateFall','extraAction','blockMagicMissile','zone'])if(status[key]!=null&&typeof status[key]!=='boolean')problems.push(label+': '+key+' is a checkbox.');
+ for(const key of ['resistAll','noReactions','noOpportunityAttacks','incapacitated','speedZero','negateFall','extraAction','blockMagicMissile','zone'])if(status[key]!=null&&typeof status[key]!=='boolean')problems.push(label+': '+key+' is a checkbox.');
  if(status.autoFail!=null&&(!Array.isArray(status.autoFail)||status.autoFail.some(key=>!abilityKeys.includes(key))))problems.push(label+': autoFail lists abilities.');
  if(status.maxHpBonus!=null&&!ruleInt(status.maxHpBonus,0,200))problems.push(label+': max HP bonus must be 0–200.');
  if(status.maxHpBonusPerSlot!=null&&!ruleInt(status.maxHpBonusPerSlot,0,50))problems.push(label+': maxHpBonusPerSlot must be 0–50.');
@@ -128,7 +128,7 @@ function ruleStatusProblems(status,label){
  if(status.retaliation!=null&&typeof status.retaliation!=='boolean'&&!(ruleObject(status.retaliation)&&ruleKeysOnly(status.retaliation,['type'])&&damageTypes.includes(status.retaliation.type)))problems.push(label+': retaliation is a checkbox or {type}.');
  if(status.exhale!=null&&(!ruleObject(status.exhale)||!ruleKeysOnly(status.exhale,['faces','save','length'])||!ruleInt(status.exhale.faces,4,12)||!abilityKeys.includes(status.exhale.save)||!ruleInt(status.exhale.length,5,60)))problems.push(label+': exhale needs faces, save and length.');
  if(status.until!=null&&!statusUntil.includes(status.until))problems.push(label+': invalid until.');
- if(status.ends!=null&&(!ruleObject(status.ends)||!ruleKeysOnly(status.ends,['onAttacked','onAttack','onDamaged'])||Object.values(status.ends).some(value=>typeof value!=='boolean')))problems.push(label+': invalid ends.');
+ if(status.ends!=null&&(!ruleObject(status.ends)||!ruleKeysOnly(status.ends,['onAttacked','onAttack','onDamaged','onCheck','onSave'])||Object.values(status.ends).some(value=>typeof value!=='boolean')))problems.push(label+': invalid ends.');
  if(status.duration!=null&&!ruleInt(status.duration,0,86400))problems.push(label+': status duration must be 0–86400 seconds.');
  problems.push(...ruleRiderProblems(status.riders,label+' riders'),...ruleRiderProblems(status.markRiders,label+' mark riders'));
  return problems;
@@ -153,6 +153,7 @@ function ruleBlockProblems(rule,block,label){
  if(!['footprint','nearby','hotSide'].includes(block.area??'footprint'))problems.push(label+': invalid area.');
  if(block.affects!=null&&!blockAffects.includes(block.affects))problems.push(label+': invalid affects.');
  if(block.to!=null&&!blockTargets.includes(block.to))problems.push(label+': invalid recipient.');
+ if(block.maxTargets!=null&&!ruleInt(block.maxTargets,1,12))problems.push(label+': maxTargets must be 1–12.');
  if(block.to==='source'&&rule.timing!=='reaction')problems.push(label+': only reactions have a source creature.');
  if(block.save!=null&&block.save!==''&&!abilityKeys.includes(block.save))problems.push(label+': invalid saving throw.');
  if(block.onSave!=null&&!['half','none'].includes(block.onSave))problems.push(label+': on a save choose half or none.');

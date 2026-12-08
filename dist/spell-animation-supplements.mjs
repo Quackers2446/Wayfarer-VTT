@@ -201,7 +201,7 @@ const localReuse = [
     ['inflict wounds', 'vampiric touch', 'blight', 'toll the dead'],
     {url: '/assets/animations/cantrip-toll-the-dead-tollthedead-01-regular-green-400x400.webm', duration: 1800}),
   clip('fx-reuse-antilife-shell', 'Antilife Shell',
-    ['counterspell', 'dispel magic'],
+    ['counterspell', 'dispel magic', 'silvery barbs'],
     {url: '/assets/animations/5th-level-antilife-shell-antilifeshell-01-blue-circle-400x400.webm', anchor: 'caster', duration: 1800}),
   clip('fx-reuse-scorching-ray', 'Scorching ray',
     [],

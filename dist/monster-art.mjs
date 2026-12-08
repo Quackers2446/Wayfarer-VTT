@@ -32,6 +32,7 @@ function cleanArtworkPath(value) {
 const creatureName = (actor) => actor.statName ?? actor.name.replace(/\s+\d+$/, "");
 
 export function monsterArtKey(actor, map) {
+  if (actor.disguised) return actor.tokenArt ? "asset|"+actor.tokenArt : "";
   if (actor.statName && actor.source) return actor.source.toLowerCase()+"|"+ruleKey(actor.statName);
   if (actor.tokenArt) return "asset|"+actor.tokenArt;
   if (actor.id.startsWith("party:") || map.module === "training") return "";
@@ -90,6 +91,7 @@ async function *recordArtwork(record, visited = new Set()) {
 export async function *monsterArtworkSources(actor,map) {
   const known = cleanArtworkPath(actor.tokenArt);
   if (known) yield {path:known,type:"token"};
+  if (actor.disguised) return;
   if (!actor.statName && !actor.source && map.module==="training") return;
   const record = await identify(actor,map);
   if (record) yield *recordArtwork(record);

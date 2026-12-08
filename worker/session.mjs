@@ -1335,7 +1335,8 @@ async function characterLevelLimit(request,env,url) {
   if (!controller || !uuid.test(controller) || scope && !uuid.test(scope)) return fail(400,"The player or campaign ID was invalid.");
   if (!account && await env.DB.prepare("SELECT id FROM account_users WHERE id=?").bind(controller).first()) return fail(403,"Sign in to use your campaign progress.");
   const highestLevel=levelFromEarnedXp(await campaignEarnedXp(env,controller,scope));
-  return reply({highestLevel,maxLevel:creationLevelCap(highestLevel)});
+  const uncapped=Boolean(account && accounts.isAdminEmail(env,account.email));
+  return reply({highestLevel,maxLevel:uncapped ? 20 : creationLevelCap(highestLevel),...(uncapped ? {uncapped:true} : {})});
 }
 
 async function listRooms(request,env,url) {

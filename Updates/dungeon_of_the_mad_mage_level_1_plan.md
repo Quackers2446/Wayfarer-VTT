@@ -69,6 +69,27 @@ During later room passes, use the marked edges on Map 1 for the door to Area 7, 
 
 Area 5 opens from the Pillar Forest's northern stair and west hall. Five columns provide cover. Entering the chamber stops exploration for separate Perception contests against two Grells in their alcoves. Their initiative, defeats, and lack of treasure persist with the expedition. Tentacles have paralyzing venom with a repeat save. Grapple and drag behavior is pending.
 
+### Level 1 creature roster review
+
+Ran the shared roster parser on all 71 mapped source areas. It found starting-roster candidates in 13 areas and flagged creature mentions in 24. Read the flagged passages, unmapped parent headings, and surrounding room text before applying changes. The third population revision adds 34 placed residents and 33 off-board actors reserved for scripted encounters. Previously published actors retain their IDs and saved condition.
+
+| Source areas | Reviewed result |
+| --- | --- |
+| 1 and 6 | Added the well lookout, Uktarl’s four-person group in 6c, and five Undertakers in 6d. The alerted group moves into 6a once. The parent heading describes this same group. |
+| 14b and 17 | Prying the box free animates the sahuagin baron. Disturbing the basilisk releases two centipedes. Touching the glossy statue releases the 120-HP pudding. The eleven other petrified victims are inspectable scenery. |
+| 21 and 23 | The western mirrors release two temporary reflections on the first crossing. The Goblin Den adds nine sleeping goblins. The two bugbear hosts in 23b release their intellect devourers when defeated. |
+| 26c, 30b, 31 and 35 | The cube appears at the bend and tests the first character’s passive Perception against 15. The air elemental starts in 30b, as specified by its parent heading. Sylvia, Flyndol, and ten giant rats populate the rat rooms. |
+| 36 and 37 | The grick alpha starts asleep. Nearby story actions bring neutral Kelim out of his closet and Halleth out of the pit. Their later quest and dialogue are separate encounter work. |
+| 39–41 | The shrieker has an authored position at the north passage of 39a. The lone devourer in 39b escapes when its host falls. The Large mimic appears when its spear is touched. Twenty stirges descend in response to bright light or local combat. |
+
+The wyvern, basilisk, dead goblins, and other remains are scenery. The scrying eyes are magical effects. Halaster’s portrait and simulacrum belong in the separate demiplane behind area 27’s portal. The source gives the shrieker’s watch-post role and leaves its exact square open. Its placement and the stirges’ light and noise triggers are authored defaults.
+
+### Level 1 treasure review
+
+The roster draft now includes treasure bundles and loot that requires review. The fourth population revision adds the card-table coins and ring, Harria’s trunk, the supplies in 8c, the malachite crown, and the guard-room longsword. Disturbing the basilisk in 17a releases its driftglobe. The manticore nests in area 16 hold a chain shirt, flail, wooden flute, necklace, two pouches, 21 gp, 14 sp, and 29 cp. The flute is worth 2 gp and the necklace 250 gp. Older expeditions preserve already collected loot.
+
+The throne wand, false-mirror mask, inverted throne’s loot, and king’s circlet require their room interactions. The draft retains source text for these and for treasure assigned to creatures or awarded by a quest.
+
 ### Build with the supplied artwork
 
 Generate the registered overview and the 512-pixel detail tiles from the composite on the machine with the supplied map files.

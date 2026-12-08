@@ -6,7 +6,8 @@ import {actorIsUp, approachPath, canSee, canStand, distanceFt, lineClear, log, m
 import {canReact} from "./conditions.mjs";
 import {cellsNearSpawn} from "./spawn-points.mjs";
 
-export const ownInitiativeAlly = actor => Boolean(actor?.kennelAlly || actor?.homunculusOwner);
+export const companionInitiativeOwner = actor => actor?.homunculusOwner ?? actor?.loreholdOwner;
+export const ownInitiativeAlly = actor => Boolean(actor?.kennelAlly || companionInitiativeOwner(actor));
 
 export function homunculusOf(battle,owner) {
   return battle.actors.find(actor => actor.homunculusOwner === owner.id && !actor.dead && !actor.dismissed);

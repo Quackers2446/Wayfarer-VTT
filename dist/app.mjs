@@ -357,7 +357,8 @@ function overview() {
       <a class="button outline" href="#library">View all adventures</a>
     </div>
     ${picks.length ? '<div class="featured-grid">' + picks.map(([entry, feature]) => adventureCard(entry, feature)).join("") + '</div>' : ""}
-  </section>`;
+  </section>
+  <footer><a class="text-link" href="assets/tw-dnd/credits.txt">Icon credits</a></footer>`;
 }
 
 function replacementReturn() {
@@ -523,16 +524,20 @@ function render() {
   const replacement = replacementReturn();
   if(page==='characters' && !character && (builderOpen || replacement)){
     const cap = async () => {
+      if (accountState().betaAdmin) return {maxLevel:20,uncapped:true};
       const identity = accountState().user?.id ?? localStorage.getItem("wayfarer-player-v1");
-      if (!identity) return 1;
-      try { return (await characterLevelLimit(identity,replacement?.campaign)).maxLevel; }
-      catch(error) { if (error.status===404) return 1; throw error; }
+      if (!identity) return {maxLevel:1,uncapped:false};
+      try {
+        const limit = await characterLevelLimit(identity,replacement?.campaign);
+        return {maxLevel:limit.maxLevel,uncapped:Boolean(limit.uncapped)};
+      }
+      catch(error) { if (error.status===404) return {maxLevel:1,uncapped:false}; throw error; }
     };
     mountCharacterBuilder(document.querySelector('#character-builder'),{
       replacement:Boolean(replacement),levelLimit:cap,
       close:()=>{builderOpen=false;if(replacement)location.hash=replacement.route;else render();},
       create:async record=>{
-        const maximum=await cap();
+        const {maxLevel:maximum}=await cap();
         if(record.level>maximum)throw new Error("New characters can start at level "+maximum+" or lower.");
         const previous=state.characters;
         touchCharacter(record);state.characters=[...previous,record];

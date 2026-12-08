@@ -32,7 +32,7 @@ import './custom-select.mjs';
 import {loadRestEncounters,restTableChoices,restPolicy,restRiskSummary,restBlocked,restTiming,takeDungeonRest} from './dungeon-rests.mjs';
 import {campMembers,canWatch,interruptedCamp,rationCount,sceneRestStatus,toggleBarricade,unbarDoor} from './rest-manager.mjs';
 import {applyShopReceipt,tradeWithQuartermaster} from './shop-economy.mjs';
-import {shopLedger,updateShopQuantity} from './shop-ui.mjs';
+import {formatPrice,shopLedger,updateShopQuantity} from './shop-ui.mjs';
 import {levelUpOffered} from './campaign-progression.mjs';
 import {chronicleCard,chroniclePending,compileSessionChronicle,noteEncounterClear} from './session-recap.mjs';
 import {inventoryKey,itemIdentity,manageMagicItem} from './magic-inventory.mjs';
@@ -40,7 +40,7 @@ import { loadSpellRules, setSpellRuleContext, customSpellRule } from './spell-ru
 import { customSpellCells, moveCustomSphere, fireZoneBeam, sizedRule } from './custom-spells.mjs';
 import { directional, needsEndpoint } from './spell-shapes.mjs';
 import { allowsWallRing, formRule } from './spell-animation-library.mjs';
-import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction } from './reactions.mjs';
+import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction, silveryBarbsRef } from './reactions.mjs';
 import { resetSceneBoard } from "./board-reset.mjs";
 import { clientFloorBattle, commitHubFloorState, commitRoomState, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
 import {hubExpeditionsForParty} from "./hub-expeditions.mjs";
@@ -105,7 +105,8 @@ import { buildActionBar, entryReason, hotbarDetailModel, renderActionBar, render
 import { classActions, classSkillCheck, classWeapons, inspirationTarget, migrateDruidResources, migratePactResources, migrateSubclassResources, rollClassSkillCheck, shortRestsLeft, syncClassResources, useClassAction } from "./class-actions.mjs";
 import { abilityFields, layOnHandsTarget, readAbilityOptions } from "./class-abilities.mjs";
 import { createStoryToasts, discoverStory, storyPanel, storyVersion } from "./adventure-story.mjs";
-import { followHomunculi } from "./class-companions.mjs";
+import { companionInitiativeOwner, followHomunculi } from "./class-companions.mjs";
+import {followLoreholdCompanions} from './lorehold-play.mjs';
 import { enemyTurnPending } from "./enemy-turn.mjs";
 import { DOMINATE_ORDERS, issueDominateCommand, seizeDominateControl } from "./dominate.mjs";
 import { enemyInSight, engageEnemy, noticesEnemy, partyDefeated, partyEscaped, partyVision, rememberVision } from "./exploration.mjs";
@@ -122,7 +123,7 @@ import { applySceneFogDefault, cellCenter, creatureActor, isBuiltinModule, modul
 import { cellsNearSpawn, createSpawnMarker, defaultSpawn, findSpawn, removeSpawnMarker, resolveSpawn, spawnMarkers } from "./spawn-points.mjs";
 import { listHomebrew } from "./homebrew-store.mjs";
 import { monsterStatBlock } from "./homebrew-schema.mjs";
-import { defeatedCreature, drawGrid, gridPosition, nearestGridEdge, terrainAt } from "./grid-view.mjs";
+import { boardMarkerPaintKey, defeatedCreature, drawGrid, gridPosition, nearestGridEdge, terrainAt } from "./grid-view.mjs";
 import { createCamera, mapControls, mapHint, mapViewport } from "./map-camera.mjs";
 import {
   listRooms, deleteRoom, artworkURL, createSession, inviteURL, joinPanel, readSession, recentSession, rememberedHubSession, rememberedUsername, sessionCode, sessionHash,
@@ -1203,6 +1204,7 @@ function boardFeatureMarkers(sight = context?.game ? displayVision() : null) {
       id: feature.id,
       type,
       kind,
+      adventureKind: feature.adventureKind,
       state: feature.state,
       name: feature.name,
       detail: feature.surfaceText || feature.truthText || feature.name,
@@ -1778,6 +1780,7 @@ function paintBoard(fog = sampleBoardFog()) {
           if (existing) {
             if (pip.hinted) existing.hinted = true;
             if (pip.kind) existing.kind = pip.kind;
+            if (pip.adventureKind) existing.adventureKind = pip.adventureKind;
             if (pip.state) existing.state = pip.state;
             if (pip.looted != null) existing.looted = pip.looted;
           }
@@ -1822,7 +1825,7 @@ function paintBoard(fog = sampleBoardFog()) {
     fit ? [fit.scale, fit.offsetX, fit.offsetY].join(",") : "",
     Object.keys(battle.terrain || {}).length,
     (battle.spellZones || []).map((zone) => `${zone.id || zone.name || ""}:${zone.square ? `${zone.square.x},${zone.square.y}` : ""}:${zone.cells?.length ?? 0}`).join(","),
-    options.markers.map((marker) => [marker.id, marker.x, marker.y, marker.type, marker.kind || "", marker.state || "", marker.hinted ? 1 : 0, marker.revealed ? 1 : 0, marker.looted ? 1 : 0].join(":")).join("|"),
+    options.markers.map(boardMarkerPaintKey).join("|"),
     options.wallEditor ? "walls" : "",
     sceneViewSignature,
     roofCutaway ? "cutaway" : roofArt ? "roof" : "noroof",
@@ -2477,13 +2480,13 @@ function selectedActor() {
 function canControl(actor) {
   if (actor?.side !== "party") return false;
   // Befriended kennel wolves are AI allies — never player-controllable.
-  if (actor.kennelAlly || actor.homunculusOwner) return false;
+  if (actor.kennelAlly || companionInitiativeOwner(actor)) return false;
   const owner = table && battle.controllers?.[actor.id];
   return !owner || owner === controller;
 }
 function requireControl(actor) {
   if (actor?.side === "hostile") throw new Error("The game controls " + actor.name + ".");
-  if (actor?.kennelAlly || actor?.homunculusOwner) throw new Error(actor.name + " follows the party on their own.");
+  if (actor?.kennelAlly || companionInitiativeOwner(actor)) throw new Error(actor.name + " follows the party on their own.");
   if (!canControl(actor)) throw new Error("Wait for " + (actor?.name ?? "the active character") + " to act.");
 }
 function presentKennelResult(result) {
@@ -2760,8 +2763,15 @@ function hotbarUtilities(actor) {
     : (canLightTorch(actor)?actionButton('Light torch','manage-light',{id:'torch'}):'')+
       (canLightLantern(actor)?actionButton('Light lantern','manage-light',{id:'lantern'}):'');
   const skills = Object.entries(actor?.skillBonuses ?? {}).filter(([, bonus]) => Number.isFinite(bonus));
+  const barbs=actor?.reactions?.find(entry=>entry.reference===silveryBarbsRef);
+  const allies=barbs ? battle.actors.filter(ally=>ally.id!==actor.id && sameParty(actor,ally) && actorIsUp(ally)) : [];
   return `<div class="hotbar-utilities">
     ${lights?`<div class="play-action-row">${lights}</div>`: ''}
+    ${barbs && allies.length ? `<form id="silvery-barbs-beneficiary" class="play-form">
+      ${field('Silvery Barbs advantage','barbs-ally',[option(actor.id,'Self',!allies.some(ally=>ally.id===barbs.beneficiaryId)),
+        ...allies.map(ally=>option(ally.id,ally.name,ally.id===barbs.beneficiaryId))])}
+      <button class="button outline small" type="submit">Set recipient</button>
+    </form>` : ''}
     ${!battle.round ? '<div class="play-action-row">' + actionButton('Rest · '+shortRestsLeft(battle,actorPartyId(actor))+' short rests left', 'game-rest') + '</div>' : ''}
     ${skills.length ? `<form id="class-skill-form" class="play-form">${field('Skill check', 'class-skill', skills.map(([name]) => option(name, name)))}<button class="button outline small" type="submit">Roll check</button></form>` : ''}</div>`;
 }
@@ -3189,7 +3199,8 @@ function featureOptions(actor) {
     (!visible || visible.has(target.id)) && !layOnHandsTarget(actor,target)) :
     entry?.id === "inspire" ? targets.filter((target) => inspirationTarget(actor,target)) :
     entry?.target === "ally" ? targets.filter((target) => target.side === actor.side && target !== actor) :
-    entry?.target === "ally-or-self" ? targets.filter((target) => target.side === actor.side && (target === actor || distanceFt(actor, target) <= 5)) : enemies;
+    entry?.target === "ally-or-self" ? targets.filter((target) => target.side === actor.side && (target === actor || distanceFt(actor, target) <= 5)) :
+      entry?.target === "party" ? targets.filter(target=>sameParty(actor,target)) : enemies;
   const stormControls = entry?.fields==="storm-ammo" ? field("Rounds","storm-rounds",
     [10,20,30,40,50].filter(rounds=>rounds<=actor.stormforge.restCraft).map(rounds=>option(rounds,rounds+" · "+rounds/10+" gp"))) :
     entry?.fields==="storm-forge" || entry?.fields==="storm-attune" ? field("Stormforged Weapon","storm-weapon",
@@ -3207,7 +3218,8 @@ function featureOptions(actor) {
     ${entry.target || entry.attack ? field("Target", "feature-target", targetList.map((target, index) =>
       option(target.id, target.name, index === 0))) : ""}
     ${abilityControls}${stormControls}
-    ${entry.point ? '<p>Choose a surface or object on the map within 60 ft.</p>' : ""}
+    ${entry.point ? entry.id==="lorehold-bind" ? '<p>Choose the square of a freestanding Medium statue within 10 ft.</p>' :
+      '<p>Choose a surface or object on the map within 60 ft.</p>' : ""}
     ${entry.attack ? field(entry.monkWeapon ? "Monk weapon or unarmed strike" : "Unarmed strike", "feature-unarmed", unarmed.map((weapon, index) => option(index, weapon.name, index === 0))) : ""}
     ${entry?.id === "flurry-strike" && hasFeature(actor,"Open Hand Technique") ? field("Open Hand Technique","feature-open-hand",[
       option("","None",true),option("prone","Knock prone · Dexterity save"),option("push","Push 15 ft · Strength save"),option("reactions","Prevent reactions")
@@ -3215,7 +3227,8 @@ function featureOptions(actor) {
     ${entry.area ? `<fieldset class="feature-burst-targets"><legend>Astral Arms targets within 10 ft</legend>${targets.filter((target) =>
         target !== actor && distanceFt(actor, target) <= 10).map((target) => `<label><input type="checkbox" name="burst-target"
       value="${escape(target.id)}"${target.side === "hostile" ? " checked" : ""}> ${escape(target.name)}</label>`).join("")}</fieldset>` : ""}
-    <button class="button primary small" type="submit"${used || entry.point || (entry.target || entry.attack) && entry.id !== "homunculus-order" && !targetList.length ? " disabled" : ""}>Use ability</button>
+    <button class="button primary small" type="submit"${used || entry.point || (entry.target || entry.attack) &&
+      !["homunculus-order","lorehold-order"].includes(entry.id) && !targetList.length ? " disabled" : ""}>Use ability</button>
   </form>` : "<p>Open the character’s Actions tab to read its class features.</p>") +
     '<details class="hotbar-utilities"><summary>More class controls</summary><div class="play-action-row">' + (battle.round ? "" : actionButton("Rest · "+shortRestsLeft(battle,actorPartyId(actor))+" short rests left", "game-rest")) + actionButton("Feature rules", "inspect", { id: actor.id }) + inspiration + cuttingWords + freeHand + reactionArm + "</div>" + checks + '</details>';
 }
@@ -4254,7 +4267,7 @@ async function advanceCombat() {
   }
   presentKennelResult(resolveKennelAttack(battle,map));
   presentLedgeResult(takeLedgeResult(battle));
-  if (!battle.round) {followHomunculi(battle,map);return;}
+  if (!battle.round) {followHomunculi(battle,map);followLoreholdCompanions(battle,map);return;}
   // Befriended pack members that missed the opening roll still join and fight.
   pullBefriendedPack(battle, map);
   const roundBefore = battle.round;
@@ -4385,7 +4398,7 @@ function checkGameCell(x, y, region, token) {
   }
   if (category==="feature" && hotbarSelection && classActions(actor,battle).some(entry=>entry.id===featureChoice && entry.point)) {
     if (fogActive() && !displayVision().has(keyAt(x,y))) throw Error("Choose a visible surface.");
-    if (token && occupies(token)) throw Error("Use the Harpoon attack to target a creature.");
+    if (token && occupies(token) && !(featureChoice==="lorehold-bind" && token.loreholdOwner===actor.id)) throw Error("Choose an unoccupied square.");
     executeClassSelection(root().querySelector('#class-action-form'),undefined,{x,y});
     return;
   }
@@ -6351,6 +6364,7 @@ document.addEventListener("click", async (event) => {
           if (entry.actionId === 'song-defense') actor.songDefenseArmed = !actor.songDefenseArmed;
           if (entry.actionId === 'deflect-hand') actor.freeHand = !actor.freeHand;
           if (entry.actionId === 'cutting-words') actor.cuttingWords = !actor.cuttingWords;
+          if (entry.actionId === 'war-echoes') actor.warEchoesArmed = !actor.warEchoesArmed;
           if (entry.actionId === 'arm-inspiration') actor.inspirationArmed = !actor.inspirationArmed;
           if (entry.actionId === 'arm-stun') actor.stunArmed = !actor.stunArmed;
           if (entry.actionId === 'arm-verdant') actor.verdantArmed = !actor.verdantArmed;
@@ -6803,7 +6817,7 @@ document.addEventListener("click", async (event) => {
         const claimTarget = battle.actors.find((actor) => actor.id === id && actor.side === "party");
         if (!table || !claimTarget) break;
         if (claimTarget.dead) throw new Error("Fallen characters keep their original party seat until replaced.");
-        if (claimTarget.kennelAlly || claimTarget.homunculusOwner) throw new Error("Befriended wolves act on their own — they cannot be claimed.");
+        if (claimTarget.kennelAlly || companionInitiativeOwner(claimTarget)) throw new Error("Companions act on their own and cannot be claimed.");
         const controllers = battle.controllers ??= {};
         if (controllers[id] && controllers[id] !== controller) throw new Error("Another player claimed this character.");
         if (controllers[id] === controller) delete controllers[id];
@@ -7858,7 +7872,7 @@ function executeClassSelection(form, targetOverride, square) {
     const recipe=playerRollRecipe("class",actor,target,id,{map,square,stormRounds:value("storm-rounds"),stormWeapon:value("storm-weapon"),targets:battle.actors.filter(entry=>ids.includes(entry.id)),
       ...readAbilityOptions(action,field=>value(field))});
     if (!resolveInspiredAction(actor,(state,random)=>executePlayerRoll(state,map,recipe,random),undefined,{recipe})) return;
-    if (["wild-shape","homunculus-gem","homunculus-order"].includes(action?.fields)) {
+    if (["wild-shape","homunculus-gem","homunculus-order","lorehold-spirit","lorehold-order"].includes(action?.fields)) {
       resetActionSelection();
       category = "move";
     }
@@ -8036,6 +8050,15 @@ document.addEventListener("submit", (event) => {
   const formCommand = event.target.id === "combat-form" ? commandForCombatForm(event.target) : undefined;
   interact(async () => {
     switch (event.target.id) {
+      case "silvery-barbs-beneficiary": {
+        const actor=selectedActor(); requireControl(actor);
+        const armed=actor.reactions?.find(entry=>entry.reference===silveryBarbsRef);
+        const ally=battle.actors.find(entry=>entry.id===value("barbs-ally") && sameParty(actor,entry));
+        if (!armed || !ally) throw Error('Arm Silvery Barbs and choose a party member.');
+        armReaction(actor,silveryBarbsRef,{slot:armed.slot,beneficiaryId:ally.id});
+        status="Silvery Barbs will grant advantage to "+ally.name+" when in range.";
+        break;
+      }
       case "deflect-form": {
         const actor = selectedActor(); requireControl(actor);
         resolveDeflection(battle, actor, battle.actors.find(target => target.id === value("deflect-target")), { map, fits: event.target.elements.namedItem("deflect-fits").checked });
@@ -8304,13 +8327,16 @@ function worldInteractionPanel(actor) {
   const traders = battle.round ? [] : battle.actors.filter(other => other.side === 'party' && other.id !== actor.id && !other.kennelAlly && actorIsUp(other) &&
     other.x != null && distanceFt(actor, other) <= TRADE_REACH_FT && !tradeFor(battle, other.id));
   const tradeButtons = traders.length ? `<div class="trade-start"><p>Trade items or gold:</p>${traders.map(other => actionButton('Trade with ' + other.name, 'trade-start', { id: other.id })).join('')}</div>` : '';
-  if (!source) return `<p>Select a body or treasure on the map. You can walk onto a corpse and still loot or drag it. Drop items from the Inventory tab of the character sheet.</p><div class="world-objects">${[...bodies, ...treasures].map(object => `<button type="button" class="game-button" data-play="world-select" data-type="${object.side ? 'body' : 'treasure'}" data-id="${escape(object.id)}">${escape(object.name)}${object.dead ? ' · Dead' : object.hp === 0 ? ' · Unconscious' : ''}${actor && occupies(actor) && object.x != null && containsCell(object, actor.x, actor.y) ? ' · Underfoot' : ''}</button>`).join('') || '<p>No bodies or treasure nearby.</p>'}${attachedButtons}</div>${tradeButtons}`;
+  const nearby=[...bodies,...treasures];
+  const nearbyChoices=()=>nearby.map(object=>`<button type="button" class="game-button" data-play="world-select" data-type="${object.side ? 'body' : 'treasure'}" data-id="${escape(object.id)}" aria-pressed="${object.id===source?.id}">${escape(object.name)}${object.dead ? ' · Dead' : object.hp === 0 ? ' · Unconscious' : ''}${actor && occupies(actor) && object.x != null && containsCell(object, actor.x, actor.y) ? ' · Underfoot' : ''}</button>`).join('');
+  if (!source) return `<p>Select a body or treasure on the map. You can walk onto a corpse and still loot or drag it. Drop items from the Inventory tab of the character sheet.</p><div class="world-objects">${nearbyChoices() || '<p>No bodies or treasure nearby.</p>'}${attachedButtons}</div>${tradeButtons}`;
   const contents = lootContents(source), lootable = contents.items.length || Object.keys(contents.currency).length;
   const free = !source.carriedBy && !source.draggedBy;
   const canTakeFrom = lootable && (!source.side || source.dead) && !actor.dragging;
   const sourceItems = source.loot ?? source.items ?? [];
-  return `<div class="world-object-heading"><strong>${escape(source.name)}</strong><small>${source.side ? (source.dead ? 'Dead' : 'Unconscious') + ' · ' + bodyWeight(source) + ' lb' : source.dropped ? 'Dropped on the ground' : 'Treasure'}</small></div>
- ${lootable ? `<ul class="world-loot">${contents.items.map(item => `<li>${escape(item.name)} × ${item.quantity}${canTakeFrom ? ` <button type="button" class="button outline small" data-play="world-loot-item" data-index="${sourceItems.indexOf(item)}">Take</button>` : ''}</li>`).join('')}${Object.entries(contents.currency).map(([unit, n]) => `<li>${n} ${escape(unit)}</li>`).join('')}</ul>` : '<p>No detailed loot remains.</p>'}
+  const choices=nearby.some(object=>object.id!==source.id) ? `<div class="world-objects">${nearbyChoices()}</div>` : '';
+  return `${choices}<div class="world-object-heading"><strong>${escape(source.name)}</strong><small>${source.side ? (source.dead ? 'Dead' : 'Unconscious') + ' · ' + bodyWeight(source) + ' lb' : source.dropped ? 'Dropped on the ground' : 'Treasure'}</small></div>
+ ${lootable ? `<ul class="world-loot">${contents.items.map(item => `<li>${escape(item.name)} × ${item.quantity}${Number.isFinite(item.valueCp) ? ` · Worth ${formatPrice(item.valueCp)}${item.quantity>1 ? ' each' : ''}` : ''}${canTakeFrom ? ` <button type="button" class="button outline small" data-play="world-loot-item" data-index="${sourceItems.indexOf(item)}">Take</button>` : ''}</li>`).join('')}${Object.entries(contents.currency).map(([unit, n]) => `<li>${n} ${escape(unit)}</li>`).join('')}</ul>` : '<p>No detailed loot remains.</p>'}
  <div class="item-action-choices">${lootable && (!source.side || source.dead) && !actor.dragging ? actionButton('Take all', 'world-loot') : ''}${source.side && free ? actionButton('Pick up body', 'world-carry') + actionButton('Drag body', 'world-drag') : ''}${source.side && !source.dead && source.hp === 0 && source.side === actor.side && !actor.dragging ? actionButton('Help Up · 1 HP', 'world-help') : ''}${carrying?.id === source.id ? actionButton('Place body', 'world-place') + actionButton('Throw body', 'world-throw') : ''}${dragging?.id === source.id ? actionButton('Drop body', 'world-drop') : ''}</div>`;
 }
 
