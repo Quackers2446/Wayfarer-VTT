@@ -21,6 +21,8 @@ import {collectWellAscent,expeditionStateForParties,hubActions,hubDepartureActio
 import {commitRoomState,roomBattle,travelExpedition} from "../dist/room-state.mjs";
 import {tavernWallet} from "../dist/tavern-life.mjs";
 import {takeLoot} from "../dist/world-interactions.mjs";
+import {chooseParley,sceneParley} from "../dist/parley-engine.mjs";
+import {observeExplorationStep} from "../dist/stealth-engine.mjs";
 
 globalThis.document = {addEventListener() {}};
 const {populateScene}=await import("../dist/scene-populate.mjs");
@@ -58,7 +60,7 @@ assert.equal(tavernWallet(hero),300,"Reopening does not take a fare in the taver
 const route=travelExpedition(expeditionStateForParties(commitRoomState(null,hubMap,battle),opened.plan,"WDMM"),opened.travelExpedition);
 const map=route.currentMap, below=roomBattle(route);
 {
-  const regions=map.regions.filter(region=>/^[0-9a-f]{3}$/.test(region.id));
+  const regions=map.regions.filter(region=>/^[0-9a-f]{3}$/.test(region.id) && region.id!=='0a2');
   assert.equal(new Set(regions.map(region=>region.id)).size,71);
   assert.deepEqual(regions.filter(region=>region.id==='04f').map(region=>region.key),['04f','04f:2']);
   for (const region of regions) {
@@ -310,7 +312,7 @@ assert.equal(below.actors.length,2);
 assert.equal(tavernWallet(delver),100);
 assert.equal(below.story.hub,undefined,"Undermountain does not inherit the Triboar quest");
 assert.equal(sceneLighting(below,map).ambient,"dark");
-assert.equal(sceneRestStatus(below,map,delver).policy,"forbidden");
+assert.equal(sceneRestStatus(below,map,delver).policy,"securedRequired");
 placeToken(below,delver,84,110,map);
 assert.ok(discoverAdventureProps(below,map,delver,20,{active:true}).some(found=>found.id==="adventure:discarded-gear"));
 assert.equal(canStand(below,delver,74,114,map),false,"Solid rock stays off the movement grid");
@@ -506,7 +508,7 @@ console.log("The corridor, secret doors, one-way latch, trapped passage, ooze, s
   assert.equal(previewMovement(saved.battle,scout,27,96,oldMap),null);
   const upgraded=upgradeUndermountainOpening(saved);
   const active=roomBattle(upgraded), delver=active.actors.find(actor=>actor.id===scout.id);
-  assert.equal(upgraded.currentMap.layoutVersion,3);
+  assert.equal(upgraded.currentMap.layoutVersion,map.layoutVersion);
   assert.deepEqual([delver.x,delver.y,delver.hp],[53,110,80]);
   assert.ok(previewMovement(active,delver,27,96,map).path.some(({x,y})=>x<40 && y>=100 && y<=101));
   assert.equal(canStand(active,delver,26,93,map),false,"Bone columns occupy the mapped cells");
@@ -560,3 +562,98 @@ console.log("The corridor, secret doors, one-way latch, trapped passage, ooze, s
   assert.equal(runAdventureHooks("step",state,map,{actor:scout}).length,0,"Further steps do not interrupt the same fight");
 }
 console.log("Area 5 route, movement interruption, separate Grell detection, venom, and saved encounter state verified.");
+
+{
+  const delver=makeActor({id:'toll-payer',side:'party',x:66,y:91,hp:40,maxHp:40,darkvision:60,currency:{gp:27}});
+  const ally=makeActor({id:'toll-ally',side:'party',x:65,y:91,hp:40,maxHp:40,darkvision:60});
+  const state={...newBattle(),actors:[delver,ally],flags:{[UNDERTAKERS_WARNED]:true}};
+  await populateUndermountainLevel(map,state);
+  runAdventureHooks('ready',state,map);
+  const uktarl=state.actors.find(actor=>actor.name==='Uktarl Krannoc');
+  assert.match(runAdventureHooks('step',state,map,{actor:delver})[0].status,/toll/);
+  assert.equal(sceneParley(state,map,'party-1').entry.actorId,delver.id);
+  assert.equal(state.round,0);
+  const refused=structuredClone(state);
+  chooseParley(refused,map,refused.actors[0],'refuse','local',()=>.5);
+  assert.ok(refused.round && refused.order.includes(uktarl.id),'Refusing starts the bandit encounter');
+
+  const bluff=structuredClone(state);
+  chooseParley(bluff,map,bluff.actors[0],'study','local',()=>.96);
+  assert.equal(sceneParley(bluff,map,'party-1').entry.node,'exposed','DC 14 Insight exposes the disguises');
+  chooseParley(bluff,map,bluff.actors[0],'challenge','local',()=>.96);
+  assert.equal(sceneParley(bluff,map,'party-1').entry.node,'admitted');
+  assert.equal(bluff.actors[0].currency.gp,27);
+
+  const penniless=structuredClone(state);
+  penniless.actors[0].currency={gp:19};
+  assert.throws(()=>chooseParley(penniless,map,penniless.actors[0],'pay'),/enough coin/);
+  assert.equal(sceneParley(penniless,map,'party-1').entry.node,'demand');
+  const movedAway=structuredClone(state);
+  Object.assign(movedAway.actors[0],{x:86,y:110});
+  assert.throws(()=>chooseParley(movedAway,map,movedAway.actors[0],'pay'),/within sight/);
+
+  chooseParley(state,map,delver,'pay');
+  assert.equal(delver.currency.gp,7,'The speaker pays for two living party characters');
+  const reload=roomBattle(JSON.parse(JSON.stringify(commitRoomState(null,map,state))));
+  const returned=reload.actors.find(actor=>actor.id===delver.id);
+  const captain=reload.actors.find(actor=>actor.id===uktarl.id);
+  assert.equal(sceneParley(reload,map,'party-1').entry.node,'admitted');
+  captain.vision={range:30,angle:360};
+  assert.equal(observeExplorationStep(reload,map,returned),null,'A paid party may pass the sentries');
+  assert.throws(()=>chooseParley(reload,map,returned,'pay'),/no longer available/);
+
+  const other=makeActor({id:'non-guard-threat',name:'Other threat',x:65,y:92,hp:16,side:'hostile'});
+  reload.actors.push(other);
+  assert.ok(engageEnemy(reload,map,returned,other,false,()=>.5));
+  assert.ok(!reload.order.includes(captain.id),'Paid guards stay out of unrelated combat');
+  endInitiative(reload);
+  assert.ok(engageEnemy(reload,map,returned,captain,false,()=>.5));
+  assert.equal(reload.flags['party-1:wdmm_undertakers_toll_broken'],true);
+}
+
+{
+  const oldMap=structuredClone(map);
+  oldMap.layoutVersion=3;
+  const isRefugePin=wall=>wall.x1===66 && wall.x2===66 && [64,72].includes(wall.y1) && wall.y2===wall.y1+2;
+  oldMap.wallData.walls=oldMap.wallData.walls.filter(wall=>!isRefugePin(wall));
+  const oldWalls=structuredClone(oldMap.wallData);
+  oldWalls.walls.push({x1:95,y1:168,x2:95,y2:170});
+  const partyMember=makeActor({id:'saved-refuge-scout',side:'party',x:65,y:72,hp:12,maxHp:30});
+  const old=commitRoomState(null,oldMap,{...newBattle(),actors:[partyMember],wallData:oldWalls,sceneReady:true});
+  const upgraded=upgradeUndermountainOpening(old);
+  const active=refreshUndermountainScenery(upgraded,{template:{wallData:oldWalls},updatedAt:1});
+  assert.equal(active.battle.wallData.walls.filter(isRefugePin).length,2,'Existing templates receive both refuge pins');
+  assert.ok(active.battle.wallData.walls.some(wall=>wall.x1===95 && wall.y1===168 && wall.y2===170));
+  const returning=active.battle.actors[0];
+  assert.deepEqual([returning.x,returning.y,returning.hp],[65,72,12]);
+}
+
+for (const [id,north] of [['refuge-north',64],['refuge-middle',72]]) {
+  const scout=makeActor({id:'refuge-scout',side:'party',x:65,y:north,hp:40,maxHp:40,darkvision:60});
+  const state={...newBattle(),actors:[scout]};
+  assert.equal(previewMovement(state,scout,74,81,map),null,'Both concealed routes start sealed');
+  assert.ok(discoverAdventureProps(state,map,scout,0,{active:true,check:()=>20}).some(prop=>prop.id==='adventure:'+id));
+  assert.equal(previewMovement(state,scout,74,81,map),null,'Discovery does not open the secret door');
+  toggleAdventureDoor(state,map,scout,'adventure:'+id);
+  exploreToken(state,scout,74,81,map);
+  assert.deepEqual([scout.x,scout.y],[74,81]);
+  assert.match(runAdventureHooks('use',state,map,{actor:scout,action:'wdmm:open-coffin'})[0].status,/flask/);
+  takeLoot(state,scout,state.markers.find(marker=>marker.id==='wdmm:055:holy-water'),map);
+  assert.ok(scout.items.some(item=>item.reference==='phb|holy water (flask)'));
+  const reload=roomBattle(JSON.parse(JSON.stringify(commitRoomState(null,map,state))));
+  assert.equal(runAdventureHooks('use',reload,map,{actor:reload.actors[0],action:'wdmm:open-coffin'}).length,0,
+    'The coffin cannot regenerate loot after a reload');
+}
+
+{
+  const scout=makeActor({id:'throne-scout',side:'party',x:50,y:66,ac:15,hp:150,maxHp:150});
+  const state={...newBattle(),actors:[scout]};
+  const dice=[.55,0,.99,0,0,0,0,0,0,0,.55,0,0,0,0,0,0,0,0,0];
+  assert.match(runAdventureHooks('use',state,map,{actor:scout,action:'wdmm:lift-throne-seat',
+    random:()=>dice.shift() ?? 0})[0].status,/compartment.*empty/);
+  assert.equal(scout.hp,136,'Two bites deal piercing damage, with one save halving its poison damage');
+  assert.equal(state.actionEvents.at(-1).saves.length,2);
+  runAdventureHooks('use',state,map,{actor:scout,action:'wdmm:sit-throne',random:()=>0});
+  assert.equal(scout.hp,136,'The reusable trap still rolls two attacks and can miss');
+}
+console.log('Undertaker toll, disguise checks, party passage, refuge doors, one-time coffin loot, and throne trap verified.');

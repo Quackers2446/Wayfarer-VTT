@@ -32,7 +32,8 @@ import {forcedMove} from "./forced-movement.mjs";
 import {RECKLESS, brutalCriticalDice, hasClassTrait, isRaging, rageDamageBonus, rageEntry, rageLapses, recklessEntry, usesStrength, weaponDieFaces, maneuverDC, superiorityFaces, weaponManeuvers, astralBodyActive, awakenedAstral, isAstralArm} from "./class-core.mjs";
 import {dismissSummons, pruneDismissed} from "./summons.mjs";
 import {expireWildShapeAid,revertWildShape,wildShapeCastReason} from "./wild-shape.mjs";
-import {isCombatFoe,isPvpCombat,sameParty} from "./parties.mjs";
+import {actorPartyId,isCombatFoe,isPvpCombat,sameParty} from "./parties.mjs";
+import {parleyPassage} from './adventure-parley-data.mjs';
 import {channelMagicOrigin,companionInitiativeOwner,deliverChannelMagic,dismissHomunculiOnDeath,evasionApplies,ownInitiativeAlly} from "./class-companions.mjs";
 import {dismissLoreholdCompanion,hasLoreholdStrike,loreholdHealing,loreholdSageDamage,loreholdSaveBonus,
   markLoreholdCantrip,tryWarEchoes,withLoreholdSpellRank} from './lorehold-play.mjs';
@@ -241,6 +242,7 @@ export function joinNearbyCombat(battle,board,actor,random=Math.random) {
       incapacitated(actor) || !exploringMovement(battle,actor)) return false;
   const foe=battle.actors.find(other=>battle.order.includes(other.id) && actorIsUp(other) && !other.escaped && !other.surrendered &&
     (other.side==='hostile' || isPvpCombat(battle) && isCombatFoe(actor,other) && !sameParty(actor,other)) &&
+    !parleyPassage(battle,board,actorPartyId(actor),other) &&
     withinCombatReach(battle,board,actor,other));
   if (!foe) return false;
   joinInitiative(battle,actor,random);
@@ -654,6 +656,7 @@ export function endInitiative(battle) {
   battle.hazardTelegraphs = [];
   delete battle.earlyMovement;delete battle.sharedTurns;delete battle.sharedEnded;
   delete battle.truceVotes;delete battle.combatKind;delete battle.encounterParticipants;
+  runAdventureHooks('combatEnd',battle,adventureBoard(battle));
   log(battle, "Initiative ended.");
 }
 
@@ -1470,7 +1473,10 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
       }
     }
   }
-  if (damage && actorIsUp(actor)) repeatConditionSaves(battle,actor,'damaged',random);
+  if (damage && actorIsUp(actor)) {
+    repeatConditionSaves(battle,actor,'damaged',random);
+    runAdventureHooks('damaged',battle,properties.map ?? adventureBoard(battle),{actor:source,target:actor,damage,random});
+  }
   if (actor.dead && !wasDead && remaining > 0) {
     actor.defeatedAt = Math.max(Date.now(),(actor.resurrectedAt ?? 0) + 1);
     if (before > 0) {
@@ -1553,6 +1559,7 @@ export function changeAltitude(battle, actor, nextAltitudeFt, board, {force = fa
     log(battle, actor.name + (result.to > result.from ? " climbs " : " descends ") + result.cost + " ft · now " + result.to + " ft up");
     recordAction(battle, actor, { action: "Altitude " + result.to + " ft", kind: "move", distance: result.cost });
   }
+  if (result.cost) runAdventureHooks('altitude',battle,board,{actor});
   return result;
 }
 
@@ -1885,6 +1892,10 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   if (attacker.id === target.id) error("Choose a different target.");
   if (charmedBy(attacker,target)) error("This character is charmed by the target.");
   if (handsOccupied(attacker)) error("Dragging occupies your hands. Weapon attacks need a free hand — Drop the creature first.");
+  if (!attacker.wildShape && attacker.items?.some(item=>item.curseBound && item.quantity>0) &&
+      (weaponProperties(weapon).twoHanded || options.thrown && weapon.name==='Glowing longsword')) {
+    error("The cursed longsword occupies one hand.");
+  }
   if (activeHandLight(attacker,battle) && weaponProperties(weapon).twoHanded) error("Set down the light to use a two-handed weapon.");
   if (!Number.isFinite(weapon.bonus) || !diceTerms(weapon.damage)) error("This action needs a numeric attack bonus and a damage formula.");
   validateStormElement(attacker,weapon,options.stormElement);
@@ -1947,6 +1958,11 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
 
 function resolveWeaponRoll(battle, attacker, target, weapon, options, random) {
   weapon=martialArtsWeapon(attacker,weaponProperties(weapon));
+  if (attacker.wdmmGateEnchantment?.expires>(battle.elapsed ?? 0) && !weapon.unarmed && !weapon.spellAttack &&
+      attacker.wdmmGateEnchantment.weapons.includes(weapon.name.replace(/ \(thrown\)$/i,'')) &&
+      !weapon.magical && !weapon.magic && !weapon.stormPower && !weapon.stormElement) {
+    weapon={...weapon,bonus:weapon.bonus+1,damage:weapon.damage+'+1',magical:true};
+  }
   spendStormAttack(attacker,weapon);
   if (weapon.stormLoud && !silenceBetween(battle,attacker,attacker)) log(battle,weapon.name+" booms audibly within 300 ft.");
   if(attacker.classRules?.unarmoredMonk && (weapon.monkWeapon || weapon.unarmed)) {
@@ -2416,7 +2432,7 @@ export function recordSpell(battle,caster,spell,slotLevel,options={}) {
   spendCast(battle,caster,spell.level,slotLevel,spell.timing,usage,options.slotPool);
   breakInvisibility(battle,caster);
   log(battle,caster.name+" casts "+spell.name+(usage ? " using "+(spell.grantedBy ?? "a class feature") :
-    spell.level ? " with a level "+slotLevel+" slot" : "")+" · manual effect.");
+    spell.level ? " with a level "+slotLevel+" slot" : "")+(options.manual===false ? "." : " · manual effect."));
   recordAction(battle,caster,{action:spell.name,kind:"spell",messages:[battle.log.at(-1)]});
 }
 

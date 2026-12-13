@@ -3,17 +3,19 @@ import {advanceTime,d20,rollDice,log,actorIsUp,occupies,canStand,placeToken,star
 import {withActionEvent,recordAction} from './action-events.mjs';
 import {creatureActor,regionAt,cellCenter} from './encounters.mjs';
 import {cragmawPatrol} from './adventure-library/lmop/cragmaw-hideout.mjs';
+import {dungeonLevelWanderers} from './adventure-library/wdmm/dungeon-level.mjs';
 import {adventureScene} from './adventure-library/index.mjs';
 import {actorPartyId} from './parties.mjs';
 import {campKey,campMembers,canWatch,interruptedCamp,restDuration,sceneRestStatus,setCampRations} from './rest-manager.mjs';
 let database,promise;
 const activeRests=new WeakSet();
+const authoredTables=new Map([cragmawPatrol,dungeonLevelWanderers].map(table=>[table.id,table]));
 export function loadRestEncounters(){return promise??=fetch(new URL('./rest-encounters.json',import.meta.url)).then(r=>{if(!r.ok)throw Error('Dungeon encounter tables could not be loaded.');return r.json();}).then(value=>database=value).catch(error=>{promise=null;throw error;});}
 export function restTableChoices(map){
  if(sceneRestStatus({},map,null).safe)return {policies:[],selection:null};
  if(!database)return {loading:true,policies:[],selection:null};
  const authored=adventureScene(map)?.restEncounter;
- const authoredTable=authored && (database.policies[authored] ?? (authored===cragmawPatrol.id ? cragmawPatrol : null));
+ const authoredTable=authored && (database.policies[authored] ?? authoredTables.get(authored));
  if(authoredTable)return {policies:[authoredTable],selection:authored};
  const record=database.maps[map.module.toLowerCase()+'|'+map.id]??database.maps[map.module.toLowerCase()+'|'+map.asset]??{policies:[],selection:null};
  return {...record,policies:record.policies.map(id=>database.policies[id]).filter(Boolean)};
@@ -99,7 +101,7 @@ async function resolveDungeonRest(battle,map,long,{leaderId,watchId,spendRation,
   if(!ref.count)continue;
   const data=database.monsters[ref.name.toLowerCase()+'|'+ref.source.toLowerCase()];
   const model=loadMonster?await loadMonster(ref):await creatureActor({...ref,data,side:encounter.neutral?'neutral':'hostile'});
-  for(let n=0;n<ref.count;n++)actors.push({...structuredClone(model),id:crypto.randomUUID(),name:ref.count>1?model.name+' '+(n+1):model.name});
+  for(let n=0;n<ref.count;n++)actors.push({...structuredClone(model),id:crypto.randomUUID(),name:ref.displayName ?? (ref.count>1?model.name+' '+(n+1):model.name)});
  }
  if(actors.length)placeEncounter(draft,map,leader,actors);
  draft.rest??={};draft.rest.encounterProgress??={};draft.rest.camps??={};
@@ -116,7 +118,7 @@ async function resolveDungeonRest(battle,map,long,{leaderId,watchId,spendRation,
   const hostile=actors.filter(a=>a.side==='hostile');
   if(hostile.length){
    const participants=new Set([...party,...hostile].map(a=>a.id));
-   startInitiative(draft,random,participants);
+   startInitiative(draft,random,participants,map);
   }
  }else{
   delete draft.rest.camps[key];

@@ -44,6 +44,12 @@ export function migrateSubclassResources(actor) {
 export function classWeapons(actor,battle) {
   battle=turnView(battle,actor);
   const attacks = actor.attacks.map(weapon=>martialArtsWeapon(actor,weaponProperties(weapon)));
+  if (!actor.wildShape && actor.items?.some(item=>item.reference==='wdmm|glowing longsword' && item.quantity>0)) {
+    const strength=actor.ability.str ?? 0;
+    const known=actor.attacks.some(attack=>/longsword/i.test(attack.name));
+    attacks.push({name:'Glowing longsword',bonus:strength+(known ? actor.proficiency ?? 0 : 0),
+      damage:'1d8'+(strength>=0 ? '+' : '')+strength,type:'slashing',reach:5,magical:true});
+  }
   if (!actor.wildShape && actor.astralArms && hasFeature(actor,"Arms of the Astral Self")) {
     const wisdom = actor.ability.wis ?? 0;
     attacks.push({name:"Astral Arms",bonus:wisdom+(actor.proficiency ?? 0),

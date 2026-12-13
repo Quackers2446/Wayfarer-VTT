@@ -1,6 +1,6 @@
 import {perceivedLight,sightPerceptionPenalty} from './adventure-lighting.mjs';
 import {spendStormAttack} from "./thundersmith-play.mjs";
-import {dispatchAdventureEvent,writeSceneFlag} from './adventure-triggers.mjs';
+import {dispatchAdventureEvent,runAdventureHooks,writeSceneFlag} from './adventure-triggers.mjs';
 import {adventureId,adventurePropsFor,inAdventureFootprint,normalizedMapPoint,projectAdventureProp,propDelta,propDiscovered} from './adventure-projection.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {actorIsUp,canSee,canTakeTurn,d20,diceTerms,distanceFt,incapacitated,lineClear,log,rollDice,spendObjectAction,turnView,weaponTurnReason} from './combat.mjs';
@@ -198,6 +198,7 @@ export function toggleAdventureDoor(battle,map,actor,id) {
   updateProp(battle,map,prop,{state});
   battle.wallRevision=(battle.wallRevision ?? 0)+1;
   dispatchAdventureEvent("onPropUsed",battle,map,{actor,prop:prop.id});
+  if (state==='open') runAdventureHooks('doorOpened',battle,map,{actor,door:{...found.position.wall,id}});
   return {state};
 }
 

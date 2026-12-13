@@ -7,6 +7,7 @@ import {aimTactics,createTacticalCache,enemyDetails,moveTactics} from './tactica
 import {createTacticalOverlays,pingNames,tacticalScopeKey} from './tactical-overlays.mjs';
 import {projectEnvironmentZones} from './custom-spells.mjs';
 import {beginParley,chooseParley,nearbyParleys,parleyForNpc,renderParley,sceneParley,speakerPresent} from './parley-engine.mjs';
+import {parleyGraphs,parleyPassage} from './adventure-parley-data.mjs';
 import {alertedEnemyIds,hideAction,observeExplorationStep,scopedSightCones,usesAdventureStealth} from './stealth-engine.mjs';
 import {adventureFeatures,strikeAdventureProp,toggleAdventureDoor} from "./adventure-props.mjs";
 import {stormElements} from "./thundersmith-play.mjs";
@@ -24,6 +25,7 @@ import { fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFal
 import {applyEconomy,applyRoomVitals,healingItems} from './character-sync.mjs';
 import {COIN_UNITS, TRADE_REACH_FT, cancelTrade, dropItems, itemKey, normalizeBundle, pruneTrades, setTradeAccepted, setTradeOffer, startTrade, tradeBlocker, tradeFor, tradePartner} from './item-exchange.mjs';
 import {upgradeOpenedRoom, upgradeRoomState, upgradeUndermountainOpening} from './room-upgrades.mjs';
+import {resolveWitheredHeart} from './undermountain-puzzles.mjs';
 import {populateUndermountainLevel} from './adventure-library/wdmm/level-1-defaults.mjs';
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom,isVernalbloomWeapon} from './vernalbloom.mjs';
@@ -1315,6 +1317,7 @@ function manageRoomItem(actor, text) {
   }else {
     log(battle,actor.name+' updates '+itemIdentity(item)+'.');
   }
+  resolveWitheredHeart(battle,map,actor,item,action);
   actor.potions=healingItems(actor.items??[]);
   status=battle.log.at(-1);
 }
@@ -2358,6 +2361,31 @@ async function adoptViewerFloor(state, actor, { resetCamera = true } = {}) {
   // Await hub floor art so cellar/2nd/3rd never flash a black fog board before the webp lands.
   await syncViewerArtwork();
   if (!isYpHub(map) && !art && (map.asset || map.playerAsset)) await loadArtwork(map);
+}
+
+async function completeExpeditionTravel(result) {
+  const nextMap = await resolveExpeditionMap(result.travel ?? result.travelExpedition);
+  if (nextMap.module === "LMoP" && nextMap.id === "1ab" && (nextMap.regions?.length ?? 0) < 3) {
+    throw new Error("Attach your 5etools archive so Cragmaw Hideout can load its rooms, creatures, and map art.");
+  }
+  const previous = table ? tableState() : (previewState ?? commitRoomState({ battle }, map, battle));
+  const moved = result.travelExpedition ? travelExpedition(previous, nextMap) : travelRoom(previous, nextMap);
+  const destination = moved.currentMap;
+  const active = roomBattle(moved, destination);
+  await prepareExpeditionScene(destination, active);
+  if (isGoblinAmbush(destination)) seedGoblinAmbush(destination, active);
+  if (destination.module === "LMoP" && destination.id === "1ab") {
+    const hostiles = active.actors.filter((actor) => actor.side === "hostile" || actor.side === "neutral");
+    if (!hostiles.length) {
+      throw new Error("Cragmaw Hideout did not load its creatures. Re-attach the 5etools archive and try again.");
+    }
+  }
+  for (const member of active.actors.filter((entry) => entry.side === "party")) discoverStory(active, destination, member);
+  rememberVision(active, destination);
+  const state = commitRoomState(moved, destination, active, moved.alignment);
+  adoptTravelMap(destination, active, state);
+  if (table) rooms = rememberRoom(table.id, destination, state);
+  if (!table) saveBattle(map, battle);
 }
 
 /** Reset camera/art/selection when hub stairs or expedition travel changes the active map. */
@@ -3819,7 +3847,7 @@ function redraw({ soft = false } = {}) {
   const parleyViewParty=adventureViewerParty();
   const parleyOnline=table ? onlinePlayerIds(table.players) : null;
   const parleyActions=(table && battle.controllers?.[hudActor?.id]!==controller ? [] : nearbyParleys(battle,map,hudActor,parleyOnline)).map(id=>({
-    id:'parley:'+id,label:id==='yeemik' ? 'Speak with Yeemik' : 'Parley',
+    id:'parley:'+id,label:'Speak with '+parleyGraphs[id].npc,
   }));
   const nearbyStoryActions = canControl(hudActor)
     ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds(),roster:table?.state?.battle.actors ?? battle.actors}), ...authoredActions.filter(action=>action.id!=='rescue-sildar'), ...parleyActions, ...ambushActions(battle,map,hudActor)]
@@ -4413,7 +4441,8 @@ function checkGameCell(x, y, region, token) {
         return;
       }
       const dialogue=sceneParley(battle,map,actorPartyId(actor));
-      if (dialogue?.node.choices && token.name===dialogue.graph.npc) return;
+      if (dialogue?.node.choices && token.name===dialogue.graph.npc ||
+          parleyPassage(battle,map,actorPartyId(actor),token)) return;
     }
     if (!battle.round && token.side === "hostile" && !effect?.exploration &&
         !(canProvokeKennel(actor,token) && ['weapon','spell'].includes(category))) beginCombat(actor, token, false);
@@ -6863,6 +6892,12 @@ document.addEventListener("click", async (event) => {
         const [kennel]=runAdventureHooks('use',battle,map,{action:id,actor:selectedActor()});
         if (kennel) {
           presentKennelResult(kennel);
+          if (kennel.travel) await completeExpeditionTravel(kennel);
+          else if (kennel.kind==='undermountain') {
+            const actor=selectedActor();
+            if (actor && occupies(actor)) discoverStory(battle,map,actor);
+            rememberVision(battle,map);
+          }
           break;
         }
         const ambushAct = runAmbushAction(id, battle, map, selectedActor());
@@ -6894,28 +6929,7 @@ document.addEventListener("click", async (event) => {
         }
         if (result.travelActor) return completeYpFloorTravel(selectedActor(), result);
         if (result.travel || result.travelExpedition) {
-          const nextMap = await resolveExpeditionMap(result.travel ?? result.travelExpedition);
-          if (nextMap.module === "LMoP" && nextMap.id === "1ab" && (nextMap.regions?.length ?? 0) < 3) {
-            throw new Error("Attach your 5etools archive so Cragmaw Hideout can load its rooms, creatures, and map art.");
-          }
-          const previous = table ? tableState() : (previewState ?? commitRoomState({ battle }, map, battle));
-          const moved = result.travelExpedition ? travelExpedition(previous, nextMap) : travelRoom(previous, nextMap);
-          const destination = moved.currentMap;
-          const active = roomBattle(moved, destination);
-          await prepareExpeditionScene(destination, active);
-          if (isGoblinAmbush(destination)) seedGoblinAmbush(destination, active);
-          if (destination.module === "LMoP" && destination.id === "1ab") {
-            const hostiles = active.actors.filter((actor) => actor.side === "hostile" || actor.side === "neutral");
-            if (!hostiles.length) {
-              throw new Error("Cragmaw Hideout did not load its creatures. Re-attach the 5etools archive and try again.");
-            }
-          }
-          for (const member of active.actors.filter((entry) => entry.side === "party")) discoverStory(active, destination, member);
-          rememberVision(active, destination);
-          const state = commitRoomState(moved, destination, active, moved.alignment);
-          adoptTravelMap(destination, active, state);
-          if (table) rooms = rememberRoom(table.id, destination, state);
-          if (!table) saveBattle(map, battle);
+          await completeExpeditionTravel(result);
         }
         break;
       }
@@ -7729,7 +7743,10 @@ function applyDoorToggle(doorId, actor) {
   if (!authored) battle.wallRevision = (battle.wallRevision ?? 0) + 1;
   rememberVision(battle, map);
   saveExplored(battle, map);
-  if (door.state === "open") unbarDoor(battle,map,doorId);
+  if (door.state === "open") {
+    unbarDoor(battle,map,doorId);
+    if (!authored) runAdventureHooks('doorOpened',battle,map,{actor,door});
+  }
   if(actor)recordAction(battle,actor,{action:door.label??'Door',kind:'door'});
   const verb = door.state === "open" ? "opened" : door.state === "locked" ? "locked" : "closed";
   status = battle.round ? `Door ${verb} · free (no action).` : `Door ${verb}.`;
@@ -8275,7 +8292,10 @@ function featureExplorationPanel(actor, mode) {
   if (selected && selected.id !== featureTargetId) featureTargetId = selected.id;
   const card = featureCardModel(selected);
   const doorButtons = doors.map((door) => {
-    if (door.state === "open") unbarDoor(battle,map,doorId);
+    if (door.state === "open") {
+    unbarDoor(battle,map,doorId);
+    if (!authored) runAdventureHooks('doorOpened',battle,map,{actor,door});
+  }
   if(actor)recordAction(battle,actor,{action:door.label??'Door',kind:'door'});
   const verb = door.state === "open" ? "Close" : "Open";
     const free = battle.round ? " · free" : "";

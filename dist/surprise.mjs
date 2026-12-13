@@ -107,6 +107,15 @@ export function resolveEncounterSurprise(battle, map, participantIds, {
   if (actors.length < 2) return { surprised: false, surprisedIds: [], checks: [] };
 
   const aware = new Set(awareIds ?? []);
+  if (map?.key==='wdmm-dungeon-level') {
+    for (const actor of actors) {
+      const warnedWatch=battle.flags?.wdmm_worgs_eye_alerted && ['08c','08e','090'].includes(actor.origin);
+      const alertedPost=battle.flags?.wdmm_big_ears_alerted && ['0d1','0d2','0d4'].includes(actor.origin);
+      const sensesIntent=actor.statName==='Bugbear' && (actor.wdmmSentry || actor.origin==='08e' ||
+        actor.origin==='0d1' && actor===battle.actors.find(entry=>entry.origin==='0d1' && entry.statName==='Bugbear'));
+      if (warnedWatch || alertedPost || sensesIntent) aware.add(actor.id);
+    }
+  }
   if (noticed && initiator) {
     // Engaging party already spotted the foes.
     for (const actor of actors) {

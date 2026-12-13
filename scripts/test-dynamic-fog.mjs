@@ -107,4 +107,21 @@ assert.notEqual(visionData(walking,movingMap).perActor.get(lookout.id),afterMove
   assert.equal(after.polygon,before.polygon,'Moving torchlight can reuse stationary wall rays');
   assert.ok(!after.visible.has('5:3'),'Reusing wall rays still updates which squares the torch illuminates');
 }
+
+{
+  const scout = makeActor({id:'sight-shape',side:'party',hp:12,x:4,y:5,darkvision:15});
+  const slantedWall = {x1:6.25,y1:0,x2:9.25,y2:12};
+  const scene = {...newBattle(),actors:[scout],wallData:{
+    manual:true,walls:[slantedWall],doors:[],sceneLighting:{mode:'authored',ambient:'dark'},
+  }};
+  const view = viewerVision(scene,map);
+  const [polygon] = view.polygons;
+  assert.equal(view.usesLighting,true);
+  assert.equal(view.polygons.length,1,'Authored lighting retains the viewer raycast as one polygon');
+  assert.ok(polygon.some(({x,y})=>y>0 && y<12 && Math.abs(x-(6.25+y/4))<1e-5),
+    'The reveal geometry follows the fractional wall edge');
+  assert.ok(view.dim.has('6:5'),'Darkvision still lights floor on the near side');
+  assert.ok(!view.visible.has('4:9'),'Darkvision still limits tactical visibility by range');
+  assert.ok(!view.visible.has('7:2'),'The wall blocks a square inside darkvision range');
+}
 console.log('Free walls, shared vertices, snapping, splitting, doors, wall-bounded polygons, personal/shared vision and exploration memory verified.');

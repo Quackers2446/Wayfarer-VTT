@@ -1,6 +1,6 @@
 import {sceneLighting,sceneLightReader} from './adventure-lighting.mjs';
 import {actorCells, creatureSize, overlaps, tokenSize} from './actor-space.mjs';
-import {hazardMatchesEncounter, writeSceneFlag} from './adventure-triggers.mjs';
+import {hazardMatchesEncounter, runAdventureHooks, writeSceneFlag} from './adventure-triggers.mjs';
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {
   actorIsUp, applyDamage, approachPath, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
@@ -262,7 +262,7 @@ export function fleeTowardExit(battle, map, actor, random = scopedRollRandom()) 
 }
 
 export function raiseAlarm(battle, map, actor, random = scopedRollRandom()) {
-  if (actor.escaped) return;
+  if (actor.escaped || runAdventureHooks('retreat',battle,map,{actor,random}).length) return;
   // Reaching an exit always removes the creature from the fight. Only the alarm
   // flag and reinforcement pull are optional (alarmOnExit: false).
   const alarm = actor.alarmOnExit !== false;

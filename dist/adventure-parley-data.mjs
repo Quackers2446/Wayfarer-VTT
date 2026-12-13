@@ -16,10 +16,50 @@ export const parleyGraphs={
       refused:{line:'Yeemik steps back toward his crew. “We’re done talking.”'},
     },
   },
+  undertakers:{
+    module:'WDMM',mapId:'wdmm-dungeon-level',npc:'Uktarl Krannoc',first:'demand',
+    guardOrigins:['049','04c','04f','05d','wdmm-north-passage'],
+    breachFlag:'wdmm_undertakers_toll_broken',
+    nodes:{
+      demand:{line:'The pale man holds out a velvet pouch. “Ten gold apiece. Pay me, and my people will let you through.”',choices:[
+        {id:'pay',label:'Pay the toll',feePerCharacter:1000,next:'admitted'},
+        {id:'study',label:'Study the speaker’s disguise',skill:'insight',dc:14,next:'exposed',failure:'demanded'},
+        {id:'refuse',label:'Refuse the toll',next:'fight'},
+      ]},
+      exposed:{line:'The fangs shift as he talks. With the wig and makeup, he looks more like an actor dressed for a part.',choices:[
+        {id:'challenge',label:'Call his bluff',skill:'intimidation',dc:15,next:'admitted',failure:'fight'},
+        {id:'pay',label:'Pay the toll',feePerCharacter:1000,next:'admitted'},
+        {id:'refuse',label:'Refuse the toll',next:'fight'},
+      ]},
+      demanded:{line:'He shakes the pouch. “Gold first. Questions later.”',choices:[
+        {id:'pay',label:'Pay the toll',feePerCharacter:1000,next:'admitted'},
+        {id:'refuse',label:'Refuse the toll',next:'fight'},
+      ]},
+      admitted:{line:'Uktarl signals to the others. “Let them pass.”',passage:true},
+      fight:{line:'Uktarl drops the pouch and draws his blade.',fight:true},
+    },
+  },
 };
 
 export function parleyScope(sceneKey,partyId) {
   return JSON.stringify([sceneKey,partyId]);
+}
+
+export function parleyPassage(battle,map,partyId,guard) {
+  if (map?.key==='wdmm-dungeon-level') {
+    const flags=battle.flags ?? {};
+    if (guard.name==='Harria Valashtar' && flags[partyId+':wdmm_harria_revealed'] && !flags[partyId+':wdmm_undertakers_toll_broken']) return true;
+    if (['08c','08e','090','0a5','0a9','0d1','0d2','0d4'].includes(guard.origin) &&
+        !flags[partyId+':wdmm_guild_breach']) {
+      if (guard.statName==='Goblin' && flags[partyId+':wdmm_goblin_passage']) return true;
+      if (guard.statName!=='Ettin' && (flags[partyId+':wdmm_guild_offer'] || flags[partyId+':wdmm_guild_parley']) &&
+          battle.actors.some(entry=>entry.origin==='05a' && entry.statName==='Flesh Golem' && !entry.dead && entry.hp>0)) return true;
+    }
+  }
+  const entry=battle.parley?.[parleyScope(map?.key,partyId)];
+  const graph=entry && parleyGraphs[entry.graph];
+  return Boolean(graph?.nodes[entry.node]?.passage && graph.guardOrigins?.includes(guard.origin) &&
+    !battle.flags?.[partyId+':'+graph.breachFlag]);
 }
 
 export function parleyNext(graph,node,id,total) {

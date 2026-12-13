@@ -4,6 +4,8 @@ import tavern from './yawning-portal-lighting.mjs';
 import yard from './training/wayfarer-yard.mjs';
 import undermountain, {legacyBlueprint as entryWell} from './wdmm/dungeon-level.mjs';
 
+import arcaneLanding from './wdmm/arcane-landing.mjs';
+
 const scenes = new Map();
 const mapIds = new Map();
 export function registerAdventureScene(blueprint) {
@@ -25,6 +27,7 @@ registerAdventureScene(yard);
 registerAdventureScene(hideout);
 registerAdventureScene(entryWell);
 registerAdventureScene(undermountain);
+registerAdventureScene(arcaneLanding);
 for(const floor of tavern)registerAdventureScene(floor);
 
 export function adventureScene(map) {

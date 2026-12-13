@@ -9,6 +9,8 @@ import {cellsNearSpawn} from "./spawn-points.mjs";
 import {passivePerception} from "./surprise.mjs";
 import "./undermountain-grells.mjs";
 import "./undermountain-floor-one.mjs";
+import "./undermountain-puzzles.mjs";
+import "./undermountain-factions.mjs";
 
 export const WATCH_POST_WARNING = "wdmm_worgs_eye_alerted";
 const posts=[{x:51,y:114},{x:55,y:116}];

@@ -55,6 +55,8 @@ function emitters(battle,map,config){
   for(const actor of battle.actors??[]){
     if(!occupies(actor)||actor.dead||actor.carriedBy||(actor.sceneKey??map.key)!==map.key)continue;
     if(!actor.wildShape){
+      const curseLight=actor.items?.find(item=>item.lightRadius>0 && item.quantity>0);
+      if (curseLight) list.push({x:actor.x,y:actor.y,bright:0,dim:curseLight.lightRadius,color:"#a7aabc"});
       const torch=activeHandLight(actor,battle);
       if(torch)list.push({...torch,x:actor.x,y:actor.y});
       for(const item of carriedLights(actor))list.push({x:actor.x,y:actor.y,bright:item.radius,dim:item.dimRadius??item.radius*2,color:item.color??'#ffa856'});
@@ -66,7 +68,8 @@ function emitters(battle,map,config){
   for(const marker of battle.markers??[]){
     if(!marker.looted&&marker.light?.expires>(battle.elapsed??0))list.push({...marker.light,x:marker.x,y:marker.y});
   }
-  const props=adventurePropsFor(map,battle.wallData??map.wallData).filter(prop=>prop.light&&propDelta(battle,map,prop.id).state!=='broken');
+  const props=adventurePropsFor(map,battle.wallData??map.wallData).filter(prop=>
+    prop.light && !['broken','used'].includes(propDelta(battle,map,prop.id).state));
   const fixed=[...(config.sources??[]),...props.map(prop=>({...prop.light,point:prop.placement.point}))]
     .map(({point,bright,dim,color='#ffad61',flicker=true})=>({
       ...adventurePointCell(map,point),bright,dim,color,flicker,
@@ -95,7 +98,7 @@ function lightingForBoard(battle,map,config) {
   const darkness=(battle.spellZones??[]).filter(zone=>zone.name==='Darkness'&&lightingZoneActive(battle,map,zone))
     .flatMap(zone=>zone.cells??[]);
   const signature=JSON.stringify([map.key,map.offsetX,map.offsetY,map.cellWidth??map.size,map.cellHeight??map.size,battle.wallRevision,
-    config,battle.terrain,walls?.walls,walls?.doors,sources,darkness,[...zLights.footprint]]);
+    config,battle.flags?.wdmm_candles_dispelled,battle.terrain,walls?.walls,walls?.doors,sources,darkness,[...zLights.footprint]]);
   if(old?.signature===signature&&old.walls===walls)return old;
   const next={signature,walls,sources,darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
   cellCache.set(battle,next);
@@ -135,7 +138,8 @@ export function sceneLightReader(battle,map) {
     if(model.darkness.has(key))return 'magicalDark';
     if (model.cells.has(key)) return model.cells.get(key);
     const region=regionAt(map,...cellCenter(map,target));
-    let level=config.regions?.[region?.key] ?? config.regions?.[region?.id] ?? config.ambient ?? 'bright';
+    const candleHall=map.module==='WDMM' && region?.id==='09b' && battle.flags?.wdmm_candles_dispelled;
+    let level=candleHall ? 'dark' : config.regions?.[region?.key] ?? config.regions?.[region?.id] ?? config.ambient ?? 'bright';
     const spellLevel=model.footprint.get(key);
     if (spellLevel==='bright' || spellLevel==='dim' && level==='dark') level=spellLevel;
     if (level!=='bright') {

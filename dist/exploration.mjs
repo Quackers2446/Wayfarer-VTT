@@ -5,6 +5,7 @@ import {cellCenter, regionAt} from "./encounters.mjs";
 import {mapWalls} from "./map-walls.mjs";
 import {actorPartyId, isAttackablePc, isCombatFoe, sameParty} from "./parties.mjs";
 import { resolveEncounterSurprise } from "./surprise.mjs";
+import {parleyPassage} from "./adventure-parley-data.mjs";
 
 const roomGrids = new WeakMap();
 const roomNeighbors = [[-1,0],[1,0],[0,-1],[0,1]];
@@ -44,7 +45,8 @@ export function partyVision(battle,map) {return visionData(battle,map).all;}
 export function rememberVision(battle,map,moves) {rememberDynamicVision(battle,map,moves);}
 
 export function noticesEnemy(battle,map,partyMember,enemy) {
-  return hostile(enemy) && inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30);
+  return hostile(enemy) && !parleyPassage(battle,map,actorPartyId(partyMember),enemy) &&
+    inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30);
 }
 
 export function enemyInSight(battle, map, actor) {
@@ -74,7 +76,9 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
     const wallData = mapWalls(map, battle);
     const segmented = Boolean(wallData && ((wallData.walls?.length ?? 0) + (wallData.doors?.length ?? 0) > 0));
     const openField = !segmented && (map.module === "training" || !map.regions.length);
+    const fightingGuard = parleyPassage(battle,map,party,enemy);
     for (const entry of battle.actors.filter(hostile)) {
+      if (!fightingGuard && parleyPassage(battle,map,party,entry)) continue;
       const sameArea = (enemyRoom && roomId(map,entry) === enemyRoom) || (enemy.origin && enemy.origin === entry.origin);
       const kennelAlert = battle.story?.kennel?.alerted && entry.origin===ALERT_REGION &&
         (enemy.kennelWolf || enemy.origin===ALERT_REGION);

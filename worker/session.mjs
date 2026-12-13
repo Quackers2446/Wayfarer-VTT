@@ -1,6 +1,7 @@
 import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';
 import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
-import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyRosterLimit} from '../dist/parties.mjs';
+import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyMembers,partyRosterLimit} from '../dist/parties.mjs';
+import {copperBalance} from '../dist/coin-purse.mjs';
 import {hubExpeditionKey,hubExpeditionsForParty,WELL_FARE} from '../dist/hub-expeditions.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
@@ -692,6 +693,20 @@ async function update(request, env, id) {
           const live=await env.DB.prepare("SELECT last_seen FROM session_players WHERE session_id=? AND controller=?")
             .bind(id,before.speaker).first();
           if (live && live.last_seen>Date.now()-60000) return fail(409,"The current speaker is still present.");
+        }
+      } else {
+        const choice=graph.nodes[before.node].choices.find(entry=>entry.id===after.history.at(-1).choice);
+        if (choice?.feePerCharacter) {
+          const saved=await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
+          if (!saved) return fail(404,"This session could not be found.");
+          const state=JSON.parse(saved.state);
+          if (saved.revision!==input.revision) return reply({state,revision:saved.revision},409);
+          const previous=state.battle.actors.find(actor=>actor.id===speaker.id);
+          const fee=choice.feePerCharacter*partyMembers(state.battle,after.partyId).filter(actor=>!actor.dead).length;
+          if (!previous || !fee || copperBalance(previous.currency)<fee ||
+              copperBalance(speaker.currency)!==copperBalance(previous.currency)-fee) {
+            return fail(400,"Pay the full toll from the speaker’s purse.");
+          }
         }
       }
     }

@@ -9,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFile, readdir } from 'node:fs/promises';
 import { sessionRequest } from '../worker/session.mjs';
 import { cragmawHideoutMap, trainingMap, trainingActors } from '../dist/encounters.mjs';
+import {undermountainMap} from '../dist/adventure-library/wdmm/dungeon-level.mjs';
 import { makeActor, moveToken, newBattle } from '../dist/combat.mjs';
 import { commitRoomState } from '../dist/room-state.mjs';
 import { gameScreen } from '../dist/game-screen.mjs';
@@ -427,6 +428,40 @@ const takeover=await putParley(companion,rival,2);
 assert.equal(takeover.status,200,await takeover.text());
 console.log('Room commits enforce concurrent speaker claims, speaker-only choices, and offline takeover.');
 
+{
+  const room=crypto.randomUUID(), path='/api/sessions/'+room;
+  const map=undermountainMap, key=parleyScope(map.key,'party-1');
+  const state={
+    currentMap:map,
+    battle:{...newBattle(),controllers:{speaker:initiator.id,companion:companion.id},
+      actors:people.map((person,index)=>({...trainingActors()[0],side:'party',id:index?'companion':'speaker',
+        name:person.name,sceneKey:map.key,partyId:'party-1',currency:{gp:30}}))},
+  };
+  const demand={graph:'undertakers',sceneKey:map.key,partyId:'party-1',speaker:initiator.id,actorId:'speaker',node:'demand',history:[]};
+  state.battle.parley={[key]:demand};
+  sqlite.prepare('INSERT INTO game_sessions (id,map,state) VALUES (?,?,?)')
+    .run(room,JSON.stringify(map),JSON.stringify(state));
+  for (const person of people) {
+    sqlite.prepare('INSERT INTO session_players (session_id,controller,username,username_key,joined_at,last_seen) VALUES (?,?,?,?,?,?)')
+      .run(room,person.id,person.name,person.name.toLowerCase(),Date.now(),Date.now());
+  }
+  const paid=structuredClone(state);
+  paid.battle.parley[key]={...demand,node:'admitted',history:[{node:'demand',choice:'pay',total:null}]};
+  cookies.set('__Host-wayfarer-account',initiator.token);
+  const put=(revision)=>api(path,'PUT',{controller:initiator.id,revision,state:paid});
+  assert.equal((await put(0)).status,400,'The Worker rejects passage without payment');
+  paid.battle.actors[0].currency.gp=20;
+  assert.equal((await put(0)).status,400,'One character’s fee does not pay for a two-character party');
+  paid.battle.actors[0].currency.gp=10;
+  const accepted=await put(0);
+  assert.equal(accepted.status,200,await accepted.text());
+  assert.equal((await put(0)).status,409,'Retrying an obsolete payment cannot charge twice');
+  cookies.set('__Host-wayfarer-account',companion.token);
+  const saved=await (await api(path)).json();
+  assert.equal(saved.state.battle.actors[0].currency.gp,10);
+  assert.equal(saved.state.battle.parley[key].node,'admitted','The other player receives the paid passage');
+}
+console.log('Undermountain toll charges the saved party size exactly once and shares passage on rejoin.');
 
 const movementRoom=crypto.randomUUID(), movementPath='/api/sessions/'+movementRoom;
 const walker=makeActor({id:'walker',name:'Walker',side:'party',hp:12,maxHp:12,x:2,y:2,

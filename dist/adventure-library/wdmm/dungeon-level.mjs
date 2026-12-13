@@ -1,7 +1,10 @@
 import {levelOneFloorRows,levelOneRooms} from './level-1-rooms.mjs';
+import {dungeonPuzzleProps} from './level-1-puzzles.mjs';
+import {floorBoundary,laterDoors,laterSecretDoors,secretDoorSegments} from './level-1-doors.mjs';
 
 export const ENTRY_WELL = "wdmm-entry-well";
 export const DUNGEON_LEVEL = "wdmm-dungeon-level";
+export const DEMIPLANE_AREA = "0a2";
 export const WDMM_REFERENCE_MAP = "adventure/WDMM/002-102.webp";
 export const WELL_AREA = "035";
 export const RELIEFS_AREA = "03b";
@@ -28,7 +31,16 @@ const width = 2259, height = 3000, size = 13, offsetX = -11, offsetY = -6;
 const cellPoint = (x,y) => [offsetX+x*size,offsetY+y*size];
 const point = (x,y) => [(offsetX+x*size)/width,(offsetY+y*size)/height];
 const rect = (x1,y1,x2,y2) => [[x1,y1],[x2,y1],[x2,y2],[x1,y2]].map(([x,y])=>cellPoint(x,y));
+const refugeDoors = [
+  {id:"refuge-north",name:"North refuge door",from:[66,64],to:[66,66],discoveryDC:15,obviousFrom:"east",
+    text:"A small hole pierces the hidden door just above the floor."},
+  {id:"refuge-middle",name:"Lower refuge door",from:[66,72],to:[66,74],discoveryDC:15,obviousFrom:"east",
+    text:"The stone panel has a tiny bore close to the ground."},
+];
+
 const secretDoors = [
+  ...refugeDoors,
+  ...laterSecretDoors,
   {id:"north-stonework",name:"One-way well door",from:[82,106],to:[84,106],discoveryDC:15,opensFrom:"north",
     text:"There is a small listening hole in the stone. The latch is on the north side."},
   {id:"nalfeshnee-door",name:"Nalfeshnee relief",from:[62,118],to:[64,118],discoveryDC:15,
@@ -61,23 +73,42 @@ const pillars = new Set([
 const floorCells = new Set(Object.entries(openings).flatMap(([y,spans])=>
   spans.flatMap(([first,last])=>Array.from({length:last-first+1},(_,i)=>(first+i)+":"+y))).filter(key=>!pillars.has(key)));
 const floorRows = {};
-const walls = [];
-for (const key of floorCells) {
-  const [x,y] = key.split(":").map(Number);
-  if (!floorCells.has((x-1)+":"+y)) walls.push({x1:x,y1:y,x2:x,y2:y+1});
-  if (!floorCells.has((x+1)+":"+y)) walls.push({x1:x+1,y1:y,x2:x+1,y2:y+1});
-  if (!floorCells.has(x+":"+(y-1))) walls.push({x1:x,y1:y,x2:x+1,y2:y});
-  if (!floorCells.has(x+":"+(y+1))) walls.push({x1:x,y1:y+1,x2:x+1,y2:y+1});
-}
-for (const {from:[x1,y1],to:[x2,y2]} of secretDoors) walls.push({x1,y1,x2,y2});
+const roughPassageCells=new Set(["110:137","111:137","110:138","111:138","113:141","115:149","118:149"]);
+const demiplane={left:145,top:176,right:151,bottom:182};
 // Keep the reviewed opening cells and pillars while enabling the rest of the registered floor.
 for (let y=0;y<232;y++) for (let x=0;x<175;x++) {
   const key=x+':'+y;
-  if (pillars.has(key) || !floorCells.has(key) && !levelOneFloorRows[y]?.some(([a,b])=>x>=a && x<=b)) continue;
+  // The scribed junctions at both Watch Post doors touch the parallel curved passage on paper.
+  const stackedPassage=y>=131 && y<137 && (x===90 || x===105);
+  const hiddenRoom=x>=demiplane.left && x<demiplane.right && y>=demiplane.top && y<demiplane.bottom;
+  if (!hiddenRoom && !roughPassageCells.has(key) &&
+      (pillars.has(key) || stackedPassage || !floorCells.has(key) && !levelOneFloorRows[y]?.some(([a,b])=>x>=a && x<=b))) continue;
   const spans=floorRows[y] ??= [];
   const last=spans.at(-1);
   if (last?.[1]===x-1) last[1]=x;
   else spans.push([x,x]);
+}
+
+const doorPins=secretDoorSegments(secretDoors);
+const doors=[
+  {id:"wdmm-sword-room-door",label:"Stone door",x1:58,y1:106,x2:58,y2:108,state:"closed"},
+  ...laterDoors,
+];
+const walls=[...floorBoundary(floorRows,175,232,[...doorPins,...doors]),...doorPins];
+
+export function addDungeonDoorPins(wallData) {
+  const key=({x1,y1,x2,y2})=>[x1,y1,x2,y2].join(':');
+  const occupied=new Set([...(wallData.walls ?? []),...(wallData.doors ?? [])].flatMap(edge=>
+    [key(edge),key({x1:edge.x2,y1:edge.y2,x2:edge.x1,y2:edge.y1})]));
+  for (const pin of doorPins) {
+    if (!occupied.has(key(pin))) (wallData.walls ??= []).push({...pin});
+  }
+  for (const door of laterDoors) {
+    if (!occupied.has(key(door)) && !wallData.doors?.some(existing=>existing.id===door.id)) {
+      (wallData.doors ??= []).push({...door});
+    }
+  }
+  return wallData;
 }
 
 function area(id,name,points,readAloud) {
@@ -86,14 +117,13 @@ function area(id,name,points,readAloud) {
 const landing = "The rope comes to rest in a chamber far below the taproom. Sand crunches underfoot. Old shields hang from the stone, and the tavern sounds have faded to a faint murmur overhead.";
 
 export const undermountainMap = {
-  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:3,
-  roomContentVersion:4,
+  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:5,
+  roomContentVersion:5,
   caption:"Waterdeep: Dungeon of the Mad Mage",
   width,height,size,cellWidth:size,cellHeight:size,offsetX,offsetY,cols:175,rows:232,
-  fogDefault:true,floorRows,wallData:{manual:true,walls,doors:[
-    {id:"wdmm-sword-room-door",label:"Stone door",x1:58,y1:106,x2:58,y2:108,state:"closed"},
-  ]},
+  fogDefault:true,floorRows,wallData:{manual:true,walls,doors},
   playerAsset:"adventure/WDMM/003-103.webp",
+  schematicRooms:[demiplane],
   regions:[
     area(WELL_AREA,"1. Entry Well",rect(82,106,90,114),landing),
     area(RELIEFS_AREA,"2a. Demon Reliefs",rect(60,114,74,118),
@@ -116,6 +146,8 @@ export const undermountainMap = {
     ...levelOneRooms.flatMap(([id,name,text,polygons])=>polygons.map((points,index)=>({
       ...area(id,name,points,text),key:index ? id+':'+(index+1) : id,
     }))),
+    area(DEMIPLANE_AREA,"The Harpist’s Demiplane",rect(demiplane.left,demiplane.top,demiplane.right,demiplane.bottom),
+      "Mist hangs in an open doorway. Half a broken pole lies beneath it. An upside-down portrait watches over a high-backed chair."),
   ],
 };
 
@@ -197,10 +229,12 @@ export const legacyBlueprint = {
 
 export default {
   ...legacyBlueprint,scene:DUNGEON_LEVEL,mapId:DUNGEON_LEVEL,stealth:true,playable:true,
+  parleys:["undertakers"],restPolicy:"securedRequired",restSpots:["08a"],restEncounter:"wayfarer-wdmm-wanderers",
   lighting:{...legacyBlueprint.lighting,regions:{"04f":"dim","04f:2":"dim","05a":"dim","05d":"dim","09b":"bright"}},
   props:[
     ...legacyBlueprint.props.filter(prop=>prop.id!=="north-stonework").map(prop=>({...prop,placement:{...prop.placement,
       point:point(82+prop.placement.point[0]*8,106+prop.placement.point[1]*8)}})),
+    ...dungeonPuzzleProps(point),
     ...secretDoors.map(({from,to,...door})=>({...door,kind:"secretDoor",
       placement:{kind:"wall",verified:true,from:point(...from),to:point(...to)}})),
     {id:"demon-reliefs",kind:"inspection",name:"Carved demons",
@@ -214,14 +248,17 @@ export default {
       text:"The statue's head has been partly unscrewed. Wax is visible in a hollow beneath it."},
     {id:"slanted-water",kind:"inspection",name:"Standing water",placement:{kind:"room",regionId:SLANTED_AREA},
       text:"The foul water deepens toward the west end of the chamber."},
-    {id:"sword-stand",kind:"inspection",name:"Sword stand",
-      placement:{kind:"point",verified:true,point:point(62.5,109.5)},light:{bright:0,dim:10},
-      text:"The blade gives off a faint glow. Stains mark the floor beside a severed hand."},
     {id:"pillar-warning",kind:"inspection",name:"Scored warning",
       placement:{kind:"point",verified:true,point:point(53.5,119.5)},
       text:"Someone carved a warning into the stone and pointed it toward the southern passage."},
     {id:"grell-bones",kind:"inspection",name:"Gnawed bones",placement:{kind:"room",regionId:GRELL_AREA},
       text:"Gnawed bones fill the alcoves. Some match goblins, while others look like the remains of gricks."},
+    {id:"refuge-coffin",kind:"inspection",name:"Cobwebbed coffin",
+      placement:{kind:"point",verified:true,point:point(74.5,81.5)},
+      text:"A wooden coffin sits on a stone slab. There’s a small hole in the footboard, and the lid has no lock."},
+    {id:"bone-throne",kind:"inspection",name:"Bone throne",
+      placement:{kind:"point",verified:true,point:point(51.5,66.5)},
+      text:"Carved snakes form the armrests. The velvet seat has a hinge along its back edge."},
   ],
   hooks:[
     {event:"ready",handler:"undermountain-sentries"},
@@ -229,17 +266,34 @@ export default {
     {event:"combatStart",handler:"undermountain-sentries"},
     {event:"combatStart",handler:"undermountain-floor-one"},
     {event:"step",handler:"undermountain-grells"},
-    {event:"step",handler:"undermountain-floor-one"},
     {event:"approach",handler:"undermountain-sentries"},
     {event:"actions",handler:"undermountain-floor-one"},
+    ...['actions','use','step','doorOpened','altitude'].map(event=>({event,handler:'undermountain-puzzles'})),
+    {event:"step",handler:"undermountain-floor-one"},
     {event:"use",handler:"undermountain-floor-one"},
     {event:"defeated",handler:"undermountain-sentries"},
     {event:"defeated",handler:"undermountain-floor-one"},
+    ...['ready','step','actions','use','damaged','defeated','doorOpened','combatStart','retreat','combatEnd']
+      .map(event=>({event,handler:'undermountain-factions'})),
   ],
   triggers:[
     {id:"undertakers-plates",once:true,when:{event:"onPropUsed",prop:"undertakers-rigged-door"},do:[
       {type:"setFlag",key:UNDERTAKERS_ALARM,value:true},
       {type:"toastStory",title:"Breaking pottery",text:"A stack of old plates falls and shatters beyond the door."},
     ]},
+  ],
+};
+
+// The chapter leaves wandering checks to the DM. The camp loop uses these
+// two encounters from the chapter, with an hourly one-in-six check.
+export const dungeonLevelWanderers={
+  id:'wayfarer-wdmm-wanderers',caption:'Dungeon Level wanderers',intervalHours:1,faces:6,watchDC:13,
+  chance:{faces:6,min:1,max:1},
+  rows:[
+    {min:1,max:3,text:'Three carrion crawlers approach the camp.',
+      creatures:[{name:'Carrion Crawler',source:'MM',count:'3'}]},
+    {min:4,max:6,text:'Two bickering goblins are looking for skulls.',neutral:true,
+      creatures:[{name:'Goblin',source:'MM',count:'1',displayName:'Pibble'},
+        {name:'Goblin',source:'MM',count:'1',displayName:'Groin'}]},
   ],
 };

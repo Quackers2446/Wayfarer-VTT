@@ -59,11 +59,11 @@ Build areas **1–2b** first. Verify the well descent, movement through the reli
 
 ### Opening implementation
 
-The expedition now connects the Entry Well, Demon Reliefs, Pillar Forest, the Slanted Room, the sword chamber, and the northern passage to the rigged door. The artwork covers the full floor. The walkable mask covers the authored opening. Saved expeditions upgrade on rejoin with their existing fog, position, and prop discoveries.
+The expedition now connects the Entry Well, Demon Reliefs, Pillar Forest, the Slanted Room, the sword chamber, and the northern passage to the rigged door. The initial walkable mask covered the authored opening. The full-floor pass below expands it to every printed room and the far staircase. Saved expeditions upgrade with their fog, position, and prop discoveries.
 
-The well door opens from its north face. The kenku skeleton hints at the nalfeshnee door into Area 3, where approaching the statue brings the psychic gray ooze out of the water. The dretch door is easy to see from Area 4. The well lookout warning and the plates at 6b set separate, persistent Undertaker flags. The rest of the Undertaker roster, the sword curse, and a magical bypass for the well door are pending.
+The well door opens from its north face. The kenku skeleton hints at the nalfeshnee door into Area 3, where approaching the statue brings the psychic gray ooze out of the water. The dretch door is easy to see from Area 4. The well lookout warning and the plates at 6b set separate, persistent Undertaker flags. The later passes add both Undertaker crews, the cursed sword, and a Knock bypass for the well door.
 
-During later room passes, use the marked edges on Map 1 for the door to Area 7, the east wall in 14b, the north walls in 28a and 28c, both ends of the 30b–31 tunnel, the northeast corner in 36c, and both ends of the 37–38–39a route. Give each edge an authored door with its own reveal and open state. Keep 30b's elemental alert and Halleth's clue in Area 37 tied to their source areas.
+The marked edges at the refuge, 14b, 28a and 28c, 30b and 31, 36c, and both ends of the 37–38–39a tunnel now use separate discovery and open states. The elemental reacts to the guard-room door. Rescuing Halleth reveals the Map Room door.
 
 ### Grell Hideout
 
@@ -79,7 +79,7 @@ Ran the shared roster parser on all 71 mapped source areas. It found starting-ro
 | 14b and 17 | Prying the box free animates the sahuagin baron. Disturbing the basilisk releases two centipedes. Touching the glossy statue releases the 120-HP pudding. The eleven other petrified victims are inspectable scenery. |
 | 21 and 23 | The western mirrors release two temporary reflections on the first crossing. The Goblin Den adds nine sleeping goblins. The two bugbear hosts in 23b release their intellect devourers when defeated. |
 | 26c, 30b, 31 and 35 | The cube appears at the bend and tests the first character’s passive Perception against 15. The air elemental starts in 30b, as specified by its parent heading. Sylvia, Flyndol, and ten giant rats populate the rat rooms. |
-| 36 and 37 | The grick alpha starts asleep. Nearby story actions bring neutral Kelim out of his closet and Halleth out of the pit. Their later quest and dialogue are separate encounter work. |
+| 36 and 37 | The grick alpha starts asleep. Nearby story actions bring neutral Kelim out of his closet and Halleth out of the pit. Kelim rewards a rescue. Halleth points out the southern secret door and his pursuit of the Fine Fellows continues on Level 2. |
 | 39–41 | The shrieker has an authored position at the north passage of 39a. The lone devourer in 39b escapes when its host falls. The Large mimic appears when its spear is touched. Twenty stirges descend in response to bright light or local combat. |
 
 The wyvern, basilisk, dead goblins, and other remains are scenery. The scrying eyes are magical effects. Halaster’s portrait and simulacrum belong in the separate demiplane behind area 27’s portal. The source gives the shrieker’s watch-post role and leaves its exact square open. Its placement and the stirges’ light and noise triggers are authored defaults.
@@ -88,7 +88,26 @@ The wyvern, basilisk, dead goblins, and other remains are scenery. The scrying e
 
 The roster draft now includes treasure bundles and loot that requires review. The fourth population revision adds the card-table coins and ring, Harria’s trunk, the supplies in 8c, the malachite crown, and the guard-room longsword. Disturbing the basilisk in 17a releases its driftglobe. The manticore nests in area 16 hold a chain shirt, flail, wooden flute, necklace, two pouches, 21 gp, 14 sp, and 29 cp. The flute is worth 2 gp and the necklace 250 gp. Older expeditions preserve already collected loot.
 
-The throne wand, false-mirror mask, inverted throne’s loot, and king’s circlet require their room interactions. The draft retains source text for these and for treasure assigned to creatures or awarded by a quest.
+The throne wand, false-mirror mask, inverted throne treasure, and king’s circlet are awarded through their room interactions. Coins and the doppelganger’s gemstone move with their original bearers.
+
+### Undertakers, refuge, and bone throne
+
+Uktarl intercepts an approaching party and demands 10 gp for each living character. The speaker can pay, attempt the source DC 14 Insight check to see through the disguise, or refuse and fight. A successful follow-up Intimidation check is a Wayfarer option for talking past him. Payment or a successful bluff grants that party passage past the gang’s watch and table crews. Attacking one of those guards breaks the agreement. Shared rooms verify the fee against the saved party and speaker’s purse before advancing dialogue.
+
+Both secret openings into Area 7 use the marked edges on Map 1. Search exposes each door and opening it enables the route into the crypt. The coffin yields one flask of holy water through the normal loot panel. In Area 8a, sitting on the throne or lifting its seat triggers two serpent bites and the source poison saves. The compartment is empty and the armrests can spring again.
+
+### Full-floor play
+
+Layout and room-content revision 5 connect all 71 mapped areas and the Level 2 staircase on the registered grid. Merged boundary segments keep fog and sight inside the dungeon geometry. The revision adds eight secret doors and ordinary door pins beyond the opening. Published scenery keeps its wall traces and existing open doors. The harpist’s six-by-six demiplane uses a separate, wall-enclosed schematic on the same board so the mask transports only its wearer.
+
+| Areas | Playable interactions |
+| --- | --- |
+| 1–8 | Sift the well sand, cast Knock on the one-way door, draw the cursed longsword, mend the broken staff, find the stone key in the fresco, and bargain with or fight the Undertakers. Retreating leaders keep their original actor records. The refuge doors, coffin, and throne trap persist. |
+| 9–22 | Wear the copper helm on the throne to release the Wand of Secrets. Use the fresco key for a safe opening in the acid dome, or risk the flood with Knock or thieves’ tools. The two temple ambushes, hidden mirror shelves, and abandoned camp work through the usual play actions. |
+| 23–35 | Sentries can rejoin the Worg’s Eye post. The ruined arch rolls wild magic, the dead mage gives a clue to the heart, and Dispel Magic extinguishes the candle hall. A charged wand opens the Level 10 mirror for one minute. The bronze mask leads to the demiplane and the three-question simulacrum. The watch posts have a passage bargain, a spiked pit, and an elemental door alarm. |
+| 36–41 | Kelim offers his spellbook after the gricks are cleared. The inverted throne yields its axe and gems by reaching it or dispelling its magic. Halleth reveals the Map Room route. The king’s hammer exposes a gold circlet, and the staircase supports travel to and from the Arcane Chambers landing in the same expedition. |
+
+The double doors in the Hall of Heroes use Halaster’s rune from the source deck with its DC 22 bane and spell-slot or ward boon. The rest loop uses an hourly one-in-six check in unsecured camps. It includes the source crawlers and skull-hunters. The abandoned camp has a safe rest option. The Level 2 landing has a schematic and a return route. The Goblin Bazaar, the Level 10 destination, and Halleth’s quest beyond the staircase need their own arrival and room passes.
 
 ### Build with the supplied artwork
 

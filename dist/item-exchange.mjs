@@ -31,7 +31,9 @@ export const bundleIsEmpty = bundle => !bundle.items.length && !Object.keys(bund
 /** Throw unless `actor` owns everything in the bundle. */
 function assertOwns(actor, bundle) {
   for (const {key, quantity} of bundle.items) {
-    const owned = (actor.items ?? []).filter(item => itemKey(item) === key).reduce((sum, item) => sum + quantityOf(item), 0);
+    const matches=(actor.items ?? []).filter(item=>itemKey(item)===key);
+    if (matches.some(item=>item.curseBound && quantityOf(item)>0)) fail('The cursed sword snaps back into your hand.');
+    const owned=matches.reduce((sum,item)=>sum+quantityOf(item),0);
     if (owned < quantity) fail(actor.name + " does not have " + quantity + " × " + (actor.items?.find(item => itemKey(item) === key)?.name ?? "that item") + ".");
   }
   for (const [unit, amount] of Object.entries(bundle.currency)) {

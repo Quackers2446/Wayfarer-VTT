@@ -94,13 +94,58 @@ function ensureFogScratch(entry, width, height, key) {
   return canvas;
 }
 
+function sightPath(polygons, sx, sy, x = 0, y = 0) {
+  const path = new Path2D();
+  for (const points of polygons) {
+    if (!points.length) continue;
+    path.moveTo(x + points[0].x * sx, y + points[0].y * sy);
+    for (let index = 1; index < points.length; index++) {
+      const point = points[index];
+      path.lineTo(x + point.x * sx, y + point.y * sy);
+    }
+    path.closePath();
+  }
+  return path;
+}
+
+function sightBounds(map, polygons) {
+  let left = map.cols, top = map.rows, right = 0, bottom = 0;
+  for (const points of polygons) {
+    for (const {x, y} of points) {
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+    }
+  }
+  // Pad the light samples for interpolation beyond the clipped silhouette.
+  const x = Math.max(0, Math.floor(left) - 1);
+  const y = Math.max(0, Math.floor(top) - 1);
+  const cols = Math.min(map.cols, Math.ceil(right) + 1) - x;
+  const rows = Math.min(map.rows, Math.ceil(bottom) + 1) - y;
+  return cols > 0 && rows > 0 ? {x, y, cols, rows} : null;
+}
+
+// Upscale light samples from cell centers. The sight path still sets the wall edge.
+function fogCellSamples(entry, {x, y, cols, rows}, cells, color) {
+  const samples = ensureFogScratch(entry, cols, rows, "cellSamples");
+  const context = samples.getContext("2d");
+  context.clearRect(0, 0, cols, rows);
+  context.fillStyle = color;
+  for (const key of cells) {
+    const [col, row] = key.split(":").map(Number);
+    context.fillRect(col - x, row - y, 1, 1);
+  }
+  return samples;
+}
+
 /**
- * Low-res fog atlas: circular vision polygons + soft explored edges.
- * Stays efficient (capped atlas) while bilinear upscale avoids a square-cell look.
+ * Low-resolution fog atlas with wall-clipped live sight, lighting, and explored memory.
  */
-function dynamicFogTexture(map,{visible,memory,polygons,settings},color) {
+function dynamicFogTexture(map,{visible,memory,polygons,dim,usesLighting,settings},color) {
   const signature=JSON.stringify(settings),old=dynamicTextures.get(memory);
-  if(old?.visible===visible && old.revision===memory.revision && old.signature===signature && old.color===color)return old.texture;
+  if(old?.polygons===polygons && old.visible===visible && old.dim===dim && old.usesLighting===usesLighting &&
+    old.revision===memory.revision && old.signature===signature && old.color===color)return old;
   // Cap fog to a few pixels per cell. Full map-pixel fog on giant boards (~7MP) freezes the UI.
   const maxFogEdge = 1536;
   const cellW = Math.max(1, Math.min(4, Math.floor(maxFogEdge / Math.max(1, map.cols))));
@@ -154,51 +199,56 @@ function dynamicFogTexture(map,{visible,memory,polygons,settings},color) {
     }
   }
 
-  // Live sight: raycast polygons are already circular / wall-bounded — feather the cutout.
-  const mask = ensureFogScratch(entry, width, height, "visionMask");
-  const m = mask.getContext("2d");
-  m.setTransform(1, 0, 0, 1, 0, 0);
-  m.globalAlpha = 1;
-  m.globalCompositeOperation = "source-over";
-  m.filter = "none";
-  m.clearRect(0, 0, width, height);
-  const path = new Path2D();
-  for (const points of polygons) {
-    if (!points.length) continue;
-    path.moveTo(points[0].x * sx, points[0].y * sy);
-    for (const p of points.slice(1)) path.lineTo(p.x * sx, p.y * sy);
-    path.closePath();
-  }
-  m.fillStyle = "#fff";
-  m.fill(path);
-  // Empty path + clip() can leave the veil fully opaque with no punch-outs (looks like a black board).
-  if (polygons.some((points) => points.length)) {
-    // Clip to the hard polygon so blur cannot leak past walls; feather only inward.
-    c.save();
-    c.clip(path);
+  const bounds = polygons.length ? sightBounds(map, polygons) : null;
+  if (bounds) {
+    const x = bounds.x * sx, y = bounds.y * sy;
+    const w = bounds.cols * sx, h = bounds.rows * sy;
+    const path = sightPath(polygons, sx, sy, -x, -y);
+    const reveal = ensureFogScratch(entry, w, h, "reveal");
+    const revealContext = reveal.getContext("2d");
+    revealContext.clearRect(0, 0, w, h);
+    // Feather inward so the lighting mask cannot reveal across walls or spell boundaries.
+    revealContext.save();
+    revealContext.clip(path);
+    revealContext.filter = `blur(${visionBlur}px)`;
+    revealContext.fillStyle = "#fff";
+    revealContext.fill(path);
+    revealContext.restore();
+    if (usesLighting) {
+      const samples = fogCellSamples(entry, bounds, visible, "#fff");
+      revealContext.save();
+      revealContext.globalCompositeOperation = "destination-in";
+      revealContext.imageSmoothingEnabled = true;
+      revealContext.drawImage(samples, 0, 0, w, h);
+      revealContext.restore();
+    }
     c.globalCompositeOperation = "destination-out";
-    c.filter = `blur(${visionBlur}px)`;
-    c.drawImage(mask, 0, 0);
-    c.restore();
+    c.drawImage(reveal, x, y);
+    c.globalCompositeOperation = "source-over";
+    if (dim?.size) {
+      const samples = fogCellSamples(entry, bounds, dim, "#0d1019");
+      const shade = ensureFogScratch(entry, w, h, "dimShade");
+      const shadeContext = shade.getContext("2d");
+      shadeContext.clearRect(0, 0, w, h);
+      shadeContext.drawImage(reveal, 0, 0);
+      shadeContext.globalCompositeOperation = "source-in";
+      shadeContext.drawImage(samples, 0, 0, w, h);
+      shadeContext.globalCompositeOperation = "source-over";
+      c.globalAlpha = 0.27;
+      c.drawImage(shade, x, y);
+      c.globalAlpha = 1;
+    }
   }
 
-  dynamicTextures.set(memory, {
-    visible,
-    revision: memory.revision,
-    signature,
-    color,
-    texture,
-    exploredMask: entry.exploredMask,
-    exploredKey: entry.exploredKey,
-    visionMask: entry.visionMask,
-  });
-  return texture;
+  Object.assign(entry,{visible,polygons,dim,usesLighting,bounds,revision:memory.revision,signature,color,texture});
+  dynamicTextures.set(memory,entry);
+  return entry;
 }
 
 const fogPaths=new WeakMap();
 function drawFog(context,map,options,color) {
-  const {visible,memory,dim}=options;
-  const texture = options.polygons ? dynamicFogTexture(map,options,color) : fogTexture(visible,memory,color);
+  const {visible,memory}=options;
+  const texture = options.polygons ? dynamicFogTexture(map,options,color).texture : fogTexture(visible,memory,color);
   const [x,y,cellWidth,cellHeight] = cellBounds(map,{x:0,y:0});
   const width = cellWidth*map.cols, height = cellHeight*map.rows;
   const geometry=[x,y,cellWidth,cellHeight,width,height,map.width,map.height].join(':');
@@ -209,15 +259,7 @@ function drawFog(context,map,options,color) {
     const left=Math.max(0,x),top=Math.max(0,y);
     const right=Math.min(map.width,x+width),bottom=Math.min(map.height,y+height);
     if (right>left && bottom>top) border.rect(left,top,right-left,bottom-top);
-    let shade;
-    if (dim?.size) {
-      shade=new Path2D();
-      for (const cell of dim) {
-        const [col,row]=cell.split(':').map(Number);
-        shade.rect(...cellBounds(map,{x:col,y:row}));
-      }
-    }
-    paths={geometry,border,shade};
+    paths={geometry,border};
     fogPaths.set(options,paths);
   }
   context.save();
@@ -227,10 +269,6 @@ function drawFog(context,map,options,color) {
   context.imageSmoothingEnabled = true;
   context.imageSmoothingQuality = "high";
   context.drawImage(texture,x,y,width,height);
-  if (paths.shade) {
-    context.fillStyle='rgba(13,16,25,.27)';
-    context.fill(paths.shade);
-  }
   context.restore();
 }
 
@@ -239,15 +277,8 @@ function clipLightSight(c,map,fog){
   if(!fog?.visible)return;
   let clip=lightClipCache.get(fog);
   if(!clip){
-    clip=new Path2D();
-    for(const polygon of fog.polygons??[]){
-      for(const [index,point] of polygon.entries()){
-        const x=map.offsetX+point.x*(map.cellWidth??map.size);
-        const y=map.offsetY+point.y*(map.cellHeight??map.size);
-        if(index===0)clip.moveTo(x,y);else clip.lineTo(x,y);
-      }
-      clip.closePath();
-    }
+    const [x,y,cellW,cellH]=cellBounds(map,{x:0,y:0});
+    clip=sightPath(fog.polygons??[],cellW,cellH,x,y);
     lightClipCache.set(fog,clip);
   }
   c.clip(clip);
@@ -557,36 +588,22 @@ export function featureAtPoint(map, markers, px, py) {
 }
 
 const backgroundFrames=new WeakMap();
-/** Draw roof then soft-punch current vision (same polygons/blur as fog — not square cells). */
-function drawVisionCutRoof(c, map, battle, roofArt, fog) {
+/** Use the same live reveal for both fog and roof cutaways. */
+function drawVisionCutRoof(c, map, battle, roofArt, fog, fogColor) {
   if (!roofArt?.naturalWidth) return;
   const dest = artworkDestination(map, battle?.artworkFit);
   if (!(dest.width > 0 && dest.height > 0)) return;
-  const cellW = map.cellWidth ?? map.size;
-  const cellH = map.cellHeight ?? map.size;
-  const polygons = (fog?.polygons ?? []).filter((points) => points?.length);
   c.save();
   c.globalAlpha = 1;
   c.drawImage(roofArt, 0, 0, roofArt.naturalWidth, roofArt.naturalHeight, dest.x, dest.y, dest.width, dest.height);
-  if (polygons.length) {
-    const path = new Path2D();
-    for (const points of polygons) {
-      path.moveTo(map.offsetX + points[0].x * cellW, map.offsetY + points[0].y * cellH);
-      for (const point of points.slice(1)) {
-        path.lineTo(map.offsetX + point.x * cellW, map.offsetY + point.y * cellH);
-      }
-      path.closePath();
+  if (fog?.polygons) {
+    const {reveal, bounds} = dynamicFogTexture(map, fog, fogColor);
+    if (bounds) {
+      const [x, y, cellW, cellH] = cellBounds(map, bounds);
+      c.globalCompositeOperation = "destination-out";
+      c.imageSmoothingEnabled = true;
+      c.drawImage(reveal, x, y, cellW * bounds.cols, cellH * bounds.rows);
     }
-    const softness = Math.max(0, Number(fog?.settings?.softness) ?? 2);
-    const blur = Math.max(cellW * 0.35, (softness / 5) * cellW * 1.25);
-    // Clip to the hard vision polygon so blur feathers inward only (matches fog).
-    c.save();
-    c.clip(path);
-    c.globalCompositeOperation = "destination-out";
-    c.filter = `blur(${blur}px)`;
-    c.fillStyle = "#fff";
-    c.fill(path);
-    c.restore();
   } else if (fog?.visible?.size) {
     // Fallback when polygons are missing — still better than a hard opaque roof.
     c.globalCompositeOperation = "destination-out";
@@ -696,6 +713,16 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
         c.drawImage(tile.image,detail.x+tile.x*paintX,detail.y+tile.y*paintY,
           tile.image.naturalWidth*paintX,tile.image.naturalHeight*paintY);
       }
+    }
+  }
+  // A detached demiplane has its own floor, beyond the printed map’s stonework.
+  for (const room of map.schematicRooms ?? []) {
+    for (let y=room.top;y<room.bottom;y++) for (let x=room.left;x<room.right;x++) {
+      const [px,py,w,h]=cellBounds(map,{x,y});
+      c.fillStyle=(x+y)%2 ? "#615e69" : "#6a6572";
+      c.fillRect(px,py,w,h);
+      c.strokeStyle="#453e4a";
+      c.strokeRect(px,py,w,h);
     }
   }
   // Map Studio fog preview veil — part of the cached background (must be keyed in backgroundKey).
@@ -813,7 +840,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   c.save();c.setTransform(rasterScaleX*mapScaleX,0,0,rasterScaleY*mapScaleY,-view.x*rasterScaleX,-view.y*rasterScaleY);
   if (roofCutaway && roofArt?.naturalWidth) {
     c.imageSmoothingEnabled = true;
-    drawVisionCutRoof(c, map, battle, roofArt, fog);
+    drawVisionCutRoof(c, map, battle, roofArt, fog, fogColor);
   }
   // Carried bodies are held (hidden); dragged bodies stay visible on the ground behind the mover.
   const tokens = (visible ? battle.actors.filter(actor=>visible.has(actor.id)) : battle.actors).filter(actor=>!actor.carriedBy).map(actor=>{

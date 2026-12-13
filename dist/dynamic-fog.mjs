@@ -192,22 +192,11 @@ function actorVision(battle,map,actor,segments,position) {
   }
   if(polygon.length)visible.add(keyAt(rulesActor.x,rulesActor.y));
   if (!authored) return {polygon,visible};
-  const litPolygons=[];
-  for (let y=Math.max(0,Math.floor(oy)-r);y<Math.min(map.rows,oy+r+1);y++) {
-    let start=null;
-    for (let x=Math.max(0,Math.floor(ox)-r);x<=Math.min(map.cols,Math.ceil(ox+r+1));x++) {
-      if (visible.has(keyAt(x,y))) start ??= x;
-      else if (start!=null) {
-        litPolygons.push([{x:start,y},{x,y},{x,y:y+1},{x:start,y:y+1}]);
-        start=null;
-      }
-    }
-  }
   const dim=new Set([...visible].filter(key=>{
     const [x,y]=key.split(':').map(Number);
     return perceivedLight(battle,map,rulesActor,{x,y},readLight)==='dim';
   }));
-  return {polygon,polygons:litPolygons,visible,dim};
+  return {polygon,visible,dim};
 }
 export function visionData(battle,map) {
   const actors=visionActors(battle,null,map),positions=actors.map(viewerPosition);
@@ -232,10 +221,12 @@ export function visionData(battle,map) {
 }
 function mergeViews(actors,viewFor) {
   const visible=new Set(),polygons=[],dim=new Set(),bright=new Set();
+  let usesLighting=false;
   for(const actor of actors) {
     const view=viewFor(actor);
     if(!view)continue;
-    polygons.push(...(view.polygons ?? [view.polygon]));
+    if (view.polygon.length) polygons.push(view.polygon);
+    if (view.dim) usesLighting=true;
     for(const cell of view.visible) {
       visible.add(cell);
       if (view.dim?.has(cell)) dim.add(cell);
@@ -243,7 +234,7 @@ function mergeViews(actors,viewFor) {
     }
   }
   for (const cell of bright) dim.delete(cell);
-  return {visible,polygons,...(dim.size ? {dim} : {})};
+  return {visible,polygons,usesLighting,...(dim.size ? {dim} : {})};
 }
 export function viewerVision(battle,map,controller,partyId) {
   const data=visionData(battle,map),actors=visionActors(battle,controller,map,partyId),key=actors.map(a=>a.id).join('|');

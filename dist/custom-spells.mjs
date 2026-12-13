@@ -149,7 +149,7 @@ export function projectEnvironmentZones(battle,map) {
   for (const zone of battle.spellZones ?? []) {
     if (zone.environment?.sceneKey!==map.key) continue;
     const square=adventurePointCell(map,zone.environment.point);
-    const cells=[...shapeCells(zone.rule,square,square,map)];
+    const cells=zone.environment.fixedCells ? zone.cells : [...shapeCells(zone.rule,square,square,map)];
     Object.assign(zone,{square,cells});
   }
 }
@@ -471,6 +471,8 @@ export function customZoneTriggers(battle,actor,phase,from,random=Math.random,{o
  expireCustomZones(battle);syncZoneStatuses(battle,random);if(!actor||!occupies(actor))return;
  for(const zone of (onlyZone ? [onlyZone] : [...(battle.spellZones??[])])){
   if(!zone?.custom)continue;
+  if (zone.environment?.drainPerMinute &&
+      (actor.altitudeFt ?? 0)>=Math.ceil((zone.expires-(battle.elapsed ?? 0))/60)*zone.environment.drainPerMinute) continue;
   const caster=zone.environment ? {id:null,name:zone.name,...zone.square,side:'neutral'} :
    battle.actors.find(actor=>actor.id===zone.caster);
   if(!caster || zone.environment && actor.sceneKey && actor.sceneKey!==zone.environment.sceneKey)continue;

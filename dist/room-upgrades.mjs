@@ -2,7 +2,7 @@ import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {commitRoomState,normalizeRoomState} from './room-state.mjs';
-import {isDungeonOpening,isLegacyEntryWell,refreshUndermountainRooms,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {addDungeonDoorPins,isDungeonOpening,isLegacyEntryWell,refreshUndermountainRooms,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {populateUndermountainLevel} from "./adventure-library/wdmm/level-1-defaults.mjs";
 import {seedUndermountainSentries} from "./undermountain-opening.mjs";
 import {runAdventureHooks} from "./adventure-triggers.mjs";
@@ -50,13 +50,17 @@ function updateOpeningLayout(state) {
   const custom=battle.wallData;
   if (custom) {
     const previous=new Set((state.currentMap.wallData?.walls ?? []).map(segKey));
-    const current=new Set(map.wallData.walls.map(segKey));
-    const retained=(custom.walls ?? []).filter(wall=>!previous.has(segKey(wall)) || current.has(segKey(wall)));
-    const occupied=new Set(retained.map(segKey));
-    const doors=custom.doors ?? [];
-    const doorIds=new Set(doors.map(door=>door.id));
-    custom.walls=[...retained,...map.wallData.walls.filter(wall=>!previous.has(segKey(wall)) && !occupied.has(segKey(wall)))];
-    custom.doors=[...doors,...map.wallData.doors.filter(door=>!doorIds.has(door.id))];
+    const existing=custom.walls ?? [];
+    const retained=existing.filter(wall=>!previous.has(segKey(wall)));
+    // A play-mode door toggle copies the old default wall set to the battle.
+    // Published traces have their own contours and only need the new door pins.
+    if (!retained.length || previous.size>0 && existing.length-retained.length>=previous.size*.9) {
+      const occupied=new Set([...retained,...(custom.doors ?? [])].map(segKey));
+      custom.walls=[...retained,...map.wallData.walls.filter(wall=>!occupied.has(segKey(wall)))];
+      const doorIds=new Set((custom.doors ?? []).map(door=>door.id));
+      custom.doors=[...(custom.doors ?? []),...map.wallData.doors.filter(door=>!doorIds.has(door.id))];
+    }
+    addDungeonDoorPins(custom);
     battle.wallRevision=(battle.wallRevision ?? 0)+1;
   }
   return commitRoomState(next,map,battle,next.alignment);
@@ -115,6 +119,7 @@ export function refreshUndermountainScenery(state, {template, updatedAt}) {
   if (template.wallData) {
     const currentDoors = new Map((previous.wallData ?? map.wallData)?.doors?.map(door => [door.id, door]));
     const walls = structuredClone(template.wallData);
+    if (map.layoutVersion>=5) addDungeonDoorPins(walls);
     for (const door of walls.doors ?? []) {
       const current = currentDoors.get(door.id);
       if (current?.state === "open" && door.state === "closed" && segKey(current) === segKey(door)) door.state = "open";

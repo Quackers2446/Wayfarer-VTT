@@ -4,6 +4,7 @@ import {actorIsUp,addCondition,canSee,canTakeTurn,condition,d20,distanceFt,hasFe
   incapacitated,log,occupies,removeCondition,turnView} from './combat.mjs';
 import {withActionEvent} from './action-events.mjs';
 import {actorPartyId} from './parties.mjs';
+import {parleyPassage} from './adventure-parley-data.mjs';
 
 export const usesAdventureStealth=map=>adventureScene(map)?.stealth===true;
 const onScene=(actor,map)=>actor && (actor.sceneKey ?? map.key)===map.key;
@@ -61,7 +62,9 @@ export function observeExplorationStep(battle,map,actor,{ignore=null}={}) {
       !actorIsUp(actor) || !occupies(actor)) return null;
   const partyId=actorPartyId(actor), hidden=condition(actor,'Hidden');
   for (const enemy of threats(battle,map)) {
-    if (ignore && (enemy.name===ignore.npc || enemy.statName===ignore.npc || enemy.origin===ignore.region)) continue;
+    if (parleyPassage(battle,map,partyId,enemy) || ignore &&
+      (enemy.name===ignore.npc || enemy.statName===ignore.npc || enemy.origin===ignore.region ||
+        ignore.guardOrigins?.includes(enemy.origin))) continue;
     const view=profile(enemy,partyId,map);
     if (distanceFt(enemy,actor)>view.range) continue;
     const prior=enemy.awareness?.[partyId];
