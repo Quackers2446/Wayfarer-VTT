@@ -192,7 +192,7 @@ export function manualReactionOptions(battle, event, {canControl = () => false, 
         outcome: event.outcome, kept: event.rolls?.find(roll => roll.kept != null)?.kept,
       };
       const matched = triggers.find(trigger => triggerFits(rule, trigger, context));
-      if (!matched) continue;
+      if (!matched || matched==='falling' && rule.reference==='phb|feather fall') continue;
       // Target-gated reactions: Shield/Absorb on the creature being hit; Hellish Rebuke from the damaged creature.
       if (['hit', 'damage', 'damaged', 'magicMissile'].includes(matched) && target && reactor.id !== target.id && rule.shape === 'self') continue;
       if (matched === 'damaged' && rule.shape === 'creature' && target && reactor.id !== target.id) continue;
@@ -368,6 +368,31 @@ export function fireReactions(battle, trigger, context, random = Math.random) {
     } finally {running.delete(reactor);}
   }
   return false;
+}
+
+// Fall damage is resolved immediately after this window, so armed reactions
+// apply while the falling creatures are still eligible targets.
+export function reactToFalling(battle,fallers,map,random=Math.random) {
+  const candidates=fallers.filter(actor=>occupies(actor) && !modsOf(actor).negateFall);
+  for(const reactor of battle.actors){
+    if(!actorIsUp(reactor) || !occupies(reactor) || !canReact(reactor) || running.has(reactor))continue;
+    const armed=reactor.reactions?.find(entry=>entry.reference==='phb|feather fall');
+    const rule=armed && customSpellRule(armed.reference,battle.spellRules);
+    if(!rule || !triggerList(rule).includes('falling'))continue;
+    const cast=armedCast(reactor,rule,armed);
+    if(!cast || !reactor.spells?.includes(cast.spell) || cast.spell.prepared===false)continue;
+    const targets=candidates.filter(actor=>!modsOf(actor).negateFall &&
+      (actor.sceneKey ?? map?.key)===(reactor.sceneKey ?? map?.key) &&
+      (actor===reactor || reactor.side===actor.side && (reactor.side!=='party' || sameParty(reactor,actor))) &&
+      distanceFt(reactor,actor)<=rule.range && lineClear(battle,reactor,actor,map)).slice(0,rule.targets?.base ?? 5);
+    if(!targets.length)continue;
+    running.add(reactor);
+    try{
+      castSpell(battle,reactor,targets[0],cast.spell,cast.slot,{map,targets:targets.slice(1),reaction:{trigger:'falling'}},random);
+    }catch(error){
+      log(battle,reactor.name+" could not cast Feather Fall. "+error.message);
+    }finally{running.delete(reactor);}
+  }
 }
 
 // Counterspell: an armed reaction within 60 ft can cancel a spell before it takes effect.  Uses a slot ≥ the

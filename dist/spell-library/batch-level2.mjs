@@ -1,8 +1,19 @@
 // Level 2 combat spells (PHB + TCE). Scorching Ray, Moonbeam, Spike Growth, Spiritual Weapon, Web are exemplars.
 // Misty Step, Aid, Darkness, Mirror Image, Dragon's Breath live in batch-gaps.mjs.
-import {spell, dmg, damage, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
+import {spell, summon, dmg, damage, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Summon Beast',2,{source:'TCE',shape:'point',range:90,sight:true,concentration:true,duration:3600,effects:[summon(
+    {name:'Bestial Spirit',hp:30,hpPerSlot:5,ac:13,speed:30,size:'S',creatureType:'beast',profile:'bestial-spirit',
+      attacks:[{name:'Maul',bonus:'spell',damage:'1d8+6',upcast:'1',type:'piercing'}]})]}),
+  spell('Heat Metal',2,{range:60,sight:true,concentration:true,duration:60,sustain:'heat-metal',
+    effects:[damage(dmg('2d8','fire',{upcast:'1d8'}))]}),
+  spell('Phantasmal Force',2,{range:60,sight:true,concentration:true,duration:60,sustain:'phantasmal-force',
+    targets:{base:1,exclude:['undead','construct']},effects:[status({name:'Phantasmal Force'},{save:'int'})]}),
+  spell('Flame Blade',2,{shape:'self',range:0,timing:'bonus',concentration:true,duration:600,sustain:'flame-blade',
+    effects:[status({name:'Flame Blade'})]}),
+  spell('Lesser Restoration',2,{range:5,targets:{base:1},
+    effects:[{kind:'effect',cureChoice:['Blinded','Deafened','Paralyzed','Poisoned','Disease']}]}),
   spell('Shatter', 2, {range: 60, shape: 'circle', radius: 10,
     effects: [damage(dmg('3d8', 'thunder', {upcast: '1d8'}), {save: 'con', onSave: 'half'})]}),
   spell('Cloud of Daggers', 2, {range: 60, shape: 'cube', side: 5, concentration: true, duration: 60, persistent: true,
@@ -17,7 +28,7 @@ export const batch = [
     ]}),
   spell('Blindness/Deafness', 2, {range: 30, duration: 60, targets: {base: 1, perSlot: 1, side: 'enemy'},
     effects: [condition('Blinded', {save: 'con', repeatSave: 'end'})]}),
-  spell('Hold Person', 2, {range: 60, sight: true, concentration: true, duration: 60, targets: {base: 1, perSlot: 1, side: 'enemy', types: ['humanoid']},
+  spell('Hold Person', 2, {range: 60, sight: true, concentration: true, duration: 60, targets: {base: 1, perSlot: 1, cluster: 30, side: 'enemy', types: ['humanoid']},
     effects: [condition('Paralyzed', {save: 'wis', repeatSave: 'end'})]}),
   spell('Invisibility', 2, {range: 5, concentration: true, duration: 3600, targets: {base: 1, perSlot: 1, side: 'ally'},
     effects: [condition('Invisible', {endsOnDamage: false})]}), // ends on attack handled via Invisible breakInvisibility in combat

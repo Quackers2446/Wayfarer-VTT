@@ -39,7 +39,7 @@ import {levelUpOffered} from './campaign-progression.mjs';
 import {chronicleCard,chroniclePending,compileSessionChronicle,noteEncounterClear} from './session-recap.mjs';
 import {inventoryKey,itemIdentity,manageMagicItem} from './magic-inventory.mjs';
 import { loadSpellRules, setSpellRuleContext, customSpellRule } from './spell-rule-store.mjs';
-import { customSpellCells, moveCustomSphere, fireZoneBeam, sizedRule } from './custom-spells.mjs';
+import { customSpellCells, moveCustomSphere, fireZoneBeam, sizedRule, chaosTypes, sustainCustomSpell } from './custom-spells.mjs';
 import { directional, needsEndpoint } from './spell-shapes.mjs';
 import { allowsWallRing, formRule } from './spell-animation-library.mjs';
 import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction, silveryBarbsRef } from './reactions.mjs';
@@ -125,6 +125,9 @@ import { applySceneFogDefault, cellCenter, creatureActor, isBuiltinModule, modul
 import { cellsNearSpawn, createSpawnMarker, defaultSpawn, findSpawn, removeSpawnMarker, resolveSpawn, spawnMarkers } from "./spawn-points.mjs";
 import { listHomebrew } from "./homebrew-store.mjs";
 import { monsterStatBlock } from "./homebrew-schema.mjs";
+import { summonForms, pocketFamiliar, recallFamiliar } from "./summons.mjs";
+import { heatMetalEquipment, spellSustainActions } from "./spell-sustain.mjs";
+import { curableConditions, resurrectionTarget } from "./spell-recovery.mjs";
 import { boardMarkerPaintKey, defeatedCreature, drawGrid, gridPosition, nearestGridEdge, terrainAt } from "./grid-view.mjs";
 import { createCamera, mapControls, mapHint, mapViewport } from "./map-camera.mjs";
 import {
@@ -141,7 +144,7 @@ import {
 } from "./session-commands.mjs";
 import {
   actorIsUp, advanceTime, applyDamage, armorClass, breathTypes, castSpell, checkSpellTethers, condition, currentActor, deathSave, finishDeathSaveTurn, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
-  endConcentration, endInitiative, endTurn, fallingDamage, hasFeature, incapacitated, joinInitiative, joinNearbyCombat, keyAt, moveLeft,
+  endConcentration, endInitiative, endTurn, fallingDamage, helpAttack, hasFeature, incapacitated, joinInitiative, joinNearbyCombat, keyAt, moveLeft,
   approachForInteract, approachForStrike, canSee, canMoveThisTurn, exploreToken, exploringMovement, heal, jumpReachFt, jumpToken, lineClear, log, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
   rollStrike, sneakAttackStatus, slotRank, spellCells, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
   canFly, changeAltitude, clampAltitude, syncAbsoluteAltitude,
@@ -1031,6 +1034,7 @@ let castSlot = "", metamagic = "", maneuver = "", transmuteType = "acid", carefu
 let breathType = "fire";
 let featureChoice = "";
 const extraTargets = new Map();
+let secondarySpellTarget="", chaosSpellType="", cureSpellCondition="";
 let pendingSquare;
 const sceneJobs = new WeakMap();
 let repaintScheduled = false;
@@ -2509,7 +2513,7 @@ function canControl(actor) {
   if (actor?.side !== "party") return false;
   // Befriended kennel wolves are AI allies — never player-controllable.
   if (actor.kennelAlly || companionInitiativeOwner(actor)) return false;
-  const owner = table && battle.controllers?.[actor.id];
+  const owner = table && battle.controllers?.[actor.summoner ?? actor.id];
   return !owner || owner === controller;
 }
 function requireControl(actor) {
@@ -2651,7 +2655,7 @@ function scheduleSoftRedraw() {
 function canApplyDuringGesture(snapshot) {
   const incoming = snapshot?.state?.currentMap;
   if (!incoming || incoming.key !== map.key || isYpHub(map)) return false;
-  if (isDungeonOpening(map)) return map.roomContentVersion===incoming.roomContentVersion &&
+  if (isDungeonOpening(map)) return map.layoutVersion===incoming.layoutVersion && map.roomContentVersion===incoming.roomContentVersion &&
     sameUndermountainGrid(map,incoming);
   const alignment = snapshot.state.world?.maps?.[map.key]?.alignment
     ?? (incoming.key === map.key ? snapshot.state.alignment : null);
@@ -2761,7 +2765,11 @@ function combatSelection(actor, visible) {
   const firstWeapon = weapons && combatChoice === "" ? list.findIndex((entry) => entry.mode === "weapon" && entry.usable) : -1;
   const index = firstWeapon >= 0 ? String(firstWeapon) : combatChoice;
   const choice = index === "" ? null : list[Number(index)];
-  const targets = battle.actors.filter((entry) => occupies(entry) && (!visible || visible.has(entry.id)));
+  const rule=choice?.mode==="spell" && supportedSpell(choice.data.reference || choice.data.key)?.definition;
+  const revival=rule?.effects?.find(block=>block.kind==="revive")?.revive;
+  if (revival) visible=visibleTokens(undefined,{includeDefeated:true});
+  const targets = battle.actors.filter(entry => onViewerFloor(entry) && (!visible || visible.has(entry.id)) &&
+    (revival ? resurrectionTarget(battle,entry,map,revival.within) : occupies(entry)));
   let target = targets.find((entry) => entry.id === targetId);
   if (!target && weapons && choice && actorIsUp(actor) && occupies(actor)) {
     const weapon = choice.data;
@@ -3066,6 +3074,12 @@ function playOptions(actor) {
     return '<div class="item-action-choices">'+actionButton('Control sphere · Bonus action','sphere-control',{disabled:Boolean(controlReason)})+actionButton('Cast again · Action','sphere-recast',{disabled:Boolean(castReason)})+'</div><p>Control the active sphere without another spell slot, or cast a replacement.</p>';
   }
   if(context.game&&category==='spell-zone')return '<p>Choose a destination or creature to ram. Uses a bonus action, with no additional spell slot.</p>';
+  if(context.game&&category==='recall-familiar')return '<p>Choose an open space within 30 feet.</p>';
+  if(context.game&&category==='familiar-help')return '<p>Choose an enemy within 5 feet.</p>';
+  if(context.game&&category==='sustain-spell'){
+    const action=spellSustainActions[actor.concentration?.sustain?.mode];
+    return action?.aim==='creature' ? '<p>Choose a creature within melee reach.</p>' : '<p>Choose a point on the map.</p>';
+  }
   if(context.game&&category==='zone-beam')return '<p>Choose a creature you can see within 60 feet of the wall. Uses your action for a ranged spell attack.</p>';
   if (context.game && category === "feature") return featureOptions(actor);
   if (context.game && category === "dominate") return dominateOptions(actor);
@@ -3099,8 +3113,32 @@ function playOptions(actor) {
   const optionsForMetamagic = metamagicChoices(actor,choice?.mode === "spell" ? choice.data : null,effect?.definition ?? effect,rank,turnView(battle,actor));
   const primaryMetamagic = optionsForMetamagic.filter(({id})=>id!=="empowered"&&id!=="seeking");
   const auxiliary = effect ? metamagic === "twinned" ? 1 : spellTargetCount(effect, actor.level, rank) - 1 : 0;
-  const spellTargets = effect?.humanoid ? targets.filter((entry) => !entry.creatureType || entry.creatureType === "humanoid") :
-    effect?.breath ? targets.filter((entry) => entry.side === actor.side) : targets;
+  const filter=effect?.definition?.targets;
+  const spellTargets = targets.filter(entry=>{
+    const type=entry.creatureType ?? 'humanoid';
+    if (effect?.humanoid && type!=='humanoid' || filter?.types?.length && !filter.types.includes(type)) return false;
+    if (effect?.breath || filter?.side==='ally') return entry.side===actor.side && (filter?.self!==false || entry!==actor);
+    return filter?.side!=='enemy' || entry.side!==actor.side && entry.side!=='neutral';
+  });
+  const spellCluster=filter?.cluster;
+  const clusterTargets=(index)=>spellTargets.filter(entry=>{
+    if (filter?.chain) return Boolean(target && entry!==target && distanceFt(target,entry)<=filter.chain &&
+      lineClear(battle,target,entry,map) && ![...extraTargets].some(([slot,id])=>slot!==index && slot<auxiliary && id===entry.id));
+    if (!spellCluster) return true;
+    const assigned=[target,...[...extraTargets].filter(([slot])=>slot!==index && slot<auxiliary)
+      .map(([,id])=>spellTargets.find(candidate=>candidate.id===id))].filter(Boolean);
+    return assigned.every(other=>other!==entry && distanceFt(entry,other)<=spellCluster);
+  });
+  const profile=effect?.definition?.effects.find(block=>block.kind==='summon')?.summon?.profile;
+  const forms=summonForms(profile);
+  const equipment=effect?.definition?.sustain==='heat-metal' ? heatMetalEquipment(target,battle) : [];
+  const cure=effect?.definition?.effects.find(block=>block.cureChoice)?.cureChoice;
+  const curable=cure && target ? [...new Set(curableConditions(target,cure).map(entry=>entry.name))] : [];
+  const splash=effect?.definition?.effects.find(block=>block.splash?.single)?.splash;
+  const chaotic=effect?.definition?.effects.some(block=>block.chaos);
+  const secondary=target && (splash || chaotic) ? targets.filter(entry=>entry!==target &&
+    distanceFt(target,entry)<=(splash?.radius ?? 30) && lineClear(battle,target,entry,map) &&
+    (!splash || canSee(battle,actor,entry,map))) : [];
   const sneak=choice?.mode==='weapon'&&actor.classRules?.sneakDice&&target?sneakAttackStatus(battle,actor,target,choice.data,{mode:rollMode,map}):null;
   const maneuvers = choice?.mode === "weapon" && !choice.data.spellAttack ? weaponManeuvers(actor) : [];
   const missingWeaponTarget = context.game && category === "weapon" && pickTarget && !target;
@@ -3110,7 +3148,7 @@ function playOptions(actor) {
     option("", "Choose " + (context.game ? { weapon: "a weapon", spell: "a spell", potion: "an item" }[category] : "an action"), index === ""),
     ...legalChoices.map(({ entry, index: position }) => option(String(position), entry.name + (entry.data?.prepared === false ? " · unprepared" : entry.usable ? "" : " · manual"), index === String(position)))])}
     ${effect?.custom&&allowsWallRing(effect.definition)?field('Wall form','spell-wall-form',[['wall','Wall'],['ring','Ring']].map(([value,label])=>option(value,label,value===spellWallForm))):''}
-    ${effect?.custom&&['wall','ring'].includes(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined).shape)?field('Damaging side','spell-hot-side',(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined).shape==='ring'?[['inside','Inside'],['outside','Outside']]:[['left','Left of drawn wall'],['right','Right of drawn wall']]).map(([value,label])=>option(value,label,value===spellHotSide))):''}
+    ${effect?.custom&&effect.definition.effects.some(block=>block.area==='hotSide')&&['wall','ring'].includes(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined).shape)?field('Damaging side','spell-hot-side',(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined).shape==='ring'?[['inside','Inside'],['outside','Outside']]:[['left','Left of drawn wall'],['right','Right of drawn wall']]).map(([value,label])=>option(value,label,value===spellHotSide))):''}
     ${primaryMetamagic.length ? field("Metamagic","spell-metamagic",[option("","None",!metamagic),
       ...primaryMetamagic.map(({id,name,cost})=>option(id,name+" · "+cost+" SP",id===metamagic || id==="quickened"&&!metamagic&&Boolean(turnView(battle,actor).action)))]) : ""}
     ${optionsForMetamagic.some(({id})=>id==="empowered") ?
@@ -3123,6 +3161,9 @@ function playOptions(actor) {
     ${metamagic === "careful" ? `<label class="play-field" for="metamagic-careful">Protect up to ${Math.max(1,actor.ability.cha ?? 0)} creatures
       <select id="metamagic-careful" multiple size="4">${targets.map(entry=>option(entry.id,entry.name,carefulTargets.includes(entry.id))).join("")}</select></label>` : ""}
     ${effect?.custom&&effect.definition.weaponAttack?field('Melee weapon','spell-weapon',classWeapons(actor,battle).filter(weapon=>!weapon.normalRange&&Number.isFinite(weapon.bonus)).map((weapon,index)=>option(String(index),weapon.name,true))||[option('','No melee weapon')]):''}
+    ${forms.length ? field(profile==='familiar'?"Animal form":"Environment","summon-form",
+      forms.map(name=>option(name,name.charAt(0).toUpperCase()+name.slice(1)))) : ""}
+    ${profile==='familiar' ? field("Spirit type","summon-type",["fey","celestial","fiend"].map(name=>option(name,name))) : ""}
     ${pickArea ? `<p class="game-spell-note">${spellSquare ? "Selected square " + (spellSquare.x + 1) + ", " + (spellSquare.y + 1) + (spellEnd ? " → " + (spellEnd.x + 1) + ", " + (spellEnd.y + 1) : "") :
       effect.custom&&needsEndpoint(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined))?'Choose a start point, then the wall endpoint.':effect.custom&&directional(formRule(effect.definition,allowsWallRing(effect.definition)?spellWallForm:undefined))||effect.cone?'Choose the direction of the effect on the map.':effect.teleport ? "Choose an unoccupied destination on the map." :
         "Choose a point on the map. The square can be empty."}</p>` : ""}
@@ -3141,7 +3182,17 @@ function playOptions(actor) {
     ${auxiliary ? `<div class="play-field-row">${Array.from({ length: auxiliary }, (_, index) =>
           field((effect.beams ? "Beam " : effect.missiles ? "Dart " : "Target ") + (index + 2), "extra-target-" + index,
             [option("", effect.beams || effect.missiles ? "Same as first target" : "Optional", !extraTargets.get(index)),
-            ...spellTargets.map((entry) => option(entry.id, entry.name, entry.id === extraTargets.get(index)))])).join("")}</div>` : ""}
+            ...clusterTargets(index).map((entry) => option(entry.id, entry.name, entry.id === extraTargets.get(index)))])).join("")}</div>` : ""}
+    ${effect?.definition?.sustain==='phantasmal-force' ? field("Illusion","spell-illusion",
+      [option("hazard","Damaging hazard"),option("harmless","Harmless illusion")]) : ""}
+    ${equipment.length ? field("Metal object","spell-equipment",equipment.map(item=>option(item.id,item.name))) : ""}
+    ${curable.length ? field("Condition to end","spell-cure-condition",
+      curable.map(name=>option(name,name,name===cureSpellCondition))) : ""}
+    ${secondary.length ? field(splash ? "Secondary creature" : "Preferred first bounce","spell-secondary",
+      [option("",splash ? "No secondary target" : "Closest enemy",!secondarySpellTarget),
+      ...secondary.map(entry=>option(entry.id,entry.name,entry.id===secondarySpellTarget))]) : ""}
+    ${chaotic ? field("Preferred damage type","spell-chaos-type",[option("","First eligible roll",!chaosSpellType),
+      ...chaosTypes.map(type=>option(type,type,type===chaosSpellType))]) : ""}
     ${choice?.mode === "spell" && choice.data.level ? field("Spell slot", "cast-slot", slotOptions.length ?
               slotOptions.map(([level, pool]) => option(level, pool.feature ? (choice.data.grantedBy ?? "Feature") + " · " + (usage.atWill ? "at will" : usage.cost ? usage.cost + " " + featurePool.name + " · " + pool.current + " left" : pool.current + " left") :
                 (pool.slotLevel ? "Pact Magic · level " + pool.slotLevel : "Level " + level) + " · " + pool.current + " left", level === castSlot)) : [option("", "No available slot or feature use")]) : ""}
@@ -3838,7 +3889,7 @@ function redraw({ soft = false } = {}) {
   const compact = compactPlayUi();
   if (!compact) actionsSheetOpen = false;
   const showActionsSheet = !compact || actionsSheetOpen && !restOpen;
-  const aiming = Boolean(hotbarTools || pendingSquare || (selectedEntry && selectedEntry.mode !== 'move') || ['investigate','use-feature','interact','jump','spell-zone','spell-zone-choice','zone-beam'].includes(category));
+  const aiming = Boolean(hotbarTools || pendingSquare || (selectedEntry && selectedEntry.mode !== 'move') || ['investigate','use-feature','interact','jump','spell-zone','spell-zone-choice','zone-beam','sustain-spell','recall-familiar','familiar-help'].includes(category));
   const aimMessage = aiming ? aimBannerCopy(hotbarActorNow, selectedEntry || (pendingSquare ? { mode: 'move', name: 'Move' } : null)) : '';
   // Tavern hub: no table Tools (fog/walls/grid) — keep the Yawning Portal loop simple.
   if (isYpHub(map) && toolsOpen) toolsOpen = false;
@@ -4230,6 +4281,7 @@ function resetActionSelection() {
   spellEnd=null;controlledZone=null;
   hotbarSelection = ''; hotbarTools = false;
   combatChoice = ""; castSlot = ""; metamagic = ""; maneuver = ""; transmuteType = "acid"; carefulTargets = []; heightenedTarget = ""; empowerDamage = false; seekAttack = false; targetId = ""; spellSquare = null; extraTargets.clear();
+  secondarySpellTarget=chaosSpellType=cureSpellCondition="";
   pathPreview = null; previewMessage = ""; pendingSquare = null;
   featureChoice = ""; featureTargetId = '';
   combatCues.aimPreview(null);
@@ -4364,6 +4416,22 @@ function detectNearby(actor,{moved=false}={}) {
 function checkGameCell(x, y, region, token) {
   const actor = selectedActor();
   if(category==='spell-zone'&&controlledZone){requireControl(actor);moveCustomSphere(battle,actor,controlledZone,{x,y},map);status=battle.log.at(-1);return;}
+  if(category==='recall-familiar' || category==='familiar-help'){
+    requireControl(actor);
+    if(category==='recall-familiar')recallFamiliar(battle,actor,{x,y},map);
+    else helpAttack(battle,actor,token,map);
+    status=battle.log.at(-1);
+    resetActionSelection();
+    return;
+  }
+  if(category==='sustain-spell'){
+    requireControl(actor);
+    const action=spellSustainActions[actor.concentration?.sustain?.mode];
+    sustainCustomSpell(battle,actor,action?.aim==='creature' ? token : {x,y},map);
+    status=battle.log.at(-1);
+    resetActionSelection();
+    return;
+  }
   if(category==='zone-beam'&&controlledZone){
     if(!token){status='Choose a creature for the beam.';return;}
     requireControl(actor);
@@ -4453,7 +4521,10 @@ function checkGameCell(x, y, region, token) {
     else {
       targetId = token.id;
       if (hotbarSelection && category === 'feature') executeClassSelection(root().querySelector('#class-action-form'), token);
-      else if (hotbarSelection && ['weapon', 'spell', 'potion'].includes(category)) executeCombatSelection(root().querySelector('#combat-form'));
+      else if (hotbarSelection && ['weapon', 'spell', 'potion'].includes(category) &&
+        !effect?.definition?.targets?.cluster && !effect?.definition?.targets?.chain && !effect?.definition?.sustain && !effect?.definition?.effects.some(block=>block.splash?.single || block.chaos || block.cureChoice)) {
+        executeCombatSelection(root().querySelector('#combat-form'));
+      }
     }
     return;
   }
@@ -5032,7 +5103,7 @@ function applyTableState(connection, snapshot, { remote = false } = {}) {
     if (map.sourceGrid) Object.assign(map, gridGeometry(map, snapshot.state.alignment ?? map.sourceGrid));
   }
   const wdmm = isDungeonOpening(map);
-  const wdmmMapChanged = wdmm && (map.roomContentVersion!==incomingMap.roomContentVersion ||
+  const wdmmMapChanged = wdmm && (map.layoutVersion!==incomingMap.layoutVersion || map.roomContentVersion!==incomingMap.roomContentVersion ||
     !sameUndermountainGrid(map,incomingMap));
   if (wdmmMapChanged) {
     Object.assign(map,structuredClone(incomingMap));
@@ -5898,7 +5969,9 @@ function commandForBoardClick(mover, x, y, { step = false } = {}) {
   const actor = selectedActor();
   if (!actor || !canControl(actor) || !context?.game) return undefined;
   const token = battle.actors.find((entry) => occupies(entry) && containsCell(entry, x, y));
+  if (category === "sustain-spell") return createSpellCommand(actor.id,{spell:actor.concentration?.name,target:token?.id,x,y});
   if (category === "spell") {
+    const value=id=>root()?.querySelector("#"+id)?.value;
     const choice = combatChoice === "" ? null : choices(actor)[Number(combatChoice)];
     const spell = choice?.data?.reference || choice?.data?.key || hotbarSelection || "spell";
     return createSpellCommand(actor.id, {
@@ -5910,6 +5983,9 @@ function commandForBoardClick(mover, x, y, { step = false } = {}) {
       endX: spellEnd?.x, endY: spellEnd?.y,
       form: spellWallForm,
       damageType: breathType,
+      summonForm:value("summon-form") || undefined,summonType:value("summon-type") || undefined,
+      secondaryTarget:value("spell-secondary") || undefined,chaosType:value("spell-chaos-type") || undefined,
+      cureCondition:value("spell-cure-condition") || undefined,equipment:value("spell-equipment") || undefined,illusion:value("spell-illusion") || undefined,
       metamagic: root()?.querySelector("#spell-metamagic")?.value || undefined,
       transmuteType,carefulTargets,heightenedTarget,
       empoweredExtra:root()?.querySelector("#metamagic-empower")?.checked,seekingExtra:root()?.querySelector("#metamagic-seek")?.checked,
@@ -5943,6 +6019,7 @@ function commandForCombatForm(form) {
     return createSpellCommand(actor.id, {
       spell: choice.data?.reference || choice.data?.key || "spell",
       slot: slotRank(value("cast-slot")),
+      slotPool:value("cast-slot")?.startsWith("pact:")?"pact":undefined,
       target: target?.id,
       targets: [...(form?.querySelectorAll('[id^="extra-target-"]') || [])].map((field) => field.value),
       x: spellSquare?.x, y: spellSquare?.y,
@@ -5950,6 +6027,9 @@ function commandForCombatForm(form) {
       form: spellWallForm,
       damageType: breathType,
       keepTemp: form?.querySelector("#keep-temp")?.checked,
+      summonForm:value("summon-form") || undefined,summonType:value("summon-type") || undefined,
+      secondaryTarget:value("spell-secondary") || undefined,chaosType:value("spell-chaos-type") || undefined,
+      cureCondition:value("spell-cure-condition") || undefined,equipment:value("spell-equipment") || undefined,illusion:value("spell-illusion") || undefined,
       metamagic: value("spell-metamagic") || undefined,
       empoweredExtra:form?.querySelector("#metamagic-empower")?.checked,seekingExtra:form?.querySelector("#metamagic-seek")?.checked,
       transmuteType:value("metamagic-type")||undefined,heightenedTarget:value("metamagic-heightened")||undefined,
@@ -6023,7 +6103,7 @@ function selectPartyMember(actor) {
   selectedId=actor.id;tool="move";category="move";resetActionSelection();
   rememberPreferredFromActor(actor);
   if (compactPlayUi()) {
-    const owned = Boolean(table && battle.controllers?.[actor.id] === controller);
+    const owned = Boolean(table && battle.controllers?.[actor.summoner ?? actor.id] === controller);
     // Unclaimed: keep the sheet closed so the Claim CTA in the HUD stays visible.
     if (!owned && table && !battle.controllers?.[actor.id]) actionsSheetOpen = false;
     else actionsSheetOpen = same ? !actionsSheetOpen : true;
@@ -6047,6 +6127,7 @@ function aimBannerCopy(actor, entry) {
   if (category === "weapon" || category === "potion" || category === "feature" || category === "dominate")
     return `${name}: tap a target on the map.`;
   if (category === "spell-zone" || category === "spell-zone-choice") return `${name}: choose a destination on the map.`;
+  if (category === "sustain-spell") return `${name}: choose where to aim the spell.`;
   if (category === "zone-beam") return `${name}: tap a creature for the beam.`;
   if (category === "interact") return `${name}: select a body or treasure nearby.`;
   if (category === "investigate") return `${name}: choose what to examine.`;
@@ -6403,6 +6484,8 @@ document.addEventListener("click", async (event) => {
           if (entry.actionId === 'disarm-reaction' && entry.reactionRef) disarmReaction(actor, entry.reactionRef);
         }         else if (entry.actionId === 'help-up') helpUp(battle, actor, battle.actors.find(target => target.id === entry.targetId), map);
         else if (entry.actionId === 'wake') wakeCreature(battle, actor, battle.actors.find(target => target.id === entry.targetId));
+        else if (entry.actionId === 'pocket-familiar') pocketFamiliar(battle,actor);
+        else if (entry.actionId === 'sustain-spell') sustainCustomSpell(battle,actor,null,map);
         else if (entry.actionId === 'witch-bolt') sustainWitchBolt(battle, actor, map);
         else if (entry.actionId === 'end-concentration') endConcentration(battle, actor);
         else if (entry.actionId === 'search') {
@@ -6417,6 +6500,7 @@ document.addEventListener("click", async (event) => {
       if (entry.mode === 'feature') { featureChoice = entry.actionId; category = 'feature'; }
       if (entry.mode === 'dominate') category = 'dominate';
       if(entry.actionId==='control-spell-zone'){controlledZone=entry.zoneId;category='spell-zone';}
+      if(['sustain-spell','recall-familiar','familiar-help'].includes(entry.actionId))category=entry.actionId;
       if(entry.actionId==='zone-beam'){controlledZone=entry.zoneId;category='zone-beam';}
       if(entry.mode==='spell'){spellSquare=null;spellEnd=null;spellWallForm='wall';const rule=customSpellRule(entry.data.reference||entry.data.key);spellHotSide=rule?.shape==='ring'||spellWallForm==='ring'?'inside':'left';}
       if(entry.controlZone){controlledZone=entry.controlZone;category='spell-zone-choice';}
@@ -6846,7 +6930,7 @@ document.addEventListener("click", async (event) => {
         const claimTarget = battle.actors.find((actor) => actor.id === id && actor.side === "party");
         if (!table || !claimTarget) break;
         if (claimTarget.dead) throw new Error("Fallen characters keep their original party seat until replaced.");
-        if (claimTarget.kennelAlly || companionInitiativeOwner(claimTarget)) throw new Error("Companions act on their own and cannot be claimed.");
+        if (claimTarget.kennelAlly || claimTarget.summonOwnTurn || companionInitiativeOwner(claimTarget)) throw new Error("Companions act on their own and cannot be claimed.");
         const controllers = battle.controllers ??= {};
         if (controllers[id] && controllers[id] !== controller) throw new Error("Another player claimed this character.");
         if (controllers[id] === controller) delete controllers[id];
@@ -7495,6 +7579,7 @@ document.addEventListener("change", (event) => {
   const { id, value } = event.target;
   if (id.startsWith("extra-target-")) {
     extraTargets.set(Number(id.slice("extra-target-".length)), value);
+    redraw();
     return;
   }
   switch (id) {
@@ -7554,6 +7639,9 @@ document.addEventListener("change", (event) => {
     case 'spell-wall-form':spellWallForm=value==='ring'?'ring':'wall';spellEnd=null;spellHotSide=spellWallForm==='ring'?'inside':'left';break;
     case "combat-choice": combatChoice = value; spellSquare = null; castSlot = ""; extraTargets.clear(); break;
     case "cast-slot": castSlot = value; break;
+    case "spell-secondary": secondarySpellTarget=value; return;
+    case "spell-chaos-type": chaosSpellType=value; return;
+    case "spell-cure-condition": cureSpellCondition=value; return;
     case "spell-metamagic": metamagic = value; break;
     case "metamagic-heightened": heightenedTarget=value; paintBoardPreview(); return;
     case "metamagic-type": transmuteType = value; paintBoardPreview(); return;
@@ -7565,7 +7653,7 @@ document.addEventListener("change", (event) => {
     case "spell-weapon": paintBoardPreview(); return;
     case "breath-type": breathType = value; return;
     case "feature-select": featureChoice = value; break;
-    case "target-select": targetId = value; break;
+    case "target-select": targetId = value; extraTargets.clear(); secondarySpellTarget=""; break;
     case "roll-mode": rollMode = value; break;
     case "cover": cover = value; break;
     case "play-art": {
@@ -7600,6 +7688,9 @@ function executeCombatSelection(form) {
     damageType: breathType,end:spellEnd,hotSide:spellHotSide,jumpPassenger:value("storm-jump-passenger") || undefined,stormElement:value("storm-element") || undefined,
     form: effect?.custom&&allowsWallRing(effect.definition)?spellWallForm:undefined,
     slotPool: (value("cast-slot") ?? "").startsWith("pact:") ? "pact" : slotRank(value("cast-slot")) > 0 ? "spellcasting" : undefined,
+    summonForm:value("summon-form") || undefined,summonType:value("summon-type") || undefined,
+    secondaryTarget:value("spell-secondary") || undefined,chaosType:value("spell-chaos-type") || undefined,
+    cureCondition:value("spell-cure-condition") || undefined,equipment:value("spell-equipment") || undefined,illusion:value("spell-illusion") || undefined,
     focusedAim: Number(value("focused-aim")) || 0,
     maneuver: value("attack-maneuver") || undefined,
     stun: form.querySelector("#stunning-strike")?.checked,

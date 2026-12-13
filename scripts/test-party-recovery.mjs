@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { levelFromEarnedXp, creationLevelCap } from "../dist/campaign-progression.mjs";
-import { makeActor, newBattle, startInitiative, deathSave, recoverDownedCharacter, canTakeTurn } from "../dist/combat.mjs";
+import { makeActor, newBattle, castSpell, startInitiative, deathSave, recoverDownedCharacter, canTakeTurn } from "../dist/combat.mjs";
 import { commitRoomState } from "../dist/room-state.mjs";
 import { trainingMap } from "../dist/encounters.mjs";
 import { ypDefaultMap, seedYpHubScene, hubActions, runHubAction, planHubDeparture, expeditionStateForParties } from "../dist/hub-quests.mjs";
 import { fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "../dist/party-recovery.mjs";
 import { MAX_PARTY_SIZE, partyFull, partyMembers } from "../dist/parties.mjs";
+import {createSpellCommand} from "../dist/session-commands.mjs";
 import { sessionRequest } from "../worker/session.mjs";
 
 const db = new DatabaseSync(":memory:");
@@ -105,6 +106,35 @@ assert.equal((await api(path,"PUT",{revision:replacedRevision,state,controller:a
 assert.equal((await api(path,"PUT",{revision:replacedRevision,state,controller:a},cookie)).status,409,"Retries cannot fill the seat twice");
 assert.equal(JSON.stringify(departureB),beforeOther);
 assert.deepEqual(await (await api("/api/character-level-limit?controller="+a)).json(),{highestLevel:3,maxLevel:2});
+
+// A spell revives a party member through an authorized caster's action and material payment.
+const spell={name:"Revivify",key:"revivify",reference:"phb|revivify",source:"PHB",edition:"2014",level:3,prepared:true};
+const rescue=newBattle();
+rescue.actors=[
+  fighter("Casualty",3,3,{dead:true,hp:0,defeatedAt:Date.now()-1000,defeatedElapsed:0}),
+  fighter("Cleric",4,3,{spells:[spell],slots:{3:{maximum:1,current:1}},items:[{name:"Diamond",valueCp:30000,quantity:1}]}),
+];
+rescue.controllers={Casualty:a,Cleric:b};
+const rescueCreated=await api("/api/sessions","POST",{map,state:commitRoomState({room:{name:"Spell recovery",kind:"campaign",adventure:"LMoP"}},map,rescue)});
+assert.equal(rescueCreated.status,201);
+const rescuePath="/api/sessions/"+(await rescueCreated.json()).id;
+const clericSeat=await api(rescuePath+"/players","POST",{controller:b,username:"Bea"});
+const clericCookie=clericSeat.headers.getSetCookie()[0].split(";")[0];
+const rescueBefore=await (await api(rescuePath)).json();
+const rescueAfter=structuredClone(rescueBefore.state);
+castSpell(rescueAfter.battle,rescueAfter.battle.actors[1],rescueAfter.battle.actors[0],spell,3,{map});
+const rescueSave={revision:rescueBefore.revision,state:rescueAfter,controller:b,
+  command:createSpellCommand("Cleric",{spell:"phb|revivify",slot:3,target:"Casualty"})};
+const unpaid=structuredClone(rescueSave);
+unpaid.state.battle.actors[1].items=rescueBefore.state.battle.actors[1].items;
+db.prepare("UPDATE game_settings SET enabled=0 WHERE key='free-resurrection'").run();
+assert.equal((await api(rescuePath,"PUT",unpaid,clericCookie)).status,403);
+assert.equal((await api(rescuePath,"PUT",rescueSave,clericCookie)).status,200);
+const rescued=(await (await api(rescuePath)).json()).state.battle;
+assert.equal(rescued.actors[0].hp,1);
+assert.equal(rescued.controllers.Casualty,a);
+assert.equal(rescued.actors[1].items.length,0);
+db.prepare("UPDATE game_settings SET enabled=1 WHERE key='free-resurrection'").run();
 
 const injured=fighter("Scout",4,4,{hp:0,failures:2});
 const alone={...newBattle(),actors:[injured]};

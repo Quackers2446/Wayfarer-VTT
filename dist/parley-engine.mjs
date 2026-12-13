@@ -78,7 +78,7 @@ export function chooseParley(battle,map,actor,choiceId,speaker='local',random=Ma
   const payment=fee ? spendCopper(actor.currency,fee) : null;
   const apply=()=>{
     const total=choice.skill ? d20(actor.skillBonuses?.[choice.skill] ?? actor.ability?.cha ?? 0,
-      {random,label:choice.skill}).total : null;
+      {actor,check:true,random,label:choice.skill}).total : null;
     const next=parleyNext(graph,entry.node,choiceId,total);
     if (!next) throw Error('That reply is no longer available.');
     if (payment) actor.currency=payment;

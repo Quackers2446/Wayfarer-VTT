@@ -2,6 +2,21 @@
 import {spell, dmg, damage, healing, condition, status, onTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Greater Restoration',5,{range:5,effects:[{kind:'effect',cureDustCp:10000,
+    cureChoice:['Charmed','Petrified','Exhaustion','Curse','Ability reduction','HP maximum reduction']}]}),
+  spell('Wall of Force',5,{range:120,shape:'wall',length:100,width:5,radius:10,concentration:true,duration:600,
+    persistent:true,blocksMovement:true,blocksSpellPath:true,blocksRanged:true,blocksVision:false,effects:[]}),
+  spell('Globe of Invulnerability',6,{range:0,shape:'aura',radius:10,concentration:true,duration:60,persistent:true,
+    spellBarrier:5,blocksVision:false,effects:[]}),
+  spell('Chain Lightning',6,{range:150,sight:true,targets:{base:4,perSlot:1,chain:30},
+    effects:[damage(dmg('10d8','lightning'),{save:'dex',onSave:'half'})]}),
+  spell('Disintegrate',6,{range:60,sight:true,
+    effects:[damage(dmg('10d6+40','force',{upcast:'3d6'}),{save:'dex',disintegrate:true})]}),
+  spell('Heal',6,{range:60,sight:true,effects:[healing(dmg('70','radiant',{upcast:'10'}),
+    {excludeTypes:['undead','construct'],cure:['Blinded','Deafened','Disease']})]}),
+  spell('Sunbeam',6,{shape:'line',length:60,width:5,range:0,concentration:true,duration:60,sustain:'sunbeam',
+    effects:[damage(dmg('6d8','radiant'),{save:'con',onSave:'half',disadvantagedTypes:['undead','ooze']}),
+      status({name:'Blinded',until:'casterStart',duration:6,tableCondition:true},{save:'con',disadvantagedTypes:['undead','ooze']})]}),
   spell('Cone of Cold', 5, {range: 0, shape: 'cone', length: 60,
     effects: [damage(dmg('8d8', 'cold', {upcast: '1d8'}), {save: 'con', onSave: 'half'})]}),
   spell('Flame Strike', 5, {range: 60, shape: 'circle', radius: 10,
@@ -13,7 +28,7 @@ export const batch = [
   spell('Destructive Wave', 5, {range: 0, shape: 'cube', side: 60, origin: 'caster',
     effects: [damage([dmg('5d6', 'thunder'), dmg('5d6', 'radiant')], {save: 'con', onSave: 'half', affects: 'enemies'}),
       condition('Prone', {save: 'con'})]}),
-  spell('Hold Monster', 5, {range: 90, sight: true, concentration: true, duration: 60, targets: {base: 1, perSlot: 1, side: 'enemy'},
+  spell('Hold Monster', 5, {range: 90, sight: true, concentration: true, duration: 60, targets: {base: 1, perSlot: 1, cluster: 30, side: 'enemy'},
     effects: [condition('Paralyzed', {save: 'wis', repeatSave: 'end'})]}),
   // dominated marks thralls for the telepathic command / total-control UI; damage grants a new Wis save.
   spell('Dominate Person', 5, {range: 60, sight: true, concentration: true, duration: 60, targets: {base: 1, side: 'enemy', types: ['humanoid']},

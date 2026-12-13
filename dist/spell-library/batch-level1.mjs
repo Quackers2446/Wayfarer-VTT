@@ -1,7 +1,17 @@
 // Level 1 combat spells (PHB + TCE). Spells already in exemplars/migrated/gaps are omitted.
-import {spell, dmg, damage, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
+import {spell, dmg, damage, condition, status, sleep, summon, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Color Spray',1,{shape:'cone',length:15,range:0,effects:[sleep('6d10',{
+    sleepPoolUpcast:'2d10',condition:'Blinded',endsOnDamage:false,sightPool:true})]}),
+  spell('Find Familiar',1,{shape:'point',range:10,sight:true,effects:[summon(
+    {name:'Familiar',hp:1,ac:11,speed:5,attacks:[],profile:'familiar'})]}),
+  ...[['Searing Smite','searing'],['Thunderous Smite','thunderous'],['Wrathful Smite','wrathful'],
+    ['Ensnaring Strike','ensnaring'],['Hail of Thorns','hail']].map(([name,strike])=>
+    spell(name,1,{shape:'self',range:0,timing:'bonus',concentration:true,duration:60,effects:[status({strike})]})),
+
+  spell('Feather Fall',1,{timing:'reaction',reactionTrigger:'falling',range:60,duration:60,targets:{base:5},
+    effects:[status({negateFall:true})]}),
   spell('Silvery Barbs', 1, {source:'SCC',range:60,sight:true,timing:'reaction',duration:60,
     reactionTrigger:['attackSuccess','save','checkSuccess'],
     effects:[status({attack:'adv',check:'adv',save:{all:'adv'},ends:{onAttack:true,onCheck:true,onSave:true}})]}),
@@ -23,7 +33,7 @@ export const batch = [
   spell("Tasha's Caustic Brew", 1, {source: 'TCE', range: 0, shape: 'line', length: 30, width: 5, concentration: true, duration: 60,
     effects: [damage(dmg('2d4', 'acid', {upcast: '2d4'}), {save: 'dex'})]}),
 
-  spell('Charm Person', 1, {range: 30, sight: true, duration: 3600, targets: {base: 1, perSlot: 1, side: 'enemy', types: ['humanoid']},
+  spell('Charm Person', 1, {range: 30, sight: true, duration: 3600, targets: {base: 1, perSlot: 1, cluster: 30, side: 'enemy', types: ['humanoid']},
     effects: [condition('Charmed', {save: 'wis'})]}),
   spell('Command', 1, {range: 60, sight: true, duration: 6, targets: {base: 1, perSlot: 1, side: 'enemy'},
     effects: [condition('Prone', {save: 'wis'})]}),

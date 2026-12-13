@@ -11,7 +11,7 @@ export const migrated = [
     damage(cantrip('Ray of Frost', '1d8', 'cold')),
     status({name: 'Ray of Frost', speedBonus: -10, until: 'casterStart'}),
   ]}),
-  spell('Sacred Flame', 0, {range: 60, sight: true, effects: [damage(cantrip('Sacred Flame', '1d8', 'radiant'), {save: 'dex'})]}),
+  spell('Sacred Flame', 0, {range: 60, sight: true, ignoresCover: true, effects: [damage(cantrip('Sacred Flame', '1d8', 'radiant'), {save: 'dex'})]}),
   spell('Vicious Mockery', 0, {range: 60, sight: true, hearing: true, effects: [
     damage(cantrip('Vicious Mockery', '1d4', 'psychic'), {save: 'wis'}),
     status({name: 'Vicious Mockery', attack: 'dis', until: 'targetEnd', ends: {onAttack: true}}, {save: 'wis'}),

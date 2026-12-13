@@ -10,7 +10,7 @@ export const STATE_PATCH_VERSION = 1;
 const ACTOR_FIELDS = [
   "x", "y", "hp", "maxHp", "tempHp", "dead", "prone", "stable", "successes", "failures",
   "conditions", "resources", "concentration", "altitude", "absoluteAltitude", "altitudeFt", "absoluteAltitudeFt", "onDeck", "dragging",
-  "carrying", "initiativeRoll", "defeatedAt", "resurrectedAt", "replacedBy", "replacementFor",
+  "carrying", "initiativeRoll", "defeatedAt", "defeatedElapsed", "resurrectedAt", "pocketed", "replacedBy", "replacementFor",
   "kennelAlly", "awareness", "handLight", "spellLights", "partyId", "tokenImage", "marker", "sceneKey", "smiteWindow", "arcaneRecoveryReady", "relentlessUses", "maneuverReactions",
 ];
 

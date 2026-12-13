@@ -3,6 +3,10 @@
 import {spell, dmg, damage, healing, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Call Lightning',3,{shape:'circle',radius:5,range:60,sight:true,concentration:true,duration:600,sustain:'call-lightning',
+    effects:[damage(dmg('3d10','lightning',{upcast:'1d10'}),{save:'dex',onSave:'half'})]}),
+  spell('Revivify',3,{range:5,targets:{base:1},
+    effects:[{kind:'revive',revive:{within:60,materialCp:30000}}]}),
   spell('Fireball', 3, {range: 150, shape: 'circle', radius: 20,
     effects: [damage(dmg('8d6', 'fire', {upcast: '1d6'}), {save: 'dex', onSave: 'half'})]}),
   spell('Fear', 3, {range: 0, shape: 'cone', length: 30, concentration: true, duration: 60,

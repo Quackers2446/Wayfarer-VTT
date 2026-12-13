@@ -336,6 +336,20 @@ function drawMovement(c,map,cursor,path,scale,fog,showDestinationIcon) {
       tile(square,'#8ce2bc47');
     }
   }
+  if (path?.some(step=>step.via)) {
+    c.beginPath();
+    for (let i=1;i<path.length;i++) {
+      const from=path[i-1], to=path[i];
+      if (!known(from) || !known(to)) continue;
+      c.moveTo(...cellCenter(map,from));
+      for (const point of to.via ?? []) c.lineTo(...cellCenter(map,{...to,...point}));
+      c.lineTo(...cellCenter(map,to));
+    }
+    c.strokeStyle='#c5f7df';
+    c.lineWidth=Math.min(unit*.08,3*px);
+    c.lineCap=c.lineJoin='round';
+    c.stroke();
+  }
   const destination=last??cursor;
   if(destination&&cursor?.known!==false&&known(destination)){
     const blocked=!last&&cursor?.blocked;

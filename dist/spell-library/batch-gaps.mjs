@@ -4,10 +4,12 @@ import {spell, dmg, damage, status, tempHp, sleep, teleportSelf} from './builder
 
 export const batch = [
   spell('Booming Blade', 0, {source: 'TCE', range: 5, weaponAttack: true, effects: [
-    damage(dmg('1d8', 'thunder', {upcast: '1d8', scaleWithCaster: true})),
+    damage(dmg('0', 'thunder', {upcast: '1d8', scaleWithCaster: true})),
+    status({moveDamage:dmg('1d8','thunder',{upcast:'1d8',scaleWithCaster:true}), until:'casterStart', duration:6}),
   ]}),
   spell('Green-Flame Blade', 0, {source: 'TCE', range: 5, weaponAttack: true, effects: [
-    damage(dmg('1d8', 'fire', {upcast: '1d8', scaleWithCaster: true})),
+    damage(dmg('0', 'fire', {upcast: '1d8', scaleWithCaster: true})),
+    damage(dmg('0','fire',{upcast:'1d8',scaleWithCaster:true,addAbility:true}),{splash:{radius:5,single:true}}),
   ]}),
 
   spell('Sleep', 1, {range: 90, shape: 'circle', radius: 20, duration: 60,

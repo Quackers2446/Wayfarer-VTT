@@ -25,7 +25,7 @@ Entry points: `customSpellRule` / `customSpellEffect` in `dist/spell-rule-store.
 | `dist/conditions.mjs` | Condition table + status model (`modsOf`) |
 | `dist/custom-spells.mjs` | Data-driven cast / zones / spheres |
 | `dist/reactions.mjs` | Armed reaction spells (Shield, Absorb Elements, Hellish Rebuke) |
-| `dist/summons.mjs` | Spiritual Weapon–style summons |
+| `dist/summons.mjs` | Summoned creatures, familiar forms and recall, Bestial Spirit slot scaling |
 | `dist/forced-movement.mjs` | Push / pull |
 | `dist/spell-shapes.mjs` / `spell-scaling.mjs` | Geometry + upcast math |
 | `scripts/spell-test-kit.mjs` | Headless cast helpers |
@@ -56,7 +56,7 @@ export const batch = [
 
 Top-level keys (unknown keys fail validation):
 
-`version` (must be `2`), `name`, `reference`, `source`, `edition` (`2014`/`2024`), `level` (0–9), `enabled`, `timing` (`action`/`bonus`/`reaction`), `reactionTrigger`, `reactionDamageTypes`, `range`, `sight`, `hearing`, `shape`, `radius`, `side`, `length`, `width`, `origin`, `targets`, `attack` (`''`/`ranged`/`melee`), `concentration`, `duration` (seconds), `scale`, `persistent`, `endNextTurn`, `difficult`, `blocksVision`, `blocksRanged`, `blocksMovement`, `nearby`, `move`, `transfer`, `effects`, `visual`, `importNotes`, `nativeKey`, `notes`.
+`version` (must be `2`), `name`, `reference`, `source`, `edition` (`2014`/`2024`), `level` (0–9), `enabled`, `timing` (`action`/`bonus`/`reaction`), `reactionTrigger`, `reactionDamageTypes`, `range`, `sight`, `hearing`, `shape`, `radius`, `side`, `length`, `width`, `origin`, `targets`, `attack` (`''`/`ranged`/`melee`), `concentration`, `duration` (seconds), `scale`, `persistent`, `endNextTurn`, `difficult`, `blocksVision`, `blocksRanged`, `blocksMovement`, `nearby`, `move`, `transfer`, `ignoresCover`, `sustain`, `spellBarrier`, `blocksSpellPath`, `effects`, `visual`, `importNotes`, `nativeKey`, `notes`.
 
 ### Shapes
 
@@ -83,12 +83,13 @@ targets: {base: 3, perSlot: 1, perTier: 0, repeat: true, sharedRoll: false, side
 - `repeat: true` → Scorching Ray / Eldritch Blast (one attack or dart per count, may split).
 - `sharedRoll: true` → Magic Missile (one roll, applied N times).
 - `perTier` → cantrip beam growth at levels 5 / 11 / 17.
-- `side`: `any` / `ally` / `enemy` / `other`.
+- `side` accepts `any`, `ally`, `enemy`, or `other`.
+- `cluster` limits the distance between every pair of targets. `chain` measures secondary targets from the primary target, as in Chain Lightning.
 - `transfer: true` on the rule → Hex / Hunter's Mark can move to a new target for a bonus action with no slot when the mark drops.
 
 ### Effect blocks
 
-Kinds: `damage`, `healing`, `effect`, `teleport`, `summon`, `dispel`.
+Kinds include `damage`, `healing`, `effect`, `teleport`, `summon`, `dispel`, `sleep`, and `revive`.
 
 Triggers: `cast`, `enter`, `start`, `end`, `ram`, `step` (per 5 ft of movement through a zone).
 
@@ -96,7 +97,17 @@ Common fields: `save`, `onSave` (`half`/`none`), `condition`, `repeatSave` (`sta
 
 Newer block fields: `cure: ['Poisoned', …]` (on `effect`/`healing` blocks) removes those conditions from each target; `teleport.leap: true` marks a bounded leap (logged as "leaps", emits a `kind:'move'` event, no opportunity attacks, and a leap of 10+ ft counts as movement for Vernal Bloom's Spring's Momentum).
 
+The `splash` block measures its radius from the attack target. Set `single` for a second creature selected in the form, `includePrimary` to include the impact target, and `always` to resolve the burst after a miss. Chaos Bolt uses `chaos: true` on a ranged damage block starting with 2d8. The match selects a damage type from the two d8s, and doubles can chain to a creature that this cast has not hit.
+
+`cureChoice` ends one selected condition. Pair it with `cureDustCp` to consume diamond dust. A `revive` block defines `within` in game seconds and `materialCp` in copper. Shared rooms validate Revivify against the caster’s saved seat, preparation, range, expended slot, and consumed inventory. `disintegrate` marks a creature destroyed if the damage reduces it to 0 HP.
+
 Persistent zones may set `difficult: true` plus `difficultFor: 'enemies'` (the caster's side walks through freely), and a status with `zone: true` (persistent rule, on-cast effect) follows creatures in and out of the area (`syncZoneStatuses`), lasting only while they stand in it.
+
+Use `ignoresCover: true` for Sacred Flame’s Dexterity save. A solid zone with `blocksSpellPath: true` intercepts lines of effect. A fixed aura with `spellBarrier` protects creatures inside the footprint from outside spells through the listed base spell level, increased by higher slots.
+
+### Sustained spells
+
+The `sustain` mode stores the active spell’s slot, original target, and other casting information in concentration. Heat Metal pulses with a bonus action against the original equipment. Call Lightning, Flame Blade, and Sunbeam add aimed actions to the spell hotbar. Phantasmal Force uses a stationary illusion centered where the creature is targeted. A damaging illusion triggers on the caster’s turns when the target is close, and Investigation can end the effect.
 
 ### Item powers (Vernal Bloom, Hestia's Fury)
 
@@ -106,7 +117,7 @@ Items grant level-0 `HB` spells with `castUsage: {maximum, rest, resource, itemO
 
 Anything that changes numbers for a while is an entry in `actor.conditions` with optional `mods` / `rollModifiers`. Table conditions (`Restrained`, `Hasted`, …) live in `dist/conditions.mjs` `conditionTable`. Spell statuses (Bless, Mage Armor, Shield, Hex) use the same list.
 
-Useful `status` fields: `acBonus`, `acBase: {base, dex}`, `speedBonus`, `speedMultiplier`, `attack`/`attackedBy`/`check` (`adv`/`dis`), `save` / `saveBonus`, `rollModifiers`, `resist`/`immune`/`vulnerable` (damage types; `'triggering'` for Absorb Elements), `blockMagicMissile` (2014 Shield), `riders` (extra damage on your hits), `markRiders` (extra damage when you hit this marked creature), `until` (`casterStart`/`casterEnd`/`targetStart`/`targetEnd`), `ends: {onAttacked, onAttack, onDamaged}`.
+Useful `status` fields: `acBonus`, `acBase: {base, dex}`, `speedBonus`, `speedMultiplier`, `attack`/`attackedBy`/`check` (`adv`/`dis`), `save` / `saveBonus`, `rollModifiers`, `resist`/`immune`/`vulnerable` (damage types; `'triggering'` for Absorb Elements), `blockMagicMissile` (2014 Shield), `riders` (extra damage on your hits), `markRiders` (extra damage when you hit this marked creature), `until` (`casterStart`/`casterEnd`/`targetStart`/`targetEnd`), `ends: {onAttacked, onAttack, onDamaged, onCheck, onSave}`. An entry with `tableCondition` uses the condition table’s standard effects. `moveDamage` triggers once on voluntary movement. The `strike` modes are `searing`, `thunderous`, `wrathful`, `ensnaring`, and `hail`, with each waiting for an eligible weapon hit.
 
 `reactionTrigger` may be a single value or an array (Shield uses `['hit','magicMissile']`).
 
@@ -119,7 +130,7 @@ Arm with `armReaction(actor, 'phb|shield')`, or toggle reaction spells from the 
 | `hit` | Attack roll would hit (before damage) | Shield |
 | `damage` | About to take damage | Absorb Elements |
 | `damaged` | After taking damage | Hellish Rebuke |
-| `falling` | Falling damage | Feather Fall (not yet) |
+| `falling` | Just before the falling damage is resolved | Feather Fall, armed by a nearby ally or the falling creature |
 | `spellCast` | Another creature casts | Counterspell |
 | `magicMissile` | Targeted by Magic Missile | Shield (also `hit`) |
 
@@ -179,25 +190,24 @@ assert(hasStatus(s.byId.ally, 'Bless'));
 
 ## Still deferred
 
-Built-ins in `batch-gaps.mjs` now cover the former native gaps above. Remaining hard cases:
+Find Familiar covers animal forms, independent turns, Help, dismissal and recall, and touch delivery. Its normal cast advances an hour and consumes one set of familiar components. Summon Beast offers Air, Land, and Water forms and acts immediately after its summoner. A few follow-ups still need distinct engine behavior.
 
-| Spell / feature | Gap |
-|-----------------|-----|
-| Hold Person / Charm Person cluster | Multi-target “within 30 ft of each other” UI (filters exist; clustering soft) |
-| Invisibility break-on-attack | Prefer `ends.onAttack` / `breakInvisibility` wiring audit |
-| Searing / Thunderous / Wrathful Smite | Bonus riders exist; prone/frighten-on-hit extras vary |
-| Conjure Animals / Elemental / Find Familiar | Richer summons than Spiritual Weapon |
-| Heat Metal / Phantasmal Force | Sustained save loops with player choices |
-| Green-Flame Blade splash | Second-target fire damage within 5 ft |
-| Booming Blade move trigger | Extra thunder if the target moves before its next turn |
-| Ice Knife cold splash | 5-ft Dex burst after the knife hit |
-| Chaos Bolt type / bounce | Random damage type and same-number bounce |
-| Toll the Dead branching | Always uses the larger die today |
-| Thunder Step departure blast | Teleport ships; 10-ft thunder at origin deferred |
-| Melf's Minute Meteors volley | Simplified to a concentration fire rider |
-| Feather Fall | `falling` reaction not wired yet |
-| Sacred Flame ignores cover | Cover flag on save spells |
-| XGE summons / rituals | Summon Lesser/Greater Demon, Find Greater Steed, Ceremony, … |
+| Spell or feature | Work remaining |
+|------------------|----------------|
+| Find Familiar | Ritual casting and seeing through the familiar’s senses |
+| Find Steed and Conjure spells | Mounted combat and group summon management |
+| Phantasmal Force | Free-form physical interactions with imagined terrain or objects |
+| Heat Metal | Creatures picking up and reheating a previously dropped item |
+| Call Lightning | Full cloud clearance and separate cloud height above complex terrain |
+| True Strike and Compelled Duel | Next-turn attack advantage and movement restrictions for a duel |
+| Polymorph and Enlarge/Reduce | General target-form and footprint changes |
+| Wall of Stone and Bigby’s Hand | Destructible wall panels and hand-specific actions |
+| Guardian of Faith | Stationary creature with a shared damage limit |
+| Disintegrate | Targeting objects and creations of magical force |
+| Invisibility | Audit breaking the effect on attack or spellcasting |
+| Toll the Dead | Choose the die based on missing HP |
+| Thunder Step | Resolve the blast at the departure point |
+| Melf’s Minute Meteors | Track and launch the individual meteors |
 
 Native definitions remain as a fallback for Foundry imports that set `nativeKey`. Casting prefers built-in data when present.
 

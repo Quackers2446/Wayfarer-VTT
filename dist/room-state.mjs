@@ -156,7 +156,7 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
   entrance.points.reduce((sum,[x])=>sum+x,0)/entrance.points.length,
   entrance.points.reduce((sum,[,y])=>sum+y,0)/entrance.points.length);
  for(const actor of party){
-  if (companionInitiativeOwner(actor) && actor.dead) continue;
+  if (actor.pocketed || actor.dead && (companionInitiativeOwner(actor) || actor.summonOwnTurn)) continue;
   const remembered=scene?.partyPositions?.[actor.id];
   const stand=({x,y})=>canStand(active,actor,x,y,nextMap);
   const cell=(remembered?.x!=null && remembered.y!=null && stand(remembered) ? remembered : null)
@@ -235,11 +235,13 @@ export function travelActorFloor(state,actor,nextMap,landing=null){
  if(!cell)throw Error(landing?'The far end of this stairway is blocked. Try a different staircase.':'There is no open arrival space on that floor.');
  placeToken(placeBattle,body,cell.x,cell.y,placeMap);
  if(arrival&&cell===nearSpawn)body.spawnId=arrival.id;
- for(const companion of next.battle.actors.filter(entry=>companionInitiativeOwner(entry)===body.id && !entry.dead)){
+ for(const companion of next.battle.actors.filter(entry=>!entry.dead &&
+    (companionInitiativeOwner(entry)===body.id || entry.summonOwnTurn && entry.summoner===body.id))){
   companion.sceneKey=nextMap.key;
   companion.x=null;companion.y=null;
-  const spot=cellsNearSpawn(body,placeMap,({x,y})=>canStand(placeBattle,companion,x,y,placeMap),2);
   delete fromScene.partyPositions[companion.id];
+  if(companion.pocketed)continue;
+  const spot=cellsNearSpawn(body,placeMap,({x,y})=>canStand(placeBattle,companion,x,y,placeMap),2);
   if(spot){
    placeToken(placeBattle,companion,spot.x,spot.y,placeMap);
    floorActors.push(companion);

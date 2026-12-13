@@ -2,6 +2,7 @@ import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs'
 import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyMembers,partyRosterLimit} from '../dist/parties.mjs';
 import {copperBalance} from '../dist/coin-purse.mjs';
+import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';
 import {hubExpeditionKey,hubExpeditionsForParty,WELL_FARE} from '../dist/hub-expeditions.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
@@ -589,6 +590,41 @@ async function linkedResurrectionWasSaved(env,id,original,old,next,controller) {
   return false;
 }
 
+function validRevivifySave(original,incoming,old,next,seat,command) {
+  const intent=command?.intent;
+  if (intent?.action!=='spell' || intent.spell!=='phb|revivify' || !Array.isArray(intent.targets) || intent.targets.length!==1 ||
+      intent.targets[0]!==old.id || !validateCommandEnvelope(command).ok || !Number.isInteger(intent.slot) ||
+      intent.slot<3 || intent.slot>9 || old.replacedBy || old.dismissed || old.escaped || old.missingVitalParts ||
+      old.deathCause==='old age' || old.carriedBy || old.draggedBy || next.hp!==1 ||
+      next.x!==old.x || next.y!==old.y || next.sceneKey!==old.sceneKey) return false;
+  const previous=original.battle,author=previous.actors.find(actor=>actor.id===intent.actor);
+  const caster=incoming.actors.find(actor=>actor.id===intent.actor);
+  if (!author || !caster || author.dead || !(author.hp>0) || author.dragging ||
+      previous.controllers?.[author.id]!==seat || incoming.controllers?.[author.id]!==seat ||
+      previous.controllers?.[old.id]!==incoming.controllers?.[old.id] ||
+      !actorPartyId(author) || actorPartyId(author)!==actorPartyId(old) ||
+      !author.spells?.some(spell=>spell.reference==='phb|revivify' && spell.edition==='2014' && spell.level===3 && spell.prepared!==false)) return false;
+  const focus=original.currentMap?.key;
+  const scene=author.sceneKey ?? focus;
+  const age=deathAge(previous,old);
+  const distant=intent.metamagic==='distant';
+  const points=author.resources?.['sorcery-points']?.current;
+  if(distant && (!(points>0) || caster.resources?.['sorcery-points']?.current!==points-1)) return false;
+  const reach=distant ? 6 : 1;
+  if ((old.sceneKey ?? focus)!==scene || scene!==focus && !original.world?.maps?.[scene]?.map ||
+      ![old.x,old.y,author.x,author.y].every(Number.isInteger) || age<0 || age>60 ||
+      Math.max(Math.abs(author.x-old.x),Math.abs(author.y-old.y))>reach) return false;
+  const pact=intent.slotPool==='pact';
+  const previousPool=pact ? author.resources?.pactMagic : author.slots?.[intent.slot];
+  const updatedPool=pact ? caster.resources?.pactMagic : caster.slots?.[intent.slot];
+  if (pact && previousPool?.slotLevel!==intent.slot || !(previousPool?.current>0) ||
+      updatedPool?.current!==previousPool.current-1) return false;
+  const expected=structuredClone(author),payment=diamondPayment(expected,30000);
+  if (!payment) return false;
+  consumeDiamonds(expected,payment);
+  return JSON.stringify(expected.items)===JSON.stringify(caster.items);
+}
+
 async function update(request, env, id) {
   const body = await boundedBody(request,maxStateBytes + 1024);
   if (!body) return fail(413,"The encounter is too large to share.");
@@ -627,6 +663,7 @@ async function update(request, env, id) {
       }
       const seat = await authorizePlayerSeat(request,env,id,input.controller);
       if (seat.error) return seat.error;
+      if (validRevivifySave(original,incoming,old,next,seat.controller,input.command)) continue;
       if (old.replacedBy || previous.controllers?.[old.id]!==seat.controller ||
           incoming.controllers?.[next.id]!==seat.controller) {
         return fail(403,"Only the player who holds that fallen character’s seat can resurrect them.");

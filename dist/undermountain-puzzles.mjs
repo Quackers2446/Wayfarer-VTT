@@ -1,3 +1,4 @@
+import {reactToFalling} from "./reactions.mjs";
 import {dungeonObjects as objects} from './adventure-library/wdmm/level-1-puzzles.mjs';
 import {DEMIPLANE_AREA,undermountainMap} from './adventure-library/wdmm/dungeon-level.mjs';
 import {arcaneLanding} from './adventure-library/wdmm/arcane-landing.mjs';
@@ -86,7 +87,7 @@ export function revealDungeonLoot(battle,id,regionId,point,name,surfaceText,item
 
 function check(battle,actor,name,skill,dc,random,apply,failure,{modifier}={}) {
   return withActionEvent(battle,actor,{kind:'check',action:name},()=>{
-    const roll=d20(modifier ?? skillModifier(actor,skill),{actor,random,label:skill});
+    const roll=d20(modifier ?? skillModifier(actor,skill),{actor,check:true,random,label:skill});
     recordAction(battle,actor,{outcome:roll.total>=dc ? 'Success' : 'Failure',total:roll.total,dc});
     return roll.total>=dc ? apply() : say(battle,failure);
   });
@@ -334,9 +335,9 @@ function options(battle,map,actor) {
     cast('dispel-inverted-throne','dispel magic','Cast Dispel Magic on the inverted throne',({spell,rank},random)=>{
       const end=()=>{
         set(battle,map,'gravity-ended');
-        for (const creature of battle.actors.filter(entry=>occupies(entry) && belongs(entry,map) && area(map,entry)==='0c2' && entry.wdmmInverted)) {
-          endInversion(battle,map,creature,random);
-        }
+        const fallers=battle.actors.filter(entry=>occupies(entry) && belongs(entry,map) && area(map,entry)==='0c2' && entry.wdmmInverted);
+        reactToFalling(battle,fallers,map,random);
+        for (const creature of fallers) endInversion(battle,map,creature,random);
         return removeGravity();
       };
       return rank>=7 ? end() : check(battle,actor,'Dispel Reverse Gravity','spellcasting',18,random,

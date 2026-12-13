@@ -138,6 +138,10 @@ function enemyTurn(battle, map, actor, heroes, random) {
     };
     return threat(b) - threat(a) || distanceFt(actor,a)-distanceFt(actor,b);
   });
+  if (!battle.action && actor.conditions?.some(effect=>effect.phantasm || effect.extinguish || effect.strikeTick && effect.escape)) {
+    turnAction(battle,actor,"escape",random);
+    return;
+  }
   const nearest = targets[0];
   const tether=battle.actors.find(entry=>entry.stormHarpoon?.target===actor.id && occupies(entry));
   if (!battle.action && actor.hp>6 && tether && distanceFt(actor,tether)>=50 && !attackTarget(battle,map,actor,targets,weapons)) {

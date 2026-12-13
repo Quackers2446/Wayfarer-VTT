@@ -22,6 +22,12 @@ function clip(id, spells, {kind = 'burst', diameter = 2, length, url, source} = 
 
 // Local cast/sustain clips reused with video.loop while the zone lasts.
 export const zoneLoopReuse = [
+  clip('zone-loop-globe-of-invulnerability', ['globe of invulnerability'], {
+    diameter: 4, url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400.webm',
+  }),
+  clip('zone-loop-wall-of-force-ring', ['wall of force'], {
+    diameter: 4, url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400.webm',
+  }),
   clip('zone-loop-wall-of-fire', ['wall of fire'], {
     kind: 'line', length: 12,
     url: '/assets/animations/4th-level-wall-of-fire-walloffire-01-yellow-300x100.webm',

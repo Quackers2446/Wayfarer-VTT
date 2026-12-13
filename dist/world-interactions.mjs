@@ -174,7 +174,7 @@ function rollFeatureCheck(battle, actor, feature, random, map) {
   const target=Number.isInteger(feature.x)?feature:actor;
   const disadvantage=skill.toLowerCase()==='perception'&&perceivedLight(battle,map,actor,target)==='dim';
   const lorehold=loreholdCheck(battle,actor,skill.toLowerCase());
-  const result = d20(modifier+lorehold.bonus, { actor,random,advantage:lorehold.advantage,disadvantage,label:skill+" check" });
+  const result = d20(modifier+lorehold.bonus, { actor,check:true,random,advantage:lorehold.advantage,disadvantage,label:skill+" check" });
   addInspiration(actor,result,random);
   if (result.total>=dc) rerollSuccessfulD20(battle,actor,result,'checkSuccess',map,random);
   log(battle, actor.name + " " + skill + " check (DC " + dc + ") — " + result.breakdown + " = " + result.total + ".");
@@ -318,7 +318,7 @@ export function searchRegion(battle, actor, map, random = Math.random) {
     const check=(skill,dim,dc)=>{
       if (!rolls.has(skill)) {
         const lorehold=loreholdCheck(battle,actor,skill);
-        const roll=d20(skillModifier(actor,skill)+lorehold.bonus,{actor,advantage:lorehold.advantage,
+        const roll=d20(skillModifier(actor,skill)+lorehold.bonus,{actor,check:true,advantage:lorehold.advantage,
           random,label:skill[0].toUpperCase()+skill.slice(1)+' check'});
         addInspiration(actor,roll,random);
         rolls.set(skill,roll);

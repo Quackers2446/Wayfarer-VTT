@@ -4,6 +4,10 @@ import {spell, dmg, damage, status, pushAway} from './builders.mjs';
 const cantrip = (die, type) => dmg(die, type, {upcast: die, scaleWithCaster: true});
 
 export const batch = [
+  spell('Guidance',0,{range:5,concentration:true,duration:60,
+    effects:[status({rollModifiers:{check:'1d4'},ends:{onCheck:true}})]}),
+  spell('Resistance',0,{range:5,concentration:true,duration:60,
+    effects:[status({rollModifiers:{save:'1d4'},ends:{onSave:true}})]}),
   spell('Acid Splash', 0, {range: 60, targets: {base: 2, side: 'enemy'},
     effects: [damage(cantrip('1d6', 'acid'), {save: 'dex'})]}),
   spell('Chill Touch', 0, {range: 120, attack: 'ranged', effects: [damage(cantrip('1d8', 'necrotic'))]}),

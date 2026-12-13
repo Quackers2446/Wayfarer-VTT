@@ -41,6 +41,12 @@ function legacyRuleProblems(rule){
  if(['circle','cone','line','ring'].includes(rule.shape)&&!(rule.shape==='line'?rule.length:rule.radius))problems.push('Area size must be greater than zero.');
  if(rule.persistent&&['target','self'].includes(rule.shape))problems.push('Persistent zones need an area targeting shape.');
  if(rule.shape==='sphere' && !rule.persistent)problems.push('A movable sphere needs a persistent area.');
+ if(rule.spellBarrier!=null&&(!ruleInt(rule.spellBarrier,0,9)||!rule.persistent||rule.shape!=='aura'))
+  problems.push('A spell barrier needs a persistent aura and a spell level limit.');
+ if(rule.blocksSpellPath!=null&&(rule.blocksSpellPath!==true||!rule.blocksMovement||!rule.persistent))
+  problems.push('Spell path blocking requires a persistent solid zone.');
+ if(rule.sustain!=null&&(!rule.concentration||!['heat-metal','call-lightning','phantasmal-force','sunbeam','flame-blade'].includes(rule.sustain)))
+  problems.push('Sustained spells need a supported concentration mode.');
  if(rule.concentration&&!rule.duration)problems.push('Concentration needs a positive duration.');
  if(rule.persistent && !rule.duration && !rule.endNextTurn)problems.push('Persistent effects need a duration.');
  for(const key of ['persistent','concentration','endNextTurn','difficult','blocksVision','attack','enabled'])if(typeof rule[key]!=='boolean')problems.push('Invalid '+key+' setting.');
@@ -72,7 +78,7 @@ function legacyRuleProblems(rule){
 // Everything below is data validation only (no code execution).  See SPELL_ENGINE.md for the full reference.
 export const spellShapes=['creature','self','point','circle','cube','cone','line','wall','ring','aura','movable'];
 export const reactionTriggers=['hit','damage','damaged','falling','spellCast','magicMissile','attackSuccess','save','checkSuccess'];
-export const blockKinds=['damage','healing','effect','teleport','summon','dispel','sleep'];
+export const blockKinds=['damage','healing','effect','teleport','summon','dispel','sleep','revive'];
 export const blockTriggers=['cast','enter','start','end','ram','step','beam'];
 export const blockTargets=['targets','self','source'];
 export const blockAffects=['all','enemies','allies','others'];
@@ -86,9 +92,10 @@ const ruleObject=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(
 const ruleKeysOnly=(value,allowed)=>Object.keys(value).every(key=>allowed.includes(key));
 const ruleInt=(value,min,max)=>Number.isInteger(value)&&value>=min&&value<=max;
 const ruleModes=['adv','dis'];
-const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','effects','visual','importNotes','nativeKey','notes','revision','updatedAt'];
-const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','always','damage','cure','condition','conditionDuration','repeatSave','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated'];
-const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone'];
+const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','ignoresCover','sustain','spellBarrier','blocksSpellPath','effects','visual','importNotes','nativeKey','notes','revision','updatedAt'];
+const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','always','damage','cure','condition','conditionDuration','repeatSave','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated','splash','chaos','cureChoice','cureDustCp','revive','disintegrate','sightPool','disadvantagedTypes'];
+const ruleStrikeTypes=['searing','thunderous','wrathful','ensnaring','hail'];
+const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone','moveDamage','strike','tableCondition'];
 
 function ruleDamageProblems(rule,list,label){
  const problems=[];
@@ -122,6 +129,9 @@ function ruleStatusProblems(status,label){
  for(const key of ['resist','immune','vulnerable'])if(status[key]!=null&&(!Array.isArray(status[key])||status[key].length>13||status[key].some(type=>!damageTypes.includes(type)&&!(key==='resist'&&type==='triggering'))))problems.push(label+': '+key+' lists damage types.');
  for(const key of ['resistAll','noReactions','noOpportunityAttacks','incapacitated','speedZero','negateFall','extraAction','blockMagicMissile','zone'])if(status[key]!=null&&typeof status[key]!=='boolean')problems.push(label+': '+key+' is a checkbox.');
  if(status.autoFail!=null&&(!Array.isArray(status.autoFail)||status.autoFail.some(key=>!abilityKeys.includes(key))))problems.push(label+': autoFail lists abilities.');
+ if(status.tableCondition!=null&&(status.tableCondition!==true||!status.name||!conditionsV2.includes(status.name)))problems.push(label+': tableCondition needs a named condition.');
+ if(status.strike!=null&&!ruleStrikeTypes.includes(status.strike))problems.push(label+': invalid weapon strike effect.');
+ if(status.moveDamage!=null)problems.push(...ruleDamageProblems({level:0},[status.moveDamage],label+' movement damage'));
  if(status.maxHpBonus!=null&&!ruleInt(status.maxHpBonus,0,200))problems.push(label+': max HP bonus must be 0–200.');
  if(status.maxHpBonusPerSlot!=null&&!ruleInt(status.maxHpBonusPerSlot,0,50))problems.push(label+': maxHpBonusPerSlot must be 0–50.');
  if(status.images!=null&&!ruleInt(status.images,1,8))problems.push(label+': images must be 1–8.');
@@ -134,13 +144,14 @@ function ruleStatusProblems(status,label){
  return problems;
 }
 function ruleSummonProblems(summon,label){
- if(!ruleObject(summon)||!ruleKeysOnly(summon,['name','count','hp','hpPerSlot','ac','speed','size','creatureType','attacks','swings']))return [label+': invalid summon.'];
+ if(!ruleObject(summon)||!ruleKeysOnly(summon,['name','count','hp','hpPerSlot','ac','speed','size','creatureType','attacks','swings','profile']))return [label+': invalid summon.'];
  const problems=[];
  if(typeof summon.name!=='string'||!summon.name.trim()||summon.name.length>60)problems.push(label+': name the summoned creature.');
  if(summon.count!=null&&(!ruleObject(summon.count)||!ruleKeysOnly(summon.count,['base','perSlot'])||!ruleInt(summon.count.base,1,8)||!ruleInt(summon.count.perSlot??0,0,4)))problems.push(label+': summon count is 1–8 plus 0–4 per slot.');
  if(!ruleInt(summon.hp,1,1000)||summon.hpPerSlot!=null&&!ruleInt(summon.hpPerSlot,0,100)||!ruleInt(summon.ac,1,40)||!ruleInt(summon.speed,0,120))problems.push(label+': summon needs hp, ac and speed.');
  if(summon.size!=null&&!sizeCodes.includes(summon.size))problems.push(label+': size is T, S, M, L, H or G.');
  if(summon.creatureType!=null&&!creatureTypeNames.includes(summon.creatureType))problems.push(label+': unknown creature type.');
+ if(summon.profile!=null&&!['familiar','bestial-spirit'].includes(summon.profile))problems.push(label+': unknown summon profile.');
  if(summon.swings!=null&&!ruleInt(summon.swings,1,4))problems.push(label+': attacks per action is 1–4.');
  if(!Array.isArray(summon.attacks)||summon.attacks.length>3||summon.attacks.some(attack=>!ruleObject(attack)||!ruleKeysOnly(attack,['name','bonus','damage','type','addAbility','upcast','upcastStep','reach','normalRange','longRange'])||typeof attack.name!=='string'||!attack.name.trim()||attack.name.length>60||!(attack.bonus==='spell'||ruleInt(attack.bonus,-5,30))||!formulaValid(attack.damage)||!damageTypes.includes(attack.type)||attack.addAbility!=null&&typeof attack.addAbility!=='boolean'||attack.upcast!=null&&attack.upcast!==''&&!formulaValid(attack.upcast)||attack.upcastStep!=null&&!ruleInt(attack.upcastStep,1,4)||attack.reach!=null&&!ruleInt(attack.reach,5,30)||attack.normalRange!=null&&!ruleInt(attack.normalRange,5,300)||attack.longRange!=null&&!ruleInt(attack.longRange,5,600)))problems.push(label+': summon attacks need a name, bonus (or "spell"), damage and type.');
  return problems;
@@ -160,7 +171,7 @@ function ruleBlockProblems(rule,block,label){
  if(block.always!=null&&typeof block.always!=='boolean')problems.push(label+': always is a checkbox.');
  if(block.condition!=null&&!conditionsV2.includes(block.condition))problems.push(label+': unknown condition.');
  if(block.conditionDuration!=null&&!ruleInt(block.conditionDuration,0,86400))problems.push(label+': condition duration is 0–86400 seconds.');
- if(block.cure!=null&&(!Array.isArray(block.cure)||!block.cure.length||block.cure.length>4||block.cure.some(name=>!name||!conditionsV2.includes(name))||!['effect','healing'].includes(kind)))problems.push(label+': cure lists up to four conditions to end and belongs to an effect or healing block.');
+ if(block.cure!=null&&(!Array.isArray(block.cure)||!block.cure.length||block.cure.length>4||block.cure.some(name=>!name||(!conditionsV2.includes(name)&&name!=='Disease'))||!['effect','healing'].includes(kind)))problems.push(label+': cure lists up to four conditions to end and belongs to an effect or healing block.');
  if(block.status?.zone&&(!rule.persistent||trigger!=='cast'||!['effect'].includes(kind)))problems.push(label+': a zone status needs a persistent area and an on-cast effect block.');
  if(block.repeatSave!=null&&!['','start','end','damaged'].includes(block.repeatSave))problems.push(label+': repeat save is start, end or damaged.');
  if(block.repeatSave&&(!block.save||!block.condition))problems.push(label+': a repeat save needs an initial save and a condition.');
@@ -182,6 +193,22 @@ function ruleBlockProblems(rule,block,label){
  if(block.healFraction!=null&&!(Number.isFinite(block.healFraction)&&block.healFraction>0&&block.healFraction<=1))problems.push(label+': healFraction is a fraction 0–1.');
  if(block.tether!=null&&typeof block.tether!=='boolean'&&!(ruleObject(block.tether)&&ruleKeysOnly(block.tether,['range','formula','type'])&&(block.tether.range==null||ruleInt(block.tether.range,5,120))&&(block.tether.formula==null||formulaValid(block.tether.formula))&&(block.tether.type==null||damageTypes.includes(block.tether.type))))problems.push(label+': tether is a checkbox or {range,formula,type}.');
  if(block.images!=null&&!ruleInt(block.images,1,8))problems.push(label+': images must be 1–8.');
+ if(block.splash!=null&&(!ruleObject(block.splash)||!ruleKeysOnly(block.splash,['radius','single','includePrimary'])||
+  !ruleInt(block.splash.radius,5,60)||['single','includePrimary'].some(key=>block.splash[key]!=null&&typeof block.splash[key]!=='boolean')||
+  rule.shape!=='creature'||!(rule.attack||rule.weaponAttack)||kind!=='damage'))problems.push(label+': splash needs an attack, radius and optional single-target or primary-target flags.');
+ if(block.disintegrate!=null&&(block.disintegrate!==true||kind!=='damage'))problems.push(label+': disintegrate is a damage option.');
+ if(block.sightPool!=null&&(block.sightPool!==true||kind!=='sleep'||block.condition!=='Blinded'))problems.push(label+': sightPool needs a blinding HP pool.');
+ if(block.disadvantagedTypes!=null&&(!Array.isArray(block.disadvantagedTypes)||block.disadvantagedTypes.length>14||
+  block.disadvantagedTypes.some(type=>!creatureTypeNames.includes(type))||!block.save))problems.push(label+': disadvantagedTypes requires a save and creature types.');
+ if(block.cureDustCp!=null&&(!block.cureChoice||!ruleInt(block.cureDustCp,1,5000000)))problems.push(label+': diamond dust cost requires a cure choice.');
+ if(block.cureChoice!=null&&(!Array.isArray(block.cureChoice)||!block.cureChoice.length||block.cureChoice.length>16||
+  block.cureChoice.some(name=>!conditionsV2.includes(name)&&!['Disease','Exhaustion','Curse','Ability reduction','HP maximum reduction'].includes(name))||rule.shape!=='creature'))
+  problems.push(label+': choose the eligible conditions to cure.');
+ if(kind==='revive'&&(!ruleObject(block.revive)||!ruleKeysOnly(block.revive,['within','materialCp'])||
+  !ruleInt(block.revive.within,1,86400)||!ruleInt(block.revive.materialCp,1,5000000)||rule.shape!=='creature'))
+  problems.push(label+': revival needs a time limit and a diamond cost in copper.');
+ if(block.chaos!=null&&(block.chaos!==true||rule.attack!=='ranged'||kind!=='damage'||block.damage?.length!==1||!/^2d8(?:[+-]|$)/i.test(block.damage[0]?.formula)))
+  problems.push(label+': chaos damage needs one ranged spell attack component.');
  if(block.pendingDamage!=null&&(!ruleObject(block.pendingDamage)||!ruleKeysOnly(block.pendingDamage,['formula','type','upcast'])||!formulaValid(block.pendingDamage.formula)||!damageTypes.includes(block.pendingDamage.type)||(block.pendingDamage.upcast!=null&&block.pendingDamage.upcast!==''&&!formulaValid(block.pendingDamage.upcast))))problems.push(label+': pendingDamage needs formula and type.');
  if(block.sleepPoolUpcast!=null&&block.sleepPoolUpcast!==''&&!formulaValid(block.sleepPoolUpcast))problems.push(label+': invalid sleep pool upcast.');
  if(['damage','healing'].includes(kind)){
@@ -190,7 +217,7 @@ function ruleBlockProblems(rule,block,label){
   if(kind==='healing'&&(block.save||block.condition||has('status')||has('push')||rule.attack))problems.push(label+': healing blocks cannot also use a save, condition, status, push or attack roll.');
  }else{
   if(block.damage!=null&&!(Array.isArray(block.damage)&&!block.damage.length))problems.push(label+': only damage and healing blocks have damage components.');
-  if(kind==='effect'&&!(has('condition')||has('status')||has('push')||has('tempHp')||has('images')||has('cure')))problems.push(label+': an effect block needs a condition, status, push, temporary hit points, images or a cure.');
+  if(kind==='effect'&&!(has('condition')||has('status')||has('push')||has('tempHp')||has('images')||has('cure')||has('cureChoice')))problems.push(label+': an effect block needs a condition, status, push, temporary hit points, images or a cure.');
   if(kind==='sleep'&&!(has('sleepPool')&&formulaValid(block.sleepPool)))problems.push(label+': sleep needs a hit-point pool formula.');
   if(kind==='teleport'&&(!ruleObject(block.teleport)||!ruleKeysOnly(block.teleport,['who','sight','leap'])||!['self'].includes(block.teleport.who)||block.teleport.sight!=null&&typeof block.teleport.sight!=='boolean'||block.teleport.leap!=null&&typeof block.teleport.leap!=='boolean'||block.teleport.who==='self'&&rule.shape!=='point'))problems.push(label+': teleporting needs a point-targeted spell with who set to self.');
   if(kind==='summon'){problems.push(...ruleSummonProblems(block.summon,label));if(rule.shape!=='point')problems.push(label+': summons are placed on a point.');}
@@ -240,11 +267,11 @@ function ruleV2Problems(rule){
  if(rule.scale!=null&&(!ruleObject(rule.scale)||!ruleKeysOnly(rule.scale,['radius','side','length','duration'])||Object.values(rule.scale).some(value=>!ruleInt(value,0,86400))))problems.push('scale lists extra radius/side/length feet or duration seconds per slot.');
  if(rule.targets!=null){
   const spec=rule.targets;
-  if(!ruleObject(spec)||!ruleKeysOnly(spec,['base','perSlot','perTier','repeat','sharedRoll','side','types','exclude','maxHp','self'])||!ruleInt(spec.base,1,12)||!ruleInt(spec.perSlot??0,0,4)||!ruleInt(spec.perTier??0,0,4)||spec.repeat!=null&&typeof spec.repeat!=='boolean'||spec.sharedRoll!=null&&typeof spec.sharedRoll!=='boolean'||spec.side!=null&&!['any','ally','enemy','other'].includes(spec.side)||spec.maxHp!=null&&!ruleInt(spec.maxHp,1,9999)||spec.self!=null&&typeof spec.self!=='boolean'||[spec.types,spec.exclude].some(list=>list!=null&&(!Array.isArray(list)||list.length>14||list.some(type=>!creatureTypeNames.includes(type)))))problems.push('targets needs a base 1–12, per-slot/per-tier growth 0–4 and valid filters.');
+  if(!ruleObject(spec)||!ruleKeysOnly(spec,['base','perSlot','perTier','repeat','sharedRoll','side','types','exclude','maxHp','self','cluster','chain'])||spec.chain!=null&&!ruleInt(spec.chain,5,120)||spec.cluster!=null&&!ruleInt(spec.cluster,5,120)||!ruleInt(spec.base,1,12)||!ruleInt(spec.perSlot??0,0,4)||!ruleInt(spec.perTier??0,0,4)||spec.repeat!=null&&typeof spec.repeat!=='boolean'||spec.sharedRoll!=null&&typeof spec.sharedRoll!=='boolean'||spec.side!=null&&!['any','ally','enemy','other'].includes(spec.side)||spec.maxHp!=null&&!ruleInt(spec.maxHp,1,9999)||spec.self!=null&&typeof spec.self!=='boolean'||[spec.types,spec.exclude].some(list=>list!=null&&(!Array.isArray(list)||list.length>14||list.some(type=>!creatureTypeNames.includes(type)))))problems.push('targets needs a base 1–12, per-slot/per-tier growth 0–4 and valid filters.');
   if(!['creature'].includes(rule.shape))problems.push('Target counts and filters are for creature-targeted spells.');
   if(spec.sharedRoll&&!spec.repeat)problems.push('A shared roll is for volleys of darts (repeat targets).');
  }
- for(const key of ['persistent','concentration','endNextTurn','difficult','blocksVision','blocksRanged','blocksMovement','transfer','weaponAttack'])if(rule[key]!=null&&typeof rule[key]!=='boolean')problems.push('Invalid '+key+' setting.');
+ for(const key of ['persistent','concentration','endNextTurn','difficult','blocksVision','blocksRanged','blocksMovement','transfer','weaponAttack','ignoresCover'])if(rule[key]!=null&&typeof rule[key]!=='boolean')problems.push('Invalid '+key+' setting.');
  if(rule.difficultFor!=null&&(rule.difficultFor!=='enemies'||!rule.difficult||!rule.persistent))problems.push('difficultFor needs "enemies", difficult terrain and a persistent area.');
  if(rule.zoneName!=null&&(typeof rule.zoneName!=='string'||!rule.zoneName.trim()||rule.zoneName.length>40))problems.push('zoneName is up to 40 characters.');
  if(rule.tint!=null&&(!rule.persistent||typeof rule.tint!=='string'||!/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(rule.tint)))problems.push('tint is a #rrggbb or #rrggbbaa color for persistent zones.');
@@ -260,7 +287,7 @@ function ruleV2Problems(rule){
  else{
   for(const [i,block] of rule.effects.entries())problems.push(...ruleBlockProblems(rule,block,'Effect '+(i+1)));
   if(rule.attack&&rule.effects.some(block=>ruleObject(block)&&block.save&&(block.trigger??'cast')==='cast'&&!block.always))problems.push('Spell attacks cannot also use a saving throw unless the block is marked always.');
-  if(!rule.effects.length&&!rule.difficult&&!rule.blocksVision&&!rule.blocksRanged&&!rule.blocksMovement)problems.push('Add an effect, difficult terrain or vision blocking.');
+  if(!rule.effects.length&&!rule.difficult&&!rule.blocksVision&&!rule.blocksRanged&&!rule.blocksMovement&&rule.spellBarrier==null)problems.push('Add an effect, difficult terrain or vision blocking.');
  }
  return [...new Set(problems.filter(Boolean))];
 }

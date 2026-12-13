@@ -31,12 +31,11 @@ export const batch = [
 
   // ─── level 1 ───
   xge('Ice Knife', 1, {range: 60, attack: 'ranged', effects: [
-    // Primary knife hit; 5-ft cold splash around the target is deferred (same class as GFB splash).
-    damage([dmg('1d10', 'piercing'), dmg('2d6', 'cold', {upcast: '1d6'})]),
+    damage(dmg('1d10','piercing')),
+    damage(dmg('2d6','cold',{upcast:'1d6'}),{save:'dex',always:true,splash:{radius:5,includePrimary:true}}),
   ]}),
   xge('Chaos Bolt', 1, {range: 120, attack: 'ranged', effects: [
-    // Random damage type + bounce deferred; force stands in for the rolled type.
-    damage([dmg('2d8', 'force'), dmg('1d8', 'force', {upcast: '1d6'})]),
+    damage(dmg('2d8+1d6','force',{upcast:'1d6'}),{chaos:true}),
   ]}),
   xge('Catapult', 1, {range: 60, effects: [
     damage(dmg('3d8', 'bludgeoning', {upcast: '1d8'}), {save: 'dex'}),

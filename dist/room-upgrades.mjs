@@ -3,6 +3,10 @@ import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {commitRoomState,normalizeRoomState} from './room-state.mjs';
 import {addDungeonDoorPins,isDungeonOpening,isLegacyEntryWell,refreshUndermountainRooms,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {excavationFloor,refreshExcavationWalls} from './adventure-library/wdmm/excavation-passage.mjs';
+import {canStand,occupies,placeToken} from './combat.mjs';
+import {actorCells} from './actor-space.mjs';
+import {cellsNearSpawn} from './spawn-points.mjs';
 import {populateUndermountainLevel} from "./adventure-library/wdmm/level-1-defaults.mjs";
 import {seedUndermountainSentries} from "./undermountain-opening.mjs";
 import {runAdventureHooks} from "./adventure-triggers.mjs";
@@ -61,20 +65,33 @@ function updateOpeningLayout(state) {
       custom.doors=[...(custom.doors ?? []),...map.wallData.doors.filter(door=>!doorIds.has(door.id))];
     }
     addDungeonDoorPins(custom);
+    refreshExcavationWalls(custom);
     battle.wallRevision=(battle.wallRevision ?? 0)+1;
+  }
+  for (const actor of battle.actors) {
+    if (!occupies(actor) || (actor.sceneKey ?? map.key)!==map.key ||
+        !actorCells(actor).some(({x,y})=>excavationFloor(x,y)===false)) continue;
+    const nearby=cellsNearSpawn(actor,map,({x,y})=>canStand(battle,actor,x,y,map),2);
+    if (!nearby) continue;
+    placeToken(battle,actor,nearby.x,nearby.y,map);
+    for (const body of battle.actors.filter(entry=>entry.carriedBy===actor.id || entry.draggedBy===actor.id)) {
+      Object.assign(body,nearby);
+    }
   }
   return commitRoomState(next,map,battle,next.alignment);
 }
 
 export function upgradeUndermountainOpening(state) {
   const oldMap=state?.currentMap, oldBattle=state?.battle;
-  if (!oldBattle || oldBattle.round || oldBattle.movement || oldBattle.classReaction) return state;
+  if (!oldBattle || oldBattle.movement || oldBattle.classReaction) return state;
   if (isDungeonOpening(oldMap)) {
+    // The excavation revision changes only geometry and keeps the active turn ledger.
+    if (oldBattle.round && oldMap.layoutVersion!==5) return state;
     if ((oldMap.layoutVersion ?? 0)<undermountainMap.layoutVersion) return updateOpeningLayout(state);
     const map=refreshUndermountainRooms(oldMap);
     return map===oldMap ? state : commitRoomState(state,map,oldBattle,state.alignment);
   }
-  if (!isLegacyEntryWell(oldMap) || oldBattle.spellZones?.length) return state;
+  if (oldBattle.round || !isLegacyEntryWell(oldMap) || oldBattle.spellZones?.length) return state;
   const next=normalizeRoomState(structuredClone(state),oldMap), battle=next.battle;
   const map=structuredClone(undermountainMap);
   battle.actors=battle.actors.map(actor=>(actor.sceneKey ?? oldMap.key)===oldMap.key
@@ -120,6 +137,7 @@ export function refreshUndermountainScenery(state, {template, updatedAt}) {
     const currentDoors = new Map((previous.wallData ?? map.wallData)?.doors?.map(door => [door.id, door]));
     const walls = structuredClone(template.wallData);
     if (map.layoutVersion>=5) addDungeonDoorPins(walls);
+    if (map.layoutVersion>=6) refreshExcavationWalls(walls);
     for (const door of walls.doors ?? []) {
       const current = currentDoors.get(door.id);
       if (current?.state === "open" && door.state === "closed" && segKey(current) === segKey(door)) door.state = "open";

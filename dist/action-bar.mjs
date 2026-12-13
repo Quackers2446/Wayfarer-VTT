@@ -1,3 +1,5 @@
+import {familiarOf} from "./summons.mjs";
+import {spellSustainActions} from "./spell-sustain.mjs";
 import {stormAmmoCount,stormWeaponReason,thundermongerReady} from "./thundersmith-play.mjs";
 import {thundermongerDice} from "./thundersmith-rules.mjs";
 import {carriesSpellItem} from "./weapon-effects.mjs";
@@ -165,7 +167,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   if(entry.mode==="move") return battle.round && moveLeft(battle,actor)<=0 ? "No movement remains." : "";
   if(entry.mode==="passive") return entry.resource && !entry.toggled && !(actor.resources?.[entry.resource]?.current>=entry.cost) ? "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining." : "";
   if(!battle.round) {
-    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
+    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide","sustain-spell","pocket-familiar","recall-familiar"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
     if(entry.mode==="feature" && !entry.data?.outOfCombat) return "Use this class ability during combat.";
   }
   if(entry.mode==="weapon" && stormWeaponReason(actor,entry.data)) return stormWeaponReason(actor,entry.data);
@@ -297,6 +299,21 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
       stats:[actor.concentration.name, rounds!=null ? rounds+(rounds===1?" round left":" rounds left") : null].filter(Boolean),
       description:"Drop concentration on "+actor.concentration.name+" (no action required). The spell ends immediately, along with any zones or conditions it maintains."});
   }
+  const familiar=familiarOf(battle,actor);
+  if(familiar)entries.push({id:"common:familiar",actionId:familiar.pocketed?"recall-familiar":"pocket-familiar",
+    name:familiar.pocketed?"Recall Familiar":"Dismiss Familiar",mode:"common",tab:"spell",timing:"action",instant:!familiar.pocketed,
+    symbol:"sparkles",description:familiar.pocketed?"Bring back your familiar in an unoccupied space within 30 feet.":"Send your familiar to its pocket dimension."});
+  if(actor.familiar && battle.round)entries.push({id:"common:familiar-help",actionId:"familiar-help",name:"Help attack",mode:"common",
+    tab:"common",timing:"action",instant:false,symbol:"hand",description:"Distract an adjacent enemy so your ally has advantage on its next attack."});
+  const escapeEffect=actor.conditions?.find(entry=>entry.escape);
+  if(escapeEffect && battle.round)entries.push({id:"common:escape",actionId:"escape",name:escapeEffect.extinguish?"Extinguish flames":
+    escapeEffect.phantasm?"Investigate illusion":"Break free",mode:"common",tab:"common",timing:"action",instant:true,symbol:"hand",
+    description:"Use your action to end or attempt to break this effect."});
+  const sustain=actor.concentration?.sustain;
+  const sustainAction=spellSustainActions[sustain?.mode];
+  if(sustainAction && !sustain.equipment?.dropped && (sustainAction.timing!=='bonus' || !battle.round || sustain.round!==battle.round || sustain.combat!==battle.combatId))
+    entries.push({id:"common:sustain-spell",actionId:"sustain-spell",...sustainAction,mode:"common",tab:"spell",instant:!sustainAction.aim,
+      symbol:"sparkles",description:"Use the active spell without spending another slot."});
   if(actor.concentration?.bolt) entries.push({id:"common:witch-bolt",actionId:"witch-bolt",name:"Sustain Witch Bolt",mode:"common",tab:"spell",timing:"action",instant:true,symbol:"sparkles",description:"Deal the sustained damage of your current Witch Bolt without spending another spell slot."});
   for(const thrall of thrallsOf(battle,actor)) {
     const controlled=thrall.dominateControl?.from===actor.id;

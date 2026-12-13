@@ -276,7 +276,7 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   const acrobatics = actor.bladesong && name === "acrobatics";
   const raging = name === "athletics" && isRaging(actor);
   const lorehold=loreholdCheck(battle,actor,name);
-  const result = d20(modifier+lorehold.bonus,{actor,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage),
+  const result = d20(modifier+lorehold.bonus,{actor,check:true,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage),
     random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.
   if (name === "athletics" && hasClassTrait(actor,"Indomitable Might") && Number.isFinite(actor.strength) && result.total < actor.strength) {

@@ -1,5 +1,5 @@
 import {adventureWallView} from "./adventure-projection.mjs";
-import {segmentBoundsIndex,segmentsBlock,visitSegmentBounds} from './wall-geometry.mjs';
+import {segmentBoundsIndex,segmentIntersection,segmentsBlock,visitSegmentBounds} from './wall-geometry.mjs';
 // Calibrated against the 30 × 21 printed grid in both Cragmaw Hideout images.
 // Each row lists inclusive spans of walkable columns, in source-grid coordinates.
 const hideoutRows = [
@@ -58,6 +58,24 @@ function wallHit(walls,index,ax,ay,bx,by,blocks) {
   if (!index) return Boolean(walls?.some(blocks));
   return visitSegmentBounds(index,Math.min(ax,bx)-wallQueryMargin,Math.min(ay,by)-wallQueryMargin,
     Math.max(ax,bx)+wallQueryMargin,Math.max(ay,by)+wallQueryMargin,blocks);
+}
+
+/** A swept token center in grid units, queried against the live walls and doors. */
+export function movementClearance(map,battle,radius) {
+  const data=getWallData(map,battle);
+  if (!data) return null;
+  const index=indexedWalls(data,battle);
+  const doors=data.doors?.filter(doorBlocksMovement);
+  return (from,to)=>{
+    const close=({x1,y1,x2,y2})=>segmentIntersection(from,to,{x:x1,y:y1},{x:x2,y:y2}) ||
+      Math.min(pointToSegmentDistance(from.x,from.y,x1,y1,x2,y2),pointToSegmentDistance(to.x,to.y,x1,y1,x2,y2),
+        pointToSegmentDistance(x1,y1,from.x,from.y,to.x,to.y),pointToSegmentDistance(x2,y2,from.x,from.y,to.x,to.y))<radius;
+    const near=segment=>segment.blocksMovement!==false && close(segment);
+    const left=Math.min(from.x,to.x)-radius, top=Math.min(from.y,to.y)-radius;
+    const right=Math.max(from.x,to.x)+radius, bottom=Math.max(from.y,to.y)+radius;
+    const wall=index ? visitSegmentBounds(index,left,top,right,bottom,near) : data.walls?.some(near);
+    return !wall && !doors?.some(close);
+  };
 }
 
 export function normSeg(x1, y1, x2, y2) {

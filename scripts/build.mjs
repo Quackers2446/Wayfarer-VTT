@@ -97,6 +97,7 @@ const spellRuleSchemaCode = await readFile(new URL("../worker/spell-rule-schema.
 const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.url),"utf8");
 const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
 const shopAuthorityCode = await readFile(new URL("../dist/shop-authority.mjs",import.meta.url),"utf8");
+const spellMaterialsCode = await readFile(new URL('../dist/spell-materials.mjs',import.meta.url),'utf8');
 const coinPurseCode = await readFile(new URL("../dist/coin-purse.mjs",import.meta.url),"utf8");
 const shopStockCode = await readFile(new URL("../dist/shop-stock.mjs",import.meta.url),"utf8");
 const inlinedShop = shopAuthorityCode
@@ -113,6 +114,7 @@ const bundledWorker = sessionCode
     adventureSchemaCode.replace("import {ruleProblems} from './spell-rule-schema.mjs';","").replace(/export /g,""))
   .replace("import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyMembers,partyRosterLimit} from '../dist/parties.mjs';",partiesCode.replace(/export /g,''))
   .replace("import {copperBalance} from '../dist/coin-purse.mjs';",coinPurseCode.replace(/export /g,''))
+  .replace("import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';",spellMaterialsCode.replace(/export /g,''))
   .replace("import {hubExpeditionKey,hubExpeditionsForParty,WELL_FARE} from '../dist/hub-expeditions.mjs';",hubExpeditionsCode.replace(/export /g,''))
   .replace("import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';",accountsCode
     .replace("import {validRuleSet} from './spell-rule-schema.mjs';",'')

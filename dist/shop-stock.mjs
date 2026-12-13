@@ -28,5 +28,8 @@ export const shopOffers = [
   ...[...magic,...scrolls].map(({name,buy,category,...properties}) => ({
     id:name.toLowerCase()+'|dmg',category,buy,item:{...properties,name,reference:name.toLowerCase()+'|dmg',magic:true},
   })),
+  {id:'diamond dust',category:'Supplies',buy:10000,item:{name:'Diamond Dust',valueCp:10000}},
+  {id:'diamond',category:'Supplies',buy:30000,item:{name:'Diamond',valueCp:30000}},
+  {id:'familiar components',category:'Supplies',buy:1000,item:{name:'Familiar components',weight:1,valueCp:1000}},
   {id:'scrap meat',category:'Supplies',buy:20,item:{name:'Scrap meat',weight:1}},
 ].map(offer => ({...offer,sell:Math.floor(offer.buy/2)}));

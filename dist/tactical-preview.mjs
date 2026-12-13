@@ -197,7 +197,7 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   const delivery=!area && spell && channelMagicOrigin(battle,actor,target,spell,map);
   const origin=delivery || actor;
   const tier=tacticalCover(battle,map,origin,target,undefined,visible);
-  const coverApplies=!delivery && (type==='attack' || !custom && ability==='dex' && !def.ignoresCover);
+  const coverApplies=!delivery && (type==='attack' || ability==='dex' && !def.ignoresCover);
   const manual=cover==='full' ? 'total' : cover==='2' ? 'half' : cover==='5' ? 'threeQuarters' : 'none';
   const bonusCover=coverApplies ? Number(cover)||0 : 0;
   const distance=distanceFt(origin,target);

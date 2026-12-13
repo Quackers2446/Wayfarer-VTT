@@ -42,17 +42,18 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
     const initials = character.name.split(/\s+/).slice(0,2).map((word) => word[0]).join("");
     const hp = Math.max(0, Math.min(character.hp,character.maxHp));
     const allyNpc = Boolean(character.kennelAlly);
-    const owner = controllers?.[character.id];
+    const summon=Boolean(character.summonOwnTurn);
+    const owner = controllers?.[summon ? character.summoner : character.id];
     const mine = owner === controller;
-    const selectable=!allyNpc&&(!owner||mine)&&actorIsUp(character)&&(!inCombat||movers.includes(character));
+    const selectable=!allyNpc&&!character.pocketed&&(!owner||mine)&&actorIsUp(character)&&(!inCombat||movers.includes(character));
     const selectedHere=character.id===selected?.id;
     const hint=allyNpc?'Pack ally — acts automatically.':selectable?'Click to select. Double-click to open sheet.':'Double-click to open sheet.';
-    const claimable = !allyNpc && controllers && (!owner || mine);
+    const claimable = !allyNpc && !summon && controllers && (!owner || mine);
     const claimState = allyNpc ? "" : owner ? (mine ? "game-character-mine" : "game-character-claimed") : (controllers ? "game-character-unclaimed" : "");
     return `<div class="game-character ${character.id === selected?.id ? "game-character-current" : ""} ${claimState}">
       <button type="button" class="game-portrait" id="game-portrait-${id}" data-play="party-portrait" data-id="${id}"
         aria-label="${selectable?'Select':'Inspect'} ${name}" aria-pressed="${selectedHere}" aria-keyshortcuts="Shift+Enter"
-        title="${escape(character.name+' · '+hint+' · '+character.hp+'/'+character.maxHp+' HP'+(allyNpc ? ' · Ally (AI)' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
+        title="${escape(character.name+' · '+hint+' · '+character.hp+'/'+character.maxHp+' HP'+(allyNpc ? ' · Ally (AI)' : summon ? ' · Summoned companion' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
         <span class="game-avatar palette-${index%4}" aria-hidden="true">
           <span data-token-initial>${escape(initials)}</span><canvas data-creature-portrait="${id}" hidden></canvas>
         </span>
@@ -60,6 +61,8 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
           <progress max="${character.maxHp}" value="${hp}" aria-label="${name} hit points"></progress>
           ${allyNpc
             ? `<small>Ally (AI)</small>`
+            : summon
+            ? `<small>Summoned companion</small>`
             : owner
             ? `<small>${mine ? "Your character" : escape(names.get(owner) ?? "Claimed")}</small>`
             : (controllers ? `<small>Unclaimed</small>` : "")}
@@ -183,7 +186,7 @@ export function gameScreen({
   const toolsVisible = showTools && toolsOpen;
   const selectedOwner = selected && controllers ? controllers[selected.id] : undefined;
   const selectedMine = Boolean(selected && controller && selectedOwner === controller);
-  const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && (!selectedOwner || selectedMine));
+  const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && !selected.summonOwnTurn && (!selectedOwner || selectedMine));
   const menuActions = [
     button(shared ? "Session" : "Multiplayer","users","game-table",`aria-pressed="${tableOpen}"${shared ?
       ` data-online="${online}" aria-label="Session" aria-description="${online} ${online === 1 ? "player" : "players"} online"` : ""}`),

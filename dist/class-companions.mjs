@@ -1,3 +1,4 @@
+import {familiarOf} from "./summons.mjs";
 import {touchSpellReferences} from "./touch-spells.mjs";
 import {infusionGemNames} from "./infusion-gems.mjs";
 import {hasClassTrait,levelOf} from "./class-core.mjs";
@@ -7,7 +8,7 @@ import {canReact} from "./conditions.mjs";
 import {cellsNearSpawn} from "./spawn-points.mjs";
 
 export const companionInitiativeOwner = actor => actor?.homunculusOwner ?? actor?.loreholdOwner;
-export const ownInitiativeAlly = actor => Boolean(actor?.kennelAlly || companionInitiativeOwner(actor));
+export const ownInitiativeAlly = actor => Boolean(actor?.kennelAlly || actor?.summonOwnTurn || companionInitiativeOwner(actor));
 
 export function homunculusOf(battle,owner) {
   return battle.actors.find(actor => actor.homunculusOwner === owner.id && !actor.dead && !actor.dismissed);
@@ -136,6 +137,9 @@ export function evasionApplies(actor) {
 export function channelMagicOrigin(battle,caster,target,spell,map) {
   if (!occupies(caster) || !target || !occupies(target) || !spell.reference || !touchSpellReferences.has(spell.reference)) return null;
   if (distanceFt(caster,target) <= 5 && lineClear(battle,caster,target,map)) return null;
+  const familiar=familiarOf(battle,caster);
+  if (familiar && occupies(familiar) && canReact(familiar) && (familiar.sceneKey ?? map?.key)===(caster.sceneKey ?? map?.key) &&
+      distanceFt(caster,familiar)<=100 && distanceFt(familiar,target)<=5 && lineClear(battle,familiar,target,map)) return familiar;
   const servant = homunculusOf(battle,caster);
   if (!servant || !occupies(servant) || !canReact(servant) || distanceFt(caster,servant) > 120 ||
       distanceFt(servant,target) > 5 || !lineClear(battle,servant,target,map)) return null;
@@ -145,5 +149,5 @@ export function channelMagicOrigin(battle,caster,target,spell,map) {
 export function deliverChannelMagic(battle,servant,spell) {
   if (!servant) return;
   servant.reactionUsed = true;
-  log(battle,servant.name+" delivers "+spell.name+" with Channel Magic.");
+  log(battle,servant.name+" delivers "+spell.name+(servant.familiar?".":" with Channel Magic."));
 }

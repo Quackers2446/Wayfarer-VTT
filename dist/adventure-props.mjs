@@ -146,7 +146,7 @@ function reachableProp(battle,map,actor,id,feet=5) {
 function checkProp(battle,actor,skill,dc,random,map) {
   const mod=actor.skillBonuses?.[skill] ?? actor.ability?.dex ?? 0;
   const lorehold=loreholdCheck(battle,actor,skill);
-  const roll=d20(mod+lorehold.bonus,{actor,advantage:lorehold.advantage,random,label:skill+' check'});
+  const roll=d20(mod+lorehold.bonus,{actor,check:true,advantage:lorehold.advantage,random,label:skill+' check'});
   if (roll.total>=dc) rerollSuccessfulD20(battle,actor,roll,'checkSuccess',map,random);
   const success=roll.total>=dc;
   log(battle,actor.name+' rolls '+roll.total+' vs DC '+dc+(success ? ' and succeeds.' : ' and fails.'));

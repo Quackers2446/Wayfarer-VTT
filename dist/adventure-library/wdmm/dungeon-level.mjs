@@ -1,4 +1,5 @@
 import {levelOneFloorRows,levelOneRooms} from './level-1-rooms.mjs';
+import {excavationFloor,excavationPassage,traceExcavationBoundary} from './excavation-passage.mjs';
 import {dungeonPuzzleProps} from './level-1-puzzles.mjs';
 import {floorBoundary,laterDoors,laterSecretDoors,secretDoorSegments} from './level-1-doors.mjs';
 
@@ -81,8 +82,9 @@ for (let y=0;y<232;y++) for (let x=0;x<175;x++) {
   // The scribed junctions at both Watch Post doors touch the parallel curved passage on paper.
   const stackedPassage=y>=131 && y<137 && (x===90 || x===105);
   const hiddenRoom=x>=demiplane.left && x<demiplane.right && y>=demiplane.top && y<demiplane.bottom;
-  if (!hiddenRoom && !roughPassageCells.has(key) &&
-      (pillars.has(key) || stackedPassage || !floorCells.has(key) && !levelOneFloorRows[y]?.some(([a,b])=>x>=a && x<=b))) continue;
+  const surveyed=excavationFloor(x,y);
+  if (!(surveyed ?? (hiddenRoom || roughPassageCells.has(key) ||
+    !pillars.has(key) && !stackedPassage && (floorCells.has(key) || levelOneFloorRows[y]?.some(([a,b])=>x>=a && x<=b))))) continue;
   const spans=floorRows[y] ??= [];
   const last=spans.at(-1);
   if (last?.[1]===x-1) last[1]=x;
@@ -94,7 +96,7 @@ const doors=[
   {id:"wdmm-sword-room-door",label:"Stone door",x1:58,y1:106,x2:58,y2:108,state:"closed"},
   ...laterDoors,
 ];
-const walls=[...floorBoundary(floorRows,175,232,[...doorPins,...doors]),...doorPins];
+const walls=[...traceExcavationBoundary(floorBoundary(floorRows,175,232,[...doorPins,...doors])),...doorPins];
 
 export function addDungeonDoorPins(wallData) {
   const key=({x1,y1,x2,y2})=>[x1,y1,x2,y2].join(':');
@@ -117,11 +119,11 @@ function area(id,name,points,readAloud) {
 const landing = "The rope comes to rest in a chamber far below the taproom. Sand crunches underfoot. Old shields hang from the stone, and the tavern sounds have faded to a faint murmur overhead.";
 
 export const undermountainMap = {
-  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:5,
+  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:6,
   roomContentVersion:5,
   caption:"Waterdeep: Dungeon of the Mad Mage",
   width,height,size,cellWidth:size,cellHeight:size,offsetX,offsetY,cols:175,rows:232,
-  fogDefault:true,floorRows,wallData:{manual:true,walls,doors},
+  fogDefault:true,floorRows,tightPassages:[excavationPassage],wallData:{manual:true,walls,doors},
   playerAsset:"adventure/WDMM/003-103.webp",
   schematicRooms:[demiplane],
   regions:[
