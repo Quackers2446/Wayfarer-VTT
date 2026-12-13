@@ -28,8 +28,9 @@ export function adventurePointCell(map,[u,v]) {
 const near = (a,b) => Math.hypot(a.x-b.x,a.y-b.y)<=.002;
 function pinnedWall(prop,map,walls) {
   const from=gridUnits(map,prop.placement.from),to=gridUnits(map,prop.placement.to);
-  return walls.find(wall=>{
-    if (wall.blocksMovement===false || wall.blocksVision===false) return false;
+  const solid=wall=>wall.blocksMovement!==false && wall.blocksVision!==false;
+  return walls.find(wall=>wall.adventurePropId===prop.id && solid(wall)) ?? walls.find(wall=>{
+    if (wall.adventurePropId || !solid(wall)) return false;
     const a={x:wall.x1,y:wall.y1},b={x:wall.x2,y:wall.y2};
     return near(from,a)&&near(to,b) || near(from,b)&&near(to,a);
   });

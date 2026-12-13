@@ -945,3 +945,76 @@ dialog:not([open]).sheet-subeditor-dialog { display: none; }
 @media (max-width: 530px) {
   .sheet-level-control { grid-column:2 }
 }
+.equipment-inventory {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 2.6fr);
+  align-items: start;
+}
+.equipment-panel { padding: 16px; border-inline-end: 1px solid var(--sheet-border); }
+.equipment-panel header, .equipment-panel header span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.equipment-panel h3 { margin: 0; }
+.equipment-panel ul { list-style: none; display: grid; gap: 8px; margin: 12px 0 0; padding: 0; }
+.equipment-slot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px;
+  border: 1px dashed var(--sheet-border);
+  border-radius: 8px;
+}
+.equipment-slot.occupied { border-style: solid; }
+.equipment-slot-icon { color: var(--muted); }
+.equipment-slot-body { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.equipment-slot-body span, .equipment-slot-body small, .equipment-worn, .equipment-options small { color: var(--muted); font-size: .78rem; }
+.equipment-grip { grid-column: 2 / -1; justify-self: start; }
+.equipment-backpack { min-width: 0; overflow-x: auto; }
+.equipment-picker { margin-top: 5px; }
+.equipment-picker summary { cursor: pointer; width: fit-content; }
+.equipment-options { display: grid; gap: 7px; margin-block: 6px; }
+.equipment-options > div { display: grid; justify-items: start; gap: 3px; }
+.equipment-worn { display: block; }
+.equipment-overview { margin-bottom: 14px; border-inline-end: 1px solid var(--sheet-border); }
+.equipment-overview > ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  align-items: start;
+}
+.equipment-overview .equipment-slot { background: var(--paper, #fff); }
+.equipment-swap { grid-column: 2 / -1; min-width: 0; margin: 0; border: 0; background: transparent; }
+.equipment-swap summary {
+  box-sizing: border-box;
+  min-height: 33px;
+  padding: 6px 9px;
+  border: 1px solid var(--sheet-border);
+  border-radius: 6px;
+  font-size: .8rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+.equipment-swap summary:hover { background: var(--pale); }
+.equipment-swap .equipment-options { max-height: 14rem; overflow-y: auto; }
+.equipment-swap .equipment-options button { max-width: 100%; overflow-wrap: anywhere; }
+.equipment-light {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+.equipment-light strong { display: inline-flex; align-items: center; gap: 5px; font-size: .88rem; }
+.equipment-light small { color: var(--muted); }
+.game-sheet-dialog .sheet-vitals.sheet-vitals-compact { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 760px) {
+  .equipment-inventory { grid-template-columns: minmax(0, 1fr); }
+  .equipment-panel { border-inline-end: 0; border-bottom: 1px solid var(--sheet-border); }
+  .equipment-panel ul { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+}
+@media (max-width: 580px) {
+  .game-sheet-dialog .sheet-vitals.sheet-vitals-compact { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

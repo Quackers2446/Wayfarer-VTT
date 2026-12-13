@@ -1,5 +1,7 @@
 import {createBoardEffects} from './board-effects.mjs';
 import {activeHandLight,canLightTorch,canLightLantern,changeHandLight} from './carried-light.mjs';
+import {changeActorEquipment,equipmentChangedThisRound} from './combat.mjs';
+import {legacyEquipment} from './equipment.mjs';
 import {perceivedLight,sceneLighting,sceneLightSources} from './adventure-lighting.mjs';
 import {syncAmbience} from './audio-engine.mjs';
 import {saveDiceStyle} from './dice-styles.mjs';
@@ -22,7 +24,7 @@ import {createInspirationReplay} from "./inspiration-roll.mjs";
 import {reactionManeuvers,weaponManeuvers} from "./class-core.mjs";
 import {metamagicChoices,transmutableTypes} from "./metamagic.mjs";
 import { fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "./party-recovery.mjs";
-import {applyEconomy,applyRoomVitals,healingItems} from './character-sync.mjs';
+import {applyEconomy,applyRoomInventory,applyRoomVitals,healingItems} from './character-sync.mjs';
 import {COIN_UNITS, TRADE_REACH_FT, cancelTrade, dropItems, itemKey, normalizeBundle, pruneTrades, setTradeAccepted, setTradeOffer, startTrade, tradeBlocker, tradeFor, tradePartner} from './item-exchange.mjs';
 import {upgradeOpenedRoom, upgradeRoomState, upgradeUndermountainOpening} from './room-upgrades.mjs';
 import {resolveWitheredHeart} from './undermountain-puzzles.mjs';
@@ -44,7 +46,7 @@ import { directional, needsEndpoint } from './spell-shapes.mjs';
 import { allowsWallRing, formRule } from './spell-animation-library.mjs';
 import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction, silveryBarbsRef } from './reactions.mjs';
 import { resetSceneBoard } from "./board-reset.mjs";
-import { clientFloorBattle, commitHubFloorState, commitRoomState, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
+import { clientFloorBattle, commitHubFloorState, commitRoomState, compactRoomSnapshot, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
 import {hubExpeditionsForParty} from "./hub-expeditions.mjs";
 import {alignUndermountainGrid,isDungeonOpening,isEntryWell,sameUndermountainGrid} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {alignUndermountainFallback,loadUndermountainArtwork} from "./undermountain-artwork.mjs";
@@ -1246,7 +1248,7 @@ document.addEventListener("wayfarer:character-token", repaintCreatureArt);
  */
 function reconcileActorEconomy(actor, { dryRun = false } = {}) {
   if (actor?.side !== "party" || actor.kennelAlly || !String(actor.id).startsWith("party:")) return false;
-  const detail = { characterId: actor.id.slice("party:".length), actor, dryRun, changed: false };
+  const detail = { characterId: actor.id.slice("party:".length), actor, dryRun, deferLoadout: Boolean(battle.round), changed: false };
   document.dispatchEvent(new CustomEvent("wayfarer:character-economy", { detail }));
   return detail.changed;
 }
@@ -1328,7 +1330,8 @@ function manageRoomItem(actor, text) {
 
 function publishRoomItems(actorId){
  const actor=battle.actors.find(entry=>entry.id===actorId);
- if(actor)document.dispatchEvent(new CustomEvent('wayfarer:actor-items',{detail:{actorId,items:actor.items,currency:actor.currency,campRecovery:actor.campRecovery}}));
+ if(actor)document.dispatchEvent(new CustomEvent('wayfarer:actor-items',{detail:{actorId,items:actor.items,currency:actor.currency,
+  campRecovery:actor.campRecovery,loadout:actor.loadout,ac:armorClass(actor),handLight:activeHandLight(actor,battle)}}));
 }
 
 document.addEventListener("wayfarer:magic-item", event=>{
@@ -1339,12 +1342,80 @@ document.addEventListener("wayfarer:magic-item", event=>{
  });
 });
 
+async function waitForRoomWrite(connection,sameRoom) {
+  const deadline=Date.now()+4000;
+  while (sameRoom() && connection?.writing && Date.now()<deadline) {
+    await new Promise(resolve=>setTimeout(resolve,45));
+  }
+}
+
+export function roomEquipmentStatus(actorId) {
+  const current=table?.state?.battle ?? battle;
+  const actor=context?.game && current?.actors?.find(entry=>entry.id===actorId);
+  const round=actor ? current.round : 0;
+  return {
+    equipmentRound:round,
+    equipmentTurn:!round || canTakeTurn(current,actor),
+    equipmentChangeUsed:equipmentChangedThisRound(current ?? {},actor),
+  };
+}
+
+document.addEventListener("wayfarer:equipment-change",async event=>{
+  const {actorId,slot,key,index,grip}=event.detail ?? {};
+  if (!context?.game || !actorId) return;
+  const connection=table, sceneKey=map.key;
+  const sameRoom=()=>context?.game && table===connection && map?.key===sceneKey;
+  const actor=()=>battle.actors.find(entry=>entry.id===actorId);
+  if (!actor() || !canControl(actor())) {
+    document.dispatchEvent(new CustomEvent('wayfarer:room-actor-changed',{detail:{
+      ok:false,message:'Only this character’s player can change their equipment.',
+    }}));
+    return;
+  }
+  // A sheet opened just after a room or account update can race its final save.
+  await waitForRoomWrite(connection,sameRoom);
+  if (!sameRoom()) return;
+  if (connection?.writing) {
+    document.dispatchEvent(new CustomEvent('wayfarer:room-actor-changed',{detail:{
+      ok:false,message:'Wait for the current room action to save.',
+    }}));
+    return;
+  }
+  const fingerprint=current=>current && JSON.stringify([
+    current.items,current.loadout,battle.combatId,battle.round,equipmentChangedThisRound(battle,current),
+    battle.round ? turnBudgetStamp(battle,current) : null,
+  ]);
+  const before=fingerprint(actor());
+  const ok=await interact(()=>{
+    const current=actor();
+    requireControl(current);
+    const record=importedCharacter(current);
+    if (!current.equipmentRules && record) current.equipmentRules=legacyEquipment(enrichCharacter(record));
+    const candidate=current.items?.[index];
+    const item=key && (candidate && inventoryKey(candidate)===key ? candidate :
+      current.items?.find(entry=>inventoryKey(entry)===key));
+    if (key && !item) throw Error('That item is no longer in the backpack.');
+    changeActorEquipment(battle,current,{slot,item,grip});
+    status=battle.log.at(-1);
+    if (selectedActor()?.id===actorId) resetActionSelection();
+  },{cosmetic:true,retryMove:()=>sameRoom() && canControl(actor()) && fingerprint(actor())===before});
+  if (!sameRoom()) return;
+  const fresh=actor();
+  if (ok && fresh) reconcileActorEconomy(fresh);
+  document.dispatchEvent(new CustomEvent('wayfarer:room-actor-changed',{detail:{
+    ok:Boolean(ok),message:status || 'Try again in a moment.',
+    actor:fresh && structuredClone({...fresh,ac:armorClass(fresh),equipmentBaseAC:fresh.ac,
+      tokenImage:partyTokenImage(fresh),tokenSession:table?.id,sharedSheet:battle.sheets?.[actorId]}),
+  }}));
+});
+
 document.addEventListener("wayfarer:character-sheet-updated", (event) => {
-  if (!event.detail?.characterId || !context?.game || !reconcileCharacterSheets({dryRun:true})) return;
+  // Inventory and other economy edits must sync even when combat stats did not change.
+  if (!event.detail?.characterId || !context?.game) return;
   if (table) {
     economySyncAttempt = "";
     scheduleEconomySync(table);
-  } else {
+  } else if (reconcileCharacterSheets({dryRun:true}) || reconcileControlledEconomy({dryRun:true})) {
     void interact(() => {});
   }
 });
@@ -1355,6 +1426,80 @@ document.addEventListener("wayfarer:room-vitals", (event) => {
   const actor = context?.game && battle.actors.find((entry) => entry.id === actorId);
   if (!actor || actor.side !== "party" || !canControl(actor)) return;
   void interact(() => { applyRoomVitals(actor, { hp, tempHp, slots }); });
+});
+
+function canEditRoomInventory(actor) {
+  return Boolean(actor && actor.side === "party" && (canControl(actor) || !table || table.role === "dm"));
+}
+
+// Inventory / coin edits from the in-room sheet land on the live token immediately.
+document.addEventListener("wayfarer:room-inventory", (event) => {
+  const { actorId, items, currency } = event?.detail ?? {};
+  const actor = context?.game && battle.actors.find((entry) => entry.id === actorId);
+  if (!actor || !canEditRoomInventory(actor)) {
+    document.dispatchEvent(new CustomEvent("wayfarer:room-actor-changed", {
+      detail: { ok: false, message: "Only this character’s player (or the host) can change their inventory." },
+    }));
+    return;
+  }
+  void interact(() => {
+    const current = battle.actors.find((entry) => entry.id === actorId);
+    applyRoomInventory(current, { items, currency });
+    log(battle, current.name + " updates their inventory.");
+    status = battle.log.at(-1);
+  }).then((ok) => {
+    if (ok) publishRoomItems(actorId);
+    const fresh = battle.actors.find((entry) => entry.id === actorId);
+    document.dispatchEvent(new CustomEvent("wayfarer:room-actor-changed", {
+      detail: {
+        ok: Boolean(ok),
+        message: ok ? (battle.log.at(-1) ?? status) : status || "Try again in a moment.",
+        actor: fresh && structuredClone({
+          ...fresh, tokenImage: partyTokenImage(fresh), tokenSession: table?.id, ac: armorClass(fresh), equipmentBaseAC:fresh.ac,
+          sharedSheet: table ? battle.sheets?.[actorId] : undefined,
+        }),
+      },
+    }));
+  });
+});
+
+document.addEventListener("wayfarer:manage-light", async (event) => {
+  const { actorId, action } = event?.detail ?? {};
+  const actor = context?.game && battle.actors.find((entry) => entry.id === actorId);
+  if (!actor || !canControl(actor)) {
+    document.dispatchEvent(new CustomEvent("wayfarer:room-actor-changed", {
+      detail: { ok: false, message: "Only this character’s player can manage their light." },
+    }));
+    return;
+  }
+  const connection=table, sceneKey=map.key;
+  const sameRoom=()=>context?.game && table===connection && map?.key===sceneKey;
+  await waitForRoomWrite(connection,sameRoom);
+  if (!sameRoom()) return;
+  if (connection?.writing) {
+    document.dispatchEvent(new CustomEvent("wayfarer:room-actor-changed", {
+      detail: {ok:false,message:"Wait for the current room action to save."},
+    }));
+    return;
+  }
+  const ok=await interact(() => {
+    const current=battle.actors.find(entry=>entry.id===actorId);
+    requireControl(current);
+    changeHandLight(battle, map, current, action);
+    status = battle.log.at(-1);
+  });
+  if (!sameRoom()) return;
+  const fresh = battle.actors.find((entry) => entry.id === actorId);
+  document.dispatchEvent(new CustomEvent("wayfarer:room-actor-changed", {
+    detail: {
+      ok: Boolean(ok),
+      message: ok ? (battle.log.at(-1) ?? status) : status || "Try again in a moment.",
+      actor: fresh && structuredClone({
+        ...fresh, tokenImage: partyTokenImage(fresh), tokenSession: table?.id, ac: armorClass(fresh), equipmentBaseAC:fresh.ac,
+        sharedSheet: table ? battle.sheets?.[actorId] : undefined,
+      }),
+    },
+  }));
 });
 
 function partyTokenImage(actor) {
@@ -1768,7 +1913,8 @@ function paintBoard(fog = sampleBoardFog()) {
       visible:tacticalSight,visibleActors:tacticalEnemies(visible,tacticalSight),
     }) : [],
     wallEditor: wallEditor.active ? wallEditor : null,
-    showDoorHints: context.game,
+    showDoorHints: context.game && !artworkLoading,
+    doorPicking: category === "use-feature",
     // Hide 5etools room outlines while artwork is loading — show a loader instead of the schematic.
     footprint:tacticalAim?.footprint ?? footprint, committedFootprint:footprint, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
     markers: (() => {
@@ -2794,7 +2940,9 @@ function hotbarEntries(actor = selectedActor()) {
 
 function hotbarUtilities(actor) {
   const lit=activeHandLight(actor,battle);
-  const lights=sceneLighting(battle,map).mode!=='authored'?'':lit
+  // Torches and lanterns stay usable even on legacy-bright maps — lighting still consumes the item
+  // and carries into authored darkness. Vision only follows hand lights when the scene is authored.
+  const lights=lit
     ? actionButton('Set down '+lit.name,'manage-light',{id:'drop'})+actionButton('Extinguish','manage-light',{id:'extinguish'})
     : (canLightTorch(actor)?actionButton('Light torch','manage-light',{id:'torch'}):'')+
       (canLightLantern(actor)?actionButton('Light lantern','manage-light',{id:'lantern'}):'');
@@ -3774,6 +3922,9 @@ function redraw({ soft = false } = {}) {
   }
   const element = root();
   if (!element || !context) return;
+  if (context.game && document.querySelector('.game-sheet-dialog[open]')) {
+    document.dispatchEvent(new Event('wayfarer:equipment-round'));
+  }
   moveCache.clear();
   aimCache.clear();
   if (cursor?.movement) cursor.previewBattle=null;
@@ -4664,7 +4815,7 @@ function refreshPartyToken(actor, character, sheet = partyActor(character)) {
   syncClassResources(actor, sheet);
   if (actor.wildShape) return;
   actor.thundersmith=sheet.thundersmith ?? false;
-  for (const key of ["name", "ac", "speed", "darkvision", "initiative", "dex", "strength", "ability", "saves", "resist", "level", "attacks", "spells", "spellDC", "spellAttack", "spellAbility", "sheetUpdatedAt"]) {
+  for (const key of ["name", "ac", "speed", "darkvision", "initiative", "dex", "strength", "ability", "saves", "resist", "level", "attacks", "spells", "spellDC", "spellAttack", "spellAbility", "sheetUpdatedAt", "equipmentRules"]) {
     actor[key] = sheet[key];
   }
   if (actor.thundersmith) applyThundersmith(actor,actor.thundersmith);
@@ -5825,7 +5976,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
   if (connection !== table) return;
   if (succeeded && !cosmetic && context?.game) revealStory(storyBefore);
   if (connection) {
-    const next = floorTravel ?? tableState();
+    const next = compactRoomSnapshot(floorTravel ?? tableState());
     try {
       if (JSON.stringify(next) !== JSON.stringify(connection.state)) {
         const result = await writeSession(connection.id, connection.revision, next, controller, command);
@@ -5878,7 +6029,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
       onError?.(error, connection);
       applyTableState(connection, connection);
       if (!quietError) {
-        connection.online = false;
+        if (Number.isInteger(error.status)) connection.online = error.status > 0;
         status = error.message;
       }
     } finally {
@@ -6087,7 +6238,8 @@ function inspectActor(id) {
   const presented=displayedActor(actor);
   document.dispatchEvent(new CustomEvent("wayfarer:inspect",{
     detail:structuredClone({...presented,tokenImage:partyTokenImage(actor),tokenSession:table?.id,
-      ac:enemy ? undefined : armorClass(actor),
+      ac:enemy ? undefined : armorClass(actor),equipmentBaseAC:enemy ? undefined : actor.ac,
+      handLight:enemy ? undefined : activeHandLight(actor,battle),
       tacticalDetails:enemy ? [targetChance(id),...enemyDetails(presented)].filter(Boolean) : undefined,
       sharedSheet:table?battle.sheets?.[id]:undefined}),
   }));
@@ -7351,6 +7503,18 @@ document.addEventListener('pointermove', event => {
     return;
   }
   if (tool!=='move' || event.pointerType==='touch' || event.buttons) return;
+  if (tokenHover.hovered?.startsWith('door:') && ['move','interact'].includes(category)) {
+    clearTimeout(explorationPreview);
+    tacticalPoint=null;
+    if (cursor?.movement) {
+      cursor=null;
+      pathPreview=tacticalMove=null;
+      previewMessage='';
+      updateMovementPreviewMessage();
+      paintBoardPreview();
+    }
+    return;
+  }
   const {x,y}=gridPosition(map,event.target,event);
   if (tacticalPoint?.x===x && tacticalPoint.y===y) return;
   const measure=perfBegin('tacticalHover');
@@ -8563,9 +8727,10 @@ document.addEventListener('wayfarer:drop-items', async (event) => {
     return;
   }
   const ok = await interact(() => { dropItems(battle, battle.actors.find(entry => entry.id === actorId), bundle); status = battle.log.at(-1) ?? ''; }, { quietError: false });
+  if (ok) publishRoomItems(actorId);
   const fresh = battle.actors.find(entry => entry.id === actorId);
   document.dispatchEvent(new CustomEvent('wayfarer:room-actor-changed', {
-    detail: { ok: Boolean(ok), message: ok ? battle.log.at(-1) : status || 'Try again in a moment.', actor: fresh && structuredClone({ ...fresh, tokenImage: partyTokenImage(fresh), tokenSession: table?.id, ac: armorClass(fresh), sharedSheet: table ? battle.sheets?.[actorId] : undefined }) },
+    detail: { ok: Boolean(ok), message: ok ? battle.log.at(-1) : status || 'Try again in a moment.', actor: fresh && structuredClone({ ...fresh, tokenImage: partyTokenImage(fresh), tokenSession: table?.id, ac: armorClass(fresh), equipmentBaseAC:fresh.ac, sharedSheet: table ? battle.sheets?.[actorId] : undefined }) },
   }));
 });
 

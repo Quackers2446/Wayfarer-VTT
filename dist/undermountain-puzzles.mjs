@@ -1,6 +1,7 @@
 import {reactToFalling} from "./reactions.mjs";
 import {dungeonObjects as objects} from './adventure-library/wdmm/level-1-puzzles.mjs';
 import {DEMIPLANE_AREA,undermountainMap} from './adventure-library/wdmm/dungeon-level.mjs';
+import {matchesDungeonDoor} from './adventure-library/wdmm/level-1-doors.mjs';
 import {arcaneLanding} from './adventure-library/wdmm/arcane-landing.mjs';
 import {registerAdventureHandler,writeSceneFlag} from './adventure-triggers.mjs';
 import {adventurePropsFor,normalizedMapPoint,projectAdventureProp,propDiscovered,propDelta} from './adventure-projection.mjs';
@@ -504,11 +505,11 @@ function use(battle,map,{actor,action,random=scopedRollRandom()}) {
 }
 
 function doorOpened(battle,map,{actor,door,random=scopedRollRandom()}) {
-  if (door.id==='wdmm-skull-door' && !flag(battle,'skulls-spilled')) {
+  if (matchesDungeonDoor(door,'wdmm-skull-door') && !flag(battle,'skulls-spilled')) {
     set(battle,map,'skulls-spilled');
     return say(battle,'A jumble of skulls tumbles out of the open door and rattles across the floor.');
   }
-  if (door.id==='wdmm-manticore-doors' && !flag(battle,'heroes-rune')) {
+  if (matchesDungeonDoor(door,'wdmm-manticore-doors') && !flag(battle,'heroes-rune')) {
     set(battle,map,'heroes-rune');
     const choices=battle.actors.filter(entry=>occupies(entry) && !entry.dead && belongs(entry,map) &&
       area(map,entry)==='069' && doorDistanceFt(entry,door)<=60);

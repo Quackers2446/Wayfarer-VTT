@@ -1,4 +1,5 @@
 import {gearBonus} from "./magic-inventory.mjs";
+import {applyEquipmentChange,equippedAttacks,equipmentArmorClass,equipmentDefenses,equipmentDisadvantage,equipmentMonk,equipmentSlotNames,equipmentSpeedAdjustment,occupiedEquipmentHands,planEquipmentChange,slotItem} from "./equipment.mjs";
 import {activeHandLight} from './carried-light.mjs';
 import {darknessTouchesLight,lightingZoneActive,perceivedLight,sceneLighting,settleLightingZone} from './adventure-lighting.mjs';
 import {canProvokeKennel, noteKennelAttack} from './kennel-wolves.mjs';
@@ -495,6 +496,7 @@ export function startInitiative(battle, random = Math.random, participantIds = n
   // Delayed hazards are encounter state; never carry them into a new fight.
   battle.hazardTelegraphs = [];
   battle.combatId=crypto.randomUUID();
+  delete battle.equipmentChangeRounds;
   const readyIds=new Set(ready.map(actor=>actor.id));
   const ancientCompanions=ready.filter(actor=>readyIds.has(actor.loreholdOwner));
   const scores = ready.filter(actor=>!readyIds.has(actor.loreholdOwner)).map((actor) => {
@@ -655,6 +657,7 @@ export function endTurn(battle, random = Math.random, selected = currentActor(ba
     }
   }
   battle.round = 0;
+  delete battle.equipmentChangeRounds;
   battle.order = [];
   battle.hazardTelegraphs = [];
   log(battle, "Initiative ended.");
@@ -667,6 +670,7 @@ export function endInitiative(battle) {
   if (battle.movement) error("Resolve the opportunity attack first.");
   battle.order = [];
   battle.round = 0;
+  delete battle.equipmentChangeRounds;
   battle.turn = 0;
   battle.hazardTelegraphs = [];
   delete battle.earlyMovement;delete battle.sharedTurns;delete battle.sharedEnded;
@@ -705,13 +709,54 @@ export function speedOf(actor) {
   // Kennel wolves stay fixed while tethered to the rock.
   if (actor?.chained) return 0;
   if (mods.incapacitated || mods.speedZero || actor.steadyAim) return 0;
-  let speed = Math.max(0, actor.speed+(actor.bladesong ? 10 : 0)-(actor.slowedBy ? 10 : 0)+mods.speedBonus);
+  let speed = Math.max(0, actor.speed+equipmentSpeedAdjustment(actor)+(actor.bladesong ? 10 : 0)-(actor.slowedBy ? 10 : 0)+mods.speedBonus);
   if (mods.speedMultiplier !== 1) speed = Math.floor(speed*mods.speedMultiplier/5)*5;
   return speed*(actor.carrying || actor.dragging ? .5 : 1);
 }
 export function armorClass(actor) {
   const mods = modsOf(actor);
-  return Math.max(actor.ac,mods.acBase)+(actor.bladesong ? Math.max(1,actor.ability.int ?? 0) : 0)+(awakenedAstral(actor) ? 2 : 0)+mods.acBonus+gearBonus(actor,"ac");
+  return Math.max(equipmentArmorClass(actor) ?? actor.ac,mods.acBase)+(actor.bladesong ? Math.max(1,actor.ability.int ?? 0) : 0)+(awakenedAstral(actor) ? 2 : 0)+mods.acBonus+gearBonus(actor,"ac");
+}
+
+export function equipmentChangedThisRound(battle,actor) {
+  return Boolean(battle.round && actor && battle.equipmentChangeRounds?.[actor.id]===battle.round);
+}
+
+export function changeActorEquipment(battle,actor,request) {
+  if (!actorIsUp(actor) || incapacitated(actor) || handsOccupied(actor)) error("Choose a conscious character with free hands.");
+  if (battle.movement || battle.classReaction) error("Resolve the pending reaction first.");
+  if (equipmentChangedThisRound(battle,actor)) error("You’ve already changed equipment this round.");
+  const change=planEquipmentChange(actor,request);
+  const previousArmor=change.slot==='armor' && equipmentDefenses(actor).armor;
+  if (change.grip ? change.grip===(actor.loadout?.grip ?? 'one') :
+    request.item ? request.item===change.previous : !change.previous && !change.oldRule && !previousArmor) {
+    error("That equipment is already set.");
+  }
+  if (activeHandLight(actor,battle) && occupiedEquipmentHands({...actor,items:change.items,loadout:change.loadout})===2) {
+    error("Set down the light to use that equipment.");
+  }
+  if (battle.round) {
+    assertTurn(battle,actor);
+    const turn=turnView(battle,actor);
+    const worn=change.slot==='armor' || [change.info?.kind,change.oldRule?.kind].some(kind=>kind && kind!=='weapon');
+    if (worn) {
+      if (turn.action) error("Changing worn gear requires an available action.");
+      turn.action='equipment';
+    }
+  }
+  applyEquipmentChange(actor,change);
+  if (battle.round) (battle.equipmentChangeRounds ??= {})[actor.id]=battle.round;
+  if (!battle.round && change.slot==='armor') {
+    const don={light:60,medium:300,heavy:600}, doff={light:60,medium:60,heavy:300};
+    const seconds=(don[change.info?.category] ?? 0)+(doff[change.oldRule?.category] ?? 0);
+    if (seconds) advanceTime(battle,seconds);
+  }
+  const {armorRule,shield:equippedShield}=equipmentDefenses(actor);
+  if (actor.bladesong && (equippedShield || ['medium','heavy'].includes(armorRule?.category))) delete actor.bladesong;
+  if (change.grip) log(battle,actor.name+' holds '+change.item.name+' in '+(change.grip==='two' ? 'both hands.' : 'one hand.'));
+  else if (change.item) log(battle,actor.name+' equips '+change.item.name+'.');
+  else log(battle,actor.name+' clears the '+equipmentSlotNames[change.slot].toLowerCase()+' slot.');
+  return change;
 }
 function movementTurn(battle, actor) {
   if (!canTakeTurn(battle, actor)) return null;
@@ -1035,7 +1080,7 @@ export const charmedBy = (actor,target) => Boolean(target && actor.conditions?.s
   effect.name === "Charmed" && effect.source === target.id));
 
 function reactionWeapons(actor) {
-  return actor.attacks.filter((attack) => !attack.normalRange && Number.isFinite(attack.bonus) && Boolean(diceTerms(attack.damage)));
+  return equippedAttacks(actor).filter((attack) => !attack.normalRange && Number.isFinite(attack.bonus) && Boolean(diceTerms(attack.damage)));
 }
 
 export function threatensOpportunity(battle, mover, foe, from, to, map) {
@@ -1749,7 +1794,7 @@ export function savingThrowProfile(actor, ability, {battle,extra=0,advantage=fal
   bonus += (mods.saveBonus[ability] ?? 0)+gearBonus(actor,"saves");
   const aura = protectionBonus(battle,actor);
   return {bonus:bonus+extra+aura,aura,advantage:advantage || Boolean(mode.advantage),
-    disadvantage:disadvantage || Boolean(mode.disadvantage)};
+    disadvantage:disadvantage || Boolean(mode.disadvantage) || equipmentDisadvantage(actor,ability)};
 }
 
 export function savingThrow(actor,ability,{random=Math.random,dc,map,damaging=false,...options}={}) {
@@ -1961,6 +2006,7 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   if (attacker.id === target.id) error("Choose a different target.");
   if (charmedBy(attacker,target)) error("This character is charmed by the target.");
   if (handsOccupied(attacker)) error("Dragging occupies your hands. Weapon attacks need a free hand — Drop the creature first.");
+  if (weapon.equipmentId && slotItem(attacker,weapon.equipmentSlot)?.instanceId!==weapon.equipmentId) error("That weapon is no longer equipped.");
   if (!attacker.wildShape && attacker.items?.some(item=>item.curseBound && item.quantity>0) &&
       (weaponProperties(weapon).twoHanded || options.thrown && weapon.name==='Glowing longsword')) {
     error("The cursed longsword occupies one hand.");
@@ -1981,7 +2027,7 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
       if(battle.bonusUsed) error("This token has used its bonus action.");
     } else {
       if (!weapon.unarmed) error("Choose an unarmed strike.");
-      if (!battle.flurry && (!attacker.classRules?.unarmoredMonk || !battle.martialAttack)) error("Use the Attack action with a monk weapon first.");
+      if (!battle.flurry && (!equipmentMonk(attacker) || !battle.martialAttack)) error("Use the Attack action with a monk weapon first.");
     }
     if (!battle.flurry && battle.bonusUsed) error("This token has used its bonus action.");
   } else if (!opening && !loreholdStrike) {
@@ -2034,7 +2080,7 @@ function resolveWeaponRoll(battle, attacker, target, weapon, options, random) {
   }
   spendStormAttack(attacker,weapon);
   if (weapon.stormLoud && !silenceBetween(battle,attacker,attacker)) log(battle,weapon.name+" booms audibly within 300 ft.");
-  if(attacker.classRules?.unarmoredMonk && (weapon.monkWeapon || weapon.unarmed)) {
+  if(equipmentMonk(attacker) && (weapon.monkWeapon || weapon.unarmed)) {
     const dice=diceTerms(weapon.damage)?.filter(term=>term.faces);
     if(dice?.length===1 && dice[0].count===1 && dice[0].sign===1 && attacker.classRules.martialDie>dice[0].faces) {
       weapon={...weapon,damage:weapon.damage.replace(/\d*d\d+/i,'1d'+attacker.classRules.martialDie)};
@@ -2085,7 +2131,8 @@ export function weaponAttackProfile(battle,attacker,target,weapon,options={}) {
   // Reckless Attack: advantage on this turn's Strength melee weapon attacks (not reactions).
   const recklessMark = recklessEntry(attacker);
   if (recklessMark?.round === battle.round && !options.reaction && !ranged && usesStrength(attacker,weapon)) mode.advantage = true;
-  mode.disadvantage ||= ranged && distance > weapon.normalRange;
+  mode.disadvantage ||= ranged && distance > weapon.normalRange ||
+    !weapon.spellAttack && weapon.attackAbility!=='spell' && equipmentDisadvantage(attacker,usesStrength(attacker,weapon) ? 'str' : 'dex');
   // Archery applies to ranged weapons, not to thrown melee weapons used at range.
   const attackBonus = weapon.bonus + (weapon.rangedWeapon && !weapon.archeryIncluded && hasFeature(attacker,"Archery") ? 2 : 0);
   return {mode,bonus:attackBonus};
@@ -2438,6 +2485,7 @@ function castingPool(caster,slotLevel,slotPool) {
 export function checkCast(battle,caster,level,slotLevel,timing,usage,slotPool,{falling=false}={}) {
   if (!actorIsUp(caster)) error("This token cannot cast at 0 hit points.");
   if (incapacitated(caster)) error("This character is incapacitated.");
+  if (!usage?.itemPower && equipmentDisadvantage(caster,'cast')) error("You can’t cast spells in armor or a shield you aren’t trained to use.");
   if (isRaging(caster) && !usage?.itemPower) error("A raging character cannot cast spells or concentrate on them.");
   if (!occupies(caster)) error("Place the caster on the grid first.");
   if (battle.round) {

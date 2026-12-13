@@ -1,11 +1,45 @@
-import {normalizedMapPoint} from './adventure-projection.mjs';
+import {adventurePropsFor,normalizedMapPoint,projectAdventureProp} from './adventure-projection.mjs';
 import {validEncounterDraft} from './adventure-schema.mjs';
 import {segKey} from './map-walls.mjs';
+import {cleanPoint,moveVertex,samePoint,segmentEnds} from './wall-geometry.mjs';
 
 export function sceneDraft(map,wallData) {
   const draft=wallData.encounterDraft;
-  return draft?.scene===map.key && draft.module===map.module ? draft :
+  return draft && draft.scene===map.key && draft.module===map.module ? draft :
     {version:1,module:map.module,scene:map.key,candidates:[]};
+}
+
+export function encounterWallPins(map,wallData) {
+  const pins=new Map();
+  const props=[...adventurePropsFor(map,wallData),...sceneDraft(map,wallData).candidates.filter(prop=>!prop.placement.verified)];
+  for (const prop of props) {
+    if (prop.placement.kind!=='wall') continue;
+    const wall=projectAdventureProp(prop,map,wallData)?.wall;
+    if (wall && !pins.has(wall)) pins.set(wall,prop);
+  }
+  return pins;
+}
+
+export function moveEncounterVertex(map,wallData,from,to) {
+  const next=structuredClone(wallData);
+  const candidates=next.encounterDraft?.candidates;
+  const movedPins=[];
+  for (const [wall,prop] of encounterWallPins(map,wallData)) {
+    const ends=segmentEnds(wall);
+    if (!ends.some(end=>samePoint(end,from))) continue;
+    const [a,b]=ends.map(end=>samePoint(end,from) ? cleanPoint(to) : end);
+    // A secret door needs two distinct endpoints.
+    if (samePoint(a,b)) return wallData;
+    movedPins.push(prop.id);
+    next.walls[wallData.walls.indexOf(wall)].adventurePropId=prop.id;
+    const candidate=candidates?.find(entry=>entry.id===prop.id);
+    if (candidate) {
+      candidate.placement.from=normalizedMapPoint(map,a.x,a.y);
+      candidate.placement.to=normalizedMapPoint(map,b.x,b.y);
+    }
+  }
+  moveVertex(next,from,to);
+  return movedPins.every(id=>next.walls.some(wall=>wall.adventurePropId===id)) ? next : wallData;
 }
 
 function secretDoorRules(form,old) {
@@ -50,11 +84,13 @@ export function editEncounterPin(map,wallData,{kind,point,segment,index,bucket,i
     const from=normalizedMapPoint(map,segment.x1,segment.y1),to=normalizedMapPoint(map,segment.x2,segment.y2);
     const base={x1:segment.x1,y1:segment.y1,x2:segment.x2,y2:segment.y2};
     const atSamePin=candidate=>candidate.placement.kind==='wall' &&
-      (JSON.stringify(candidate.placement.from)===JSON.stringify(from) && JSON.stringify(candidate.placement.to)===JSON.stringify(to) ||
+      (candidate.id===segment.adventurePropId ||
+      JSON.stringify(candidate.placement.from)===JSON.stringify(from) && JSON.stringify(candidate.placement.to)===JSON.stringify(to) ||
       JSON.stringify(candidate.placement.from)===JSON.stringify(to) && JSON.stringify(candidate.placement.to)===JSON.stringify(from));
     draft.candidates=draft.candidates.filter(candidate=>candidate.id!==id && !atSamePin(candidate));
     next[bucket].splice(index,1);
-    const result=kind==='door' ? {...base,id,state:'closed',label:'Door'} : base;
+    const result=kind==='door' ? {...base,id,state:'closed',label:'Door'} :
+      kind==='secretDoor' ? {...base,adventurePropId:id} : base;
     const dest=kind==='door' ? 'doors' : 'walls';
     next[dest] ??= [];
     if (!next[dest].some(entry=>segKey(entry)===segKey(base))) next[dest].push(result);

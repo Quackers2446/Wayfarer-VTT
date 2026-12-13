@@ -2,6 +2,7 @@
 // cannot both spend the same balance. Inventory math matches the client shop ledger.
 import {copperBalance,spendCopper} from './coin-purse.mjs';
 import {shopOffers} from './shop-stock.mjs';
+import {cleanLoadout} from './loadout-state.mjs';
 
 const offerById = new Map(shopOffers.map(offer => [offer.id,offer]));
 const aliases = new Map([
@@ -54,6 +55,7 @@ export function tradeEconomy(economy, {kind,offerId,key,quantity}, receiptId) {
   if (!offer || itemQuantity(item) < quantity) throw Error('You don’t have that quantity available to sell.');
   item.quantity = itemQuantity(item) - quantity;
   economy.items = economy.items.filter(entry => entry !== item || item.quantity > 0);
+  if (economy.loadout) economy.loadout=cleanLoadout(economy.loadout,economy.items);
   const proceeds = offer.sell * quantity;
   const cp = (Number(economy.currency.cp) || 0) + proceeds;
   economy.currency.gp = (Number(economy.currency.gp) || 0) + Math.floor(cp / 100);
@@ -62,10 +64,13 @@ export function tradeEconomy(economy, {kind,offerId,key,quantity}, receiptId) {
 }
 
 function snapshot(source) {
+  const items=structuredClone(Array.isArray(source?.items) ? source.items : []);
+  const loadout=cleanLoadout(source?.loadout,items);
   return {
-    items: structuredClone(Array.isArray(source?.items) ? source.items : []),
+    items,
     currency: Object.fromEntries(Object.entries(source?.currency ?? {}).filter(([,value]) => Number.isFinite(Number(value))).map(([unit,value]) => [unit,Number(value)])),
     xp: Number(source?.sheetEdits?.xp ?? source?.xp) || 0,
+    ...(loadout ? {loadout} : {}),
   };
 }
 

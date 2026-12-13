@@ -1,12 +1,12 @@
-// Map 1 door symbols, in canonical five-foot cells.
+// Map 1 door symbols in canonical five-foot cells, registered against the player artwork.
 export const laterSecretDoors = [
   {id:'acid-east',name:'Acid dome’s east door',from:[82,42],to:[82,44]},
-  {id:'grick-west',name:'West watch-post panel',from:[88,134],to:[90,134]},
-  {id:'grick-east',name:'East watch-post panel',from:[106,134],to:[108,134]},
+  {id:'grick-west',name:'West watch-post panel',from:[88,133],to:[90,133],previousRow:134},
+  {id:'grick-east',name:'East watch-post panel',from:[106,133],to:[108,133],previousRow:134},
   {id:'elemental-secret',name:'Guard room panel',from:[130,121],to:[130,123]},
   {id:'delvers-secret',name:'Panel behind the dwarf',from:[130,127],to:[130,129],obviousFrom:'east'},
   {id:'inverted-throne-door',name:'Northeast stone panel',from:[128,145],to:[130,145]},
-  {id:'map-room-secret',name:'Map Room’s south door',from:[88,174],to:[90,174]},
+  {id:'map-room-secret',name:'Map Room’s south door',from:[88,173],to:[90,173],previousRow:174},
   {id:'king-secret',name:'King’s Hall west door',from:[86,189],to:[86,191],obviousFrom:'west'},
 ].map(door=>({discoveryDC:15,text:'A fine seam outlines a hinged stone panel.',...door}));
 
@@ -38,6 +38,33 @@ export const laterDoors = [
   ['mimic-east','Stone door',117,176,117,178],
   ['stirge-door','Stone door',121,194,121,196],
 ].map(([key,label,x1,y1,x2,y2])=>({id:'wdmm-'+key,label,x1,y1,x2,y2,state:'closed'}));
+
+const schematicById=new Map(laterDoors.map(door=>[door.id,door]));
+const schematicDoorFields=new Set(['id','label','x1','y1','x2','y2','state']);
+
+export function isSchematicDoor(door) {
+  const schematic=schematicById.get(door.id);
+  if (!schematic || door.label!==schematic.label || !['open','closed'].includes(door.state) ||
+      Object.keys(door).some(key=>!schematicDoorFields.has(key))) return false;
+  return ['x1','y1','x2','y2'].every(key=>door[key]===schematic[key]) ||
+    door.x1===schematic.x2 && door.y1===schematic.y2 && door.x2===schematic.x1 && door.y2===schematic.y1;
+}
+
+// A traced doorway can be split into leaves or shifted from the schematic.
+export function matchesDungeonDoor(door,id) {
+  if (door.id===id) return true;
+  const schematic=schematicById.get(id);
+  if (!schematic || door.state==='window' || door.state==='secret') return false;
+  const vertical=schematic.x1===schematic.x2;
+  const [across1,across2,along1,along2,edge,start,end]=vertical ?
+    [door.x1,door.x2,door.y1,door.y2,schematic.x1,schematic.y1,schematic.y2] :
+    [door.y1,door.y2,door.x1,door.x2,schematic.y1,schematic.x1,schematic.x2];
+  const length=Math.abs(along2-along1);
+  if (length===0 || Math.abs(across1-across2)>.25*length ||
+      Math.max(Math.abs(across1-edge),Math.abs(across2-edge))>1.25) return false;
+  const overlap=Math.min(end,Math.max(along1,along2))-Math.max(start,Math.min(along1,along2));
+  return overlap>=Math.min(1,length*.75);
+}
 
 export function secretDoorSegments(doors) {
   return doors.map(({from:[x1,y1],to:[x2,y2]})=>({x1,y1,x2,y2}));

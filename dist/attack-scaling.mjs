@@ -1,5 +1,6 @@
 import {matchSpell, ruleKey} from "./rules-library.mjs";
 import {catalogWeapon, monkWeapon, weaponProperties} from "./weapon-properties.mjs";
+import {equipmentMonk} from "./equipment.mjs";
 
 export function abilityModifiers(character) {
   return Object.fromEntries((character.abilities ?? []).map(({abbr,score,modifier}) =>
@@ -106,7 +107,7 @@ export function scaleAttack(attack, original, current) {
 // Older room tokens carry resolved totals. Correct an identifiable Strength-based
 // Monk weapon when loading its action or rolling it, even without the source sheet.
 export function martialArtsWeapon(actor,weapon) {
-  if (!actor.classRules?.unarmoredMonk || weapon.attackAbility && weapon.attackAbility !== "auto" ||
+  if (!equipmentMonk(actor) || weapon.attackAbility && weapon.attackAbility !== "auto" ||
       weapon.bonusOverride || weapon.damageOverride || weapon.spellAttack ||
       !(weapon.monkWeapon || monkWeapon(weapon,undefined,actor.classRules.dedicatedWeapon))) return weapon;
   const context = {modifiers:actor.ability ?? {},proficiency:actor.proficiency,monk:true,

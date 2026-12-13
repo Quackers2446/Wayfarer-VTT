@@ -1,4 +1,5 @@
 import {registerAdventureHandler,writeSceneFlag} from './adventure-triggers.mjs';
+import {matchesDungeonDoor} from './adventure-library/wdmm/level-1-doors.mjs';
 import {setAuthoredPropState} from './adventure-props.mjs';
 import {actorIsUp,canSee,canStand,condition,distanceFt,incapacitated,joinInitiative,log,occupies,placeToken,
   removeCondition} from './combat.mjs';
@@ -288,8 +289,9 @@ function combatEnd(battle,map) {
 }
 
 function doorOpened(battle,map,{actor,door,random=scopedRollRandom()}) {
-  if (!actor || !['wdmm-elemental-west','wdmm-elemental-east','adventure:elemental-secret'].includes(door.id) ||
-      doorDistanceFt(actor,door)>10) return;
+  if (!actor || doorDistanceFt(actor,door)>10) return;
+  if (door.id!=='adventure:elemental-secret' &&
+      !['wdmm-elemental-west','wdmm-elemental-east'].some(id=>matchesDungeonDoor(door,id))) return;
   const elemental=battle.actors.find(entry=>entry.origin==='0b1' && entry.statName==='Air Elemental' && present(entry,map));
   if (!elemental) return;
   if (!battle.flags?.[elementalAlert]) {

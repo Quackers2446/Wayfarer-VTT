@@ -653,7 +653,7 @@ function drawCarriedLight(c,map,battle,actor,light,fog,mask) {
   c.restore();
 }
 
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, doorPicking = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -896,13 +896,15 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   }
   const transients=tacticalOverlay?.frame(tacticalSight);
   drawAllyAims(c,map,transients?.ghosts,tokens);
-  if (path?.length || cursor?.movement && !hovered && !overToken) {
+  const hoveredDoor=typeof hovered==="string" && hovered.startsWith("door:") ? hovered.slice(5) : null;
+  if (!hoveredDoor && (path?.length || cursor?.movement && !hovered && !overToken)) {
     const hoveringFeature = typeof hovered === "string" && hovered.startsWith("feature:");
     drawMovement(c, map, cursor, path, scale, fog, !hoveringFeature);
   }
-  drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog);
+  if (!hoveredDoor) drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog);
   if (showDoorHints && !wallEditor && !showWalls) {
-    drawVisibleDoorHints(c,map,battle,fog,scale,{left,top,right:left+width,bottom:top+height});
+    drawVisibleDoorHints(c,map,battle,fog,scale,{left,top,right:left+width,bottom:top+height},
+      {artwork:Boolean(art),picking:doorPicking,hoveredDoor});
   }
   const highlight=actor=>actor.id===selected?'#ffe7a6':actor.id===target?'#ffb6a6':actor.id===hovered?'#fff7dc':'';
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.
@@ -920,12 +922,6 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.font='600 '+map.size*.18+'px system-ui';c.textAlign='center';c.textBaseline='bottom';
     const width=c.measureText(label.text).width+map.size*.16;
     c.fillStyle='#122b23ed';c.fillRect(x-width/2,top-map.size*.24,width,map.size*.29);c.fillStyle='#f5e7c6';c.fillText(label.text,x,top);
-  }
-
-  // Door Use-style hover lives on the live overlay so it never bakes into the artwork cache.
-  if (typeof hovered === "string" && hovered.startsWith("door:")) {
-    const door = getWallData(map, battle)?.doors?.find((entry) => entry.id === hovered.slice(5));
-    if (door) drawDoorInteractHighlight(c,map,door,fog?.visible);
   }
 
   if (cursor) {
@@ -1096,16 +1092,20 @@ function appendDoorSpans(c,[x1,y1,x2,y2],spans) {
   }
 }
 
-export function drawVisibleDoorHints(c,map,battle,fog,scale,viewBounds) {
-  if (fog && !fog.visible) return;
+export function drawVisibleDoorHints(c,map,battle,fog,scale,viewBounds,{artwork=false,picking=false,hoveredDoor=null}={}) {
+  if (fog && !fog.visible || artwork && !picking && !hoveredDoor) return;
   const closed=[],open=[];
   for (const door of getWallData(map,battle)?.doors ?? []) {
-    if (door.state==="secret" || door.state==="window") continue;
+    const hovered=door.id===hoveredDoor;
+    if (door.state==="window" || door.state==="secret" && !hovered) continue;
+    if (artwork && !picking && !hovered) continue;
     const points=doorEndpoints(map,door), [x1,y1,x2,y2]=points;
     if (viewBounds && (Math.max(x1,x2)<viewBounds.left || Math.min(x1,x2)>viewBounds.right ||
         Math.max(y1,y2)<viewBounds.top || Math.min(y1,y2)>viewBounds.bottom)) continue;
     const spans=visibleDoorSpans(door,fog?.visible);
-    if (spans.length) (door.state==="open" ? open : closed).push({points,spans});
+    if (!spans.length) continue;
+    if (artwork || hovered) drawDoorCue(c,points,spans,map.size,scale,hovered);
+    if (!artwork && door.state!=="secret") (door.state==="open" ? open : closed).push({points,spans});
   }
   if (!closed.length && !open.length) return;
   const edgeWidth=Math.max(1.4/scale,map.size*.06);
@@ -1126,19 +1126,28 @@ export function drawVisibleDoorHints(c,map,battle,fog,scale,viewBounds) {
   c.restore();
 }
 
-/** Use-style interact glow along a door leaf (play hover / Use aiming). */
-export function drawDoorInteractHighlight(c,map,door,sight) {
-  const spans=visibleDoorSpans(door,sight);
-  if (!spans.length) return;
+// Put the interaction marks beside the visible portion of the doorway.
+function drawDoorCue(c,[x1,y1,x2,y2],spans,size,scale,hovered) {
+  const dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy);
+  if (!length) return;
+  const [from,to]=spans.reduce((longest,span)=>span[1]-span[0]>longest[1]-longest[0] ? span : longest);
+  const middle=(from+to)/2;
+  const gap=Math.max(size*.22,5/scale),half=Math.min(size*.10,4/scale,(to-from)*length/2);
+  const ux=dx/length,uy=dy/length;
   c.save();
-  c.lineCap = "round";
+  c.lineCap="round";
+  c.setLineDash([]);
   c.beginPath();
-  appendDoorSpans(c,doorEndpoints(map,door),spans);
-  c.strokeStyle = "#ffe7a688";
-  c.lineWidth = Math.max(3, map.size * 0.12);
+  for (const offset of [-gap,gap]) {
+    const x=x1+dx*middle-uy*offset,y=y1+dy*middle+ux*offset;
+    c.moveTo(x-ux*half,y-uy*half);
+    c.lineTo(x+ux*half,y+uy*half);
+  }
+  c.strokeStyle="#211a13b0";
+  c.lineWidth=3/scale;
   c.stroke();
-  c.strokeStyle = "#fff3c8";
-  c.lineWidth = Math.max(1.5, map.size * 0.055);
+  c.strokeStyle=hovered ? "#fff0c9" : "#dec8a5c4";
+  c.lineWidth=1.25/scale;
   c.stroke();
   c.restore();
 }

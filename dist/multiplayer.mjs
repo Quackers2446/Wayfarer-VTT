@@ -1,4 +1,5 @@
 import {profilePortrait} from "./profile-photo.mjs";
+import {compactRoomSnapshot} from "./room-state.mjs";
 import {defaultSpawn, spawnMarkers} from "./spawn-points.mjs";
 import {escape} from "./format.mjs";
 import {perfBytes, perfCount, perfEnabled, perfSample} from "./perf.mjs";
@@ -72,7 +73,7 @@ export function createSession(map, state, artwork, tokens, controller, expeditio
   const options = hubOptions && typeof hubOptions === "object" ? hubOptions : { testHub: Boolean(hubOptions) };
   const payload = JSON.stringify({
     map,
-    state,
+    state:compactRoomSnapshot(state),
     controller,
     expeditionId,
     testHub: Boolean(options.testHub),
@@ -99,6 +100,7 @@ export const deleteRoom=(id,revision)=>request(`${api}/${id}`,{method:'DELETE',h
 export const readSession = (id, after) => request(`${api}/${id}${after == null ? "" : "?after=" + after}`);
 
 export function writeSession(id, revision, state, controller, command) {
+  state=compactRoomSnapshot(state);
   const body = JSON.stringify(command
     ? {revision,state,controller,command:{id:command.id,createdAt:command.createdAt,intent:command.intent}}
     : {revision,state,controller});

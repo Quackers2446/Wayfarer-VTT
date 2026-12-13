@@ -6,6 +6,7 @@ import {
   recordDamage, removeCondition, rollDice, rollStrike, savingThrow,
 } from "./combat.mjs";
 import {afflictionKind} from "./conditions.mjs";
+import {wearsHeavyArmor} from "./equipment.mjs";
 import {sameParty} from "./parties.mjs";
 import {captureImpact, recordAction} from "./action-events.mjs";
 import {
@@ -107,7 +108,7 @@ export function abilityReason(actor,battle,definition,map) {
   switch (definition.id) {
     case "rage":
       if (isRaging(actor)) return "Already raging.";
-      if (actor.classRules?.heavyArmor) return "Rage cannot be used while wearing heavy armor.";
+      if (wearsHeavyArmor(actor)) return "Rage cannot be used while wearing heavy armor.";
       return "";
     case "end-rage": return isRaging(actor) ? "" : "Not raging.";
     case "reckless":

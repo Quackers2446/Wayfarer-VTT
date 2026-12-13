@@ -17,7 +17,9 @@ def build_rules(source):
         spells = []
         for filename in index.values():
             for spell in json.loads(archive.read(root + "spells/" + filename)).get("spell", []):
-                metadata = select(spell, "name source level school time range components duration alias")
+                metadata = select(spell, "name source level school time range components duration alias areaTags damageInflict spellAttack savingThrow")
+                if "HL" in spell.get("miscTags", []):
+                    metadata["miscTags"] = ["HL"]
                 metadata["edition"] = "2024" if spell.get("source") == "XPHB" or spell.get("edition") == "one" else "2014"
                 if spell.get("srd") or spell.get("srd52"):
                     # Use the SRD name where the rules publish the spell under a different name.

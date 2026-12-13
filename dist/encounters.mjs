@@ -7,6 +7,7 @@ import {catalogWeapon,monkWeapon,weaponProperties} from './weapon-properties.mjs
 import {cellAt, cellCenter, gridGeometry, legacyGeometry, sourceGrid, validGeometry} from "./map-grid.mjs";
 import {diceTerms, makeActor, modifier} from "./combat.mjs";
 import {enrichCharacter} from "./character-rules.mjs";
+import {legacyEquipment} from "./equipment.mjs";
 import {economyOf, healingItems} from "./character-sync.mjs";
 import {bestiaryTokenPath, matchSpell, matchWeapon, monsterRecord, readArchive, ruleKey, spellByKey, spellKey} from "./rules-library.mjs";
 import {undermountainMap,WDMM_REFERENCE_MAP} from "./adventure-library/wdmm/dungeon-level.mjs";
@@ -311,14 +312,17 @@ export function partyActor(record) {
     const ability = Math.max(scores.str ?? 0,scores.dex ?? 0);
     const damage = "1d"+character.classRules.martialDie+(ability >= 0 ? "+" : "")+ability;
     if (!attacks.some((attack) => /^unarmed strike$/i.test(attack.name))) attacks.push({
-      name:"Unarmed Strike",bonus:ability+character.proficiency,damage,type:"bludgeoning",reach:5,unarmed:true,monkWeapon:true,
+      name:"Unarmed Strike",bonus:ability+character.proficiency,damage,type:"bludgeoning",reach:5,unarmed:true,monkWeapon:true,generatedUnarmed:true,
     });
   }
   // `economyBase` is the last items/gold/XP this room and the account record agreed on (see character-sync.mjs).
   return applyThundersmith(applyVernalbloom(applyHestiasFury(makeActor({
     economyBase:economyOf(character),sheetUpdatedAt:record.sheetUpdatedAt ?? 0,thundersmith:character.thundersmith,stormforgeStocked:character.stormforgeStocked,
     strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp:character.xp ?? 0,
-    id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name, ac:character.ac, tokenImage:character.tokenImage,
+    id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name,
+    ac:character.equipmentBaseAC ?? character.ac, tokenImage:character.tokenImage,
+    loadout:character.loadout ? structuredClone(character.loadout) : undefined,
+    equipmentRules:{...legacyEquipment(character),ignoreArmorSpeed:character.classRules?.edition==='2014' && /\bdwarf\b/i.test(character.species ?? '')},
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
     initiative:character.initiative ?? scores.dex ?? 0, dex:character.abilities[1]?.score, ability:scores, saves,
     speed,

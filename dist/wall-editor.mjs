@@ -1,9 +1,9 @@
 import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
-import {editEncounterPin,sceneDraft} from './encounter-draft.mjs';
+import {editEncounterPin,encounterWallPins,moveEncounterVertex,sceneDraft} from './encounter-draft.mjs';
 import {gridUnits,normalizedMapPoint,projectAdventureProp} from './adventure-projection.mjs';
 import {validEncounterDraft} from './adventure-schema.mjs';
 import {escape} from './format.mjs';
-import {cleanPoint,samePoint,nearestVertex,nearestWall,moveVertex,splitWall,wallVertices,connectedSegments,segmentEnds,cellsBetweenDropChains} from './wall-geometry.mjs';
+import {cleanPoint,samePoint,nearestVertex,nearestWall,splitWall,wallVertices,connectedSegments,segmentEnds,cellsBetweenDropChains} from './wall-geometry.mjs';
 import {gridPosition} from './grid-view.mjs';
 import {DROP_JUMP_OUTCOMES, isDropEdge, normalizeDropEdge, normalizeFloorBands} from './map-walls.mjs';
 
@@ -198,6 +198,12 @@ export function createWallEditor({state,commit,change}) {
           change();
           return;
         }
+        const authored=encounterWallPins(map,wallData).get(hit.segment);
+        if (authored) {
+          encounterMessage=authored.name+' can be moved by dragging its endpoints in Edit.';
+          change();
+          return;
+        }
       }
       const form=verify || encounterTool!=='trap' && !candidate ? encounterForm(bar) : null;
       const next=editEncounterPin(map,wallData,{
@@ -275,7 +281,7 @@ export function createWallEditor({state,commit,change}) {
     if(!p || !drag.before && Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<threshold) return;
     drag.before ??= clone(data());
     drag.to=p.point;
-    preview=moveVertex(clone(drag.before),drag.from,p.point);
+    preview=moveEncounterVertex(state().map,drag.before,drag.from,p.point);
   }
   document.addEventListener('pointerdown',e=>{sync();if(!mode || !onGrid(e) || e.button!==0)return;
     // Claim the gesture so the camera does not pan; do not preventDefault (that kills click in Chromium).
@@ -322,7 +328,7 @@ export function createWallEditor({state,commit,change}) {
       const next=preview,{before,from,to}=drag;
       drag=preview=null;
       if(!before) setSelection(selectionAtVertex(from));
-      else if(!samePoint(from,to)) await save(next,true,before);
+      else if(next!==before && !samePoint(from,to)) await save(next,true,before);
       change();
       return;
     }
@@ -452,10 +458,12 @@ export function createWallEditor({state,commit,change}) {
     if (name==='lighting-save' || name==='lighting-remove') return editLighting(name==='lighting-remove' ? 'remove' : 'save',null,bar);
     if (name==='enc-verify') return editEncounter(null,true,bar);
     if (name==='enc-remove') {
-      const draft=structuredClone(sceneDraft(state().map,data()));
-      draft.candidates=draft.candidates.filter(candidate=>candidate.id!==encounterId);
+      const next=clone(data());
+      next.encounterDraft=sceneDraft(state().map,next);
+      next.encounterDraft.candidates=next.encounterDraft.candidates.filter(candidate=>candidate.id!==encounterId);
+      for (const wall of next.walls ?? []) if (wall.adventurePropId===encounterId) delete wall.adventurePropId;
       encounterId='';encounterFieldsDraft=null;
-      return save({...data(),encounterDraft:draft});
+      return save(next);
     }
     if(PLACE_MODES.has(name) || ['edit','delete-mode','floor','encounters','lighting'].includes(name)){
       setMode(name==='delete-mode'?'delete':name);
@@ -487,7 +495,7 @@ export function createWallEditor({state,commit,change}) {
     }
     if(name==='split'){
       const selection=primarySelection();
-      if(!selection?.point || selections.length!==1)return;
+      if(!canSplitSelection(selection))return;
       const next=clone(data());splitWall(next,selection);selections=[];await save(next);
       return;
     }
@@ -544,7 +552,7 @@ export function createWallEditor({state,commit,change}) {
     if(busy) return 'Saving walls…';
     if(mode==='edit') {
       if(selections.length) return `${selections.length} selected · C selects connected · Delete or Backspace deletes · Esc clears.`;
-      return 'Click a vertex or line to select it. Drag a vertex to move it. Shift-click adds or removes from the selection.';
+      return 'Drag an endpoint to move a wall or door. Shift-click to select multiple segments.';
     }
     if(mode==='lighting') return 'Select Authored lighting to apply light levels. Click the map to place a light.';
     if(mode==='encounters') return encounterTool==='secretDoor' ? 'Click a wall or door to make it secret. Draw a door across a gap first.' : 'Choose a segment for a door, or place a trap pin on the map.';
@@ -673,6 +681,11 @@ export function createWallEditor({state,commit,change}) {
       <small aria-live="polite">${escape(lightMessage || `${lighting.sources?.length ?? 0} placed light${lighting.sources?.length===1?'':'s'}`)}</small>
     </div>`;
   }
+  function canSplitSelection(selection) {
+    return selections.length===1 && Boolean(selection?.point) &&
+      !segmentEnds(selection.segment).some(end=>samePoint(end,selection.point)) &&
+      !encounterWallPins(state().map,data()).has(selection.segment);
+  }
   function toolbar(){
     sync();
     refreshSelections();
@@ -680,8 +693,7 @@ export function createWallEditor({state,commit,change}) {
     const shortcuts={'select-connected':'C',delete:'Delete Backspace'};
     const button=(name,label,disabled=false,pressed)=>`<button type="button" data-wall-editor="${name}" ${disabled||busy?'disabled':''} aria-pressed="${pressed ?? (mode===(name==='delete-mode'?'delete':name))}"${shortcuts[name] ? ` aria-keyshortcuts="${shortcuts[name]}"` : ''}>${label}</button>`;
     const hasSelection=selections.length>0;
-    const canSplit=selections.length===1 && Boolean(primarySelection()?.point) &&
-      !segmentEnds(primarySelection().segment).some((end)=>samePoint(end,primarySelection().point));
+    const canSplit=canSplitSelection(primarySelection());
     return `<div class="wall-editor-bar" role="toolbar" aria-label="Wall editor"><strong>Walls &amp; edges</strong><div>${button('draw','Wall')}${button('drop','Drop edge')}${button('door','Door')}${button('secret-door','Secret door',false,mode==='encounters' && encounterTool==='secretDoor')}${button('window','Window')}${button('floor','Floor area')}${button('edit','Edit')}${button('encounters','Encounters')}${button('lighting','Lighting')}${button('delete-mode','Erase')}${button('finish','Finish chain',!anchor||mode==='floor')}${button('select-connected','Select connected',!hasSelection)}${button('clear-selection','Clear selection',!hasSelection)}${button('split','Add vertex',!canSplit)}${button('delete','Delete selected',!hasSelection)}${button('undo','Undo',!undo.length)}${button('redo','Redo',!redo.length)}${button('done','Done')}</div><small>${hint()}</small>${floorPaintInspector()}${dropInspector()}${encounterInspector(button)}${lightingInspector(button)}</div>`;
   }
   function strokeForDoor(door){
@@ -718,9 +730,10 @@ export function createWallEditor({state,commit,change}) {
       }
     }
     c.lineWidth=3/scaleX;
+    const pins=encounterWallPins(map,wallData);
     for(const s of wallData.walls??[]){
       const transparent=s.blocksVision===false;
-      c.strokeStyle=transparent?'#e4a5f1':'#75e2df';
+      c.strokeStyle=pins.has(s)?'#b347d9':transparent?'#e4a5f1':'#75e2df';
       if(transparent) c.setLineDash([6/scaleX,4/scaleX]);
       c.beginPath();c.moveTo(...p({x:s.x1,y:s.y1}));c.lineTo(...p({x:s.x2,y:s.y2}));c.stroke();
       if(transparent) c.setLineDash([]);

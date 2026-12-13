@@ -127,6 +127,7 @@ export const accounts=(()=>{
   try{plan=planShopCommit({character:library.characters[index],purse,workspaceRevision:row.revision,command:input,receiptId:input.receiptId});}
   catch(error){return response({message:error.message},400);}
   const nextCharacter={...library.characters[index],items:plan.economy.items,currency:plan.economy.currency,xp:plan.economy.xp,shopRevision:plan.nextPurseRevision};
+  if (plan.economy.loadout) nextCharacter.loadout=plan.economy.loadout;
   if(nextCharacter.sheetEdits&&Object.hasOwn(nextCharacter.sheetEdits,'xp'))nextCharacter.sheetEdits={...nextCharacter.sheetEdits,xp:plan.economy.xp};
   const nextLibrary={...library,characters:library.characters.map((character,at)=>at===index?nextCharacter:character)};
   if(!validWorkspace(nextLibrary))return response({message:'This purchase would make the character library invalid.'},400);

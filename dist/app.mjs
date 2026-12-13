@@ -1,7 +1,9 @@
 import {isMeelit} from "./thundersmith-rules.mjs";
 import {attackContext} from "./attack-scaling.mjs";
 import {openLevelUp} from "./level-up-view.mjs";
-import {manageMagicItem} from "./magic-inventory.mjs";
+import {inventoryKey,manageMagicItem} from "./magic-inventory.mjs";
+import {applyEquipmentChange,legacyEquipment,planEquipmentChange} from "./equipment.mjs";
+import {cleanLoadout} from "./loadout-state.mjs";
 import {characterLevelLimit} from "./multiplayer.mjs";
 import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountState,captureBetaInvite,commitCampaignLevel} from './account-client.mjs';
 import {accountBadge,mountAccountProfile,mountClosedBetaGate} from './account-view.mjs';
@@ -20,7 +22,7 @@ import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
 import {syncActorEconomy} from "./character-sync.mjs";
 import {COIN_UNITS, itemKey} from "./item-exchange.mjs";
-import {setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=room-live8";
+import {roomEquipmentStatus, setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=room-live8";
 import {archiveName, attachArchive, formatEntries, fullSpell, hasArchive, loadRules, restoreArchive, spellByKey, spellFacts} from "./rules-library.mjs";
 import {characterPage, characterProfile, fillSheetResults, initials, sheetPath} from "./character-view.mjs";
 import {localTokenBlob, paintCharacterPortraits, saveTokenImage, tokenPortrait} from "./character-token.mjs";
@@ -631,7 +633,8 @@ document.addEventListener("wayfarer:request-level-up", async event => {
 
 document.addEventListener("wayfarer:actor-items", (event) => {
   if (!dialog.open || gameSheet?.character?.gameActorId !== event.detail?.actorId) return;
-  showGameSheet({...gameSheet.character, items:event.detail.items, currency:event.detail.currency, campRecovery:event.detail.campRecovery}, gameSheet.section);
+  const {items,currency,campRecovery,loadout,ac,handLight}=event.detail;
+  showGameSheet({...gameSheet.character,items,currency,campRecovery,loadout,ac,handLight},gameSheet.section);
 });
 
 document.addEventListener("wayfarer:marker", (event) => {
@@ -640,14 +643,26 @@ document.addEventListener("wayfarer:marker", (event) => {
   openDialog(marker.name, labels[marker.type] ?? "Room marker", formatEntries(marker.detail), "map");
 });
 
+function focusGearSlot(container,slot) {
+  const card=container.querySelector(`[data-equipment-slot="${CSS.escape(slot)}"]`);
+  (card?.querySelector('summary') ?? card?.querySelector('button') ?? container.querySelector('#equipment-heading'))
+    ?.focus({preventScroll:true});
+}
+
 function showGameSheet(character, section = "overview") {
+  const sameView=dialog.open && gameSheet?.section===section && gameSheet.character.id===character.id;
+  const scrollTop=sameView ? dialog.scrollTop : 0;
+  const focusedGear=sameView && dialog.contains(document.activeElement) ? document.activeElement.closest('[data-equipment-slot]') : null;
+  if (character.gameActorId) character={...character,...roomEquipmentStatus(character.gameActorId)};
   gameSheet = {character,section};
   const subtitle = [character.species,character.characterClass,character.level == null ? "" : "Level " + character.level].filter(Boolean).join(" · ");
   openDialog(character.name, subtitle, (character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '')+characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:false}), "users", true);
   dialog.classList.add("game-sheet-dialog");
   fillSheetResults(character,section);
   paintCharacterPortraits(dialog);
-  if (section !== "overview") dialog.querySelector('.sheet-tab[aria-current]')?.focus({preventScroll:true});
+  dialog.scrollTop=scrollTop;
+  if (focusedGear) focusGearSlot(dialog,focusedGear.dataset.equipmentSlot);
+  else if (section !== "overview") dialog.querySelector('.sheet-tab[aria-current]')?.focus({preventScroll:true});
 }
 
 /** The in-room character sheet for a live party/NPC token. */
@@ -666,7 +681,7 @@ function gameSheetCharacter(actor) {
     ...(actor.thundersmith && isMeelit(actor) ? {characterClass:"Rogue"} : {}),
     abilities:abilities.map((ability) => ({...ability,modifier:actor.ability?.[ability.abbr.toLowerCase()] ?? ability.modifier,
       save:actor.saves?.[ability.abbr.toLowerCase()] ?? ability.save})),
-    ac:actor.ac, speed:String(actor.speed),tacticalDetails:actor.tacticalDetails,
+    ac:actor.ac, equipmentBaseAC:actor.equipmentBaseAC ?? actor.ac, speed:String(actor.speed),tacticalDetails:actor.tacticalDetails,
     swimSpeed:Number.isFinite(actor.swimSpeed) ? actor.swimSpeed : imported?.swimSpeed,
     flySpeed:Number.isFinite(actor.flySpeed) ? actor.flySpeed : imported?.flySpeed,
     initiative:actor.initiative, tempHp:actor.tempHp,
@@ -674,12 +689,23 @@ function gameSheetCharacter(actor) {
     spellDC:actor.spellDC, spellAttack:actor.spellAttack, spellSlots:actor.slots,
     attacks:actor.attacks,resources:actor.resources,classRules:actor.classRules,
     xp:actor.xp ?? imported?.xp,currency:actor.currency ?? imported?.currency,
-    campRecovery:actor.campRecovery,
+    campRecovery:actor.campRecovery,loadout:actor.loadout,wildShape:actor.wildShape,handLight:actor.handLight,
+    equipmentRules:actor.equipmentRules ?? (localSheet && legacyEquipment(localSheet)),
     items:(actor.items ?? imported?.items ?? []).map((item) => ({...item,quantity:potions.get(item.name) ?? item.quantity})),
   };
 }
 
 document.addEventListener("wayfarer:inspect", (event) => showGameSheet(gameSheetCharacter(event.detail)));
+
+document.addEventListener("wayfarer:equipment-round",()=>{
+  const character=gameSheet?.character;
+  if (!dialog.open || !character?.gameActorId || !['overview','inventory'].includes(gameSheet.section)) return;
+  const {equipmentRound,equipmentTurn,equipmentChangeUsed}=roomEquipmentStatus(character.gameActorId);
+  if (character.equipmentRound!==equipmentRound || character.equipmentTurn!==equipmentTurn ||
+      character.equipmentChangeUsed!==equipmentChangeUsed) {
+    showGameSheet(character,gameSheet.section);
+  }
+});
 
 // The room changed a character from outside the sheet (a drop, a trade): redraw the open sheet from the live token.
 document.addEventListener("wayfarer:room-actor-changed", (event) => {
@@ -995,10 +1021,10 @@ function getActiveCharacterView(targetElement) {
 
 // A room asks the account record to merge items, gold and XP with its own copy (see character-sync.mjs).
 document.addEventListener("wayfarer:character-economy", (event) => {
-  const {characterId, actor, dryRun} = event.detail ?? {};
+  const {characterId, actor, dryRun, deferLoadout} = event.detail ?? {};
   const record = state.characters.find(({id}) => id === characterId);
   if (!record || !actor) return;
-  const result = syncActorEconomy(actor, record, {dryRun});
+  const result = syncActorEconomy(actor, record, {dryRun,deferLoadout});
   event.detail.changed = result.actorChanged;
   if (!dryRun && (result.recordChanged || actor.stormforgeStocked && !record.stormforgeStocked)) {
     if (actor.stormforgeStocked) record.stormforgeStocked=true;
@@ -1016,18 +1042,41 @@ function roomLocalSheetValues(character, enriched) {
   return {hp: character.hp, tempHp: character.tempHp, resources, spellSlots};
 }
 
-function updateActiveCharacter(targetElement, mutator) {
+/**
+ * Push sheet inventory into the live room token.
+ * Linked characters merge through economy sync so room-only loot is not wiped.
+ * Unlinked game tokens (no local record) replace from the edited sheet snapshot.
+ */
+function pushRoomInventory(active) {
+  const actorId = active?.isGame && active.character?.gameActorId;
+  if (!actorId) return;
+  if (active.raw) {
+    document.dispatchEvent(new CustomEvent("wayfarer:sync-economy", {detail: {actorId}}));
+    return;
+  }
+  document.dispatchEvent(new CustomEvent("wayfarer:room-inventory", {
+    detail: {
+      actorId,
+      items: structuredClone(active.character.items ?? []),
+      currency: structuredClone(active.character.currency ?? {}),
+    },
+  }));
+}
+
+function updateActiveCharacter(targetElement, mutator, {syncInventory = false} = {}) {
   const active = getActiveCharacterView(targetElement);
   if (!active) return false;
   const {character, raw, isGame} = active;
   if (raw) {
     mutator(raw);
+    if (syncInventory && raw.loadout) raw.loadout=cleanLoadout(raw.loadout,raw.items);
     raw.sheetUpdatedAt = Date.now();
     touchCharacter(raw);
     arrangeCharacters();
     save();
   } else {
     mutator(character);
+    if (syncInventory && character.loadout) character.loadout=cleanLoadout(character.loadout,character.items);
   }
   if (isGame && gameSheet) {
     if (raw) {
@@ -1040,6 +1089,7 @@ function updateActiveCharacter(targetElement, mutator) {
   }
   // Live rooms mirror the token from the sheet, so the battle layer can refresh in-room tokens.
   if (raw) document.dispatchEvent(new CustomEvent("wayfarer:character-sheet-updated", {detail: {characterId: raw.id}}));
+  if (syncInventory) pushRoomInventory(getActiveCharacterView(targetElement) ?? active);
   return true;
 }
 
@@ -1055,6 +1105,29 @@ document.addEventListener("click", async (event) => {
         updateActiveCharacter(control, character => { character.sheetEdits = edits; });
         notice(after.name + " reached level " + after.level + ".");
       });
+      break;
+    }
+    case "equipment-change": {
+      const active=getActiveCharacterView(control);
+      if (!active) break;
+      const {slot,grip}=control.dataset;
+      const index=Number.parseInt(control.dataset.index,10);
+      const item=Number.isInteger(index) ? active.character.items?.[index] : undefined;
+      if (Number.isInteger(index) && !item) break;
+      if (active.isGame && active.character.gameActorId) {
+        document.dispatchEvent(new CustomEvent("wayfarer:equipment-change",{detail:{
+          actorId:active.character.gameActorId,slot,grip,index,key:item && inventoryKey(item),
+        }}));
+      } else {
+        try {
+          const quickSwap=Boolean(control.closest('.equipment-overview'));
+          const updated=updateActiveCharacter(control,raw=>{
+            const view={...active.character,items:raw.items,loadout:raw.loadout};
+            applyEquipmentChange(raw,planEquipmentChange(view,{slot,grip,item:raw.items?.[index]}));
+          },{syncInventory:true});
+          if (updated && quickSwap) focusGearSlot(app,slot);
+        } catch (error) {notice(error.message);}
+      }
       break;
     }
     case "magic-item": {
@@ -1163,7 +1236,7 @@ document.addEventListener("click", async (event) => {
           updateActiveCharacter(control, (char) => {
             char.items = char.items || [];
             char.items[idx] = {...char.items[idx], ...itemData};
-          });
+          }, {syncInventory: true});
         }
       });
       break;
@@ -1182,7 +1255,8 @@ document.addEventListener("click", async (event) => {
               char.attacks = char.attacks || [];
               char.attacks.push({...itemData.attack,attackBaseline:attackContext(active.character)});
             }
-          });
+          }, {syncInventory: true});
+          notice(itemData.name + " added to inventory.");
         }
       });
       break;
@@ -1208,10 +1282,18 @@ document.addEventListener("click", async (event) => {
               if (index < 0) char.attacks.push(saved);
               else char.attacks[index] = saved;
             }
-          });
+          }, {syncInventory: true});
           notice(entry.name + " added to inventory.");
         },
       });
+      break;
+    }
+    case "light-item": {
+      const active = getActiveCharacterView(control);
+      const actorId = active?.isGame && active.character.gameActorId;
+      const action = control.dataset.light;
+      if (!actorId || !action) break;
+      document.dispatchEvent(new CustomEvent("wayfarer:manage-light", {detail: {actorId, action}}));
       break;
     }
     case "add-homebrew-feature": {
@@ -1251,7 +1333,7 @@ document.addEventListener("click", async (event) => {
       const idx = Number.parseInt(index ?? id, 10);
       updateActiveCharacter(control, (char) => {
         if (char.items) char.items.splice(idx, 1);
-      });
+      }, {syncInventory: true});
       break;
     }
     case "inc-item-qty": {
@@ -1260,7 +1342,7 @@ document.addEventListener("click", async (event) => {
         if (char.items?.[idx]) {
           char.items[idx].quantity = (char.items[idx].quantity || 0) + 1;
         }
-      });
+      }, {syncInventory: true});
       break;
     }
     case "dec-item-qty": {
@@ -1269,7 +1351,7 @@ document.addEventListener("click", async (event) => {
         if (char.items?.[idx]) {
           char.items[idx].quantity = Math.max(0, (char.items[idx].quantity || 1) - 1);
         }
-      });
+      }, {syncInventory: true});
       break;
     }
     case "edit-vitals": {

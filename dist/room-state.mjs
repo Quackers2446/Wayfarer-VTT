@@ -21,6 +21,23 @@ export function roomMapChoices(state,available=[]){
 const scenery=battle=>Object.fromEntries(sceneFields.filter(key=>battle[key]!==undefined).map(key=>[key,clone(battle[key])]));
 const positions=(battle,key)=>Object.fromEntries(battle.actors.filter(actor=>actor.side==='party' && (actor.sceneKey??key)===key).map(actor=>[actor.id,{x:actor.x,y:actor.y}]));
 
+// The active Dungeon Level already has its map and scenery in currentMap and battle.
+// Other floors keep their own full records so returning restores their exact state.
+export function compactRoomSnapshot(state){
+  const map=state?.currentMap;
+  if (!isDungeonOpening(map)) return state;
+  const scene=state.world?.maps?.[map.key];
+  if (!scene?.environment && !scene?.map) return state;
+  const same=(a,b)=>a===b || JSON.stringify(a)===JSON.stringify(b);
+  const compact={...scene};
+  if (scene.map && same(scene.map,savedMap(map))) delete compact.map;
+  if (scene.environment && Object.entries(scene.environment).every(([key,value])=>sceneFields.includes(key) && same(value,state.battle[key]))) {
+    delete compact.environment;
+  }
+  if (compact.map===scene.map && compact.environment===scene.environment) return state;
+  return {...state,world:{...state.world,maps:{...state.world.maps,[map.key]:compact}}};
+}
+
 function ensureWorldMap(state,map,alignment=null){
   state.world??={version:1,maps:{}};
   const existing=state.world.maps[map.key];
@@ -111,7 +128,8 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
  if(state.currentMap.key===nextMap.key)return clone(state);
  if(state.battle.round || state.battle.movement || state.battle.classReaction)throw Error('Finish combat and pending reactions before changing maps.');
  const next=clone(state),scene=next.world.maps[nextMap.key];
- next.world.maps[state.currentMap.key].environment=scenery(state.battle);
+ const departing=ensureWorldMap(next,state.currentMap,state.alignment);
+ departing.environment=scenery(state.battle);
  for(const field of sceneFields)delete next.battle[field];
  // Template application flags and placement failures belong to the scene being left.
  delete next.battle._fromTemplate;

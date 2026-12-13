@@ -45,6 +45,24 @@ forgetExploration(battle);assert.equal(battle.fogMemory,undefined);
   assert.equal(strokes.length,0,'Moving a door invalidates its visibility samples');
   drawVisibleDoorHints(canvas,map,scene,{visible:new Set(['11:2'])},1);
   assert.deepEqual(strokes[1].points,[[600,100],[600,150],[550,100],[550,150]],'A visible locked door uses the same hint as a closed door');
+
+  doors[0].x1=doors[0].x2=3;
+  doors[0].id='west-door';
+  strokes.length=0;
+  drawVisibleDoorHints(canvas,map,scene,fog,1,undefined,{artwork:true});
+  assert.deepEqual(strokes,[],'Idle doors leave map artwork untouched');
+  drawVisibleDoorHints(canvas,map,scene,fog,1,undefined,{artwork:true,hoveredDoor:'west-door'});
+  assert.equal(strokes.length,2);
+  assert.ok(strokes.every(({points})=>points.length===4 &&
+    points.slice(0,2).every(([x,y])=>x>150 && y>=100 && y<=150) &&
+    points.slice(2).every(([x,y])=>x<150 && y>=100 && y<=150)),
+  'Hover marks sit beside the visible part of a door and leave the leaf clear');
+  strokes.length=0;
+  drawVisibleDoorHints(canvas,map,scene,fog,1,undefined,{artwork:true,picking:true});
+  assert.equal(strokes.length,4,'Use shows small cues for the two visible ordinary doors');
+  strokes.length=0;
+  drawVisibleDoorHints(canvas,map,scene,{visible:new Set()},1,undefined,{artwork:true,picking:true,hoveredDoor:'west-door'});
+  assert.deepEqual(strokes,[],'Use and hover cannot expose a hidden doorway');
 }
 
 const movingMap={...map,key:'moving',cols:12,rows:8,width:600,height:400};

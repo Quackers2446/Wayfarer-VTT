@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
 import {buildActionBar,filterActionBar,hotbarDetailModel,renderActionBar,renderActionResources,toggleHotbarFilter} from "../dist/action-bar.mjs";
 import {makeActor,newBattle} from "../dist/combat.mjs";
+import {loadRules} from "../dist/rules-library.mjs";
 
 const monk=makeActor({side:"party",name:"Monk",hp:50,swings:2,resources:{ki:{name:"Ki",current:9,maximum:9}},
   classRules:{edition:"2014",unarmoredMonk:true,traits:["Flurry of Blows","Martial Arts","Patient Defense","Stunning Strike"]}});
@@ -42,6 +44,28 @@ const caster=makeActor({side:"party",name:"Caster",hp:20,slots:{1:{current:0,max
   resources:{pactMagic:{name:"Pact Magic",current:1,maximum:2,slotLevel:3}}});
 Object.assign(battle,{actors:[caster],order:[caster.id],action:null,attacksMade:0,flurry:0});
 const spell=(name,level,extra={})=>({mode:"spell",usable:true,data:{name,key:name.toLowerCase(),level,timing:"action",...extra}});
+const fetchRules=globalThis.fetch;
+try {
+  globalThis.fetch=async()=>new Response(await readFile(new URL('../dist/rules.json',import.meta.url)));
+  await loadRules();
+} finally {
+  globalThis.fetch=fetchRules;
+}
+const roles=[
+  ["Fire Bolt",0,"target","Attack"],
+  ["Ice Knife",1,"sparkles","Area of effect","xge"],
+  ["Mass Cure Wounds",5,"heart","Healing"],
+  ["Misty Step",2,"book","Utility"],
+  ["Meteor Swarm",9,"sparkles","Area of effect"],
+];
+entries=buildActionBar(caster,battle,roles.map(([name,level,,,source="phb"])=>spell(name,level,{
+  reference:source+"|"+name.toLowerCase(),edition:"2014",
+})));
+for (const [name,,symbol,role] of roles) {
+  const entry=entries.find(entry=>entry.name===name);
+  assert.equal(entry.symbol,symbol,name);
+  assert.equal(entry.spellRole,role,name);
+}
 const spells=[spell("Cantrip",0),spell("Magic Missile",1),spell("Fireball",3),spell("Unprepared",1,{prepared:false}),
   {...spell("Unimplemented",1),usable:false,manual:true}];
 entries=buildActionBar(caster,battle,spells);

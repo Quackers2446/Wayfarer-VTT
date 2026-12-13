@@ -97,11 +97,13 @@ const spellRuleSchemaCode = await readFile(new URL("../worker/spell-rule-schema.
 const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.url),"utf8");
 const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
 const shopAuthorityCode = await readFile(new URL("../dist/shop-authority.mjs",import.meta.url),"utf8");
+const loadoutStateCode = await readFile(new URL("../dist/loadout-state.mjs",import.meta.url),"utf8");
 const spellMaterialsCode = await readFile(new URL('../dist/spell-materials.mjs',import.meta.url),'utf8');
 const coinPurseCode = await readFile(new URL("../dist/coin-purse.mjs",import.meta.url),"utf8");
 const shopStockCode = await readFile(new URL("../dist/shop-stock.mjs",import.meta.url),"utf8");
 const inlinedShop = shopAuthorityCode
   .replace("import {copperBalance,spendCopper} from './coin-purse.mjs';","")
+  .replace("import {cleanLoadout} from './loadout-state.mjs';",loadoutStateCode)
   .replace("import {shopOffers} from './shop-stock.mjs';",shopStockCode.replace(/export /g,""))
   .replace(/export /g,"");
 const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");

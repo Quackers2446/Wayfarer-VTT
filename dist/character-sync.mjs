@@ -1,6 +1,6 @@
 // Which parts of a character belong to the account and which belong to a room.
 //
-//  • Account-wide ("economy"): items, currency, XP. Every room the character joins sees the same
+//  • Account-wide ("economy"): inventory, equipment slots, currency, XP. Every room the character joins sees the same
 //    values; whatever happens in one room is merged into the character record and the others.
 //  • Room-local ("vitals"): HP, temp HP, spell slots, class resources, conditions, death saves and
 //    the party's short/long-rest counter. They live on the room's actor and never leak into the
@@ -12,9 +12,10 @@ import {diceTerms} from "./combat.mjs";
 import {coinValues,copperBalance,spendCopper} from "./coin-purse.mjs";
 import {inventoryKey} from "./magic-inventory.mjs";
 import {ruleKey} from "./rules-library.mjs";
+import {cleanLoadout,equipmentSlots} from "./loadout-state.mjs";
 
 /** Fields every room actor keeps in lockstep with the character record. */
-export const economyFields = Object.freeze(["items", "currency", "xp"]);
+export const economyFields = Object.freeze(["items", "currency", "xp", "loadout"]);
 /** Fields that stay with the room, however the character is edited elsewhere. */
 export const roomVitalFields = Object.freeze(["hp", "tempHp", "slots", "resources", "conditions", "successes", "failures", "stable"]);
 
@@ -33,10 +34,13 @@ const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical
 
 /** Normalised economy of an actor or a plain `{items, currency, xp}` object. */
 export function economyOf(source) {
+  const items=structuredClone(Array.isArray(source?.items) ? source.items : []);
+  const loadout=cleanLoadout(source?.loadout,items);
   return {
-    items: structuredClone(Array.isArray(source?.items) ? source.items : []),
+    items,
     currency: Object.fromEntries(Object.entries(source?.currency ?? {}).filter(([, value]) => Number.isFinite(Number(value))).map(([unit, value]) => [unit, Number(value)])),
     xp: number(source?.xp),
+    ...(loadout ? {loadout} : {}),
   };
 }
 
@@ -81,8 +85,18 @@ function mergeItems(base, room, record) {
   const [b, r, c] = [itemIndex(base), itemIndex(room), itemIndex(record)];
   const keys = [...new Set([...r.keys(), ...c.keys()])];
   const merged = [];
+  // Both devices can equip a copy from the same old stack before their saves meet.
+  // Re-keying a copy changes its inventory row, not the quantity the character owns.
+  const rekeyed=new Map();
   for (const key of keys) {
     const [was, here, there] = [b.get(key), r.get(key), c.get(key)];
+    const origin=!was && (here?.item.equipmentOrigin ?? there?.item.equipmentOrigin);
+    if (base && origin && key!==origin) {
+      const group=rekeyed.get(origin) ?? [];
+      group.push({key,here,there});
+      rekeyed.set(origin,group);
+      continue;
+    }
     const quantity = base
       ? Math.max(0, (here?.quantity ?? 0) + (there?.quantity ?? 0) - (was?.quantity ?? 0))
       : Math.max(here?.quantity ?? 0, there?.quantity ?? 0);
@@ -94,6 +108,27 @@ function mergeItems(base, room, record) {
     const item = structuredClone(source);
     if (item.quantity != null || quantity !== 1) item.quantity = quantity;
     merged.push(item);
+  }
+  for (const [origin,copies] of rekeyed) {
+    const original=b.get(origin);
+    const here=r.get(origin),there=c.get(origin);
+    const total=side=>copies.reduce((sum,copy)=>sum+(copy[side]?.quantity ?? 0),0);
+    let available=Math.max(0,(here?.quantity ?? 0)+(there?.quantity ?? 0)+total('here')+total('there')-(original?.quantity ?? 0));
+    for (const copy of copies) {
+      const quantity=Math.min(available,Math.max(copy.here?.quantity ?? 0,copy.there?.quantity ?? 0));
+      if (!quantity) continue;
+      const item=structuredClone(copy.here?.item ?? copy.there.item);
+      item.quantity=quantity;
+      merged.push(item);
+      available-=quantity;
+    }
+    const parent=merged.find(item=>itemKey(item)===origin);
+    if (parent) {
+      if (available) parent.quantity=available;
+      else merged.splice(merged.indexOf(parent),1);
+    } else if (available && (here || there || original)) {
+      merged.push({...structuredClone((here ?? there ?? original).item),quantity:available});
+    }
   }
   return merged;
 }
@@ -114,10 +149,19 @@ function mergeNumbers(base, room, record) {
 export function mergeEconomy(base, room, record) {
   const [b, r, c] = [base ? economyOf(base) : null, economyOf(room), economyOf(record)];
   if (same(r, c)) return r;
+  const items=mergeItems(b?.items, r.items, c.items);
+  const slots={};
+  for (const slot of [...equipmentSlots,'grip']) {
+    const before=b?.loadout?.[slot], here=r.loadout?.[slot], there=c.loadout?.[slot];
+    const value=here===before || here===undefined ? there : here;
+    if (value!==undefined) slots[slot]=value;
+  }
+  const loadout=cleanLoadout(slots,items);
   return {
-    items: mergeItems(b?.items, r.items, c.items),
+    items,
     currency: mergeNumbers(b?.currency, r.currency, c.currency),
     xp: b ? Math.max(0, r.xp + c.xp - b.xp) : Math.max(r.xp, c.xp),
+    ...(loadout ? {loadout} : {}),
   };
 }
 
@@ -147,6 +191,8 @@ export function applyEconomy(actor, economy) {
   actor.items = next.items;
   actor.currency = next.currency;
   actor.xp = next.xp;
+  if (next.loadout) actor.loadout=next.loadout;
+  else delete actor.loadout;
   if (itemsChanged) actor.potions = healingItems(actor.items);
   return actor;
 }
@@ -157,6 +203,8 @@ export function applyRecordEconomy(record, economy) {
   record.items = next.items;
   record.currency = next.currency;
   record.xp = next.xp;
+  if (next.loadout) record.loadout=next.loadout;
+  else delete record.loadout;
   if (record.sheetEdits && Object.hasOwn(record.sheetEdits, "xp")) record.sheetEdits.xp = next.xp;
   return record;
 }
@@ -165,16 +213,39 @@ export function applyRecordEconomy(record, economy) {
  * Sync one actor with its character record in place. `record` is the account record, or null when
  * this client does not own it. Returns {actorChanged, recordChanged, record: economy-to-store}.
  */
-export function syncActorEconomy(actor, record, {dryRun = false} = {}) {
+export function syncActorEconomy(actor, record, {dryRun = false, deferLoadout = false} = {}) {
   if (!record) return {actorChanged: false, recordChanged: false, record: null};
-  const result = reconcileEconomy(actor.economyBase, economyOf(actor), recordEconomy(record));
-  const actorChanged = result.roomChanged || result.baseChanged;
+  const current=economyOf(actor);
+  const result = reconcileEconomy(actor.economyBase, current, recordEconomy(record));
+  // Account edits can update the backpack during initiative. The room owns the active loadout until combat ends.
+  const room=deferLoadout ? economyOf({...result.merged,loadout:current.loadout}) : result.merged;
+  const roomChanged=!same(room,current);
+  const actorChanged = roomChanged || !actor.economyBase || !same(room,economyOf(actor.economyBase));
   if (!dryRun) {
-    if (result.roomChanged) applyEconomy(actor, result.merged);
+    if (roomChanged) applyEconomy(actor, room);
     if (result.recordChanged) applyRecordEconomy(record, result.merged);
-    actor.economyBase = structuredClone(result.merged);
+    actor.economyBase = structuredClone(room);
   }
   return {actorChanged, recordChanged: result.recordChanged, record: result.merged};
+}
+
+/**
+ * Apply a manual in-room inventory / coin edit (from the character sheet) onto the room actor.
+ * Account records still sync through reconcileEconomy; this makes the live token match immediately.
+ */
+export function applyRoomInventory(actor, {items, currency} = {}) {
+  if (items) {
+    actor.items = structuredClone(items);
+    actor.potions = healingItems(actor.items);
+    if (actor.loadout) actor.loadout=cleanLoadout(actor.loadout,actor.items);
+  }
+  if (currency) {
+    actor.currency = Object.fromEntries(Object.entries(currency)
+      .filter(([, value]) => Number.isFinite(Number(value)))
+      .map(([unit, value]) => [unit, Math.max(0, Math.trunc(Number(value)))]));
+  }
+  actor.rewardsRevision = (actor.rewardsRevision ?? 0) + 1;
+  return actor;
 }
 
 /** Apply a manual in-room edit of HP and spell slots to the room's actor only. */

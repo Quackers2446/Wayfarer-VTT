@@ -12,6 +12,7 @@ import {classActions} from "./class-actions.mjs";
 import {abilityReason} from "./class-abilities.mjs";
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
+import {equipmentAllowsBladesong,equipmentDisadvantage,equipmentSlotNames} from "./equipment.mjs";
 import {cachedSpell, primeSpells, spellByKey} from "./rules-library.mjs";
 import {isArmed, reactionSpells, silveryBarbsRef} from "./reactions.mjs";
 import {hasVernalbloom, vernalbloomResources, verdantShotMaximum} from "./vernalbloom.mjs";
@@ -20,6 +21,40 @@ import {momentumReady, verdantDC} from "./vernalbloom-combat.mjs";
 const timingNames={action:"Action",bonus:"Bonus action",free:"Free",move:"Movement",flurry:"Follow-up",reaction:"Reaction",hit:"On hit"};
 const schoolNames={A:"Abjuration",C:"Conjuration",D:"Divination",E:"Enchantment",V:"Evocation",I:"Illusion",N:"Necromancy",T:"Transmutation"};
 export const hotbarTabs=[["all","All"],["weapon","Weapons"],["spell","Spells"],["feature","Abilities"],["potion","Items"],["common","Common"],["passive","Passives"]];
+
+const spellStyles={
+  attack:{symbol:"target",spellRole:"Attack"},
+  area:{symbol:"sparkles",spellRole:"Area of effect"},
+  healing:{symbol:"heart",spellRole:"Healing"},
+  utility:{symbol:"book",spellRole:"Utility"},
+};
+const ruleAreaShapes=new Set(["circle","cube","cone","line","wall","ring","aura","movable"]);
+const catalogAreaTags=new Set(["C","E","H","L","N","Q","R","S","W","Y"]);
+const catalogAreaRanges=new Set(["emanation","line","cone","radius","sphere","hemisphere","cube"]);
+
+function ruleSpellStyle(rule) {
+  const blocks=rule.effects ?? [];
+  if (blocks.some(block=>block.kind==="healing" || block.kind==="revive" || block.cure?.length || block.cureChoice?.length)) return spellStyles.healing;
+  if (ruleAreaShapes.has(rule.shape) || blocks.some(block=>block.splash && !block.splash.single ||
+      block.status?.exhale || block.status?.strike==="hail")) return spellStyles.area;
+  if (rule.attack || rule.weaponAttack || rule.sustain==="flame-blade" || blocks.some(block=>
+      block.damage?.length || block.save || block.status?.strike || block.status?.riders?.length ||
+      block.status?.markRiders?.length || block.summon?.attacks?.length)) return spellStyles.attack;
+  return spellStyles.utility;
+}
+
+function spellStyle(data,source,effect) {
+  const rule=effect?.definition;
+  const matchesEdition=!rule || !data.edition || data.edition===rule.edition;
+  if (rule && !rule.nativeKey && matchesEdition) return ruleSpellStyle(rule);
+  const native=matchesEdition && effect;
+  if (native?.heal || source?.miscTags?.includes("HL") || /^(lesser|greater) restoration$/i.test(data.name)) return spellStyles.healing;
+  if (native?.area || native?.cone || catalogAreaRanges.has(source?.range?.type) ||
+      source?.areaTags?.some(tag=>catalogAreaTags.has(tag))) return spellStyles.area;
+  if (native?.attack || native?.save || native?.missiles || source?.damageInflict?.length ||
+      source?.spellAttack?.length || source?.savingThrow?.length) return spellStyles.attack;
+  return spellStyles.utility;
+}
 
 function plain(entries) {
   const strings=[];
@@ -186,13 +221,14 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     if(entry.actionId==="martial-arts" && !battle.martialAttack) return "Attack with an unarmed strike or monk weapon first.";
     if(entry.actionId==="ki-fueled" && !battle.kiAction) return "Spend Ki as part of your action first.";
     if(entry.actionId==="steady-aim" && battle.spent) return "Steady Aim requires that you have not moved.";
-    if(entry.actionId==="bladesong" && actor.classRules.bladesongAllowed===false) return "Bladesong requires light or no armor and no shield.";
+    if(entry.actionId==="bladesong" && !equipmentAllowsBladesong(actor)) return "Bladesong requires light or no armor and no shield.";
     if(entry.actionId==="stillness" && !condition(actor,"Charmed") && !condition(actor,"Frightened")) return "You are neither charmed nor frightened.";
     if(entry.actionId==="action-surge" && battle.actionSurged) return "Action Surge has already been used this turn.";
   }
   if(entry.mode==="potion" && actor.wildShape) return "Your potions are merged into your Wild Shape.";
   if(entry.mode==="spell") {
     const spell=entry.data;
+    if(!spell.castUsage?.itemPower && equipmentDisadvantage(actor,'cast')) return "This armor or shield requires training to cast spells.";
     const shapeReason=wildShapeCastReason(actor,spell);
     if(shapeReason && spell.key !== "exhale dragons breath") return shapeReason;
     if(spell.prepared===false) return "This spell is not prepared.";
@@ -237,19 +273,23 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   for(const [index,entry] of list.entries()) {
     if(entry.mode==="custom") continue;
     const data=entry.data;
-    const timing=entry.mode==="spell" ? data.timing ?? (supportedSpell(data.reference || data.key)?.bonus ? "bonus" : "action") : "action";
-    const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(data.castUsage?.itemId ? ":"+data.castUsage.itemId : "") : data.name+(entry.thrown ? ":throw" : ""));
+    const spellEffect=entry.mode==="spell" ? supportedSpell(data.reference || data.key,battle.spellRules) : null;
+    const timing=entry.mode==="spell" ? data.timing ?? (spellEffect?.bonus ? "bonus" : "action") : "action";
+    const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(data.castUsage?.itemId ? ":"+data.castUsage.itemId : "") :
+      data.name+(data.equipmentId ? ":"+data.equipmentId : "")+(entry.thrown ? ":throw" : ""));
     const source=entry.mode==="spell" ? resolveSpellSource(data) : null;
-    const definition=entry.mode==="spell" ? supportedSpell(data.reference || data.key)?.definition : null;
+    const definition=spellEffect?.definition;
+    const style=entry.mode==="spell" ? spellStyle(data,source,spellEffect) : {symbol:symbol(data.name,entry.mode)};
     const stats=entry.mode==="weapon" ? [data.damage+(data.type ? " "+data.type : "")+" damage",
       "Attack "+(data.bonus>=0 ? "+" : "")+data.bonus,
+      ...(data.equipmentSlot ? [equipmentSlotNames[data.equipmentSlot]] : []),
       ...(data.damageRiders ?? []).map(rider=>"+"+rider.formula+(rider.type ? " "+rider.type : "")+
         (rider.natural ? " on natural "+rider.natural+(rider.natural<20 ? "+" : "") : "")),
       ...(data.stormAmmo ? [stormAmmoCount(actor)+" rounds"] : []),
       data.normalRange ? "Range "+data.normalRange+"/"+(data.longRange || data.normalRange)+" ft" : "Reach "+(data.reach || 5)+" ft"] :
       entry.mode==="potion" ? [data.formula+" healing",...(entry.thrown ? ["Range 30 ft"] : []),data.quantity+" remaining"] :
       entry.mode==="spell" ? [...spellHotbarFacts(data, source, definition),...(data.castUsage?.itemId ? [data.grantedBy] : [])] : [];
-    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.name,tab:entry.mode,timing,symbol:symbol(data.name,entry.mode),stats,
+    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.name,tab:entry.mode,timing,...style,stats,
       description:entry.mode==="spell" ? spellHotbarDescription(source, definition) : entry.mode==="potion" ? entry.thrown ? "Use your action to throw this potion to a creature within 30 feet along a clear path. Consumes one potion and rolls its normal healing." : "Restore hit points with this item." : "Select this attack, then choose a target on the map.",
       resource:data.castUsage?.resource,cost:data.castUsage?.cost ?? (data.castUsage?.maximum ? 1 : undefined),
       level:data.level ?? 0});
@@ -269,11 +309,11 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   for(const zone of battle.spellZones??[])if(zone.custom&&zone.caster===actor.id&&['sphere','movable'].includes(zone.rule.shape)){
     const spell=entries.find(entry=>entry.mode==='spell'&&entry.data.reference===zone.rule.reference);
     if(spell){spell.controlZone=zone.id;spell.stats=[...(spell.stats??[]),'Active sphere · control with a bonus action'];}
-    else entries.push({id:'zone:'+zone.id,actionId:'control-spell-zone',zoneId:zone.id,name:zone.name+' · Control',mode:'common',tab:'spell',timing:'bonus',instant:false,symbol:'flame',description:'Move up to '+zone.rule.move+' ft or ram a creature. Uses a bonus action, without another spell slot.'});
+    else entries.push({id:'zone:'+zone.id,actionId:'control-spell-zone',zoneId:zone.id,name:zone.name+' · Control',mode:'common',tab:'spell',timing:'bonus',instant:false,...ruleSpellStyle(zone.rule),description:'Move up to '+zone.rule.move+' ft or ram a creature. Uses a bonus action, without another spell slot.'});
   }
   for(const zone of battle.spellZones??[]){
     if(!zone.custom||zone.caster!==actor.id||!zone.rule?.effects?.some(block=>(block.trigger??'cast')==='beam'))continue;
-    entries.push({id:'zone-beam:'+zone.id,actionId:'zone-beam',zoneId:zone.id,name:zone.name+' · Beam',mode:'common',tab:'spell',timing:'action',instant:false,symbol:'sparkles',
+    entries.push({id:'zone-beam:'+zone.id,actionId:'zone-beam',zoneId:zone.id,name:zone.name+' · Beam',mode:'common',tab:'spell',timing:'action',instant:false,...spellStyles.attack,
       description:'Launch a beam of radiance from the wall at a creature you can see within 60 feet of it. Uses your action; ranged spell attack.'});
   }
   for(const action of classActions(actor,battle)) entries.push({id:"feature:"+action.id,name:action.name,actionId:action.id,mode:"feature",tab:"feature",
@@ -313,8 +353,8 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   const sustainAction=spellSustainActions[sustain?.mode];
   if(sustainAction && !sustain.equipment?.dropped && (sustainAction.timing!=='bonus' || !battle.round || sustain.round!==battle.round || sustain.combat!==battle.combatId))
     entries.push({id:"common:sustain-spell",actionId:"sustain-spell",...sustainAction,mode:"common",tab:"spell",instant:!sustainAction.aim,
-      symbol:"sparkles",description:"Use the active spell without spending another slot."});
-  if(actor.concentration?.bolt) entries.push({id:"common:witch-bolt",actionId:"witch-bolt",name:"Sustain Witch Bolt",mode:"common",tab:"spell",timing:"action",instant:true,symbol:"sparkles",description:"Deal the sustained damage of your current Witch Bolt without spending another spell slot."});
+      ...(sustain.rule ? ruleSpellStyle(sustain.rule) : spellStyles.attack),description:"Use the active spell without spending another slot."});
+  if(actor.concentration?.bolt) entries.push({id:"common:witch-bolt",actionId:"witch-bolt",name:"Sustain Witch Bolt",mode:"common",tab:"spell",timing:"action",instant:true,...spellStyles.attack,description:"Deal the sustained damage of your current Witch Bolt without spending another spell slot."});
   for(const thrall of thrallsOf(battle,actor)) {
     const controlled=thrall.dominateControl?.from===actor.id;
     entries.push({id:"dominate:"+thrall.id,actionId:"dominate-command",thrallId:thrall.id,name:"Command "+thrall.name,mode:"dominate",tab:"spell",timing:"free",instant:false,symbol:"sparkles",
@@ -336,7 +376,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   const reactionRules = new Map(reactionSpells(actor,battle.spellRules).map(({rule})=>[rule.reference,rule]));
   for(const rule of reactionRules.values()) {
     const ref=rule.reference,armed=isArmed(actor,ref);
-    entries.push({id:"passive:reaction:"+ref,actionId:armed?"disarm-reaction":"arm-reaction",reactionRef:ref,name:rule.name,mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:armed,symbol:"shield",
+    entries.push({id:"passive:reaction:"+ref,actionId:armed?"disarm-reaction":"arm-reaction",reactionRef:ref,name:rule.name,mode:"passive",tab:"passive",timing:"reaction",instant:true,toggled:armed,...ruleSpellStyle(rule),
       description:ref===silveryBarbsRef ? "Arm to reroll a visible foe’s successful attack, check, or save within 60 feet. Choose the advantage recipient in Checks." :
         "Arm this reaction spell so it fires automatically when its trigger happens."});
   }
@@ -427,6 +467,7 @@ export function hotbarDetailModel(entry,actor={},extras={}) {
   const data=entry.data ?? {};
   const facts=[];
   pushFact(facts,"Type",kindLabels[entry.mode] ?? titleCase(entry.mode));
+  pushFact(facts,"Spell role",entry.spellRole);
   pushFact(facts,"Timing",timingNames[entry.timing] ?? entry.timing);
   if(entry.resource && entry.cost) {
     pushFact(facts,"Cost",entry.cost+" "+(actor.resources?.[entry.resource]?.name ?? entry.resource));
@@ -518,6 +559,7 @@ export function renderActionTile(entry,actor,selected,shortcut) {
     <span class="hotbar-glyph">${icon(entry.symbol,27)}</span><span class="hotbar-name">${escape(entry.name.replace(/^Cunning Action · /,''))}</span>
     <span class="hotbar-cost timing-${entry.timing}"><i></i>${escape(entry.toggled!=null ? entry.toggled ? 'On' : 'Off' : timingNames[entry.timing] ?? entry.timing)}</span>
     <span class="hotbar-tooltip" id="${escape(id)}" role="tooltip"><strong>${escape(entry.name)}</strong><span class="hotbar-tooltip-cost">${escape(cost.join(' + '))}</span>
+      ${entry.spellRole ? "<span>"+escape(entry.spellRole)+"</span>" : ""}
       ${(entry.stats ?? []).map(stat=>'<span>'+escape(stat)+'</span>').join('')}<span>${escape(entry.description)}</span>
       ${entry.reason ? '<em>'+escape(entry.reason)+'</em>' : '<em>Click to '+(entry.inspect ? 'open your sheet' : entry.instant ? 'use' : 'select')+'.</em>'}</span>
   </button>`;

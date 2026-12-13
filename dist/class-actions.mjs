@@ -2,6 +2,7 @@ import {hideFromEnemies} from './stealth-engine.mjs';
 import {stormWeapons} from "./thundersmith-rules.mjs";
 import {resolveStormAction,stormActions} from "./thundersmith-play.mjs";
 import {martialArtsWeapon} from "./attack-scaling.mjs";
+import {equippedAttacks,equipmentAllowsBladesong,equipmentDisadvantage,equipmentMonk,managesWeapons} from "./equipment.mjs";
 import {
   turnView, canTakeTurn, actorIsUp, addCondition, addInspiration, advanceTime, canSee, condition, currentActor, d20, distanceFt, endWildShape, hasFeature, heal, incapacitated,
   log, occupies, rollDice, savingThrow, speedOf, applyDamage,
@@ -43,8 +44,9 @@ export function migrateSubclassResources(actor) {
 
 export function classWeapons(actor,battle) {
   battle=turnView(battle,actor);
-  const attacks = actor.attacks.map(weapon=>martialArtsWeapon(actor,weaponProperties(weapon)));
-  if (!actor.wildShape && actor.items?.some(item=>item.reference==='wdmm|glowing longsword' && item.quantity>0)) {
+  const attacks = equippedAttacks(actor).map(weapon=>martialArtsWeapon(actor,weaponProperties(weapon)));
+  if (!actor.wildShape && !attacks.some(attack=>attack.name==='Glowing longsword') && actor.items?.some(item=>
+    item.reference==='wdmm|glowing longsword' && item.quantity>0 && (!managesWeapons(actor) || item.curseBound))) {
     const strength=actor.ability.str ?? 0;
     const known=actor.attacks.some(attack=>/longsword/i.test(attack.name));
     attacks.push({name:'Glowing longsword',bonus:strength+(known ? actor.proficiency ?? 0 : 0),
@@ -116,7 +118,7 @@ export function classActions(actor,battle) {
   battle=turnView(battle,actor);
   const available = [...definitions,...abilityDefinitions].filter((entry) => hasFeature(actor,entry.feature) &&
     (!abilityIds.has(entry.id) || abilityVisible(actor,entry)) &&
-    (entry.id !== "martial-arts" || actor.classRules.unarmoredMonk) &&
+    (entry.id !== "martial-arts" || equipmentMonk(actor)) &&
     (entry.id !== "flurry-strike" || battle.flurry > 0)).map(entry=>({...entry,
       name:entry.id === "end-wild-shape" ? "Revert · "+actor.wildShape.name : entry.name,
       timing:entry.id === "wild-shape" && hasClassTrait(actor,"Combat Wild Shape") ? "bonus" : entry.timing,
@@ -171,7 +173,7 @@ function resolveClassAction(battle,actor,id,options,random) {
   if (id === "action-surge" && battle.actionSurged) throw new Error("Action Surge is already used this turn.");
   if (id === "astral-body" && (!actor.astralArms || !actor.astralVisage)) throw Error("Summon both your astral arms and visage first.");
   if (id === "bladesong" && actor.bladesong) throw Error("Bladesong is already active.");
-  if (id === "bladesong" && actor.classRules.bladesongAllowed === false) throw new Error("Bladesong requires light armor or no armor and no shield.");
+  if (id === "bladesong" && !equipmentAllowsBladesong(actor)) throw new Error("Bladesong requires light armor or no armor and no shield.");
   if (id === "rally" && (!target || target === actor || !sameParty(actor,target) || !actorIsUp(target) ||
       !occupies(target) || !occupies(actor) || condition(target,"Deafened") && !canSee(battle,target,actor,options.map))) {
     throw Error("Choose another party member who can see or hear you.");
@@ -276,7 +278,9 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   const acrobatics = actor.bladesong && name === "acrobatics";
   const raging = name === "athletics" && isRaging(actor);
   const lorehold=loreholdCheck(battle,actor,name);
+  const physical=name==='athletics' ? 'str' : ['acrobatics','stealth','sleight of hand'].includes(name) ? 'dex' : null;
   const result = d20(modifier+lorehold.bonus,{actor,check:true,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage),
+    disadvantage:equipmentDisadvantage(actor,physical,{stealth:name==='stealth'}),
     random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.
   if (name === "athletics" && hasClassTrait(actor,"Indomitable Might") && Number.isFinite(actor.strength) && result.total < actor.strength) {

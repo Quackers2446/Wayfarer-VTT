@@ -13,7 +13,7 @@ export async function resetSceneBoard(battle, map, { populate, training, reviveP
   }
   Object.assign(next, { order: [], turn: 0, round: 0, spent: 0, dash: 0, action: null,
     attacksMade: 0, bonusUsed: false, terrain: {}, markers: preserveSpawnMarkers(battle.markers), features: [], spellZones: [], sceneReady: false });
-  for (const key of ['earlyMovement', 'sharedTurns', 'sharedEnded', 'combatId', 'unplacedScene', 'worldLootVersion']) delete next[key];
+  for (const key of ['earlyMovement', 'sharedTurns', 'sharedEnded', 'combatId', 'equipmentChangeRounds', 'unplacedScene', 'worldLootVersion']) delete next[key];
   delete next._fromTemplate;
   if (next.sceneProps) delete next.sceneProps[map.key];
   if (reviveParty) restorePartyForRetry(next);

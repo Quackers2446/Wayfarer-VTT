@@ -3,7 +3,7 @@ import {recordAction,withActionEvent} from './action-events.mjs';
 import {registerAdventureHandler,writeSceneFlag} from './adventure-triggers.mjs';
 import {setAuthoredPropState} from './adventure-props.mjs';
 import {actorIsUp,addCondition,canStand,condition,d20,distanceFt,incapacitated,joinInitiative,lineClear,log,occupies,placeToken,
-  recordDamage,removeCondition,rollDice,savingThrow} from './combat.mjs';
+  armorClass,recordDamage,removeCondition,rollDice,savingThrow} from './combat.mjs';
 import {UNDERTAKERS_ALARM,UNDERTAKERS_WARNED} from './adventure-library/wdmm/dungeon-level.mjs';
 import {parleyGraphs,parleyPassage} from './adventure-parley-data.mjs';
 import {revealBasiliskGlobe} from './adventure-library/wdmm/level-1-defaults.mjs';
@@ -135,7 +135,7 @@ function springThrone(battle,map,actor,action,random) {
     let hits=0;
     for (let snake=0;snake<2 && !actor.dead;snake++) {
       const hit=d20(8,{random,label:'Serpent bite'});
-      if (hit.kept===1 || hit.kept!==20 && hit.total<actor.ac) continue;
+      if (hit.kept===1 || hit.kept!==20 && hit.total<armorClass(actor)) continue;
       hits++;
       const critical=hit.kept===20;
       const bite=rollDice('1d4+1',{random,doubleDice:critical,label:'Piercing damage'});

@@ -1,12 +1,18 @@
 import {shopOffers} from './shop-stock.mjs';
+import {usesEquippedGear} from './equipment.mjs';
+import {equipmentSlots} from './loadout-state.mjs';
 
 export const ATTUNEMENT_LIMIT = 3;
 export const inventoryKey = item => String(item?.instanceId ?? item?.reference ?? item?.name ?? '').toLowerCase();
 export const inventoryQuantity = item => item?.quantity == null ? 1 : Math.max(0, Math.trunc(Number(item.quantity)) || 0);
 export const itemIdentity = item => item?.unidentified ? 'Unidentified magic item' : item?.name;
 export const attunedGear = actor => (actor.items ?? []).filter(item => inventoryQuantity(item)>0 && !item.unidentified && item.attunedBy===actor.id);
-export const gearBonus = (actor, key) => actor.wildShape ? 0 : attunedGear(actor)
-  .filter(item => item.equippedBy===actor.id).reduce((sum,item) => sum+(Number(item.bonuses?.[key]) || 0),0);
+const boundTo=(actor,item)=>Boolean(item.attunedBy && [actor.id,actor.gameActorId,'party:'+actor.id,
+  actor.id?.replace(/^party:/,'')].includes(item.attunedBy));
+export const gearBonus = (actor, key) => actor.wildShape ? 0 : (actor.items ?? [])
+  .filter(item => inventoryQuantity(item)>0 && !item.unidentified &&
+    (item.equippedBy===actor.id && boundTo(actor,item) || usesEquippedGear(actor,item) && (!item.attunement || boundTo(actor,item))))
+  .reduce((sum,item) => sum+(Number(item.bonuses?.[key]) || 0),0);
 
 export function lootItem(item, {newTreasure = false} = {}) {
   const known = shopOffers.find(offer => offer.item.magic && offer.item.name.toLowerCase()===item.name.toLowerCase());
@@ -42,6 +48,7 @@ export function manageMagicItem(actor, key, action, {atSage = false, afterRest =
     if (!afterRest && !atSage) throw Error('Ending attunement requires a completed rest.');
     delete item.attunedBy;
     delete item.equippedBy;
+    if (item.instanceId) for (const slot of equipmentSlots) if (actor.loadout?.[slot]===item.instanceId) actor.loadout[slot]=null;
   } else if (action==='equip') {
     if (item.unidentified || item.attunedBy!==actor.id) throw Error('Attune to the item before equipping it.');
     item.equippedBy = actor.id;

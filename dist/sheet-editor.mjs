@@ -1,6 +1,7 @@
 import {readThundersmith,stormUpgrades,stormWeapons,thundermongerDice} from "./thundersmith-rules.mjs";
 import {escape, text} from "./format.mjs";
 import {featureChoiceEditor} from "./class-feature-view.mjs";
+import {armorTable as armor} from "./equipment.mjs";
 
 const identity = [["characterClass","Class and subclass"],["species","Species"],["background","Background"],["startingClass","Starting class for multiclassing"]];
 const combat = [
@@ -10,12 +11,6 @@ const combat = [
   ["passivePerception","Passive Perception",0,100],
 ];
 const casting = [["spellDC","Spell save DC",0,60],["spellAttack","Spell attack bonus",-50,50]];
-const armor = {
-  unarmored:["Unarmored (10 + Dexterity modifier)",10,Infinity],padded:["Padded",11,Infinity],leather:["Leather",11,Infinity],
-  "studded-leather":["Studded Leather",12,Infinity],hide:["Hide",12,2],"chain-shirt":["Chain Shirt",13,2],
-  "scale-mail":["Scale Mail",14,2],breastplate:["Breastplate",14,2],"half-plate":["Half Plate",15,2],
-  "ring-mail":["Ring Mail",14,null],"chain-mail":["Chain Mail",16,null],splint:["Splint",17,null],plate:["Plate",18,null],
-};
 const abilities = [["str","Strength"],["dex","Dexterity"],["con","Constitution"],["int","Intelligence"],["wis","Wisdom"],["cha","Charisma"]];
 const ranks = Array.from({length:9},(_,i) => i+1);
 const listFields = [["languages","Chosen languages"],["tools","Chosen tools"],["feats","Chosen feats"]];

@@ -29,7 +29,7 @@ export function createTokenHover(onHover) {
     }
     return tooltip;
   }
-  function placeTooltip(map,surface,cx,cy,radiusPx) {
+  function placeTooltip(map,surface,cx,cy,radiusPx,side) {
     const tip=ensureTooltip();
     tip.hidden=false;surface.setAttribute('aria-describedby',id);
     const bounds=surface.getBoundingClientRect();
@@ -38,6 +38,14 @@ export function createTokenHover(onHover) {
     const screenX=bounds.left+cx/map.width*bounds.width;
     const screenY=bounds.top+cy/map.height*bounds.height;
     const left=Math.max(8,frame.left+4),right=Math.min(innerWidth-8,frame.right-4),top=Math.max(8,frame.top+4),bottom=Math.min(innerHeight-8,frame.bottom-4);
+    if (side) {
+      const before=screenX-radiusPx-width-7,after=screenX+radiusPx+7;
+      const preferred=side==='left' ? before : after, other=side==='left' ? after : before;
+      const x=preferred>=left && preferred+width<=right ? preferred : other;
+      tip.style.left=Math.max(left,Math.min(right-width,x))+'px';
+      tip.style.top=Math.max(top,Math.min(bottom-height,screenY-height/2))+'px';
+      return;
+    }
     tip.style.left=Math.max(left,Math.min(right-width,screenX-width/2))+'px';
     const above=screenY-radiusPx-height-7;
     tip.style.top=Math.max(top,Math.min(bottom-height,above>=top ? above : screenY+radiusPx+7))+'px';
@@ -78,8 +86,9 @@ export function createTokenHover(onHover) {
       const inReach = !reachActor || doorWithinReach(reachActor, door, 5);
       tip.textContent=doorInteractPrompt(door,{combat:Boolean(combat), inReach}) || 'Door';
       tip.dataset.door=door.id;delete tip.dataset.actor;delete tip.dataset.feature;
-      tip.hidden=false;
-      surface.setAttribute('aria-describedby',id);
+      const vertical=Math.abs(door.y2-door.y1)*ch>Math.abs(door.x2-door.x1)*cw;
+      const side=vertical ? (gx<(door.x1+door.x2)/2 ? 'left' : 'right') : undefined;
+      placeTooltip(map,surface,x,y,16,side);
       return;
     }
     const feature=featureAtPoint(map, markers ?? battle?.markers ?? [], x, y);

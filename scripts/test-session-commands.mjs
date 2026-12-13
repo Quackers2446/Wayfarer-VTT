@@ -11,7 +11,8 @@ import { sessionRequest } from '../worker/session.mjs';
 import { cragmawHideoutMap, trainingMap, trainingActors } from '../dist/encounters.mjs';
 import {undermountainMap} from '../dist/adventure-library/wdmm/dungeon-level.mjs';
 import { makeActor, moveToken, newBattle } from '../dist/combat.mjs';
-import { commitRoomState } from '../dist/room-state.mjs';
+import { commitRoomState, compactRoomSnapshot, roomBattle, travelRoom } from '../dist/room-state.mjs';
+import { arcaneLanding } from '../dist/adventure-library/wdmm/arcane-landing.mjs';
 import { gameScreen } from '../dist/game-screen.mjs';
 import {
   COMMAND_FORMAT,
@@ -499,3 +500,43 @@ assert.equal(committed.revision,1);
 assert.equal(committed.state.battle.actors[0].x,3);
 assert.equal(committed.state.battle.spent,5);
 console.log('Movement commits and retries retain the destination and budget. Legacy undo requests are rejected.');
+
+const dungeon=undermountainMap, dungeonRoom=crypto.randomUUID(), dungeonPath='/api/sessions/'+dungeonRoom;
+const delvers=[0,1,2].map(index=>makeActor({
+  id:'delver-'+index,name:'Delver '+index,side:'party',hp:24,x:84,y:107+index,sceneKey:dungeon.key,
+}));
+const dungeonBattle={...newBattle(),actors:delvers,sceneReady:true,wallData:structuredClone(dungeon.wallData),
+  controllers:Object.fromEntries(delvers.map(actor=>[actor.id,initiator.id])),
+  sceneProps:{[dungeon.key]:{'grick-west':{discovered:true,state:'open'}}},explored:['84:108']};
+const complete=commitRoomState(null,dungeon,dungeonBattle);
+const compact=compactRoomSnapshot(complete);
+assert.deepEqual(roomBattle(compact),roomBattle(complete));
+assert.ok(Buffer.byteLength(JSON.stringify(complete))-Buffer.byteLength(JSON.stringify(compact))>50000);
+assert.equal(compactRoomSnapshot(compact),compact);
+const below=travelRoom(compact,arcaneLanding);
+assert.deepEqual(below.world.maps[dungeon.key],complete.world.maps[dungeon.key]);
+const returned=travelRoom(below,dungeon);
+assert.deepEqual(returned.battle.wallData,dungeonBattle.wallData);
+assert.deepEqual(returned.battle.sceneProps,dungeonBattle.sceneProps);
+assert.deepEqual(returned.battle.explored,dungeonBattle.explored);
+
+// Represent an older, long-running room with a large battle log.
+compact.battle.log=['The party explored the dungeon. '.repeat(28000)];
+assert.ok(Buffer.byteLength(JSON.stringify(compact))>768*1024,'The former size limit would reject this save');
+sqlite.prepare('INSERT INTO game_sessions (id,map,state) VALUES (?,?,?)')
+  .run(dungeonRoom,JSON.stringify(dungeon),JSON.stringify(complete));
+for (const [revision,x] of [[0,85],[1,86]]) {
+  moveToken(compact.battle,compact.battle.actors[2],x,109,dungeon);
+  const response=await api(dungeonPath,'PUT',{controller:initiator.id,revision,state:compact,
+    command:createMoveCommand(delvers[2].id,x,109)});
+  assert.equal(response.status,200,await response.clone().text());
+}
+const rejected=await api(dungeonPath,'PUT',{controller:initiator.id,revision:2,state:{
+  ...compact,battle:{...compact.battle,log:['x'.repeat(1280*1024)]},
+}});
+assert.equal(rejected.status,413);
+assert.match((await rejected.json()).message,/last action was not saved/);
+const reopened=(await (await api(dungeonPath)).json());
+assert.equal(reopened.revision,2,'An oversized write leaves the last good revision intact');
+assert.equal(reopened.state.battle.actors[2].x,86);
+console.log('A large three-character Dungeon Level room saves movement and preserves its last good revision after a size rejection.');

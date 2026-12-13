@@ -1,7 +1,8 @@
 import {levelOneFloorRows,levelOneRooms} from './level-1-rooms.mjs';
 import {excavationFloor,excavationPassage,traceExcavationBoundary} from './excavation-passage.mjs';
 import {dungeonPuzzleProps} from './level-1-puzzles.mjs';
-import {floorBoundary,laterDoors,laterSecretDoors,secretDoorSegments} from './level-1-doors.mjs';
+import {floorBoundary,isSchematicDoor,laterDoors,laterSecretDoors,matchesDungeonDoor,secretDoorSegments} from './level-1-doors.mjs';
+import {segmentEnds,segmentIntersection} from '../../wall-geometry.mjs';
 
 export const ENTRY_WELL = "wdmm-entry-well";
 export const DUNGEON_LEVEL = "wdmm-dungeon-level";
@@ -91,26 +92,77 @@ for (let y=0;y<232;y++) for (let x=0;x<175;x++) {
   else spans.push([x,x]);
 }
 
-const doorPins=secretDoorSegments(secretDoors);
+const doorPins=secretDoorSegments(secretDoors).map((segment,index)=>({...segment,adventurePropId:secretDoors[index].id}));
+const previousPins=new Map(secretDoors.filter(door=>door.previousRow!=null).map(door=>[
+  door.id, {x1:door.from[0],y1:door.previousRow,x2:door.to[0],y2:door.previousRow},
+]));
 const doors=[
   {id:"wdmm-sword-room-door",label:"Stone door",x1:58,y1:106,x2:58,y2:108,state:"closed"},
   ...laterDoors,
 ];
 const walls=[...traceExcavationBoundary(floorBoundary(floorRows,175,232,[...doorPins,...doors])),...doorPins];
 
-export function addDungeonDoorPins(wallData) {
-  const key=({x1,y1,x2,y2})=>[x1,y1,x2,y2].join(':');
-  const occupied=new Set([...(wallData.walls ?? []),...(wallData.doors ?? [])].flatMap(edge=>
-    [key(edge),key({x1:edge.x2,y1:edge.y2,x2:edge.x1,y2:edge.y1})]));
+const wallKey=({x1,y1,x2,y2})=>[`${x1}:${y1}`,`${x2}:${y2}`].sort().join('/');
+const schematicWallKeys=new Set(walls.map(wallKey));
+const secretPinKeys=new Set([...doorPins,...previousPins.values()].map(wallKey));
+const usesSchematicWalls=keys=>[...schematicWallKeys].filter(key=>keys.has(key)).length>=schematicWallKeys.size*.9;
+
+// Playing on the schematic can produce a saved wall override just by opening a door.
+// Keep that geometry. For an independent trace, remove the old injected copies.
+export function cleanDungeonDoors(wallData) {
+  const doors=wallData?.doors;
+  if (!doors?.some(isSchematicDoor)) return wallData;
+  const studioDoors=doors.filter(door=>!isSchematicDoor(door));
+  const wallKeys=new Set((wallData.walls ?? []).map(wallKey));
+  const usesSchematic=usesSchematicWalls(wallKeys);
+  const cleaned=usesSchematic ? doors.filter(door=>!isSchematicDoor(door) ||
+    !studioDoors.some(studioDoor=>matchesDungeonDoor(studioDoor,door.id))) : studioDoors;
+  return cleaned.length===doors.length ? wallData : {...wallData,doors:cleaned};
+}
+
+function tracedSecretPin(pin,walls,doors) {
+  const vertical=pin.x1===pin.x2;
+  const axis=vertical ? 'x' : 'y', along=vertical ? 'y' : 'x';
+  const expected=segmentEnds(pin);
+  const solids=walls.filter(wall=>!wall.adventurePropId && wall.blocksVision!==false && wall.blocksMovement!==false);
+  const candidates=[...solids,...doors.filter(door=>door.state==='secret')].filter(segment=>{
+    if (secretPinKeys.has(wallKey(segment))) return false;
+    const ends=segmentEnds(segment).sort((a,b)=>a[along]-b[along]);
+    if (Math.abs(ends[0][axis]-ends[1][axis])>.3 || !ends.every((end,i)=>
+      Math.abs(end[along]-expected[i][along])<=.45 && Math.abs(end[axis]-expected[i][axis])<=1.25)) return false;
+    if (segment.state==='secret') return true;
+    // Use a traced wall only if both ends meet the traced boundary.
+    return ends.every(end=>solids.some(wall=>wall!==segment && !secretPinKeys.has(wallKey(wall)) &&
+      segmentIntersection({x:end.x-.025,y:end.y-.025},{x:end.x+.025,y:end.y+.025},...segmentEnds(wall))));
+  });
+  return candidates.length===1 ? candidates[0] : null;
+}
+
+export function alignDungeonSecretDoorPins(wallData,{fillMissing=false}={}) {
+  if (!wallData) return wallData;
+  const original=wallData.walls ?? [], originalDoors=wallData.doors ?? [];
+  const schematic=usesSchematicWalls(new Set(original.map(wallKey)));
+  let walls=original,doors=originalDoors;
   for (const pin of doorPins) {
-    if (!occupied.has(key(pin))) (wallData.walls ??= []).push({...pin});
+    if (walls.some(wall=>wall.adventurePropId===pin.adventurePropId)) continue;
+    const key=wallKey(pin);
+    const previous=previousPins.get(pin.adventurePropId);
+    const oldKey=previous && wallKey(previous);
+    const at=(segment,k)=>wallKey(segment)===k && !segment.adventurePropId &&
+      segment.blocksMovement!==false && segment.blocksVision!==false;
+    const old=walls.find(wall=>at(wall,oldKey));
+    const exact=walls.find(wall=>at(wall,key)) ?? doors.find(door=>door.state==='secret' && at(door,key));
+    const traced=schematic || exact?.state==='secret' ? null : tracedSecretPin(pin,walls,doors);
+    const chosen=traced ?? exact;
+    if (!old && !chosen && !fillMissing) continue;
+    if (!chosen && doors.some(door=>wallKey(door)===key)) continue;
+    const wasDoor=chosen && originalDoors.includes(chosen);
+    if (wasDoor) doors=doors.filter(door=>door!==chosen);
+    walls=walls.filter(wall=>wall!==old && wall!==chosen && (!traced || wall!==exact));
+    const {x1,y1,x2,y2}=chosen ?? pin;
+    walls.push({...(!wasDoor && chosen),x1,y1,x2,y2,adventurePropId:pin.adventurePropId});
   }
-  for (const door of laterDoors) {
-    if (!occupied.has(key(door)) && !wallData.doors?.some(existing=>existing.id===door.id)) {
-      (wallData.doors ??= []).push({...door});
-    }
-  }
-  return wallData;
+  return walls===original && doors===originalDoors ? wallData : {...wallData,walls,doors};
 }
 
 function area(id,name,points,readAloud) {
@@ -119,7 +171,7 @@ function area(id,name,points,readAloud) {
 const landing = "The rope comes to rest in a chamber far below the taproom. Sand crunches underfoot. Old shields hang from the stone, and the tavern sounds have faded to a faint murmur overhead.";
 
 export const undermountainMap = {
-  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:6,
+  key:DUNGEON_LEVEL,id:DUNGEON_LEVEL,module:"WDMM",title:"Dungeon Level",layoutVersion:7,
   roomContentVersion:5,
   caption:"Waterdeep: Dungeon of the Mad Mage",
   width,height,size,cellWidth:size,cellHeight:size,offsetX,offsetY,cols:175,rows:232,
@@ -237,7 +289,7 @@ export default {
     ...legacyBlueprint.props.filter(prop=>prop.id!=="north-stonework").map(prop=>({...prop,placement:{...prop.placement,
       point:point(82+prop.placement.point[0]*8,106+prop.placement.point[1]*8)}})),
     ...dungeonPuzzleProps(point),
-    ...secretDoors.map(({from,to,...door})=>({...door,kind:"secretDoor",
+    ...secretDoors.map(({from,to,previousRow,...door})=>({...door,kind:"secretDoor",
       placement:{kind:"wall",verified:true,from:point(...from),to:point(...to)}})),
     {id:"demon-reliefs",kind:"inspection",name:"Carved demons",
       placement:{kind:"point",verified:true,point:point(65.5,114.5)},

@@ -2,7 +2,7 @@
 // Unpriced magic items and scrolls use Wayfarer's fixed quartermaster prices.
 const mundane = [
   ['Arrow','Ammunition',5,.05], ['Crossbow Bolt','Ammunition',5,.075],
-  ['Torch','Supplies',1,1], ['Rations (1 day)','Supplies',50,2], ['Oil (flask)','Supplies',10,1],
+  ['Torch','Supplies',1,1], ['Lantern','Supplies',5,2], ['Rations (1 day)','Supplies',50,2], ['Oil (flask)','Supplies',10,1],
   ['Hempen Rope (50 feet)','Supplies',100,10], ["Thieves' Tools",'Tools',2500,1],
   ['Leather Armor','Armor',1000,10], ['Studded Leather Armor','Armor',4500,13],
   ['Chain Shirt','Armor',5000,20], ['Scale Mail','Armor',5000,45], ['Breastplate','Armor',40000,20],

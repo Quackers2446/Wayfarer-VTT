@@ -2,7 +2,7 @@ import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {commitRoomState,normalizeRoomState} from './room-state.mjs';
-import {addDungeonDoorPins,isDungeonOpening,isLegacyEntryWell,refreshUndermountainRooms,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {alignDungeonSecretDoorPins,cleanDungeonDoors,DUNGEON_LEVEL,isDungeonOpening,isLegacyEntryWell,refreshUndermountainRooms,undermountainMap,validUndermountainAlignment,WELL_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {excavationFloor,refreshExcavationWalls} from './adventure-library/wdmm/excavation-passage.mjs';
 import {canStand,occupies,placeToken} from './combat.mjs';
 import {actorCells} from './actor-space.mjs';
@@ -55,17 +55,19 @@ function updateOpeningLayout(state) {
   if (custom) {
     const previous=new Set((state.currentMap.wallData?.walls ?? []).map(segKey));
     const existing=custom.walls ?? [];
-    const retained=existing.filter(wall=>!previous.has(segKey(wall)));
+    const retained=existing.filter(wall=>wall.adventurePropId || !previous.has(segKey(wall)));
     // A play-mode door toggle copies the old default wall set to the battle.
-    // Published traces have their own contours and only need the new door pins.
-    if (!retained.length || previous.size>0 && existing.length-retained.length>=previous.size*.9) {
+    // Published traces keep their own contours and ordinary doors.
+    if (previous.size>0 && existing.filter(wall=>previous.has(segKey(wall))).length>=previous.size*.9) {
       const occupied=new Set([...retained,...(custom.doors ?? [])].map(segKey));
-      custom.walls=[...retained,...map.wallData.walls.filter(wall=>!occupied.has(segKey(wall)))];
+      const pins=new Set(retained.map(wall=>wall.adventurePropId));
+      custom.walls=[...retained,...map.wallData.walls.filter(wall=>!occupied.has(segKey(wall)) &&
+        (!wall.adventurePropId || !pins.has(wall.adventurePropId)))];
       const doorIds=new Set((custom.doors ?? []).map(door=>door.id));
       custom.doors=[...(custom.doors ?? []),...map.wallData.doors.filter(door=>!doorIds.has(door.id))];
     }
-    addDungeonDoorPins(custom);
     refreshExcavationWalls(custom);
+    battle.wallData=alignDungeonSecretDoorPins(cleanDungeonDoors(custom),{fillMissing:true});
     battle.wallRevision=(battle.wallRevision ?? 0)+1;
   }
   for (const actor of battle.actors) {
@@ -86,12 +88,26 @@ export function upgradeUndermountainOpening(state) {
   if (!oldBattle || oldBattle.movement || oldBattle.classReaction) return state;
   if (isDungeonOpening(oldMap)) {
     // The excavation revision changes only geometry and keeps the active turn ledger.
-    if (oldBattle.round && oldMap.layoutVersion!==5) return state;
-    if ((oldMap.layoutVersion ?? 0)<undermountainMap.layoutVersion) return updateOpeningLayout(state);
-    const map=refreshUndermountainRooms(oldMap);
-    return map===oldMap ? state : commitRoomState(state,map,oldBattle,state.alignment);
+    const canUpdateLayout=!oldBattle.round || oldMap.layoutVersion>=5;
+    if (canUpdateLayout && (oldMap.layoutVersion ?? 0)<undermountainMap.layoutVersion) return updateOpeningLayout(state);
+    const map=canUpdateLayout ? refreshUndermountainRooms(oldMap) : oldMap;
+    const wallData=alignDungeonSecretDoorPins(cleanDungeonDoors(oldBattle.wallData));
+    if (wallData===oldBattle.wallData && map===oldMap) return state;
+    const battle=wallData===oldBattle.wallData ? oldBattle :
+      {...oldBattle,wallData,wallRevision:(oldBattle.wallRevision ?? 0)+1};
+    return commitRoomState(state,map,battle,state.alignment);
   }
-  if (oldBattle.round || !isLegacyEntryWell(oldMap) || oldBattle.spellZones?.length) return state;
+  if (!isLegacyEntryWell(oldMap)) {
+    const saved=state.world?.maps?.[DUNGEON_LEVEL], environment=saved?.environment;
+    const wallData=alignDungeonSecretDoorPins(cleanDungeonDoors(environment?.wallData));
+    const mapWalls=alignDungeonSecretDoorPins(saved?.map?.wallData);
+    if (wallData===environment?.wallData && mapWalls===saved?.map?.wallData) return state;
+    const repaired={...saved};
+    if (mapWalls!==saved.map?.wallData) repaired.map={...saved.map,wallData:mapWalls};
+    if (wallData!==environment?.wallData) repaired.environment={...environment,wallData,wallRevision:(environment.wallRevision ?? 0)+1};
+    return {...state,world:{...state.world,maps:{...state.world.maps,[DUNGEON_LEVEL]:repaired}}};
+  }
+  if (oldBattle.round || oldBattle.spellZones?.length) return state;
   const next=normalizeRoomState(structuredClone(state),oldMap), battle=next.battle;
   const map=structuredClone(undermountainMap);
   battle.actors=battle.actors.map(actor=>(actor.sceneKey ?? oldMap.key)===oldMap.key
@@ -135,8 +151,8 @@ export function refreshUndermountainScenery(state, {template, updatedAt}) {
   const battle = {...previous, _wdmmTemplateUpdatedAt:updatedAt};
   if (template.wallData) {
     const currentDoors = new Map((previous.wallData ?? map.wallData)?.doors?.map(door => [door.id, door]));
-    const walls = structuredClone(template.wallData);
-    if (map.layoutVersion>=5) addDungeonDoorPins(walls);
+    let walls = cleanDungeonDoors(structuredClone(template.wallData));
+    if (map.layoutVersion>=5) walls=alignDungeonSecretDoorPins(walls,{fillMissing:true});
     if (map.layoutVersion>=6) refreshExcavationWalls(walls);
     for (const door of walls.doors ?? []) {
       const current = currentDoors.get(door.id);

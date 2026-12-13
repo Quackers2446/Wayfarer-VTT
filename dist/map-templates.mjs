@@ -9,7 +9,7 @@ import { normalizeFeature, markerFromFeature } from "./room-features.mjs";
 import { createSpawnMarker, spawnMarkers } from "./spawn-points.mjs";
 import { normalizeElevation } from "./elevation.mjs";
 import { isDropEdge, normalizeDropEdge, normalizeFloorBands } from "./map-walls.mjs";
-import { addDungeonDoorPins, alignUndermountainGrid, isDungeonOpening, validUndermountainAlignment } from "./adventure-library/wdmm/dungeon-level.mjs";
+import { alignDungeonSecretDoorPins, alignUndermountainGrid, cleanDungeonDoors, isDungeonOpening, validUndermountainAlignment } from "./adventure-library/wdmm/dungeon-level.mjs";
 import {refreshExcavationWalls} from './adventure-library/wdmm/excavation-passage.mjs';
 import {dungeonLevelMonster} from "./adventure-library/wdmm/level-1-monsters.mjs";
 
@@ -416,7 +416,10 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
   if (normalized.wallData) {
     // Studio walls (incl. drop edges + onJump/fallFt) own the played map over baked drafts.
     battle.wallData = normalizeWallData(normalized.wallData);
-    if (wdmm && map.layoutVersion>=5) addDungeonDoorPins(battle.wallData);
+    if (wdmm) {
+      battle.wallData = cleanDungeonDoors(battle.wallData);
+      if (map.layoutVersion>=5) battle.wallData = alignDungeonSecretDoorPins(battle.wallData,{fillMissing:true});
+    }
     if (wdmm && map.layoutVersion>=6) refreshExcavationWalls(battle.wallData);
     battle.wallData.manual = true;
     battle.wallRevision = (battle.wallRevision ?? 0) + 1;

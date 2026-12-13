@@ -2,6 +2,7 @@ import {enrichCharacter,loadCharacterRules} from './character-rules.mjs';
 import {loadRules,matchSpell,matchWeapon} from './rules-library.mjs';
 import {sourceProficiencies,sourceAllowed,skillAbilities} from './class-choice-rules.mjs';
 import {additionalSpellChoices} from './class-spell-choices.mjs';
+import {applyEquipmentChange,equipmentItem,planEquipmentChange} from './equipment.mjs';
 export const abilities=['str','dex','con','int','wis','cha'];
 export const builderId=r=>(r.name+'|'+r.source).toLowerCase();
 export const title=s=>String(s).replace(/(^|[\s(-])([a-z])/g,(_,p,c)=>p+c.toUpperCase());
@@ -95,7 +96,10 @@ export function buildCharacter(draft,db){
  const fixedOrigins=structuredClone(originFixed);
  for(const c of originChoices)for(const value of choices[c.id]??[])if(c.options.some(o=>o.id===value)&&originFixed[c.kind])originFixed[c.kind].push(value);
  raw.skillProficiencies=[...new Set([...originFixed.skills,...(choices[draft.classId+'|skills']??[])])];raw.languages=[...new Set(originFixed.languages)];raw.tools=[...new Set(originFixed.tools)];
- const equipment=startingEquipment(draft,db,recipe,background);raw.items=equipment.items.map(i=>({name:i.name,quantity:i.quantity,weight:i.weight??null,reference:i.reference??builderId(i)}));raw.currency={gp:equipment.copper/100};
+ const equipment=startingEquipment(draft,db,recipe,background);raw.items=equipment.items.map(i=>({name:i.name,quantity:i.quantity,
+   weight:i.weight??null,reference:i.reference??builderId(i),
+   ...Object.fromEntries(['type','weaponCategory','dmg1','dmg2','dmgType','range','property','ac','strength','stealth'].filter(key=>i[key]!=null).map(key=>[key,i[key]])),
+ }));raw.currency={gp:equipment.copper/100};
  const armorItems=equipment.items.filter(i=>i.armor&&i.type?.split('|')[0]!=='S');const worn=armorItems.find(i=>builderId(i)===draft.armor)??(!draft.armor?armorItems[0]:null);const shield=equipment.items.some(i=>i.type?.split('|')[0]==='S')&&Boolean(draft.shield);
  raw.sheetEdits.armor=worn?worn.name.toLowerCase().replace(/ armor$/,'').replace(/ /g,'-'):'unarmored';raw.sheetEdits.shield=shield;
  // Source armor values also cover items outside the fixed sheet-editor catalog.
@@ -104,6 +108,15 @@ export function buildCharacter(draft,db){
  if(!Number.isFinite(raw.maxHp)){raw.maxHp=Math.max(1,recipe.hitDie+mod.con)+(draft.level-1)*Math.max(1,Math.floor(recipe.hitDie/2)+1+mod.con);raw.hp=raw.maxHp;}
  const training=[...(character.rulesDetails.weapons??[]),...originFixed.weapons].map(x=>x.toLowerCase());
  raw.attacks=equipment.items.filter(i=>i.weaponCategory&&i.dmg1).map(item=>{const property=(item.property??[]).map(p=>p.split('|')[0]),ranged=item.type?.split('|')[0]==='R',ability=property.includes('F')?Math.max(mod.str,mod.dex):ranged?mod.dex:mod.str,proficient=training.some(t=>t===item.weaponCategory||t===item.name.toLowerCase()||t===item.name.toLowerCase()+'s'),bonus=ability+(proficient?pb:0)+(ranged&&character.classRules.traits.includes('Archery')?2:0);return {name:item.name,bonus,attackProficient:proficient,damage:item.dmg1+(ability>=0?'+':'')+ability};});
+ const startingWeapon=raw.items.find(item=>{
+   const rule=equipmentItem(item);
+   return rule?.kind==='weapon' && (!shield || !rule.props.twoHanded);
+ });
+ const startingShield=shield && raw.items.find(item=>equipmentItem(item)?.kind==='shield');
+ const startingArmor=worn && raw.items.find(item=>item.name===worn.name && equipmentItem(item)?.kind==='armor');
+ for (const [slot,item] of [['mainHand',startingWeapon],['offHand',startingShield],['armor',startingArmor]]) {
+   if (item) applyEquipmentChange(raw,planEquipmentChange(raw,{slot,item}));
+ }
  character=enrichCharacter(raw);
  const classLanguages=db.features.languages.filter(l=>(cls.features??[]).some(([level,name])=>level<=draft.level&&name.toLowerCase()===l.name.toLowerCase())).map(l=>l.name.toLowerCase());raw.languages=[...new Set([...raw.languages,...classLanguages])];
  character=enrichCharacter(raw);

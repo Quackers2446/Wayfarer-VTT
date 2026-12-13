@@ -6,6 +6,7 @@
 //    happens only once both sides have accepted the same offers, and any change un-accepts both.
 import {actorIsUp, canTakeTurn, distanceFt, incapacitated, lineClear, log} from "./combat.mjs";
 import {inventoryKey} from "./magic-inventory.mjs";
+import {cleanLoadout} from "./loadout-state.mjs";
 import {healingItems} from "./character-sync.mjs";
 
 export const COIN_UNITS = Object.freeze(["cp", "sp", "ep", "gp", "pp"]);
@@ -56,9 +57,11 @@ function removeBundle(actor, bundle) {
     const item = {...structuredClone(template), quantity};
     delete item.attunedBy;
     delete item.equippedBy;
+    delete item.equipmentOrigin;
     taken.push(item);
   }
   actor.items = actor.items.filter(item => item.quantity == null || item.quantity > 0);
+  if (actor.loadout) actor.loadout=cleanLoadout(actor.loadout,actor.items);
   for (const [unit, amount] of Object.entries(bundle.currency)) actor.currency[unit] = whole(actor.currency[unit]) - amount;
   actor.potions = healingItems(actor.items);
   return {items: taken, currency: {...bundle.currency}};
@@ -101,11 +104,14 @@ export function dropItems(battle, actor, request) {
   assertOwns(actor, bundle);
   const goods = removeBundle(actor, bundle);
   battle.markers ??= [];
-  let bag = battle.markers.find(marker => marker.dropped && !marker.looted && marker.x === actor.x && marker.y === actor.y);
+  const sceneKey = actor.sceneKey;
+  let bag = battle.markers.find(marker => marker.dropped && !marker.looted && marker.x === actor.x && marker.y === actor.y &&
+    (marker.sceneKey ?? sceneKey) === sceneKey);
   if (!bag) {
     bag = {
       id: "drop:" + globalThis.crypto.randomUUID(), type: "treasure", name: "Dropped items", presentAs: "bag", dropped: true,
-      detail: "Items left on the ground. Walk up and take them.", x: actor.x, y: actor.y, items: [], lootCurrency: {}, lootInitialized: true, looted: false,
+      detail: "Items left on the ground. Walk up and take them.", x: actor.x, y: actor.y, sceneKey,
+      items: [], lootCurrency: {}, lootInitialized: true, looted: false,
     };
     battle.markers.push(bag);
   }

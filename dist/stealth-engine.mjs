@@ -5,6 +5,7 @@ import {actorIsUp,addCondition,canSee,canTakeTurn,condition,d20,distanceFt,hasFe
 import {withActionEvent} from './action-events.mjs';
 import {actorPartyId} from './parties.mjs';
 import {parleyPassage} from './adventure-parley-data.mjs';
+import {equipmentDisadvantage} from './equipment.mjs';
 
 export const usesAdventureStealth=map=>adventureScene(map)?.stealth===true;
 const onScene=(actor,map)=>actor && (actor.sceneKey ?? map.key)===map.key;
@@ -39,7 +40,8 @@ export function hideFromEnemies(battle,actor,map,random=Math.random) {
   }
   const modifier=actor.skillBonuses?.stealth ?? actor.ability.dex ?? 0;
   const reliable=hasFeature(actor,'Reliable Talent') && actor.proficientSkills?.includes('stealth');
-  const {total}=d20(modifier,{actor,check:true,random,label:'Stealth',abilityFloor:reliable ? 10 : 0});
+  const {total}=d20(modifier,{actor,check:true,random,label:'Stealth',abilityFloor:reliable ? 10 : 0,
+    disadvantage:equipmentDisadvantage(actor,'dex',{stealth:true})});
   addCondition(battle,actor,'Hidden',3600,{stealth:total});
   log(battle,actor.name+' hides with a Stealth check of '+total+'.');
   return total;

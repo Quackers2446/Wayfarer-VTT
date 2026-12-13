@@ -34,7 +34,9 @@ const stunServers = [
 ];
 const tokenIdPattern = /^[\da-f]{64}$/;
 const maxMapBytes = 512 * 1024;
-const maxStateBytes = 768 * 1024;
+// The map column and room state share D1's 2,000,000-byte row limit.
+const maxStateBytes = 1280 * 1024;
+const saveEnvelopeBytes = 16 * 1024;
 const maxImageBytes = 16 * 1024 * 1024;
 const maxTokenBytes = 1280 * 1024;
 const maxSessionTokenBytes = MAX_PARTIES * MAX_PARTY_SIZE * maxTokenBytes;
@@ -47,6 +49,9 @@ function reply(value, status = 200, extraHeaders = {}) {
 }
 
 const fail = (status,message) => reply({message},status);
+const roomTooLarge = () => reply({
+  code:"room_save_too_large",message:"This room’s save exceeds the size limit. The last action was not saved.",
+},413);
 
 /** Fan out a live-room event through the RoomSync Durable Object (best-effort). */
 async function notifyRoomSync(env, session, kind, extra = {}) {
@@ -428,7 +433,7 @@ async function announceExpeditionOpened(env,hubId,plan,adventure) {
 
 async function create(request, env) {
   const multipart = request.headers.get("Content-Type")?.startsWith("multipart/form-data;");
-  const body = await boundedBody(request,maxMapBytes + maxStateBytes + (multipart ? maxImageBytes + maxSessionTokenBytes + 65536 : 0));
+  const body = await boundedBody(request,maxMapBytes + maxStateBytes + saveEnvelopeBytes + (multipart ? maxImageBytes + maxSessionTokenBytes + 65536 : 0));
   if (!body) return fail(413,"The map or artwork is too large to share.");
   let input, artwork, form;
   try {
@@ -502,7 +507,8 @@ async function create(request, env) {
     }
   }
   const map = JSON.stringify(input.map), state = JSON.stringify(input.state);
-  if (bytes(map) > maxMapBytes || bytes(state) > maxStateBytes) return fail(413,"The encounter is too large to share.");
+  if (bytes(state) > maxStateBytes) return roomTooLarge();
+  if (bytes(map) > maxMapBytes) return fail(413,"The map layout is too large to share.");
   if (artwork && (!(artwork instanceof Blob) || !imageTypes.has(artwork.type) || artwork.size > maxImageBytes || !artwork.size)) {
     return fail(400,"Choose a PNG, JPEG, or WebP map image up to 16 MB.");
   }
@@ -626,8 +632,8 @@ function validRevivifySave(original,incoming,old,next,seat,command) {
 }
 
 async function update(request, env, id) {
-  const body = await boundedBody(request,maxStateBytes + 1024);
-  if (!body) return fail(413,"The encounter is too large to share.");
+  const body = await boundedBody(request,maxStateBytes + saveEnvelopeBytes);
+  if (!body) return roomTooLarge();
   let input;
   try {input = JSON.parse(await body.text());} catch {return fail(400,"The update could not be read.");}
   if (!Number.isSafeInteger(input?.revision) || input.revision < 0 || !validState(input.state)) {
@@ -787,9 +793,9 @@ async function update(request, env, id) {
   }
   if(input.state.room) input.state.room={...input.state.room,name:input.state.room.name.trim(),updatedAt:Date.now()};
   const state = JSON.stringify(input.state);
-  if (bytes(state) > maxStateBytes) return fail(413,"The encounter is too large to share.");
+  if (bytes(state) > maxStateBytes) return roomTooLarge();
   const mapPayload = input.state.currentMap ? JSON.stringify(input.state.currentMap) : null;
-  if (mapPayload && bytes(mapPayload) > maxMapBytes) return fail(413,"The encounter is too large to share.");
+  if (mapPayload && bytes(mapPayload) > maxMapBytes) return fail(413,"The map layout is too large to share.");
 
   const command = input.command;
   if (command != null) {

@@ -3,6 +3,8 @@ import {itemSpellGrants,weaponDamageRiders} from "./weapon-effects.mjs";
 import {hestiaSpells} from './hestias-fury.mjs';
 import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
+import {equipmentArmorClass,legacyEquipment} from "./equipment.mjs";
+import {gearBonus} from "./magic-inventory.mjs";
 import {applySpellGrantEdits, storedSpellRows} from "./character-spells.mjs";
 import {applySpellChoices, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
 import {loreholdSource,withLoreholdSubclasses} from './lorehold-rules.mjs';
@@ -452,6 +454,12 @@ export function enrichCharacter(record) {
       if(grant.prepared) existing.prepared=true;
       if (grant.castUsage && (!grant.castUsage.ritual || existing.grantedBy)) Object.assign(existing,{castUsage:grant.castUsage,castingAbility:grant.castingAbility,grantedBy:grant.grantedBy});
     }
+  }
+  if (character.loadout) {
+    character.equipmentRules=legacyEquipment(character);
+    character.equipmentBaseAC=character.ac;
+    const armorClass=equipmentArmorClass(character);
+    if (Number.isFinite(armorClass)) character.ac=armorClass+gearBonus(character,"ac");
   }
   const currentAttacks = attackContext(character);
   const originalAttacks = attackContext({...record, spellcastingAbility:record.spellcastingAbility ?? character.spellcastingAbility,
