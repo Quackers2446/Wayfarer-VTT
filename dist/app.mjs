@@ -22,9 +22,11 @@ import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
 import {syncActorEconomy} from "./character-sync.mjs";
 import {COIN_UNITS, itemKey} from "./item-exchange.mjs";
-import {roomEquipmentStatus, setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=room-live8";
+import {addGold} from "./coin-purse.mjs";
+import {addRoomGold, roomSheetStatus, setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=efa-artificer";
 import {archiveName, attachArchive, formatEntries, fullSpell, hasArchive, loadRules, restoreArchive, spellByKey, spellFacts} from "./rules-library.mjs";
-import {characterPage, characterProfile, fillSheetResults, initials, sheetPath} from "./character-view.mjs";
+import {characterPage, characterProfile, fillSheetResults, initials, sheetPath} from "./character-view.mjs?v=efa-artificer";
+import {sheetEffectsPanel} from "./sheet-effects.mjs";
 import {localTokenBlob, paintCharacterPortraits, saveTokenImage, tokenPortrait} from "./character-token.mjs";
 import {openTokenMaker} from "./token-maker.mjs";
 import {
@@ -36,6 +38,7 @@ import {
   openSkillsEditor,
   openSpellEditor,
   openSlotsEditor,
+  openSubeditor,
   openDropEditor
 } from "./sheet-subeditors.mjs";
 import {enrichCharacter, loadCharacterRules, sheetSkills} from "./character-rules.mjs";
@@ -569,9 +572,9 @@ function render() {
   paintCharacterPortraits(app);
 }
 
-function openDialog(title, subtitle, body, lead = "file", wide = false) {
+function openDialog(title, subtitle, body, lead = "file", wide = false, dialogClass = "") {
   if (!dialog.open) dialogReturnFocus = document.activeElement;
-  dialog.className = wide ? "dialog-wide" : "";
+  dialog.className = [wide && "dialog-wide",dialogClass].filter(Boolean).join(" ");
   dialog.innerHTML = `<header class="dialog-header">
     <span class="dialog-icon">${icon(lead, 23)}</span>
     <div><h2 id="dialog-title">${escape(title)}</h2>${subtitle ? '<p>' + escape(subtitle) + '</p>' : ""}</div>
@@ -651,16 +654,15 @@ function focusGearSlot(container,slot) {
 
 function showGameSheet(character, section = "overview") {
   const sameView=dialog.open && gameSheet?.section===section && gameSheet.character.id===character.id;
-  const scrollTop=sameView ? dialog.scrollTop : 0;
+  const scrollTop=sameView ? dialog.querySelector('.dialog-content').scrollTop : 0;
   const focusedGear=sameView && dialog.contains(document.activeElement) ? document.activeElement.closest('[data-equipment-slot]') : null;
-  if (character.gameActorId) character={...character,...roomEquipmentStatus(character.gameActorId)};
+  character={...character,...(character.gameActorId ? roomSheetStatus(character.gameActorId) : {roomInventoryEditable:false})};
   gameSheet = {character,section};
   const subtitle = [character.species,character.characterClass,character.level == null ? "" : "Level " + character.level].filter(Boolean).join(" · ");
-  openDialog(character.name, subtitle, (character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '')+characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:false}), "users", true);
-  dialog.classList.add("game-sheet-dialog");
+  openDialog(character.name, subtitle, (character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '')+characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:false}), "users", true, "game-sheet-dialog");
   fillSheetResults(character,section);
   paintCharacterPortraits(dialog);
-  dialog.scrollTop=scrollTop;
+  dialog.querySelector('.dialog-content').scrollTop=scrollTop;
   if (focusedGear) focusGearSlot(dialog,focusedGear.dataset.equipmentSlot);
   else if (section !== "overview") dialog.querySelector('.sheet-tab[aria-current]')?.focus({preventScroll:true});
 }
@@ -697,13 +699,17 @@ function gameSheetCharacter(actor) {
 
 document.addEventListener("wayfarer:inspect", (event) => showGameSheet(gameSheetCharacter(event.detail)));
 
-document.addEventListener("wayfarer:equipment-round",()=>{
+document.addEventListener("wayfarer:room-sheet-state",()=>{
   const character=gameSheet?.character;
   if (!dialog.open || !character?.gameActorId || !['overview','inventory'].includes(gameSheet.section)) return;
-  const {equipmentRound,equipmentTurn,equipmentChangeUsed}=roomEquipmentStatus(character.gameActorId);
+  const {equipmentRound,equipmentTurn,equipmentChangeUsed,roomInventoryEditable,activeEffects}=roomSheetStatus(character.gameActorId);
   if (character.equipmentRound!==equipmentRound || character.equipmentTurn!==equipmentTurn ||
-      character.equipmentChangeUsed!==equipmentChangeUsed) {
+      character.equipmentChangeUsed!==equipmentChangeUsed || character.roomInventoryEditable!==roomInventoryEditable) {
     showGameSheet(character,gameSheet.section);
+  } else if (gameSheet.section==='overview' && JSON.stringify(activeEffects)!==JSON.stringify(character.activeEffects)) {
+    character.activeEffects=activeEffects;
+    const panel=dialog.querySelector('[data-sheet-effects]');
+    if (panel) panel.innerHTML=sheetEffectsPanel(activeEffects);
   }
 });
 
@@ -871,10 +877,12 @@ function storeCharacters(characters, name, sourceKey) {
       ((existing.sourceKey ?? existing.sourceName) === sourceKey && existing.sheetName === character.sheetName) ||
       (existing.name.toLowerCase() === character.name.toLowerCase() &&
         existing.species.toLowerCase() === character.species.toLowerCase()));
-    const id = index < 0 ? crypto.randomUUID() : state.characters[index].id;
-    const record = touchCharacter({...character, id, sourceName: name, sourceKey,tokenImage:state.characters[index]?.tokenImage,
-      rulesEditionOverride:state.characters[index]?.rulesEditionOverride,sheetEdits:state.characters[index]?.sheetEdits,
-      spellGrantEdits:state.characters[index]?.spellGrantEdits,updatedAt:state.characters[index]?.updatedAt});
+    const previous=state.characters[index];
+    const id = previous?.id ?? crypto.randomUUID();
+    const record = touchCharacter({...character, id, sourceName: name, sourceKey,tokenImage:previous?.tokenImage,
+      currency:character.currency ? {...previous?.currency,...character.currency} : previous?.currency,
+      rulesEditionOverride:previous?.rulesEditionOverride,sheetEdits:previous?.sheetEdits,
+      spellGrantEdits:previous?.spellGrantEdits,updatedAt:previous?.updatedAt});
     if (index < 0) state.characters.push(record);
     else state.characters[index] = record;
   }
@@ -1205,6 +1213,38 @@ document.addEventListener("click", async (event) => {
         fields: [{name: "quantity", label: "Quantity", max: have, value: have}],
         onDrop: ({quantity}) => {
           document.dispatchEvent(new CustomEvent("wayfarer:drop-items", {detail: {actorId, bundle: {items: [{key: itemKey(item), quantity}]}}}));
+        },
+      });
+      break;
+    }
+    case "add-gold": {
+      const active = getActiveCharacterView(control);
+      const actorId = active?.isGame && active.character.gameActorId;
+      const characterId = active?.raw?.id;
+      if (!active || active.character.roomInventoryEditable===false || !(actorId || characterId)) break;
+      const route = location.hash;
+      openSubeditor({
+        title: "Add gold", submitLabel: "Add gold", iconName: "plus",
+        formHtml: `<div class="subeditor-grid"><label>Gold pieces (GP)<input type="number" name="gp" min="1" step="1" required></label></div>`,
+        onSave: async data => {
+          if (location.hash!==route) throw Error('Open the character sheet again to add gold.');
+          const amount=Number(data.get('gp'));
+          if (actorId) await addRoomGold(actorId,amount);
+          else {
+            const record=state.characters.find(character=>character.id===characterId);
+            if (!record) throw Error('This character is no longer in the library.');
+            const {currency,updatedAt}=record;
+            record.currency=addGold(currency,amount);
+            touchCharacter(record);
+            if (!save()) {
+              record.currency=currency;
+              record.updatedAt=updatedAt;
+              throw Error('Browser storage could not save the gold.');
+            }
+            arrangeCharacters();
+            render();
+          }
+          notice(`${amount} GP added to ${active.character.name}.`);
         },
       });
       break;

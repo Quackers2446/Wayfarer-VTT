@@ -11,7 +11,7 @@ import {addEnvironmentZone,customZoneTriggers} from './custom-spells.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
 import {actorIsUp,addCondition,advanceTime,applyDamage,canStand,canTakeTurn,clampAltitude,condition,d20,distanceFt,
   fallingDamage,incapacitated,lineClear,log,occupies,placeToken,recordDamage,recordSpell,removeCondition,rollDice,
-  savingThrow,spellcastingScores,spendObjectAction} from './combat.mjs';
+  saveDamageOutcome,savingThrow,spellcastingScores,spendObjectAction} from './combat.mjs';
 import {actorCells} from './actor-space.mjs';
 import {cellCenter,regionAt,regionCells} from './encounters.mjs';
 import {mapFloor,doorDistanceFt} from './map-walls.mjs';
@@ -439,8 +439,8 @@ function oldGate(battle,map,actor,random) {
   if (die<=2) {
     const save=savingThrow(actor,'con',{battle,map,random,dc:12,damaging:true});
     const damage=rollDice('4d10',{random,label:'Wild magic damage'});
-    recordDamage(battle,actor,save.total>=12 ? Math.floor(damage.total/2) : damage.total,
-      'force',damage.breakdown,false,random,undefined,{map});
+    const {scale,note}=saveDamageOutcome(actor,'con',save,true);
+    recordDamage(battle,actor,Math.floor(damage.total*scale),'force',[damage.breakdown,note].filter(Boolean).join(' · '),false,random,undefined,{map});
     return say(battle,'Force erupts between the ruined pillars.');
   }
   if (die>=8 && die<=11) {
@@ -531,8 +531,8 @@ function elderRune(battle,map,actor,random) {
     }
     const save=savingThrow(actor,'con',{battle,map,random,dc:22,damaging:true});
     const damage=rollDice('20d6',{random,label:'Force damage'});
-    recordDamage(battle,actor,save.total>=22 ? Math.floor(damage.total/2) : damage.total,'force',damage.breakdown,false,
-      random,undefined,{map});
+    const {scale,note}=saveDamageOutcome(actor,'con',save,true);
+    recordDamage(battle,actor,Math.floor(damage.total*scale),'force',[damage.breakdown,note].filter(Boolean).join(' · '),false,random,undefined,{map});
     return say(battle,'Halaster’s rune flares. A burst of force strikes '+actor.name+'.');
   });
 }

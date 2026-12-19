@@ -174,13 +174,29 @@ const eq = (actual, expected, message) => {checks++; assert.equal(actual, expect
 
 // ───────── Lightning Bolt: line ─────────
 {
-  const s = setup('phb|lightning bolt', {targets: [{x: 8, y: 10}, {x: 20, y: 10}, {x: 8, y: 14}, {x: 30, y: 10}]});
+  const evasion = {classRules: {edition: '2014', traits: ['Evasion']}};
+  const s = setup('phb|lightning bolt', {targets: [
+    {x: 8, y: 10}, {x: 20, y: 10}, {x: 8, y: 14}, {x: 30, y: 10},
+    {x: 9, ...strong}, {x: 10, ...strong, ...evasion}, {x: 11, ...evasion},
+    {x: 12, ...strong, immune: ['lightning']}, {x: 13, ...strong, tempHp: 12},
+  ]});
   s.cast(null, {square: {x: 10, y: 10}});
   // fixed(.45) → each d6 shows 3, so 8d6 = 24
   eq(s.targets[0].hp, 200 - 24, '8d6 on a line'); eq(s.targets[1].hp, 200 - 24);
   eq(s.targets[2].hp, 200, 'off the line');
   // 100 ft line from caster at x=2 along +x reaches x=22; target at x=30 is beyond it
   eq(s.targets[3].hp, 200, 'beyond the 100 ft line');
+  eq(s.targets[4].hp, 200 - 12, 'a successful Dexterity save takes half damage');
+  eq(s.targets[5].hp, 200, 'Evasion prevents damage on a success');
+  eq(s.targets[6].hp, 200 - 12, 'Evasion halves damage on a failure');
+  eq(s.targets[7].hp, 200, 'lightning immunity prevents damage');
+  eq(s.targets[8].hp, 200, 'temporary HP can absorb all damage');
+  eq(s.targets[8].tempHp, 0);
+  const messages = s.battle.log.join('\n');
+  assert.match(messages, /Target 5 takes 12 lightning damage .*half damage on a successful save/);
+  assert.match(messages, /Target 6 takes 0 lightning damage .*Evasion negates damage/);
+  assert.match(messages, /Target 8 is immune to lightning damage/);
+  assert.match(messages, /Target 9 takes 12 lightning damage .*12 absorbed by temp HP/);
 }
 
 // ───────── Faerie Fire: cube at a point, status grants advantage against ─────────

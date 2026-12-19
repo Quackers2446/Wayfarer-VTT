@@ -645,15 +645,15 @@ for (const [id,north] of [['refuge-north',64],['refuge-middle',72]]) {
     'The coffin cannot regenerate loot after a reload');
 }
 
-{
+for (const [saveRoll,expectedHp] of [[.94,136],[.99,139]]) {
   const scout=makeActor({id:'throne-scout',side:'party',x:50,y:66,ac:15,hp:150,maxHp:150});
   const state={...newBattle(),actors:[scout]};
-  const dice=[.55,0,.99,0,0,0,0,0,0,0,.55,0,0,0,0,0,0,0,0,0];
+  const dice=[.55,0,saveRoll,0,0,0,0,0,0,0,.55,0,0,0,0,0,0,0,0,0];
   assert.match(runAdventureHooks('use',state,map,{actor:scout,action:'wdmm:lift-throne-seat',
     random:()=>dice.shift() ?? 0})[0].status,/compartment.*empty/);
-  assert.equal(scout.hp,136,'Two bites deal piercing damage, with one save halving its poison damage');
+  assert.equal(scout.hp,expectedHp,'The successful save reduces one bite’s poison damage while both bites still deal piercing damage');
   assert.equal(state.actionEvents.at(-1).saves.length,2);
   runAdventureHooks('use',state,map,{actor:scout,action:'wdmm:sit-throne',random:()=>0});
-  assert.equal(scout.hp,136,'The reusable trap still rolls two attacks and can miss');
+  assert.equal(scout.hp,expectedHp,'The reusable trap still rolls two attacks and can miss');
 }
 console.log('Undertaker toll, disguise checks, party passage, refuge doors, one-time coffin loot, and throne trap verified.');

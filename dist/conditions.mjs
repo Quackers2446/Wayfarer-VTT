@@ -108,6 +108,10 @@ export function afflictionKind(effect) {
 }
 
 export const conditionEntry = (actor, name) => actor?.conditions?.find(entry => entry.name === name);
+export function activeConditionNames(actor) {
+  return [...new Set([...(actor.conditions ?? []).map(entry => entry.name).filter(Boolean),
+    ...(actor.prone ? ['Prone'] : []), ...(actor.hp === 0 && !actor.dead ? ['Unconscious'] : [])])];
+}
 export const entryMods = entry => {
   const preset = Object.hasOwn(conditionTable, entry.name) && !entry.statusOnly ? conditionTable[entry.name].mods : null;
   return [preset, entry.mods];

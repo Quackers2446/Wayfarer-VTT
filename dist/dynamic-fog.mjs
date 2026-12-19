@@ -5,7 +5,8 @@ import {doorBlocksVision,getWallData,mapWalls,mapFloor} from './map-walls.mjs';
 import {segmentBoundsIndex,segmentIntersection,segmentEnds,visitSegmentBounds} from './wall-geometry.mjs';
 import {exploredCells,rememberCells,saveExplored} from './fog-memory.mjs';
 import {actorPartyId} from './parties.mjs';
-import {isCenterlineVisionZone,visionSegmentsForZone} from './spell-shapes.mjs';
+import {darkvisionRange} from './equipment.mjs';
+import {isCenterlineVisionZone,visionSegmentsForZone,zoneBlocksVision} from './spell-shapes.mjs';
 const cache=new WeakMap(),holders=new WeakMap(),combined=new WeakMap(),lightRays=new WeakMap();
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 export const fogSettings=b=>({sharedVision:true,remember:true,opacity:1,exploredOpacity:.65,softness:2,blockMovement:true,...b.fogSettings});
@@ -16,9 +17,7 @@ export function visionSettings(actor) {
   // Open/lit baseline is 90 ft. Darkvision / Devil's Sight can raise the fog radius, never cut it.
   const range = actor.astralVisage || hasFeature(actor, "Devil's Sight")
     ? 120
-    : Number.isFinite(actor.darkvision)
-      ? Math.max(DEFAULT_VISION_FT, Math.min(120, actor.darkvision))
-      : DEFAULT_VISION_FT;
+    : Math.max(DEFAULT_VISION_FT,Math.min(120,darkvisionRange(actor)));
   return { enabled: true, range, angle: 360, facing: 0, ...actor.vision };
 }
 function viewerPartyId(battle,controller) {
@@ -72,7 +71,7 @@ function visibilityGeometry(battle,map) {
     battle.wallRevision,getWallData(map,battle),battle.terrain]);
 }
 const viewerPosition=actor=>JSON.stringify([actor.id,actor.x,actor.y,tokenSize(actor),actor.altitudeFt,actor.absoluteAltitudeFt,
-  Boolean(actor.astralVisage),hasFeature(actor,"Devil's Sight"),actor.vision,actor.darkvision]);
+  Boolean(actor.astralVisage),hasFeature(actor,"Devil's Sight"),actor.vision,darkvisionRange(actor)]);
 
 const rayGeometry=new WeakMap();
 function sightEdges(segments) {
@@ -160,7 +159,7 @@ function actorVision(battle,map,actor,segments,position) {
   const origin=position ? {...actor,...position} : actor;
   // Grid-based spell obscuration still needs integer cells.
   const rulesActor=position ? {...actor,x:Math.round(position.x),y:Math.round(position.y)} : actor;
-  const zones=(battle.spellZones??[]).filter(z=>lightingZoneActive(battle,map,z) && z.blocksVision!==false && (z.name!=='Darkness' || !(actor.astralVisage || hasFeature(actor,"Devil's Sight"))));
+  const zones=(battle.spellZones??[]).filter(z=>lightingZoneActive(battle,map,z) && zoneBlocksVision(z) && (z.name!=='Darkness' || !(actor.astralVisage || hasFeature(actor,"Devil's Sight"))));
   const inZone=zones.some(z=>z.cells.includes(keyAt(rulesActor.x,rulesActor.y)));
   const {x:ox,y:oy}=origin;
   const polygon=inZone

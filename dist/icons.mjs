@@ -68,6 +68,15 @@ export function icon(name, size = 19) {
   return `<svg class="icon" aria-hidden="true" width="${size}" height="${size}" viewBox="${viewBox}" fill="currentColor">${iconBody(name)}</svg>`;
 }
 
+export function conditionIcon(name, size = 19) {
+  const source = 'condition/' + (name === 'Asleep' ? 'sleep' : name.toLowerCase());
+  if (!Object.hasOwn(dndPaths, source)) {
+    return icon(({Hidden:'eye',Bless:'plus',Bane:'minus',Hasted:'footprints',Slowed:'mountain',
+      Overextended:'sword','Lost Aim':'bow','Arcane Backlash':'sparkles','Off Balance':'jump'})[name] ?? 'sparkles', size);
+  }
+  return `<svg class="icon" aria-hidden="true" width="${size}" height="${size}" viewBox="${viewBox}" fill="currentColor">${path(source)}</svg>`;
+}
+
 /** CSS cursor using an action glyph (hotspot near top-left of the icon). */
 export function iconCursor(name, { color = "#e8d48a", size = 28, hotspot = 4 } = {}) {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="${viewBox}" fill="${color}">${iconBody(name)}</svg>`;

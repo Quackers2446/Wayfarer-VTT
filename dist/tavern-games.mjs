@@ -197,10 +197,26 @@ export function tavernGameState(battle,actor) {
   return battle.story?.tavernGames?.[actor.id] ?? {};
 }
 
+export function prepareTavernGame(battle,actor,move,{stake,bet},random=randomIndex) {
+  const snapshot=(room,player)=>JSON.stringify([tavernGameState(room,player),tavernWallet(player)]);
+  const before=snapshot(battle,actor), actorId=actor.id;
+  const draws=[];
+  const matches=(room,player)=>player?.id===actorId && snapshot(room,player)===before;
+  return {
+    matches,
+    run(room,player) {
+      if (!matches(room,player)) throw new Error("Your hand or purse changed. Review the table before playing again.");
+      // A save conflict can replay this click, with the same draws, against a newer room revision.
+      let index=0;
+      return runTavernGame(room,player,move,{stake,bet},length=>draws[index++] ??= random(length));
+    },
+  };
+}
+
 export function runTavernGame(battle,actor,move,{stake,bet} = {},random = randomIndex) {
   const prior = tavernGameState(battle,actor);
   const balance = tavernWallet(actor);
-  const hand = prior.blackjack && normalizeBlackjack(prior.blackjack);
+  const hand = prior.blackjack && normalizeBlackjack(structuredClone(prior.blackjack));
   const active = blackjackActive(hand);
   const current = active ? currentHand(hand) : null;
   if (move === "deal" || move === "spin") {
@@ -237,7 +253,7 @@ export function runTavernGame(battle,actor,move,{stake,bet} = {},random = random
     case "stand":
     case "double":
     case "split": {
-      result = normalizeBlackjack(structuredClone(hand));
+      result = hand;
       const playing = currentHand(result);
       if (move === "double") {
         payTavern(actor,playing.stake);

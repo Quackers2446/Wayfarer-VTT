@@ -5,6 +5,9 @@ import {sheetEditor} from "../dist/sheet-editor.mjs";
 import {enrichCharacter, loadCharacterRules, sheetSkills} from "../dist/character-rules.mjs";
 import {addCharacterSpell, updateCharacterSpell} from "../dist/character-spells.mjs";
 import {partyActor} from "../dist/encounters.mjs";
+import {activeSheetEffects} from "../dist/sheet-effects.mjs";
+import {advanceTime, applyDamage, castSpell, endConcentration} from "../dist/combat.mjs";
+import {addRule, setup} from "./spell-test-kit.mjs";
 
 globalThis.fetch = async (path) => new Response(await readFile(new URL("../dist/" + path, import.meta.url)));
 await loadCharacterRules();
@@ -148,6 +151,27 @@ assert.match(overviewHtml, /data-action="edit-details"/, "Character details have
 assert.match(overviewHtml, /data-action="add-attack"/, "Quick actions have add action button");
 assert.match(overviewHtml, /data-action="edit-attack"/, "Attacks have edit action button");
 assert.match(overviewHtml, /data-action="delete-attack"/, "Attacks have delete action button");
+
+{
+  const kit = setup('phb|armor of agathys');
+  const {battle, caster, map, random} = kit;
+  kit.cast(null, {}, 2);
+  kit.fresh();
+  castSpell(battle, caster, caster, {name:'Light', key:'light', level:0, edition:'2014'}, 0, {map}, random);
+  addRule(kit, 'phb|bless').cast(caster);
+  const current = () => activeSheetEffects(battle, caster);
+  const html = characterPage({...testCharacter,gameActorId:caster.id,activeEffects:current()}, 'overview', {embedded:true});
+  assert.match(html, /Active effects/);
+  assert.match(html, /Armor of Agathys[\s\S]*Deals 10 cold damage/);
+  assert.match(html, /Light[\s\S]*Bright to 20 ft · dim to 40 ft/);
+  assert.match(html, /Bless[\s\S]*Concentrating · 10 rounds left/);
+  assert.equal(current().filter(({name}) => name === 'Bless').length, 1, 'Self-applied concentration effects appear once');
+  endConcentration(battle, caster);
+  applyDamage(battle, caster, 10, 'slashing');
+  assert.deepEqual(current().map(({name}) => name), ['Light'], 'Broken concentration and depleted spell armor disappear');
+  advanceTime(battle, 3600);
+  assert.deepEqual(current(), [], 'Expired Light disappears');
+}
 
 // 3. Verify Actions section has edit and delete controls
 const actionsHtml = characterPage(testCharacter, "actions");

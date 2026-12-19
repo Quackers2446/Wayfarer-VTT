@@ -1,11 +1,13 @@
 import {cellCenter} from './map-grid.mjs';
 import {tokenRadius} from './actor-space.mjs';
+import {isSpectralSummon} from './combat.mjs';
 const amount=value=>Number.isFinite(value)?Math.max(0,Math.floor(value)):0;
 export function tokenHealth(actor){
   const current=actor.dead?0:amount(actor.hp),maximum=amount(actor.maxHp),temporary=amount(actor.tempHp);
   return {current,maximum,temporary,fraction:maximum?Math.min(1,current/maximum):0,label:`${current} / ${maximum}${temporary?' +'+temporary:''}`};
 }
 export function drawTokenHealth(c,map,actor,scaleX,scaleY,{selected=false,altitudeLabel=''}={}){
+  if (isSpectralSummon(actor)) return;
   const health=tokenHealth(actor),[x,y]=cellCenter(map,actor),radius=tokenRadius(map,actor);
   c.save();c.translate(x,y);c.scale(1/scaleX,1/scaleY);
   const diameter=2*radius*scaleX,font=Math.max(8,Math.min(10.5,diameter*.14));

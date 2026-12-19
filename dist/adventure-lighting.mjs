@@ -6,6 +6,7 @@ import {regionAt} from './encounters.mjs';
 import {cellCenter} from './map-grid.mjs';
 import {mapLineClear} from './map-walls.mjs';
 import {activeHandLight} from './carried-light.mjs';
+import {darkvisionRange} from './equipment.mjs';
 import {carriedLights} from './weapon-effects.mjs';
 
 const defaultLighting={mode:'legacy',ambient:'bright',regions:{},sources:[]};
@@ -161,7 +162,8 @@ export function perceivedLight(battle,map,viewer,target,read) {
   const magicalSight=distance<=120&&(viewer.astralVisage||hasFeature(viewer,"Devil's Sight"));
   if(level==='magicalDark')return magicalSight?'bright':'dark';
   if(magicalSight&&level==='dark')return 'bright';
-  if (distance<=(viewer.darkvision ?? 0) && viewer.darkvision>0) {
+  const darkvision=darkvisionRange(viewer);
+  if (distance<=darkvision && darkvision>0) {
     return level==='dark' ? 'dim' : 'bright';
   }
   return level;

@@ -1,4 +1,5 @@
 import {familiarOf} from "./summons.mjs";
+import {replicaSpellRanks} from './efa-artificer.mjs';
 import {spellSustainActions} from "./spell-sustain.mjs";
 import {stormAmmoCount,stormWeaponReason,thundermongerReady} from "./thundersmith-play.mjs";
 import {thundermongerDice} from "./thundersmith-rules.mjs";
@@ -109,6 +110,7 @@ function spellHotbarFacts(data, source, definition) {
     if (!damage?.formula) continue;
     stats.push(damage.formula + (damage.scaleWithCaster ? "+" : "") + " " + damage.type);
   }
+  if (effect?.repeatDamage) stats.push(effect.repeatDamage.formula + " " + effect.repeatDamage.type + " on a failed repeat save");
   if (effect?.damage?.some((damage) => damage.scaleWithCaster)) stats.push("Scales with level");
   if (definition?.concentration || source?.duration?.some?.((entry) => entry.concentration)) stats.push("Concentration");
   return stats;
@@ -235,15 +237,18 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     if(spell.castUsage?.itemId && !carriesSpellItem(actor,spell.castUsage.itemId)) return "This spell needs "+spell.grantedBy+".";
     if(!entry.usable) return entry.manual ? "This spell currently requires a manual ruling. See its rules in your character sheet." : "This spell’s effect is not automated yet. See its rules in your character sheet.";
     if(handsOccupied(actor) && spellNeedsHands(spell)) return "Dragging occupies your hands. Only verbal-only spells can be cast.";
-    if(battle.round && entry.timing==="bonus" && !spell.castUsage?.itemPower && (battle.cast?.level || battle.cast?.bonus || battle.cast?.reaction)) return "Another spell has restricted bonus-action casting this turn.";
-    if(battle.round && spell.level>0 && entry.timing!=="bonus" && battle.cast?.bonus) return "After a bonus-action spell, your action can only cast a cantrip.";
+    const revised=actor.classRules?.artificer?.source==='EFA';
+    if(!revised && battle.round && entry.timing==="bonus" && !spell.castUsage?.itemPower && (battle.cast?.level || battle.cast?.bonus || battle.cast?.reaction)) return "Another spell has restricted bonus-action casting this turn.";
+    if(!revised && battle.round && spell.level>0 && entry.timing!=="bonus" && battle.cast?.bonus) return "After a bonus-action spell, your action can only cast a cantrip.";
     if(spell.stormPower==="jump" && battle.round && !thundermongerReady(actor)) return "Thundermonger has already discharged.";
     if(spell.stormPower==="silencer" && !actor.slots?.[2]?.current && !(actor.resources?.pactMagic?.slotLevel===2 && actor.resources.pactMagic.current)) {
       return "Silencer requires an available 2nd-level spell slot.";
     }
     if(spell.level>0) {
       const usage=spell.castUsage;
-      const feature=usage && (usage.atWill || usage.resource && actor.resources?.[usage.resource]?.current >= (usage.cost ?? 1));
+      const feature=usage && (usage.atWill || usage.replica && replicaSpellRanks(actor,spell).length ||
+        usage.resource && actor.resources?.[usage.resource]?.current >= (usage.cost ?? 1));
+      if (revised && battle.round && battle.cast?.slotSpent && !feature) return "You already spent a spell slot to cast a spell this turn.";
       const ordinary=Object.entries(actor.slots).some(([rank,pool])=>Number(rank)>=spell.level && pool.current>0);
       const pact=actor.resources?.pactMagic;
       if(!feature && (usage?.itemOnly || !ordinary && !(pact?.current>0 && pact.slotLevel>=spell.level))) return "No spell slot or feature use remains for this spell.";
@@ -273,9 +278,11 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   for(const [index,entry] of list.entries()) {
     if(entry.mode==="custom") continue;
     const data=entry.data;
+    if(entry.mode==="spell" && data.prepared===false) continue;
     const spellEffect=entry.mode==="spell" ? supportedSpell(data.reference || data.key,battle.spellRules) : null;
     const timing=entry.mode==="spell" ? data.timing ?? (spellEffect?.bonus ? "bonus" : "action") : "action";
-    const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(data.castUsage?.itemId ? ":"+data.castUsage.itemId : "") :
+    const itemId=data.castUsage?.itemId ?? data.castUsage?.replica;
+    const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(itemId ? ":"+itemId : "") :
       data.name+(data.equipmentId ? ":"+data.equipmentId : "")+(entry.thrown ? ":throw" : ""));
     const source=entry.mode==="spell" ? resolveSpellSource(data) : null;
     const definition=spellEffect?.definition;
@@ -288,8 +295,8 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
       ...(data.stormAmmo ? [stormAmmoCount(actor)+" rounds"] : []),
       data.normalRange ? "Range "+data.normalRange+"/"+(data.longRange || data.normalRange)+" ft" : "Reach "+(data.reach || 5)+" ft"] :
       entry.mode==="potion" ? [data.formula+" healing",...(entry.thrown ? ["Range 30 ft"] : []),data.quantity+" remaining"] :
-      entry.mode==="spell" ? [...spellHotbarFacts(data, source, definition),...(data.castUsage?.itemId ? [data.grantedBy] : [])] : [];
-    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.name,tab:entry.mode,timing,...style,stats,
+      entry.mode==="spell" ? [...spellHotbarFacts(data, source, definition),...(itemId ? [data.grantedBy] : [])] : [];
+    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.castUsage?.replica ? entry.name : data.name,tab:entry.mode,timing,...style,stats,
       description:entry.mode==="spell" ? spellHotbarDescription(source, definition) : entry.mode==="potion" ? entry.thrown ? "Use your action to throw this potion to a creature within 30 feet along a clear path. Consumes one potion and rolls its normal healing." : "Restore hit points with this item." : "Select this attack, then choose a target on the map.",
       resource:data.castUsage?.resource,cost:data.castUsage?.cost ?? (data.castUsage?.maximum ? 1 : undefined),
       level:data.level ?? 0});
@@ -552,7 +559,7 @@ export function hotbarDetailModel(entry,actor={},extras={}) {
 export function renderActionTile(entry,actor,selected,shortcut) {
   const cost=costs(entry,actor),id="hotbar-tip-"+(shortcut ?? entry.id.replace(/[^a-z\d]/gi,'-'));
   return `<button type="button" id="${escape('hotbar-tile-'+entry.id)}" class="hotbar-tile tone-${entry.mode}${entry.reason ? " unavailable" : ""}${entry.contextual ? " contextual" : ""}"
-    data-play="hotbar-select" data-id="${escape(entry.id)}"${shortcut!=null ? ' data-hotbar-shortcut="'+shortcut+'"' : ''}
+    data-play="hotbar-select" data-id="${escape(entry.id)}"${entry.spellRole ? ' data-spell-role="'+escape(entry.spellRole)+'"' : ''}${shortcut!=null ? ' data-hotbar-shortcut="'+shortcut+'"' : ''}
     aria-label="${escape(entry.name+' · '+cost.join(' + '))}" aria-pressed="${selected===entry.id || entry.toggled ? 'true' : 'false'}"
     aria-disabled="${Boolean(entry.reason)}" aria-describedby="${escape(id)}">
     ${shortcut!=null ? '<kbd>'+shortcut+'</kbd>' : ''}${entry.cost && entry.resource ? '<span class="hotbar-charge">'+entry.cost+' '+escape(actor.resources[entry.resource]?.name==='Ki' ? 'Ki' : 'use')+'</span>' : entry.mode==='potion' ? '<span class="hotbar-charge">×'+entry.data.quantity+'</span>' : entry.mode==='spell' ? '<span class="hotbar-charge">'+(entry.level ? 'L'+entry.level : 'C')+'</span>' : ''}

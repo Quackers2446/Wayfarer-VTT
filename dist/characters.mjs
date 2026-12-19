@@ -1,3 +1,5 @@
+import {coinValues,coinsFromCopper} from './coin-purse.mjs';
+
 const abilities = [
   ["STR", "Strength"], ["DEX", "Dexterity"], ["CON", "Constitution"],
   ["INT", "Intelligence"], ["WIS", "Wisdom"], ["CHA", "Charisma"],
@@ -7,6 +9,40 @@ const skillNames = ["Acrobatics","Animal Handling","Arcana","Athletics","Decepti
 
 const clean = (value) => typeof value === "string" ? value.trim() : value;
 const asText = (value) => value == null ? "" : String(value).trim();
+const normalizeLabel = (value) => asText(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const coinUnits = Object.keys(coinValues);
+const coinLabels = Object.fromEntries(coinUnits.map((unit,index)=>{
+  const name=['copper','silver','electrum','gold','platinum'][index];
+  return [unit,[unit,name,`${name} piece`,`${name} pieces`,`${name} ${unit}`,`${name} pieces ${unit}`]];
+}));
+
+function readCurrency(entries) {
+  const currency={};
+  let change=0;
+  for (const [unit,value] of entries) {
+    const match=asText(value).match(/^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?:\s+([a-z][a-z\s]*))?$/i);
+    if (!match || match[2] && !coinLabels[unit].includes(normalizeLabel(match[2]))) continue;
+    const amount=Number(match[1].replaceAll(',',''));
+    if (!Number.isSafeInteger(Math.round(amount*coinValues[unit]))) continue;
+    currency[unit]=Math.floor(amount);
+    change+=Math.round((amount-currency[unit])*coinValues[unit]);
+  }
+  if (!Object.keys(currency).length) return undefined;
+  for (const [unit,amount] of Object.entries(coinsFromCopper(change))) {
+    if (amount) currency[unit]=(currency[unit] ?? 0)+amount;
+  }
+  return currency;
+}
+
+function templateCurrency(cell) {
+  const row=rowRange(17,180).find(row=>normalizeLabel(cell('D'+row))==='coin');
+  if (!row) return undefined;
+  // The sheet's five coin boxes start 16 rows above the displayed total.
+  const counts=readCurrency(coinUnits.map((unit,index)=>[unit,cell('D'+(row-16+index*3))]));
+  const total=counts ?? readCurrency([['gp',cell('E'+row)]]);
+  if (!total || !counts && !Object.values(total).some(Boolean)) return undefined;
+  return {...Object.fromEntries(coinUnits.map(unit=>[unit,0])),...total};
+}
 
 function numeric(value) {
   const match = asText(value).match(/^([+-]?\d+(?:\.\d+)?)(?:\s*(?:ft\.?|feet))?$/i);
@@ -113,6 +149,7 @@ function templateCharacter(cell, sheetName, additional) {
     player: asText(cell(layout.player + "5")),
     alignment: asText(cell(layout.alignment + "7")),
     xp: numeric(cell(layout.player + "7")),
+    currency: templateCurrency(cell),
     ac: numeric(cell("R12")),
     initiative: numeric(cell("V12")),
     speed: asText(cell(layout.speed + "12")),
@@ -154,7 +191,6 @@ const simpleLabels = {
   languages: ["languages"], resistances: ["damage resistances", "resistances"], feats: ["feats"],
   skillProficiencies: ["skill proficiencies", "trained skills"],
 };
-const normalizeLabel = (value) => asText(value).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const list = (value) => asText(value).split(/[,;\n]/).map((entry) => entry.trim()).filter(Boolean);
 
 function abilityLabels(abbr, label, suffix = "") {
@@ -165,22 +201,26 @@ function simpleCharacter(sheet, sheetName, utils) {
   const rows = utils.sheet_to_json(sheet, {header: 1, blankrows: false, raw: true, defval: null, range: 0});
   const labels = new Set([...Object.values(simpleLabels).flat(),...skillNames.map(normalizeLabel),
     ...abilities.flatMap(([abbr,label]) => [""," save"," saving throw"," modifier"].flatMap((suffix) => abilityLabels(abbr,label,suffix)))]);
+  const currencyLabels = new Set(Object.values(coinLabels).flat());
+  const known = key => labels.has(key) || currencyLabels.has(key);
   const fields = new Map();
   const inline = /^([^:\n]+):\s*(.+)$/;
   const horizontal = rows.findIndex((row) => row.filter((value) => labels.has(normalizeLabel(value))).length >= 3);
-  if (horizontal >= 0 && rows[horizontal + 1]) {
-    rows[horizontal].forEach((title, index) => {
-      const value = rows[horizontal + 1][index];
-      if (labels.has(normalizeLabel(title)) && asText(value)) fields.set(normalizeLabel(title), value);
+  const coinHeader = rows.findIndex(row=>row.filter(value=>currencyLabels.has(normalizeLabel(value))).length>=2 &&
+    row.every(value=>!asText(value) || known(normalizeLabel(value))));
+  for (const index of [horizontal,coinHeader]) if (index>=0 && rows[index+1]) {
+    rows[index].forEach((title, column) => {
+      const label=normalizeLabel(title), value=rows[index+1][column];
+      if (known(label) && asText(value) && !fields.has(label)) fields.set(label,value);
     });
   }
   for (const row of rows) {
     row.forEach((value, index) => {
       const parts = typeof value === "string" ? value.match(inline) : null;
       const key = normalizeLabel(parts?.[1] ?? value);
-      if (!labels.has(key) || fields.has(key)) return;
+      if (!known(key) || fields.has(key)) return;
       const next = parts?.[2] ?? row.slice(index + 1).find((entry) => asText(entry));
-      if (asText(next) && !labels.has(normalizeLabel(next))) fields.set(key, next);
+      if (asText(next) && !known(normalizeLabel(next))) fields.set(key, next);
     });
   }
   const read = (keys) => keys.map((key) => fields.get(key)).find((value) => value != null);
@@ -197,6 +237,7 @@ function simpleCharacter(sheet, sheetName, utils) {
     characterClass: classLevel?.[1] ?? classText,
     species: asText(source.species), level: numeric(source.level ?? classLevel?.[2]),
     background: asText(source.background), player: asText(source.player), alignment: asText(source.alignment),
+    currency: readCurrency(coinUnits.map(unit=>[unit,read(coinLabels[unit])])),
     speed: asText(source.speed),
     rulesEdition:asText(source.rulesEdition), startingClass:asText(source.startingClass),
     spellcastingAbility:numeric(source.spellcastingAbility) ?? asText(source.spellcastingAbility),

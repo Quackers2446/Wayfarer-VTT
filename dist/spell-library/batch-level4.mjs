@@ -12,10 +12,7 @@ export const batch = [
     ]}),
   spell('Blight', 4, {range: 30, effects: [damage(dmg('8d8', 'necrotic', {upcast: '1d8'}), {save: 'con', onSave: 'half'})]}),
   spell('Phantasmal Killer', 4, {range: 120, sight: true, concentration: true, duration: 60, targets: {base: 1, side: 'enemy'},
-    effects: [
-      condition('Frightened', {save: 'wis', repeatSave: 'end'}),
-      damage(dmg('4d10', 'psychic', {upcast: '1d10'}), {save: 'wis', onSave: 'half'}),
-    ]}),
+    effects: [condition('Frightened', {save: 'wis', repeatSave: 'end', repeatDamage: dmg('4d10', 'psychic', {upcast: '1d10'})})]}),
   spell('Banishment', 4, {range: 60, sight: true, concentration: true, duration: 60, targets: {base: 1, perSlot: 1, side: 'enemy'},
     effects: [condition('Incapacitated', {save: 'cha'})]}),
   spell('Greater Invisibility', 4, {range: 5, concentration: true, duration: 60, targets: {base: 1, side: 'ally'},

@@ -255,9 +255,37 @@ def class_data(read, files):
     items = [*read("items-base.json").get("baseitem", []), *read("items.json").get("item", [])]
     equipment = [{**select(item, "name source type weaponCategory property"), "edition": edition(item)}
                  for item in items if item.get("weaponCategory") or item.get("type", "").split("|")[0] in {"AT", "INS", "GS", "T"}]
+    magic_items = {(item["name"], item["source"]): item for item in items}
+    for variant in read("magicvariants.json").get("magicvariant", []):
+        if "inherits" not in variant:
+            continue
+        item = variant["inherits"]
+        magic_items[(variant["name"].removesuffix(" (*)"), item["source"])] = item
+    artificer_plans = {}
+    def add_plan(name, source, level):
+        item = magic_items.get((name, source), {})
+        key = name.lower() + "|" + source.lower()
+        artificer_plans[key] = {"id": key, "name": name, "source": source, "level": level,
+                                **select(item, "rarity charges rechargeAmount reqAttune type")}
+    efa = read("class/class-artificer.json")
+    replica = next(f for f in efa["classFeature"] if f["source"] == "EFA" and f["name"] == "Replicate Magic Item")
+    for table in (entry for entry in replica["entries"][1]["entries"] if entry.get("type") == "table"):
+        level = int(re.search(r"Level (\d+)", table["caption"])[1])
+        if level > 9:
+            continue
+        for entry, _ in table["rows"]:
+            match = re.match(r"\{@item ([^|]+)\|([^|}]+)", entry)
+            if match:
+                add_plan(*match.groups(), level)
+    revised_names = {name for (name, source) in magic_items if source in {"XDMG", "EFA"}}
+    for (name, source), item in magic_items.items():
+        if (item.get("rarity") == "common" and not item.get("curse") and
+            item.get("type", "").split("|")[0] not in {"P", "SC"} and
+            (source in {"XDMG", "EFA"} or name not in revised_names)):
+            add_plan(name, source, 2)
     languages = [select(item, "name source type") for item in read("languages.json").get("language", [])]
     return {"classes": classes, "optionalFeatures": optional, "feats": feats, "spells": spells,
-            "equipment": equipment, "languages": languages}
+            "equipment": equipment, "languages": languages, "artificerPlans": list(artificer_plans.values())}
 
 
 def build(source):

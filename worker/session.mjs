@@ -1306,7 +1306,7 @@ async function sessionChat(request, env, id, after) {
       return fail(400,"The chat position was invalid.");
     }
     const {results} = await env.DB.prepare(`
-      SELECT c.sequence AS id, c.author, c.body, c.sent_at AS time,
+      SELECT c.sequence AS id, c.message_id AS messageId, c.author, c.body, c.sent_at AS time,
         c.profile_id AS profileId, p.image_id AS photo FROM session_chat c
       LEFT JOIN account_photos p ON p.user_id=c.profile_id
       WHERE c.session_id=? AND c.sequence>? ORDER BY c.sequence DESC LIMIT ?
@@ -1346,7 +1346,7 @@ async function sessionChat(request, env, id, after) {
     )`).bind(id,id,chatHistory),
   ]);
   const inserted = await env.DB.prepare(
-    "SELECT sequence AS id, author, body, sent_at AS time, profile_id AS profileId FROM session_chat WHERE session_id=? AND message_id=?",
+    "SELECT sequence AS id, message_id AS messageId, author, body, sent_at AS time, profile_id AS profileId FROM session_chat WHERE session_id=? AND message_id=?",
   ).bind(id, input.messageId).first();
   if (inserted) await notifyRoomSync(env, id, "chat", { messages: [inserted] });
   return new Response(null,{status:204,headers});

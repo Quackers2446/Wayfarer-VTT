@@ -179,17 +179,17 @@ export function releaseCragmawFlood(battle, map, sourceActor, random = Math.rand
     for (const actor of actorsInFlood(battle, floodTunnelCells(map, battle), lookout)) {
       // Near the passage or the steps there is a way out: a Dexterity save to get clear.
       if (nearEscape(map, actor)) {
-        const dodge = savingThrow(actor, "dex", { battle, random });
+        const dodge = savingThrow(actor, "dex", { battle, map, random, dc:FLOOD_DEX_DC });
         log(battle, actor.name + " Dexterity save (DC " + FLOOD_DEX_DC + ") to get out of the way — " + dodge.breakdown + " = " + dodge.total + ".");
-        if (dodge.total >= FLOOD_DEX_DC) {
+        if (dodge.saved) {
           clear.push(actor.name);
           continue;
         }
       }
       // Caught in the surge: hold on with Strength or be washed away.
-      const grip = savingThrow(actor, "str", { battle, random });
+      const grip = savingThrow(actor, "str", { battle, map, random, dc:FLOOD_STR_DC });
       log(battle, actor.name + " Strength save (DC " + FLOOD_STR_DC + ") to hold on — " + grip.breakdown + " = " + grip.total + ".");
-      if (grip.total >= FLOOD_STR_DC) {
+      if (grip.saved) {
         held.push(actor.name);
         continue;
       }

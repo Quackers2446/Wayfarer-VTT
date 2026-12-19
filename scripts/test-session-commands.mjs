@@ -14,6 +14,7 @@ import { makeActor, moveToken, newBattle } from '../dist/combat.mjs';
 import { commitRoomState, compactRoomSnapshot, roomBattle, travelRoom } from '../dist/room-state.mjs';
 import { arcaneLanding } from '../dist/adventure-library/wdmm/arcane-landing.mjs';
 import { gameScreen } from '../dist/game-screen.mjs';
+import { writeSession } from '../dist/multiplayer.mjs';
 import {
   COMMAND_FORMAT,
   COMMAND_RETRY_MS,
@@ -243,7 +244,7 @@ const readyBattle = {
   actors,
   sharedEnded: {},
 };
-const readyHtml = gameScreen({
+const readyScreen = {
   map: trainingMap,
   battle: readyBattle,
   roomName: 'Turn QA',
@@ -272,9 +273,17 @@ const readyHtml = gameScreen({
   visibleInitiative: null,
   yourTurn: true,
   yourReadyIds: [hero.id],
-});
+};
+const readyHtml = gameScreen(readyScreen);
 assert.match(readyHtml, /data-turn-phase="ready"/);
 assert.match(readyHtml, />Ready</);
+assert.ok(readyHtml.includes(`data-play="end" data-id="${hero.id}"`),'End turn identifies the character shown in the HUD');
+const turnButton = html => html.match(/<button[^>]+data-play="end"[^>]*>/)?.[0] ?? '';
+const saving = turnButton(gameScreen({...readyScreen, busy:true}));
+assert.ok(saving && !saving.includes('disabled'), 'End Turn can queue while another room action saves');
+const ending = gameScreen({...readyScreen, busy:true, endingTurn:hero.id});
+assert.match(turnButton(ending), /\bdisabled\b/, 'An accepted End Turn cannot be clicked again while in flight');
+assert.match(ending, /Ending turn…/);
 
 const actingBattle = {
   ...readyBattle,
@@ -349,6 +358,7 @@ const doneHtml = gameScreen({
 });
 assert.match(doneHtml, /data-turn-phase="done"/);
 assert.match(doneHtml, />Done</);
+assert.doesNotMatch(doneHtml,/data-play="end"/,'completed characters cannot submit another End turn');
 
 const attack = createAttackCommand('hero-1', { target: 'goblin', weapon: 'Longsword', mode: 'advantage' });
 const spell = createSpellCommand('hero-1', { spell: 'phb|fireball', slot: 3, x: 4, y: 5, targets: ['b', 'a'] });
@@ -357,6 +367,23 @@ assert.equal(attack.intent.action, 'attack');
 assert.equal(spell.intent.action, 'spell');
 assert.deepEqual(spell.intent.targets, ['a', 'b']);
 assert.equal(end.intent.action, 'end-turn');
+{
+  const fetchOriginal = globalThis.fetch;
+  const submissions = [];
+  try {
+    globalThis.fetch = async (_path, options) => {
+      submissions.push(options.body);
+      if (submissions.length === 1) throw new TypeError('Failed to fetch');
+      return Response.json({revision: 2});
+    };
+    const reply = await writeSession('turn-room', 1, {currentMap:trainingMap,battle:readyBattle}, 'qa', end);
+    assert.equal(reply.revision, 2);
+    assert.equal(submissions.length, 2);
+    assert.equal(submissions[0], submissions[1], 'A dropped response is retried with the same turn command');
+  } finally {
+    globalThis.fetch = fetchOriginal;
+  }
+}
 const stamp = Date.now();
 assert.equal(
   await fingerprintIntent(createSpellCommand('hero-1', { spell: 'phb|fireball', slot: 3, targets: ['b', 'a'] }, stamp).intent),

@@ -20,7 +20,8 @@ for (const [file, list] of Object.entries(builtinFiles)) {
   for (const rule of list) {
     if (rules[rule.reference]) throw Error('Duplicate built-in spell ' + rule.reference + ' in ' + file + '.');
     rules[rule.reference] = Object.freeze(rule);
-    names[ruleKey(rule.name)] ??= rule;
+    const key=ruleKey(rule.name);
+    if (!names[key] || rule.edition==='2014' && names[key].edition!=='2014') names[key]=rule;
   }
 }
 

@@ -21,7 +21,7 @@ export const batch = [
     effects: [damage(dmg('8d8', 'cold', {upcast: '1d8'}), {save: 'con', onSave: 'half'})]}),
   spell('Flame Strike', 5, {range: 60, shape: 'circle', radius: 10,
     effects: [damage([dmg('4d6', 'fire', {upcast: '1d6'}), dmg('4d6', 'radiant')], {save: 'dex', onSave: 'half'})]}),
-  spell('Cloudkill', 5, {range: 120, shape: 'circle', radius: 20, concentration: true, duration: 600, persistent: true, difficult: true,
+  spell('Cloudkill', 5, {range: 120, shape: 'circle', radius: 20, concentration: true, duration: 600, persistent: true, difficult: true, blocksVision: true,
     effects: onTriggers(damage(dmg('5d8', 'poison', {upcast: '1d8'}), {save: 'con', onSave: 'half'}), ['cast', 'enter', 'start'])}),
   spell('Insect Plague', 5, {range: 300, shape: 'circle', radius: 20, concentration: true, duration: 600, persistent: true, difficult: true,
     effects: onTriggers(damage(dmg('4d10', 'piercing', {upcast: '1d10'}), {save: 'con', onSave: 'half'}), ['cast', 'enter', 'start'])}),

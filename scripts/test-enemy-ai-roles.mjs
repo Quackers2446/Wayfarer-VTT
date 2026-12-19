@@ -64,6 +64,67 @@ assert.equal(classifyEnemyRole(actor('forced', 'hostile', 1, 1, {aiRole: 'artill
 assert.equal(parseRecharge('5-6').min, 5);
 assert.equal(parseRecharge(6).min, 6);
 
+// --- Enemy groups spread attacks across reachable opponents ---
+{
+  const wounded = actor('wounded', 'party', 3, 3, {
+    initiative: 20, hp: 40, maxHp: 100, concentration: {name: 'Bless', expires: 600},
+  });
+  const others = [actor('fighter', 'party', 4, 5, {hp: 100, maxHp: 100}),
+    actor('ranger', 'party', 6, 5, {hp: 100, maxHp: 100})];
+  const shooters = [1, 2, 3].map(n => actor('shooter-' + n, 'hostile', 7 + n, 2, {
+    initiative: 10 - n, swings: 2,
+    attacks: [{name: 'Shortbow', bonus: 8, damage: '1d4', type: 'piercing', normalRange: 80}],
+  }));
+  const battle = {...newBattle(), actors: [wounded, ...others, ...shooters], wallData: open()};
+  startInitiative(battle, () => 0.5, null, map);
+  for (const hero of [wounded, ...others]) endTurn(battle, () => 0.5, hero);
+  runEnemyTurns(battle, map, () => 0.5);
+  const attacks = battle.actionEvents.filter(event => event.kind === 'attack');
+  assert.deepEqual(attacks.map(event => event.targetActor),
+    [wounded.id, wounded.id, others[1].id, others[1].id, others[0].id, others[0].id],
+    'Each monster stays with its target through multiattack, then the next monster picks a different hero');
+}
+
+for (const aiLegacyApproach of [false, true]) {
+  const wounded = actor('front-line', 'party', 4, 2, {initiative: 20, hp: 50, maxHp: 100});
+  const other = actor('nearby-hero', 'party', 4, 6, {hp: 100, maxHp: 100});
+  const first = actor('first', 'hostile', 3, 2, {initiative: 10, ac: 20});
+  const second = actor('second', 'hostile', 7, 3, {initiative: 8, aiLegacyApproach});
+  const battle = {...newBattle(), actors: [wounded, other, first, second], wallData: open()};
+  startInitiative(battle, () => 0.5, null, map);
+  endTurn(battle, () => 0.5, wounded);
+  endTurn(battle, () => 0.5, other);
+  runEnemyTurns(battle, map, () => 0.5);
+  const attacks = battle.actionEvents.filter(event => event.kind === 'attack');
+  assert.deepEqual(attacks.map(event => event.targetActor), [wounded.id, other.id],
+    'Melee enemies closing distance take reachable paths toward different heroes');
+}
+
+{
+  const front = actor('front', 'party', 4, 2, {initiative: 20, hp: 60, maxHp: 100});
+  const hidden = actor('behind-wall', 'party', 7, 2, {hp: 100, maxHp: 100});
+  const first = actor('archer', 'hostile', 1, 2, {initiative: 10,
+    attacks: [{name: 'Bow', bonus: 8, damage: '1d4', normalRange: 80}],
+  });
+  const second = actor('second-archer', 'hostile', 3, 2, {initiative: 8, attacks: first.attacks});
+  const battle = {...newBattle(), actors: [front, hidden, first, second],
+    wallData: {...open(), walls: [{x1: 6, y1: 0, x2: 6, y2: map.rows}]}};
+  startInitiative(battle, () => 0.5, null, map);
+  endTurn(battle, () => 0.5, front);
+  endTurn(battle, () => 0.5, hidden);
+  runEnemyTurns(battle, map, () => 0.5);
+  const targets = () => battle.actionEvents.filter(event => event.kind === 'attack').map(event => event.targetActor);
+  assert.deepEqual(targets(), [front.id, front.id], 'Both enemies can attack the only reachable hero');
+
+  battle.wallData = open();
+  assert.equal(battle.round, 2);
+  endTurn(battle, () => 0.5, front);
+  endTurn(battle, () => 0.5, hidden);
+  runEnemyTurns(battle, map, () => 0.5);
+  assert.deepEqual(targets(), [front.id, front.id, front.id, hidden.id],
+    'Previous round targeting does not change the archer’s first choice in the new round');
+}
+
 // --- Skirmisher cover-seeking ---
 {
   const hero = actor('hero', 'party', 1, 3, {initiative: 20, hp: 40, maxHp: 40});
@@ -243,13 +304,26 @@ assert.equal(parseRecharge(6).min, 6);
   const openTarget = () => actor('saved-pc', 'party', 4, 5, {initiative: 20, hp: 40, maxHp: 40});
   const savedBattle = {...newBattle(), actors: [makeSavingDragon(), openTarget()], wallData: open(), terrain: {}};
   const dragonA = savedBattle.actors[0], targetA = savedBattle.actors[1];
-  useRechargeAbility(savedBattle, map, dragonA, [targetA], () => 0.99);
+  useRechargeAbility(savedBattle, map, dragonA, [targetA], () => 0.90);
   assert.equal(targetA.hp, 30, 'Successful save halves recharge damage');
+
+  const criticalBattle = {...newBattle(), actors: [makeSavingDragon(), openTarget()], wallData: open(), terrain: {}};
+  const [criticalDragon, criticalTarget] = criticalBattle.actors;
+  useRechargeAbility(criticalBattle, map, criticalDragon, [criticalTarget], () => 0.99);
+  assert.equal(criticalTarget.hp, 40, 'A natural 20 negates monster recharge damage');
 
   const failedBattle = {...newBattle(), actors: [makeSavingDragon(), openTarget()], wallData: open(), terrain: {}};
   const dragonB = failedBattle.actors[0], targetB = failedBattle.actors[1];
   useRechargeAbility(failedBattle, map, dragonB, [targetB], () => 0.0);
   assert.equal(targetB.hp, 20, 'Failed save takes full recharge damage');
+
+  const evasion = {edition:'2014', traits:['Evasion']};
+  const dragonC = makeSavingDragon();
+  const dodges = {...openTarget(),id:'dodges',classRules:evasion,saves:{dex:20}};
+  const clips = {...openTarget(),id:'clips',x:5,classRules:evasion};
+  const evasionBattle = {...newBattle(),actors:[dragonC,dodges,clips],wallData:open()};
+  useRechargeAbility(evasionBattle,map,dragonC,[dodges,clips],()=>.05);
+  assert.deepEqual([dodges.hp,clips.hp],[40,30],'Evasion negates a successful save and halves a failed save against monster breath');
 }
 
 // --- Cone geometry, range, walls, and save semantics ---

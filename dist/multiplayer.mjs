@@ -69,6 +69,24 @@ async function request(path, init, acceptConflict = false) {
   return data;
 }
 
+/** Retry a transient failure for reads and writes with a stable server-side identity. */
+export async function retryRoomRequest(send) {
+  for (let attempt=0;;attempt++) {
+    try { return await send(); }
+    catch (error) {
+      const transient=[0,408,502,503,504].includes(error?.status) ||
+        error?.status==null && (['AbortError','TimeoutError','NetworkError'].includes(error?.name) ||
+          error?.name==='TypeError' && /failed to fetch|load failed|networkerror|network request failed/i.test(error.message));
+      if (!transient || error.code==='database-quota') throw error;
+      if (attempt>=2) {
+        if (error.status>0) throw error;
+        throw Object.assign(new Error('The room connection was interrupted. Check your connection and try again.',{cause:error}),{status:error.status ?? 0});
+      }
+      await new Promise(resolve=>setTimeout(resolve,250*(attempt+1)));
+    }
+  }
+}
+
 export function createSession(map, state, artwork, tokens, controller, expeditionId, hubOptions = false) {
   const options = hubOptions && typeof hubOptions === "object" ? hubOptions : { testHub: Boolean(hubOptions) };
   const payload = JSON.stringify({
@@ -79,12 +97,17 @@ export function createSession(map, state, artwork, tokens, controller, expeditio
     testHub: Boolean(options.testHub),
     freshHub: Boolean(options.freshHub),
   });
-  if (!artwork && !tokens.size) return request(api,{method:"POST",body:payload,headers:{"Content-Type":"application/json"}});
-  const body = new FormData();
-  body.set("session",payload);
-  if (artwork) body.set("artwork",artwork);
-  for (const [id,blob] of tokens) body.set("token-"+id,blob);
-  return request(api,{method:"POST",body});
+  const init={method:"POST",body:payload,headers:{"Content-Type":"application/json"}};
+  if (artwork || tokens.size) {
+    const body = new FormData();
+    body.set("session",payload);
+    if (artwork) body.set("artwork",artwork);
+    for (const [id,blob] of tokens) body.set("token-"+id,blob);
+    init.body=body;
+    delete init.headers;
+  }
+  const send=()=>request(api,init);
+  return expeditionId ? retryRoomRequest(send) : send();
 }
 
 export function characterLevelLimit(controller,campaign) {
@@ -110,7 +133,8 @@ export function writeSession(id, revision, state, controller, command) {
     perfBytes("saveBytes", bytes);
     perfSample("saveBytes", bytes);
   }
-  return request(`${api}/${id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body},true);
+  const send=()=>request(`${api}/${id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body},true);
+  return ['hub-depart','end-turn'].includes(command?.intent?.action) ? retryRoomRequest(send) : send();
 }
 
 export function syncSessionPlayers(id, controller, username) {

@@ -205,7 +205,7 @@ export function tryWarEchoes(battle,attacker,target,damageType,map,random) {
   mage.reactionUsed=true;
   mage.warEchoStamp=stamp;
   mage.resources.warEchoes.current--;
-  const saved=!autoFailsSave(target,'wis') && savingThrow(target,'wis',{battle,map,random,dc}).total>=dc;
+  const saved=!autoFailsSave(target,'wis') && savingThrow(target,'wis',{battle,map,random,dc}).saved;
   log(battle,mage.name+' invokes War Echoes. '+target.name+(saved ? ' resists.' : ' is vulnerable to '+damageType+'.'));
   if (!saved) {
     removeCondition(target,condition(target,'War Echoes'));

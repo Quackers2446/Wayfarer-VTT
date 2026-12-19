@@ -25,7 +25,8 @@ const itemKey = item => String(item?.instanceId ?? item?.reference ?? item?.name
 const itemQuantity = item => item?.quantity == null ? 1 : Math.max(0, Math.trunc(Number(item.quantity)) || 0);
 
 export function resaleOffer(item) {
-  if (item?.unidentified || item?.equippedBy || item?.attunedBy || item?.stormforgedWeapon) return null;
+  if (item?.unidentified || item?.equippedBy || item?.attunedBy || item?.stormforgedWeapon ||
+      item?.efaReplica || item?.efaGear || item?.experimentalElixir) return null;
   const name = String(item?.name ?? '').toLowerCase();
   const offer = offerById.get(String(item?.reference ?? '').toLowerCase()) ??
     shopOffers.find(entry => entry.item.name.toLowerCase() === (aliases.get(name) ?? name));

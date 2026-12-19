@@ -1,3 +1,5 @@
+import {infusions} from './artificer-rules.mjs';
+
 const key = value => String(value ?? "").toLowerCase().replace(/’/g,"'").trim();
 const numberWords = {a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6};
 const countOf = text => numberWords[key(text)] ?? Number(text);
@@ -56,8 +58,7 @@ export function prerequisiteProblems(record,context) {
       if (!context.traits.some(trait=>key(trait)===key(name))) problems.push(name);
     }
     for (const reference of required.item ?? []) {
-      if (record.source === "TCE" && record.name === "Homunculus Servant" && record.featureType?.includes("AI") &&
-          reference === "A gem or crystal worth at least 100 gp") continue;
+      if (record.source === "TCE" && record.featureType?.includes("AI") && Object.hasOwn(infusions,record.name)) continue;
       const name=reference.split('|')[0];
       if (!context.items.some(item=>key(item.name)===key(name))) problems.push(name);
     }

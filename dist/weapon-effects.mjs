@@ -1,5 +1,6 @@
 import {ruleKey,spellByKey} from './rules-library.mjs';
 import {customSpellRule} from './spell-rule-store.mjs';
+import {equippedInfusion} from './equipment.mjs';
 
 export function weaponDamageRiders(attacker,weapon) {
   if (weapon.damageRiders?.length) return weapon.damageRiders;
@@ -53,5 +54,9 @@ export function syncItemSpells(actor) {
 
 export function carriedLights(actor) {
   if (actor.dead || actor.wildShape) return [];
-  return (actor.items ?? []).filter(item => item.light?.radius > 0 && (item.quantity ?? 1) > 0).map(item => item.light);
+  const lights=(actor.items ?? []).filter(item => item.light?.radius > 0 && (item.quantity ?? 1) > 0).map(item => item.light);
+  if (equippedInfusion(actor,'Radiant Weapon')?.lit || equippedInfusion(actor,'Dazzling Weapon')?.lit) {
+    lights.push({radius:30,dimRadius:60,color:'#fff0ad'});
+  }
+  return lights;
 }

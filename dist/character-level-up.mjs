@@ -79,6 +79,7 @@ export function planLevelUp(record, {classId, subclassId, hpRoll, advancement, s
     return sheet.rulesDetails.classDetails.choices.filter(choice => {
       const old = previous.get(choice.id);
       if (!old || choice.count > old.count) return true;
+      if (choice.kind==='plans' && choice.id.startsWith(cls.id+'|')) return true;
       if (!["spells","prepared","spellbook"].includes(choice.kind)) return false;
       const oldOptions = new Set(old.options.map(option => option.id));
       return choice.options.some(option => !oldOptions.has(option.id));
@@ -158,7 +159,8 @@ export function projectLevelOntoActor(actor, sheet) {
     actor.slots ??= {};
     for (const [rank, slot] of Object.entries(sheet.slots)) {
       const existing = actor.slots[rank];
-      const maximum = slot.maximum ?? existing?.maximum ?? null;
+      const extra=Number(actor.efaDrainedRank===Number(rank));
+      const maximum = slot.maximum == null ? existing?.maximum ?? null : slot.maximum+extra;
       const current = maximum == null ? existing?.current ?? slot.current ?? null
         : remainingAfterIncrease(existing, {...slot, maximum});
       actor.slots[rank] = {maximum, current};

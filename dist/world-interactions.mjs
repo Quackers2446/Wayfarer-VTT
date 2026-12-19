@@ -12,6 +12,8 @@ import {sweepDroppedBags} from './item-exchange.mjs';
 import {FEATURE_STATES, featuresInRegion, setFeatureState, syncMarkerForFeature} from './room-features.mjs';
 import {rerollSuccessfulD20} from './reactions.mjs';
 import {loreholdCheck} from './lorehold-play.mjs';
+import {equippedInfusion} from './equipment.mjs';
+import {flashOfGenius,strengthArmorBonus} from './artificer-play.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
@@ -162,9 +164,10 @@ export function releaseRevivedBodies(battle,map){
 export function skillModifier(actor, skill) {
   const key = String(skill || "investigation").toLowerCase();
   const bonus = actor.skillBonuses?.[key];
-  if (Number.isFinite(bonus)) return bonus;
+  const gloves=key.replace(/\s+/g,'')==='sleightofhand' && equippedInfusion(actor,'Replicate Magic Item · Gloves of Thievery') ? 5 : 0;
+  if (Number.isFinite(bonus)) return bonus+gloves;
   const ability = ({athletics:"str",acrobatics:"dex",sleightofhand:"dex",stealth:"dex",arcana:"int",history:"int",investigation:"int",nature:"int",religion:"int",animalhandling:"wis",insight:"wis",medicine:"wis",perception:"wis",survival:"wis",deception:"cha",intimidation:"cha",performance:"cha",persuasion:"cha"})[key.replace(/\s+/g,"")];
-  return actor.ability?.[ability] ?? 0;
+  return (actor.ability?.[ability] ?? 0)+gloves;
 }
 
 function rollFeatureCheck(battle, actor, feature, random, map) {
@@ -176,7 +179,9 @@ function rollFeatureCheck(battle, actor, feature, random, map) {
   const lorehold=loreholdCheck(battle,actor,skill.toLowerCase());
   const result = d20(modifier+lorehold.bonus, { actor,check:true,random,advantage:lorehold.advantage,disadvantage,label:skill+" check" });
   addInspiration(actor,result,random);
+  if (skill.toLowerCase()==='athletics') strengthArmorBonus(battle,actor,result,dc);
   if (result.total>=dc) rerollSuccessfulD20(battle,actor,result,'checkSuccess',map,random);
+  flashOfGenius(battle,actor,result,dc,map);
   log(battle, actor.name + " " + skill + " check (DC " + dc + ") — " + result.breakdown + " = " + result.total + ".");
   return { ...result, skill, dc, success: result.total >= dc };
 }

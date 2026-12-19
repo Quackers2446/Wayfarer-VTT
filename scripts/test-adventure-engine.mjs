@@ -86,7 +86,7 @@ useAdventureProp(battle,map,hero,'adventure:lock');
 assert.equal(toggleAdventureDoor(battle,map,hero,'adventure:lock').state,'open');
 
 Object.assign(hero,{x:6,y:6,resist:['piercing']});
-assert.deepEqual(fireAdventureTraps(battle,map,hero,{x:6,y:5},()=>.95),['spikes']);
+assert.deepEqual(fireAdventureTraps(battle,map,hero,{x:6,y:5},()=>.94),['spikes']);
 assert.equal(hero.hp,48,'A successful save and resistance each halve the trap damage');
 assert.deepEqual(fireAdventureTraps(battle,map,hero,{x:6,y:6},()=>0),[]);
 hero.y=5;

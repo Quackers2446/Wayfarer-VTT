@@ -53,6 +53,14 @@ console.log(builtins.length+' built-in spells have local animation clips.');
   const {customSpellRule}=await import('../dist/spell-rule-store.mjs');
   const {setup,map}=await import('./spell-test-kit.mjs');
   const {moveCustomSphere}=await import('../dist/custom-spells.mjs');
+  const fireball=setup('phb|fireball');
+  fireball.cast(null,{square:{x:8,y:10}});
+  const fireballEvent=fireball.battle.actionEvents.at(-1);
+  assert.equal(fireballEvent.visual.url,'/assets/animations/fireball.webm','a distant cast uses the explosion');
+  assert.equal(fireballEvent.visual.kind,'burst');
+  assert.equal(fireballEvent.visualDiameter,8,'Fireball covers a 40 ft diameter');
+  assert.equal(fireballEvent.visual.scale,1.18,'the clip padding is accounted for');
+  assert.deepEqual(fireballEvent.visualPoint,{x:8,y:10,creatureSize:'M'});
   const wall=customSpellRule('phb|wall of fire',{});
   assert.ok(allowsWallRing(wall),'Wall of Fire can be cast as a ring');
   assert.match(defaultSpellAnimation('Wall of Fire',formRule(wall,'wall')).url,/yellow-300x100/);
@@ -148,13 +156,19 @@ console.log(builtins.length+' built-in spells have local animation clips.');
     zoneLoopVisual({name: 'Wall of Fire', rule: {name: 'Wall of Fire', shape: 'wall', radius: 10}, square: {x: 2, y: 2}, end: {x: 8, y: 2}, cells: ['2:2']})?.url,
     'auto mode still receives the catalogue loop',
   );
-  const {zoneOverlayAllowed} = await import('../dist/zone-visuals.mjs');
+  const {visibleZoneCells} = await import('../dist/zone-visuals.mjs');
   const wallZone = {cells: ['2:2', '3:2', '4:2', '5:2', '6:2', '7:2', '8:2'], square: {x: 2, y: 2}, end: {x: 8, y: 2}};
-  assert.equal(zoneOverlayAllowed(wallZone, {fogEnabled: false}), true);
-  assert.equal(zoneOverlayAllowed(wallZone, {fogEnabled: true, sight: new Set(['2:2'])}), false, 'one visible square must not show the full wall video');
-  assert.equal(zoneOverlayAllowed(wallZone, {fogEnabled: true, sight: new Set(wallZone.cells)}), true);
-  assert.equal(zoneOverlayAllowed(wallZone, {fogEnabled: true, sight: new Set(wallZone.cells.slice(0, -1))}), false);
-  console.log(persistent.length + ' persistent built-ins have looping zone overlays (wall/ring/sphere/aura covered); fog hides partial walls.');
+  assert.equal(visibleZoneCells(wallZone, {fogEnabled: false}), null, 'open maps need no visibility mask');
+  assert.deepEqual(visibleZoneCells(wallZone, {fogEnabled: true, sight: new Set(['2:2'])}), ['2:2'], 'part of a wall remains animated without revealing the rest');
+  assert.deepEqual(visibleZoneCells(wallZone, {fogEnabled: true, sight: new Set(wallZone.cells)}), wallZone.cells);
+  assert.deepEqual(visibleZoneCells(wallZone, {fogEnabled: true, sight: new Set()}), []);
+  const cloud = {rule: {shape:'circle'}, blocksVision:true, cells:['4:2','5:2','6:2'], square:{x:5,y:2}};
+  const fogView = {fogEnabled:true,sight:new Set(['3:2']),map:{cols:10,rows:10},battle:{terrain:{}}};
+  assert.deepEqual(visibleZoneCells(cloud, fogView), ['4:2'], 'a visible edge of an obscuring cloud animates');
+  fogView.battle.terrain['4:2']='wall';
+  assert.deepEqual(visibleZoneCells(cloud, fogView), [], 'cloud behind an intervening wall remains hidden');
+  assert.match(zoneLoopVisual({name:'Spiritual Weapon',actor:'weapon'}).url,/spiritualweapon/i);
+  console.log(persistent.length + ' persistent built-ins have looping overlays, with partial fog clipping and a visible cloud edge.');
 }
 
 // Homebrew / custom spells: catalogue clip overrides persist and win at resolve + cast time.

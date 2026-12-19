@@ -3,7 +3,7 @@ import {isKennelWolf} from './kennel-wolves.mjs';
 import {useClassAction} from "./class-actions.mjs";
 import {
   actorIsUp, approachPath, canStand, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, isSpectralSummon, lineClear,
-  log, moveLeft, moveToken, occupies, opportunity, resolveOpportunity, rollStrike, speedOf, turnAction,
+  log, moveLeft, moveToken, needsDeathSave, occupies, opportunity, resolveOpportunity, rollStrike, sharedTurnGroup, speedOf, turnAction,
 } from "./combat.mjs";
 import {companionInitiativeOwner,ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
 import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
@@ -22,9 +22,19 @@ const waitingForSave = (actor) => actor?.resolveDeath && !actor.dead && !actor.s
 const unclaimedParty = (battle, actor) => Boolean(
   actor?.side === "party" &&
   battle.controllers &&
-  !battle.controllers[actor.id] &&
-  !(waitingForSave(actor) && !battle.deathRolled)
+  !battle.controllers[actor.summoner ?? actor.id] &&
+  !needsDeathSave(battle,actor)
 );
+
+const autoSkipPartyTurn = (battle, actor) => unclaimedParty(battle,actor) ||
+  (actor?.side === "party" && !needsDeathSave(battle,actor) && (incapacitated(actor) || actor.stable && !actorIsUp(actor)));
+
+function automaticTurnActor(battle) {
+  const lead=currentActor(battle);
+  if (!battle.sharedEnded?.[lead?.id]) return lead;
+  // A finished lead can still anchor the shared party turn across interleaved enemy slots.
+  return sharedTurnGroup(battle).find(actor=>!battle.sharedEnded[actor.id] && autoSkipPartyTurn(battle,actor));
+}
 
 export function enemyTurnPending(battle) {
   if (!battle.round) return false;
@@ -32,31 +42,33 @@ export function enemyTurnPending(battle) {
   if (pendingHazardTelegraphs(battle).length) return true;
   const reaction = opportunity(battle);
   if (reaction) return reaction.foe.side === "hostile";
-  const actor = currentActor(battle);
+  const actor = automaticTurnActor(battle);
   // Dead PCs must not freeze initiative — auto-skip their cursor slot.
   if (actor?.dead) return true;
   // Befriended kennel wolves act automatically on the party's side.
   if (ownInitiativeAlly(actor)) return true;
-  if (unclaimedParty(battle, actor)) return true;
-  return actor?.side === "hostile" || (actor?.side === "party" &&
-    (incapacitated(actor) && (!waitingForSave(actor) || battle.deathRolled) || actor.stable && !actorIsUp(actor)));
+  return actor?.side === "hostile" || autoSkipPartyTurn(battle,actor);
 }
 
 function attackTarget(battle, map, actor, targets, weapons, normalRangeOnly = false) {
-  for (const weapon of weapons) {
-    for (const target of targets) {
+  for (const target of targets) {
+    const distance = distanceFt(actor,target);
+    const weapon = weapons.find(weapon => {
       const range = normalRangeOnly ? weaponRange(weapon) : attackRange(weapon);
-      if (distanceFt(actor,target) <= range && lineClear(battle,actor,target,map)) return {target,weapon};
-    }
+      return distance <= range;
+    });
+    if (weapon && lineClear(battle,actor,target,map)) return {target,weapon};
   }
   return null;
 }
 
-function approach(battle, map, actor, targets, weapons) {
-  if (!moveLeft(battle,actor) || !targets.length || !weapons.length) return;
-  const path = approachPath(battle,actor,map,(cell) =>
-    targets.some((target) => weapons.some((weapon) =>
-      distanceFt(cell,target) <= weaponRange(weapon) && lineClear(battle,cell,target,map))),
+function approach(battle, map, actor, targets, weapons, preferredTargets) {
+  const remaining = moveLeft(battle,actor);
+  if (!remaining || !targets.length || !weapons.length) return;
+  const canAttack = (cell, candidates) => Boolean(attackTarget(battle,map,cell,candidates,weapons,true));
+  const preferredPath = preferredTargets && approachPath(battle,actor,map,
+    cell => canAttack(cell,preferredTargets),{budget:remaining});
+  const path = preferredPath ?? approachPath(battle,actor,map,cell => canAttack(cell,targets),
     actor.alerted ? {budget:Infinity} : undefined);
   if (!path?.cost) return;
 
@@ -72,9 +84,9 @@ function approach(battle, map, actor, targets, weapons) {
   moveToken(battle,actor,step.x,step.y,map);
 }
 
-function roleApproach(battle, map, actor, targets, weapons, role, {pursue=true}={}) {
+function roleApproach(battle, map, actor, targets, weapons, role, {pursue=true,preferredTargets}={}) {
   if (!moveLeft(battle, actor) || !targets.length || !weapons.length) return;
-  const choice = chooseEnemyTile(battle, map, actor, targets, weapons, {role,pursue});
+  const choice = chooseEnemyTile(battle, map, actor, targets, weapons, {role,pursue,preferredTargets});
   if (!choice?.path.length) return;
   if (choice.needsDash && !battle.action && speedOf(actor)>0 &&
       !attackTarget(battle,map,actor,targets,weapons)) turnAction(battle,actor,"dash");
@@ -131,18 +143,29 @@ function enemyTurn(battle, map, actor, heroes, random) {
     : weapons;
   const available=heroes.filter(target=>canAct(target) && !target.untargetable && !isSpectralSummon(target) && !charmedBy(actor,target));
   const provoker=isKennelWolf(actor) && actor.side==="hostile" && available.find(target=>target.id===battle.kennelAggro);
+  const stamp = (battle.combatId ?? '') + ':' + battle.round;
+  const focus = actor.enemyTarget?.stamp === stamp ? actor.enemyTarget.id : null;
+  const pressure = new Map();
+  // Count each attacker once, even when it made several swings.
+  for (const ally of battle.actors) {
+    if (ally !== actor && ally.side === actor.side && ally.enemyTarget?.stamp === stamp) {
+      const id = ally.enemyTarget.id;
+      pressure.set(id,(pressure.get(id) ?? 0) + 1);
+    }
+  }
+  const attackerCount = target => pressure.get(target.id) ?? 0;
+  const threat = target => {
+    const ratio = target.hp / Math.max(1, target.maxHp ?? target.hp);
+    return (1 - ratio) * 8 + (target.concentration ? 5 : 0) - distanceFt(actor,target) * 0.05;
+  };
   const targets=provoker ? [provoker] : available.sort((a,b)=>{
-    const threat = (target) => {
-      const ratio = target.hp / Math.max(1, target.maxHp ?? target.hp);
-      return (1 - ratio) * 8 + (target.concentration ? 5 : 0) + distanceFt(actor, target) * -0.05;
-    };
-    return threat(b) - threat(a) || distanceFt(actor,a)-distanceFt(actor,b);
+    return Number(b.id === focus) - Number(a.id === focus) || attackerCount(a) - attackerCount(b) ||
+      threat(b) - threat(a) || distanceFt(actor,a) - distanceFt(actor,b);
   });
   if (!battle.action && actor.conditions?.some(effect=>effect.phantasm || effect.extinguish || effect.strikeTick && effect.escape)) {
     turnAction(battle,actor,"escape",random);
     return;
   }
-  const nearest = targets[0];
   const tether=battle.actors.find(entry=>entry.stormHarpoon?.target===actor.id && occupies(entry));
   if (!battle.action && actor.hp>6 && tether && distanceFt(actor,tether)>=50 && !attackTarget(battle,map,actor,targets,weapons)) {
     useClassAction(battle,actor,"storm-remove",{map},random);
@@ -163,32 +186,42 @@ function enemyTurn(battle, map, actor, heroes, random) {
     return;
   }
 
-  if (actor.ambushRole === "ranged" && nearest && distanceFt(actor, nearest) <= 5 && actor.nimbleEscape && !battle.bonusUsed) {
+  if (actor.ambushRole === "ranged" && actor.nimbleEscape && !battle.bonusUsed &&
+      targets.some(target => distanceFt(actor,target) <= 5)) {
     // Step off the party before shooting when possible.
     turnAction(battle, actor, "bonus-disengage");
     approach(battle, map, actor, targets, rangedOnly.length ? rangedOnly : weapons);
     if (battle.movement) return;
   }
 
-  const moveWeapons = (actor.ambushRole === "ranged" || role === AI_ROLES.artillery) && rangedOnly.length
+  const strikeWeapons = (actor.ambushRole === "ranged" || role === AI_ROLES.artillery) && rangedOnly.length
     ? rangedOnly : weapons;
-  if (!battle.action && !attackTarget(battle, map, actor, targets, moveWeapons, true)) {
-    if (actor.ambushRole || actor.aiLegacyApproach) approach(battle, map, actor, targets, moveWeapons);
-    else roleApproach(battle, map, actor, targets, moveWeapons, role);
+  if (!battle.action && !attackTarget(battle, map, actor, targets, strikeWeapons, true)) {
+    const fewestAttackers = Math.min(...targets.map(attackerCount));
+    const preferred = targets.filter(target => attackerCount(target) === fewestAttackers);
+    const preferredTargets = preferred.length < targets.length ? new Set(preferred) : undefined;
+    if (actor.ambushRole || actor.aiLegacyApproach) approach(battle, map, actor, targets, strikeWeapons, preferredTargets);
+    else roleApproach(battle, map, actor, targets, strikeWeapons, role, {preferredTargets});
     if (battle.movement) return;
   }
 
-  const strikeWeapons = (actor.ambushRole === "ranged" || role === AI_ROLES.artillery) && rangedOnly.length
-    ? rangedOnly : weapons;
   while (canAct(actor) && (!battle.action || battle.action === "attack") && battle.attacksMade < actor.swings) {
     // Imported multiattack can restrict the weapons used for each strike.
     const routine = actor.multiattack?.[battle.attacksMade];
-    const attack = attackTarget(battle,map,actor,targets.filter(canAct),
-      routine ? strikeWeapons.filter(({name}) => name === routine.name) : strikeWeapons) ??
-      (!battle.action && routine ? attackTarget(battle,map,actor,targets.filter(canAct),strikeWeapons) : null);
+    const standingTargets = targets.filter(canAct);
+    const findAttack = weapons => attackTarget(battle,map,actor,standingTargets,weapons,true) ??
+      attackTarget(battle,map,actor,standingTargets,weapons);
+    const attack = findAttack(routine ? strikeWeapons.filter(({name}) => name === routine.name) : strikeWeapons) ??
+      (!battle.action && routine ? findAttack(strikeWeapons) : null);
     if (!attack) break;
     const {weapon,target} = attack;
     rollStrike(battle,actor,target,weapon,{map,mode:routine?.name === weapon.name && routine.disadvantage ? "disadvantage" : ""},random);
+    actor.enemyTarget = {stamp,id:target.id};
+    // Keep multiattack focused while the current target stays in reach.
+    if (target !== targets[0]) {
+      targets.splice(targets.indexOf(target),1);
+      targets.unshift(target);
+    }
     if(battle.classReaction) return;
     if (routine && routine.name !== weapon.name) break;
   }
@@ -230,7 +263,8 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       log(battle,message);
       return message;
     }
-    const actor = currentActor(battle);
+    const actor = automaticTurnActor(battle);
+    if (!actor) break;
     if (actor?.dead) {
       endTurn(battle, random, actor);
       continue;
@@ -269,8 +303,8 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       lastEnemy = actor.name;
       if (battle.movement || battle.classReaction) break;
     } else if (!incapacitated(actor) && (!actor?.stable || actorIsUp(actor))) break;
-    if (waitingForSave(actor) && !battle.deathRolled) break;
-    endTurn(battle,random);
+    if (needsDeathSave(battle,actor)) break;
+    endTurn(battle,random,actor);
   }
   return lastEnemy && battle.log.at(-1) !== before ? lastEnemy + " acted. See the combat log for rolls." : "";
 }

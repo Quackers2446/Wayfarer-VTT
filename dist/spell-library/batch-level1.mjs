@@ -1,7 +1,14 @@
 // Level 1 combat spells (PHB + TCE). Spells already in exemplars/migrated/gaps are omitted.
-import {spell, dmg, damage, condition, status, sleep, summon, onTriggers, zoneTriggers} from './builders.mjs';
+import {spell, dmg, damage, healing, condition, status, sleep, summon, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Healing Word',1,{source:'XPHB',edition:'2024',timing:'bonus',range:60,sight:true,
+    effects:[healing(dmg('2d4','radiant',{upcast:'2d4',addAbility:true}))]}),
+  spell('Cure Wounds',1,{source:'XPHB',edition:'2024',range:5,
+    effects:[healing(dmg('2d8','radiant',{upcast:'2d8',addAbility:true}))]}),
+  spell('Ray of Sickness',1,{source:'XPHB',edition:'2024',range:60,attack:'ranged',duration:6,effects:[
+    damage(dmg('2d8','poison',{upcast:'1d8'})),status({name:'Poisoned',tableCondition:true,until:'casterEnd'}),
+  ]}),
   spell('Color Spray',1,{shape:'cone',length:15,range:0,effects:[sleep('6d10',{
     sleepPoolUpcast:'2d10',condition:'Blinded',endsOnDamage:false,sightPool:true})]}),
   spell('Find Familiar',1,{shape:'point',range:10,sight:true,effects:[summon(
@@ -23,8 +30,8 @@ export const batch = [
     damage(dmg('2d8', 'poison', {upcast: '1d8'})),
     condition('Poisoned', {save: 'con', conditionDuration: 6, always: true}),
   ]}),
-  spell('Dissonant Whispers', 1, {range: 60, hearing: true, effects: [
-    damage(dmg('3d6', 'psychic', {upcast: '1d6'}), {save: 'wis', onSave: 'half', flee: true}),
+  spell('Dissonant Whispers', 1, {range: 60, effects: [
+    damage(dmg('3d6', 'psychic', {upcast: '1d6'}), {save: 'wis', onSave: 'half', autoSucceedCondition: 'Deafened', flee: true}),
   ]}),
   spell('Arms of Hadar', 1, {range: 0, shape: 'cube', side: 20, origin: 'caster', effects: [
     damage(dmg('2d6', 'necrotic', {upcast: '1d6'}), {save: 'str', onSave: 'half'}),
@@ -35,6 +42,8 @@ export const batch = [
 
   spell('Charm Person', 1, {range: 30, sight: true, duration: 3600, targets: {base: 1, perSlot: 1, cluster: 30, side: 'enemy', types: ['humanoid']},
     effects: [condition('Charmed', {save: 'wis'})]}),
+  spell('Charm Person',1,{source:'XPHB',edition:'2024',range:30,sight:true,duration:3600,targets:{base:1,perSlot:1,types:['humanoid']},
+    effects:[condition('Charmed',{save:'wis',endsOnDamage:true})]}),
   spell('Command', 1, {range: 60, sight: true, duration: 6, targets: {base: 1, perSlot: 1, side: 'enemy'},
     effects: [condition('Prone', {save: 'wis'})]}),
   spell("Tasha's Hideous Laughter", 1, {range: 30, sight: true, concentration: true, duration: 60, targets: {base: 1, side: 'enemy'},

@@ -93,7 +93,7 @@ const ruleKeysOnly=(value,allowed)=>Object.keys(value).every(key=>allowed.includ
 const ruleInt=(value,min,max)=>Number.isInteger(value)&&value>=min&&value<=max;
 const ruleModes=['adv','dis'];
 const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','ignoresCover','sustain','spellBarrier','blocksSpellPath','effects','visual','importNotes','nativeKey','notes','revision','updatedAt'];
-const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','always','damage','cure','condition','conditionDuration','repeatSave','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated','splash','chaos','cureChoice','cureDustCp','revive','disintegrate','sightPool','disadvantagedTypes'];
+const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','autoSucceedCondition','always','damage','cure','condition','conditionDuration','repeatSave','repeatDamage','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated','splash','chaos','cureChoice','cureDustCp','revive','disintegrate','sightPool','disadvantagedTypes'];
 const ruleStrikeTypes=['searing','thunderous','wrathful','ensnaring','hail'];
 const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone','moveDamage','strike','tableCondition'];
 
@@ -168,6 +168,7 @@ function ruleBlockProblems(rule,block,label){
  if(block.to==='source'&&rule.timing!=='reaction')problems.push(label+': only reactions have a source creature.');
  if(block.save!=null&&block.save!==''&&!abilityKeys.includes(block.save))problems.push(label+': invalid saving throw.');
  if(block.onSave!=null&&!['half','none'].includes(block.onSave))problems.push(label+': on a save choose half or none.');
+ if(block.autoSucceedCondition!=null&&(!block.save||!block.autoSucceedCondition||!conditionsV2.includes(block.autoSucceedCondition)))problems.push(label+': automatic success needs a save and a condition.');
  if(block.always!=null&&typeof block.always!=='boolean')problems.push(label+': always is a checkbox.');
  if(block.condition!=null&&!conditionsV2.includes(block.condition))problems.push(label+': unknown condition.');
  if(block.conditionDuration!=null&&!ruleInt(block.conditionDuration,0,86400))problems.push(label+': condition duration is 0–86400 seconds.');
@@ -175,6 +176,10 @@ function ruleBlockProblems(rule,block,label){
  if(block.status?.zone&&(!rule.persistent||trigger!=='cast'||!['effect'].includes(kind)))problems.push(label+': a zone status needs a persistent area and an on-cast effect block.');
  if(block.repeatSave!=null&&!['','start','end','damaged'].includes(block.repeatSave))problems.push(label+': repeat save is start, end or damaged.');
  if(block.repeatSave&&(!block.save||!block.condition))problems.push(label+': a repeat save needs an initial save and a condition.');
+ if(block.repeatDamage!=null){
+  if(!['start','end'].includes(block.repeatSave))problems.push(label+': repeat damage needs a start or end of turn save.');
+  problems.push(...ruleDamageProblems(rule,[block.repeatDamage],label));
+ }
  if(block.endsOnDamage!=null&&typeof block.endsOnDamage!=='boolean')problems.push(label+': endsOnDamage is a checkbox.');
  if(block.dominated!=null&&typeof block.dominated!=='boolean')problems.push(label+': dominated is a checkbox.');
  if(block.dominated&&block.condition!=='Charmed')problems.push(label+': dominated marks a Charmed condition for Dominate spells.');

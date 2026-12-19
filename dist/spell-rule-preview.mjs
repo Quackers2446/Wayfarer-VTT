@@ -62,6 +62,7 @@ export function createSpellRulePreview() {
       fogEnabled: false,
       feed: null,
       onReveal: () => paintBoard(),
+      onSummonVisualChange: paintBoard,
     };
   }
 
@@ -81,6 +82,7 @@ export function createSpellRulePreview() {
       fog: null,
       overlay: 'tactical',
       visible,
+      hasSummonAnimation: theatre().hasSummonAnimation,
       markers: [],
     });
   }

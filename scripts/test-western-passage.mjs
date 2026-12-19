@@ -132,15 +132,20 @@ const hero = (name, map, col, row, extra = {}) => place(map, makeActor({
   assert.equal(checkWesternLedge(battle, map, fighter, () => 0), null, "it only falls once");
 }
 
-// A successful save takes half damage and stays on your feet.
-{
+// An ordinary success halves the rockfall damage. A natural 20 negates it.
+for (const [saveRoll,damage] of [[0.90,6],[0.99,0]]) {
   const { map, battle } = setup();
   const nimble = hero("Nimble", map, 10, 6);
   battle.actors.push(nimble);
-  const result = checkWesternLedge(battle, map, nimble, () => 0.99);
+  let first = true;
+  const result = checkWesternLedge(battle, map, nimble, () => {
+    if (!first) return 0.99;
+    first = false;
+    return saveRoll;
+  });
   assert.ok(result?.collapsed);
   assert.ok(!nimble.prone, "a made save stays standing");
-  assert.equal(nimble.hp, 40 - 6, "half of the maximum 2d6 (12)");
+  assert.equal(nimble.hp, 40 - damage, "the save determines how much of the rockfall damage applies");
   assert.deepEqual(result.dodged, ["Nimble"]);
 }
 
@@ -160,7 +165,8 @@ const hero = (name, map, col, row, extra = {}) => place(map, makeActor({
   assert.equal(westernPassageStory(battle).collapsed, true);
   assert.ok(walker.x < at(map, 13, 6).x, "the move ended at the collapse instead of striding across");
   assert.equal(walker.x, at(map, 12, 6).x, "the walker tumbled down east with the mass");
-  assert.ok(walker.prone || walker.hp < 40, "the walker took the rockfall");
+  assert.ok(result.victims.includes(walker.name), "the walker is caught in the rockfall");
+  assert.ok(battle.actionEvents.some(event=>event.saves?.some(save=>save.actor===walker.id)), "the walker rolls a save against the rockfall");
 }
 
 // A jump is judged where it lands: leaping clear is safe, landing on the ledge is not.

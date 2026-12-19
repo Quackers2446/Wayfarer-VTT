@@ -991,7 +991,7 @@ export class RoomSync {
 
   async recentChat(sessionId, after = 0) {
     const { results } = await this.env.DB.prepare(`
-      SELECT c.sequence AS id, c.author, c.body, c.sent_at AS time,
+      SELECT c.sequence AS id, c.message_id AS messageId, c.author, c.body, c.sent_at AS time,
         c.profile_id AS profileId, p.image_id AS photo FROM session_chat c
       LEFT JOIN account_photos p ON p.user_id=c.profile_id
       WHERE c.session_id=? AND c.sequence>? ORDER BY c.sequence DESC LIMIT ?
@@ -1026,7 +1026,7 @@ export class RoomSync {
       )`).bind(sessionId, sessionId, chatHistory),
     ]);
     const inserted = await this.env.DB.prepare(
-      "SELECT sequence AS id, author, body, sent_at AS time FROM session_chat WHERE session_id=? AND message_id=?",
+      "SELECT sequence AS id, message_id AS messageId, author, body, sent_at AS time FROM session_chat WHERE session_id=? AND message_id=?",
     ).bind(sessionId, messageId).first();
     if (inserted) this.broadcast({ type: "chat", messages: [inserted] });
   }

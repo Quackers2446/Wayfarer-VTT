@@ -5,6 +5,13 @@ export function copperBalance(currency = {}) {
   return Math.max(0, total);
 }
 
+export function addGold(currency, amount) {
+  if (!Number.isSafeInteger(amount) || amount<=0) throw Error('Enter a positive whole number of gold pieces.');
+  const next={...currency,gp:(Number(currency?.gp)||0)+amount};
+  if (!Number.isSafeInteger(copperBalance(next))) throw Error('That amount exceeds the supported coin balance.');
+  return next;
+}
+
 export function coinsFromCopper(total) {
   return {gp:Math.floor(total/100),sp:Math.floor(total%100/10),cp:total%10};
 }

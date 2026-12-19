@@ -6,7 +6,7 @@ import {
   recordDamage, removeCondition, rollDice, rollStrike, savingThrow,
 } from "./combat.mjs";
 import {afflictionKind} from "./conditions.mjs";
-import {wearsHeavyArmor} from "./equipment.mjs";
+import {equippedInfusion,wearsHeavyArmor} from "./equipment.mjs";
 import {sameParty} from "./parties.mjs";
 import {captureImpact, recordAction} from "./action-events.mjs";
 import {
@@ -15,6 +15,11 @@ import {
 } from "./class-core.mjs";
 
 import {createHomunculus,homunculusFields,homunculusOf,orderHomunculus} from "./class-companions.mjs";
+import {activeInfusions,applyInfusion,brewElixir,chooseRestElixir,drinkElixir,endItemInfusion,hasElixirFlask,heldElixirs,
+  infusionOptions,refuelSpellSlot,restorativeReagents,returnThroughWindingPath,windingPathOptions} from './artificer-play.mjs';
+import {efaElixirs,efaLevel,elixirs,hasArtificerFeature,infusionLimit,infusionResistanceTypes,knownInfusions,suppliesHeld} from './artificer-rules.mjs';
+import {efaActions,efaActionVisible,efaFields,efaReason,useEfaAction} from './efa-artificer.mjs';
+import {inventoryKey,itemIdentity} from './magic-inventory.mjs';
 import {applyWildShape,eligibleWildShapes} from "./wild-shape.mjs";
 import {bindLoreholdCompanion,hasLoreholdStrike,historyBenefits,loreholdCompanion,loreholdSpirits,
   orderLoreholdCompanion,restoreLoreholdCompanion,useHistoryWhims} from './lorehold-play.mjs';
@@ -37,6 +42,18 @@ export const abilityDefinitions = [
   {id:"homunculus-create",name:"Infuse Homunculus Servant",feature:"Homunculus Servant",timing:"free",fields:"homunculus-gem",outOfCombat:true},
   {id:"homunculus-order",name:"Command Homunculus",feature:"Homunculus Servant",timing:"bonus",target:"enemy",fields:"homunculus-order"},
   {id:"homunculus-mend",name:"Mend Homunculus",feature:"Homunculus Servant",timing:"free",outOfCombat:true},
+  {id:'artificer-infuse',name:'Infuse Item',feature:'Infuse Item',timing:'free',fields:'infusion',outOfCombat:true},
+  {id:'artificer-uninfuse',name:'End Infusion',feature:'Infuse Item',timing:'free',fields:'end-infusion',outOfCombat:true},
+  {id:'artificer-brew',name:'Brew Experimental Elixir',feature:'Experimental Elixir',timing:'action',fields:'brew-elixir',outOfCombat:true},
+  {id:'artificer-drink',name:'Drink or Administer Elixir',itemAction:true,timing:'action',fields:'drink-elixir',target:'ally-or-self',outOfCombat:true},
+  {id:'efa-drink',name:'Drink or Administer Elixir',itemAction:true,timing:'bonus',fields:'drink-elixir',target:'creature',outOfCombat:true},
+  {id:'efa-rest-elixir',name:'Choose Rest Elixir',itemAction:true,timing:'free',fields:'efa-rest-elixir',outOfCombat:true},
+  {id:'artificer-restore',name:'Restorative Reagents',feature:'Restorative Reagents',timing:'action',fields:'restorative-reagents',target:'ally-or-self',outOfCombat:true},
+  {id:'artificer-refuel',name:'Spell-Refueling Ring',itemAction:true,timing:'action',fields:'refuel-ring',outOfCombat:true},
+  {id:'artificer-winding-path',name:'Boots of the Winding Path',itemAction:true,timing:'bonus',fields:'winding-path'},
+  {id:'artificer-radiance',name:'Toggle Radiant Weapon Light',itemAction:true,timing:'bonus',outOfCombat:true},
+  {id:'efa-dazzling',name:'Toggle Dazzling Weapon Light',itemAction:true,timing:'bonus',outOfCombat:true},
+  {id:'artificer-flash',name:'Flash of Genius',feature:'Flash of Genius',timing:'free',outOfCombat:true},
   {id:"lorehold-bind",name:"Bond Ancient Companion",feature:"Ancient Companion",timing:"free",fields:"lorehold-spirit",point:true,outOfCombat:true},
   {id:"lorehold-order",name:"Command Ancient Companion",feature:"Ancient Companion",timing:"bonus",fields:"lorehold-order",target:"enemy"},
   {id:"lorehold-light",name:"Command Healer’s Light",feature:"Ancient Companion",timing:"bonus",target:"party"},
@@ -45,6 +62,7 @@ export const abilityDefinitions = [
   {id:"lorehold-history",name:"History’s Whims",feature:"History’s Whims",timing:"bonus",fields:"lorehold-history"},
   {id:"lorehold-history-renew",name:"History’s Whims · Choose next benefit",feature:"History’s Whims",timing:"free",fields:"lorehold-history"},
   {id:"turn-undead",name:"Channel Divinity · Turn Undead",feature:"Channel Divinity: Turn Undead",timing:"action",resource:"channelDivinity",cost:1},
+  ...efaActions,
 ];
 export const abilityIds = new Set(abilityDefinitions.map(({id}) => id));
 
@@ -53,6 +71,14 @@ const unlimited = (resource) => Boolean(resource?.unlimited);
 const spend = (resource,amount) => {if (!unlimited(resource)) resource.current -= amount;};
 
 export function abilityVisible(actor,definition) {
+  if (definition.fields==='efa') return efaActionVisible(actor,definition);
+  if (['artificer-drink','efa-drink'].includes(definition.id)) return availableElixirs(actor,definition).length>0;
+  if (definition.id==='efa-rest-elixir') return actor.efaElixirChoices>0;
+  if (definition.id.startsWith('artificer-') && definition.feature && !hasArtificerFeature(actor,definition.feature)) return false;
+  if (definition.id === 'artificer-refuel') return Boolean(equippedInfusion(actor,'Spell-Refueling Ring'));
+  if (definition.id === 'artificer-winding-path') return Boolean(equippedInfusion(actor,'Boots of the Winding Path'));
+  if (definition.id === 'artificer-radiance') return Boolean(equippedInfusion(actor,'Radiant Weapon'));
+  if (definition.id === 'efa-dazzling') return Boolean(equippedInfusion(actor,'Dazzling Weapon'));
   if (definition.id === "rage") return !isRaging(actor);
   if (definition.id === "end-rage") return isRaging(actor);
   if (definition.id === "homunculus-mend") return actor.spells?.some(spell => /^mending$/i.test(spell.name));
@@ -62,6 +88,7 @@ export function abilityVisible(actor,definition) {
   if (definition.id==="lorehold-strike") return actor.loreholdLessons==='Warrior';
   return true;
 }
+const availableElixirs=(actor,definition)=>heldElixirs(actor).filter(item=>Boolean(item.experimentalElixir.efa)===(definition.id==='efa-drink'));
 
 /** Every slot a Divine Smite could spend: ordinary ranks first, then Pact Magic. */
 export function smiteSlots(actor) {
@@ -105,7 +132,28 @@ function undeadNearby(battle,actor,map) {
 
 /** A player-facing reason this ability cannot be used right now, or "" when it can. */
 export function abilityReason(actor,battle,definition,map) {
+  if (definition.fields==='efa') return efaReason(battle,actor,definition.id,map);
   switch (definition.id) {
+    case 'artificer-infuse':
+    case 'artificer-uninfuse': {
+      if (battle.round || !actor.artificerWorkshop) return 'Finish a long rest before changing infusions.';
+      const active=activeInfusions(battle,actor);
+      if (definition.id==='artificer-uninfuse') return active.length ? '' : 'You have no active infusions.';
+      if (active.length>=infusionLimit(actor)) return 'End an active infusion to free a slot.';
+      return infusionChoices(battle,actor).length ? '' : 'Learn an infusion and carry eligible mundane gear.';
+    }
+    case 'artificer-brew':
+      if (!suppliesHeld(actor)) return 'Carry alchemist’s supplies.';
+      if (!efaLevel(actor) && !hasElixirFlask(actor)) return 'Carry an empty flask.';
+      return convertibleSlots(actor).length ? '' : 'No spell slot remains.';
+    case 'artificer-restore':
+      if (!suppliesHeld(actor)) return 'Carry alchemist’s supplies.';
+      return pool(actor,'restorativeReagents')?.current>0 ? '' : 'No uses remain until the next long rest.';
+    case 'artificer-refuel':
+      if (!equippedInfusion(actor,'Spell-Refueling Ring')?.charges) return 'The ring recharges after a long rest.';
+      return recoverable(actor).some(slot=>slot.rank<=3) ? '' : 'No expended slots of level 1–3.';
+    case 'artificer-winding-path': return windingPathOptions(battle,actor,map).length ? '' : 'Move to create a path to return along.';
+    case 'artificer-flash': return actor.flashOfGeniusArmed || pool(actor,'flashOfGenius')?.current ? '' : 'No uses remain until the next long rest.';
     case "rage":
       if (isRaging(actor)) return "Already raging.";
       if (wearsHeavyArmor(actor)) return "Rage cannot be used while wearing heavy armor.";
@@ -135,6 +183,7 @@ export function abilityReason(actor,battle,definition,map) {
     case "homunculus-create":
       if (homunculusOf(battle,actor)) return "Your Homunculus Servant is already active.";
       if (!actor.homunculusInfusionReady) return "Finish a long rest before applying this infusion.";
+      if (activeInfusions(battle,actor).length>=infusionLimit(actor)) return 'End an active infusion to free a slot.';
       return homunculusFields(actor).length ? "" : "You need a gem or crystal worth at least 100 gp.";
     case "homunculus-order": return homunculusOf(battle,actor) ? "" : "Infuse a Homunculus Servant first.";
     case "lorehold-bind": return !battle.round && actor.loreholdRestReady ? "" : "Finish a short or long rest first.";
@@ -173,8 +222,32 @@ export function abilityReason(actor,battle,definition,map) {
 }
 
 /** Descriptors the sheet and hotbar render for abilities that need a choice. */
-export function abilityFields(actor,battle,definition) {
+const selectAbility = (id,label,options) => ({id,label,type:'select',options});
+const namedOptions = names => names.map(name=>({value:name,label:name}));
+function infusionChoices(battle,actor) {
+  const active=new Set(activeInfusions(battle,actor).map(item=>item.artificerInfusion?.name));
+  return knownInfusions(actor).filter(name=>!active.has(name)).flatMap(name=>infusionOptions(battle,actor,name)
+    .map(({value,label})=>({value:JSON.stringify([name,value]),label:name+' · '+label})));
+}
+
+export function abilityFields(actor,battle,definition,map) {
   switch (definition.fields) {
+    case 'efa': return efaFields(battle,actor,definition.id,map);
+    case 'efa-rest-elixir': return [selectAbility('ability-item','Elixir',namedOptions(efaElixirs))];
+    case 'infusion': return [selectAbility('ability-item','Infusion and item',infusionChoices(battle,actor)),
+      ...(knownInfusions(actor).includes('Resistant Armor') ? [selectAbility('ability-element','Resistant Armor damage type',namedOptions(infusionResistanceTypes))] : [])];
+    case 'end-infusion': return [selectAbility('ability-item','Active infusion',activeInfusions(battle,actor)
+      .map(item=>({value:item.instanceId ?? item.id,label:item.artificerInfusion ? item.artificerInfusion.name+' · '+item.name : item.name})))];
+    case 'brew-elixir': return [selectAbility('ability-item','Elixir',namedOptions(efaLevel(actor) ? efaElixirs : elixirs)),
+      selectAbility('ability-rank','Spell slot',convertibleSlots(actor))];
+    case 'drink-elixir': return [selectAbility('ability-item','Elixir',availableElixirs(actor,definition).map(item=>({value:inventoryKey(item),label:itemIdentity(item)}))),
+      ...(availableElixirs(actor,definition).some(item=>item.experimentalElixir.effect==='Transformation') ?
+        [selectAbility('ability-form','Transformation effect',namedOptions(['Aquatic Adaptation','Change Appearance','Natural Weapons']))] : [])];
+    case 'restorative-reagents': return [selectAbility('ability-cure','Effect to end',namedOptions(['Blinded','Deafened','Paralyzed','Poisoned',...(efaLevel(actor) ? [] : ['Disease'])]))];
+    case 'refuel-ring': return [selectAbility('ability-rank','Recover spell slot',recoverable(actor).filter(({rank})=>rank<=3)
+      .map(({rank})=>({value:String(rank),label:'Level '+rank})))];
+    case 'winding-path': return [selectAbility('ability-item','Return to square',windingPathOptions(battle,actor,map)
+      .map(({x,y})=>({value:x+':'+y,label:'Column '+(x+1)+' · Row '+(y+1)})))];
     case "lay-on-hands": {
       const points = pool(actor,"layOnHands")?.current ?? 0;
       return [
@@ -221,6 +294,15 @@ export function abilityFields(actor,battle,definition) {
 /** Read the submitted values of `abilityFields` back into the options `useClassAction` expects. */
 export function readAbilityOptions(definition,read) {
   switch (definition?.fields) {
+    case 'efa': return {item:read('efa-item'),plan:read('efa-plan'),rank:read('efa-rank'),square:read('efa-square'),attune:read('efa-attune')};
+    case 'efa-rest-elixir': return {elixir:read('ability-item')};
+    case 'infusion': return {infusion:read('ability-item'),element:read('ability-element')};
+    case 'end-infusion':
+    case 'winding-path': return {item:read('ability-item')};
+    case 'brew-elixir': return {elixir:read('ability-item'),rank:read('ability-rank')};
+    case 'drink-elixir': return {item:read('ability-item'),form:read('ability-form')};
+    case 'restorative-reagents': return {cure:read('ability-cure')};
+    case 'refuel-ring': return {rank:read('ability-rank')};
     case "lay-on-hands": return {amount:Number(read("ability-amount")),cure:read("ability-cure") || ""};
     case "slot-rank": return {rank:read("ability-rank")};
     case "homunculus-gem": return {gem:read("ability-gem")};
@@ -377,8 +459,8 @@ function turnUndead(battle,actor,random,map) {
   const threshold = destroyUndeadCR(actor);
   log(battle,actor.name+" presents a holy symbol: Turn Undead (DC "+dc+").");
   for (const target of targets) {
-    const save = savingThrow(target,"wis",{battle,random});
-    if (save.total >= dc) {
+    const save = savingThrow(target,"wis",{battle,map,random,dc});
+    if (save.saved) {
       log(battle,target.name+" Wisdom save "+save.total+" vs DC "+dc+" — resists.");
       continue;
     }
@@ -405,7 +487,39 @@ export function resolveAbility(battle,actor,definition,options,random) {
     if (definition.timing === "action") battle.action = "feature";
     if (definition.timing === "bonus") battle.bonusUsed = true;
   };
+  if (definition.fields==='efa') {
+    useEfaAction(battle,actor,definition.id,options);
+    consume();
+    return true;
+  }
   switch (definition.id) {
+    case 'artificer-infuse': {
+      const [name,key]=JSON.parse(options.infusion || '[]');
+      applyInfusion(battle,actor,name,key,options.element);
+      break;
+    }
+    case 'artificer-uninfuse': endItemInfusion(battle,actor,options.item); break;
+    case 'artificer-brew': brewElixir(battle,actor,options.elixir,options.rank); consume(); break;
+    case 'efa-rest-elixir': chooseRestElixir(battle,actor,options.elixir); break;
+    case 'efa-drink':
+    case 'artificer-drink':
+      if (!availableElixirs(actor,definition).some(item=>inventoryKey(item)===options.item)) throw Error('Choose an elixir you carry.');
+      drinkElixir(battle,actor,options.target,options.item,options.form,random); consume(); break;
+    case 'artificer-restore': restorativeReagents(battle,actor,options.target ?? actor,options.cure,options.map,random); break;
+    case 'artificer-refuel': refuelSpellSlot(battle,actor,options.rank); consume(); break;
+    case 'artificer-flash':
+      actor.flashOfGeniusArmed=!actor.flashOfGeniusArmed;
+      log(battle,actor.name+(actor.flashOfGeniusArmed ? ' readies Flash of Genius for a failed roll it can save.' : ' stops using Flash of Genius automatically.'));
+      break;
+    case 'artificer-winding-path': returnThroughWindingPath(battle,actor,options.item,options.map,random); consume(); break;
+    case 'efa-dazzling':
+    case 'artificer-radiance': {
+      const weapon=equippedInfusion(actor,definition.id==='efa-dazzling' ? 'Dazzling Weapon' : 'Radiant Weapon');
+      weapon.lit=!weapon.lit;
+      log(battle,actor.name+(weapon.lit ? ' lights' : ' extinguishes')+' their '+weapon.name+'.');
+      consume();
+      break;
+    }
     case "rage": startRage(battle,actor); break;
     case "end-rage": removeCondition(actor,condition(actor,RAGE)); log(battle,actor.name+" calms their rage."); break;
     case "reckless": declareReckless(battle,actor); break;

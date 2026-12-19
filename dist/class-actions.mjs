@@ -2,7 +2,7 @@ import {hideFromEnemies} from './stealth-engine.mjs';
 import {stormWeapons} from "./thundersmith-rules.mjs";
 import {resolveStormAction,stormActions} from "./thundersmith-play.mjs";
 import {martialArtsWeapon} from "./attack-scaling.mjs";
-import {equippedAttacks,equipmentAllowsBladesong,equipmentDisadvantage,equipmentMonk,managesWeapons} from "./equipment.mjs";
+import {equippedAttacks,equippedInfusion,equipmentAllowsBladesong,equipmentDisadvantage,equipmentMonk,managesWeapons} from "./equipment.mjs";
 import {
   turnView, canTakeTurn, actorIsUp, addCondition, addInspiration, advanceTime, canSee, condition, currentActor, d20, distanceFt, endWildShape, hasFeature, heal, incapacitated,
   log, occupies, rollDice, savingThrow, speedOf, applyDamage,
@@ -14,6 +14,9 @@ import {RAGE, RECKLESS, hasClassTrait, isRaging, levelOf, superiorityFaces, supe
 import {sameParty} from "./parties.mjs";
 import {weaponProperties} from './weapon-properties.mjs';
 import {loreholdCheck,syncLoreholdLessons} from './lorehold-play.mjs';
+import {artificerLongRest} from './artificer-play.mjs';
+import {efaLevel,hasArtificerFeature} from './artificer-rules.mjs';
+import {rechargeEfaItems} from './efa-artificer.mjs';
 
 export function migratePactResources(actor) {
   if(!actor.classRules?.pact || actor.resources?.pactMagic) return;
@@ -40,11 +43,24 @@ export function migrateSubclassResources(actor) {
   if (hasClassTrait(actor,"Wholeness of Body")) {
     (actor.resources ??= {}).wholeness ??= {name:"Wholeness of Body",maximum:1,current:1,rest:"long"};
   }
+  if (hasClassTrait(actor,'Restorative Reagents')) {
+    const maximum=Math.max(1,actor.ability?.int ?? 0);
+    (actor.resources ??= {}).restorativeReagents ??= {name:'Restorative Reagents',maximum,current:maximum,rest:'long'};
+  }
+  if (hasClassTrait(actor,'Flash of Genius')) {
+    const maximum=Math.max(1,actor.ability?.int ?? 0);
+    (actor.resources ??= {}).flashOfGenius ??= {name:'Flash of Genius',maximum,current:maximum,rest:'long'};
+  }
 }
 
 export function classWeapons(actor,battle) {
   battle=turnView(battle,actor);
   const attacks = equippedAttacks(actor).map(weapon=>martialArtsWeapon(actor,weaponProperties(weapon)));
+  if (actor.conditions?.some(effect=>effect.elixirForm==='Natural Weapons')) {
+    const str=actor.ability?.str ?? 0;
+    attacks.push({name:'Transformed Claws',bonus:str+(actor.proficiency ?? 0)+1,
+      damage:'1d6'+(str+1>=0 ? '+' : '')+(str+1),type:'slashing',magical:true,unarmed:true,reach:5});
+  }
   if (!actor.wildShape && !attacks.some(attack=>attack.name==='Glowing longsword') && actor.items?.some(item=>
     item.reference==='wdmm|glowing longsword' && item.quantity>0 && (!managesWeapons(actor) || item.curseBound))) {
     const strength=actor.ability.str ?? 0;
@@ -116,12 +132,16 @@ const definitions = [
 
 export function classActions(actor,battle) {
   battle=turnView(battle,actor);
-  const available = [...definitions,...abilityDefinitions].filter((entry) => hasFeature(actor,entry.feature) &&
+  const available = [...definitions,...abilityDefinitions].filter((entry) => (entry.itemAction || hasFeature(actor,entry.feature) ||
+      entry.id.startsWith('artificer-') && hasArtificerFeature(actor,entry.feature)) &&
     (!abilityIds.has(entry.id) || abilityVisible(actor,entry)) &&
     (entry.id !== "martial-arts" || equipmentMonk(actor)) &&
     (entry.id !== "flurry-strike" || battle.flurry > 0)).map(entry=>({...entry,
-      name:entry.id === "end-wild-shape" ? "Revert · "+actor.wildShape.name : entry.name,
-      timing:entry.id === "wild-shape" && hasClassTrait(actor,"Combat Wild Shape") ? "bonus" : entry.timing,
+      name:entry.id === "end-wild-shape" ? "Revert · "+actor.wildShape.name :
+        entry.id==='artificer-flash' ? (actor.flashOfGeniusArmed ? 'Disarm' : 'Arm')+' Flash of Genius' : entry.name,
+      timing:entry.id === "wild-shape" && hasClassTrait(actor,"Combat Wild Shape") ||
+        entry.id==='artificer-restore' && efaLevel(actor) || entry.id==='artificer-refuel' &&
+        equippedInfusion(actor,'Spell-Refueling Ring')?.source==='EFA' ? "bonus" : entry.timing,
       cost:entry.id === "astral-both" ? (actor.classRules?.featureCosts?.["Arms of the Astral Self"]?.cost ?? 1)+(actor.classRules?.featureCosts?.["Visage of the Astral Self"]?.cost ?? 1) :
         actor.classRules?.featureCosts?.[entry.feature]?.cost ?? entry.cost}));
   return [...available,...stormActions(actor,battle)];
@@ -211,10 +231,10 @@ function resolveClassAction(battle,actor,id,options,random) {
       for (const enemy of options.targets ?? []) {
         if (!actorIsUp(enemy) || !occupies(enemy) || enemy.id === actor.id || distanceFt(actor,enemy) > 10 ||
             !canSee(battle,actor,enemy,options.map)) continue;
-        const save = savingThrow(enemy,"dex",{battle,random});
         const dc = actor.classRules.kiDC;
+        const save = savingThrow(enemy,"dex",{battle,map:options.map,random,dc});
         log(battle,enemy.name+" Dexterity save "+save.total+" vs Ki DC "+dc+".");
-        if (save.total < dc) {
+        if (!save.saved) {
           const damage = rollDice("2d"+actor.classRules.martialDie,{random});
           const result = applyDamage(battle,enemy,damage.total,"force",false,random,actor);
           log(battle,enemy.name+" takes "+result.damage+" force damage from Astral Arms ("+damage.breakdown+").");
@@ -316,6 +336,7 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
     (partyId == null || (actor.partyId || 'party-1') === partyId) &&
     (sceneKey == null || (actor.sceneKey ?? sceneKey) === sceneKey));
   if(!heroes.some(actorIsUp))throw new Error('A conscious party member is required to rest.');
+  if (long) rechargeEfaItems(battle,random);
   battle.rest??={};
   const used=long?0:3-shortRestsLeft(battle,scoped?partyId:undefined);
   if(scoped&&partyId)(battle.rest.shortUsedByParty??={})[partyId]=used;
@@ -345,6 +366,7 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
       }
       heal(actor,actor.maxHp);
       if (hasClassTrait(actor,"Homunculus Servant")) actor.homunculusInfusionReady = true;
+      artificerLongRest(battle,actor,random);
       actor.tempHp=0;
       for (const pool of Object.values(actor.slots)) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
     } else if (actor.classRules?.pact && !actor.resources?.pactMagic) {

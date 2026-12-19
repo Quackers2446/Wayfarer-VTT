@@ -81,7 +81,9 @@ function parseClasses(character, edition) {
     const options = [...library.classes.entries()].filter(([key]) => ` ${name} `.includes(` ${key} `));
     if (options.length !== 1) return null;
     const sourceTag=[...part.matchAll(/[([]([^\])]+)[)\]]/g)].map(match=>match[1]).find(tag=>options[0][1].some(record=>record.source===tag));
-    const rules = pick(sourceTag ? options[0][1].filter(record=>record.source===sourceTag) : options[0][1],edition);
+    const tagged=options[0][1].find(record=>record.source===sourceTag);
+    const useTag=tagged && (tagged.name!=='Artificer' || !character.rulesEditionOverride || tagged.edition===edition);
+    const rules = pick(useTag ? [tagged] : options[0][1],edition);
     if (!rules) return null;
     const selectedSubclass = character.sheetEdits?.subclasses?.[classKey(rules)];
     const hasSubclassChoice=Object.hasOwn(character.sheetEdits?.subclasses ?? {},classKey(rules));
@@ -89,6 +91,12 @@ function parseClasses(character, edition) {
         const key = normalize(value);
         return key.length > 2 && ` ${name} `.includes(` ${key} `);
     }));
+    if (rules.source==='EFA') {
+      const legacyChoice=character.sheetEdits?.subclasses?.['artificer|tce'];
+      const preferred=rules.subclasses.find(entry=>entry.source==='EFA' &&
+        (entry.name===subclass?.name || !hasSubclassChoice && !subclass && subclassKey(entry).replace(/\|efa$/,'|tce')===legacyChoice));
+      if (preferred) subclass=preferred;
+    }
     const explicit = Number(name.match(/(?:^| )(\d+)(?: [a-z][a-z\d]+)?$/)?.[1]);
     const chosenLevel = character.sheetEdits?.classLevels?.[classKey(rules)];
     const level = chosenLevel ?? (parts.length === 1 && levelNumber(character.level) ? character.level : levelNumber(explicit) ? explicit : null);
@@ -452,6 +460,10 @@ export function enrichCharacter(record) {
     else {
       if(grant.castingAbility) existing.castingAbility=grant.castingAbility;
       if(grant.prepared) existing.prepared=true;
+      if (classDetails.mechanics.artificer && grant.artificerSpell) {
+        existing.artificerSpell=true;
+        existing.source=grant.source;
+      }
       if (grant.castUsage && (!grant.castUsage.ritual || existing.grantedBy)) Object.assign(existing,{castUsage:grant.castUsage,castingAbility:grant.castingAbility,grantedBy:grant.grantedBy});
     }
   }

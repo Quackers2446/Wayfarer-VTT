@@ -12,11 +12,16 @@ const ACTOR_FIELDS = [
   "conditions", "resources", "concentration", "altitude", "absoluteAltitude", "altitudeFt", "absoluteAltitudeFt", "onDeck", "dragging",
   "carrying", "initiativeRoll", "defeatedAt", "defeatedElapsed", "resurrectedAt", "pocketed", "replacedBy", "replacementFor",
   "kennelAlly", "awareness", "handLight", "spellLights", "partyId", "tokenImage", "marker", "sceneKey", "smiteWindow", "arcaneRecoveryReady", "relentlessUses", "maneuverReactions",
+  "enemyTarget", "slots", "agathys", "tempExpires", "mocked", "dodging", "disengaged", "reactionUsed", "steadyAim",
+  "rechargeActions", "rechargeRolledAt", "rechargeReady",
+  "artificerWorkshop", "efaWorkshop", "efaDrainedRank", "efaElixirChoices", "windingPath", "flashOfGeniusArmed", "homunculusInfusionReady",
 ];
 
 const BATTLE_FIELDS = [
   "round", "turn", "order", "movement", "spent", "classReaction", "enemyInspiration", "playerInspiration", "earlyMovement",
   "sharedEnded", "sharedTurns", "controllers", "log", "truceVotes", "fogEnabled",
+  "elapsed", "action", "attacksMade", "cast", "dash", "bonusUsed", "martialAttack", "kiAction", "flurry",
+  "actionSurged", "deathRolled", "beastMultiattack", "astralOnly",
   "showDmArtwork", "authoredLighting", "rest", "story", "flags", "parley", "kennelAggro", "sceneProps", "wallRevision", "parties", "spellRules", "spellZones", "fogMemory", "fogMemoryByActor", "explored",
 ];
 
@@ -29,6 +34,17 @@ function same(a, b) {
   if (typeof a !== typeof b) return false;
   if (typeof a !== "object") return false;
   return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameState(a,b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value,index)=>sameState(value,b[index]));
+  }
+  const keys = Object.keys(a).filter(key=>a[key]!==undefined);
+  return keys.length === Object.keys(b).filter(key=>b[key]!==undefined).length &&
+    keys.every(key=>Object.hasOwn(b,key) && sameState(a[key],b[key]));
 }
 
 function clone(value) {
@@ -202,7 +218,8 @@ export function computeStatePatch(baseState, nextState) {
 
   const trial = clone(baseState);
   if (!applyStatePatch(trial, { version: STATE_PATCH_VERSION, ops })) return null;
-  if (!same(trial, nextState)) return null;
+  // Turn transitions can delete and re-add fields in a different property order.
+  if (!sameState(trial, nextState)) return null;
   return { version: STATE_PATCH_VERSION, ops };
 }
 

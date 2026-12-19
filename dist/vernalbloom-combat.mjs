@@ -89,7 +89,7 @@ export function vernalbloomHit(battle, attacker, target, weapon, {critical = fal
     cue(battle, attacker, target, 'Verdant Shot', 'verdant shot', () => {
       const dc = verdantDC(attacker);
       log(battle, attacker.name + ' spends a Vernal Bloom charge (' + verdantCharges(attacker) + ' left); vines and roots erupt around ' + target.name + '.');
-      const failed = autoFailsSave(target, 'str') || savingThrow(target, 'str', {battle,random}).total < dc;
+      const failed = autoFailsSave(target, 'str') || !savingThrow(target, 'str', {battle,map:options.map,random,dc}).saved;
       log(battle, target.name + ' STR save vs DC ' + dc + ' · ' + (failed ? 'fails' : 'succeeds') + '.');
       const until = untilStamp(battle, 'targetEnd', attacker, target);
       const common = {source: attacker.id, spell: 'hb|verdant shot', spellLevel: 0, ...(until ? {until} : {})};

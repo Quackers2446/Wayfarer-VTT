@@ -57,8 +57,8 @@ export const batch = [
     effects: [damage(dmg('3d8', 'fire', {upcast: '1d8'}), {save: 'dex', onSave: 'half'})]}),
   xge("Snilloc's Snowball Swarm", 2, {range: 90, shape: 'circle', radius: 5,
     effects: [damage(dmg('3d6', 'cold', {upcast: '1d6'}), {save: 'dex', onSave: 'half'})]}),
-  xge('Mind Spike', 2, {range: 60, concentration: true, duration: 3600, effects: [
-    damage(dmg('3d8', 'psychic', {upcast: '1d8'}), {save: 'wis'}),
+  xge('Mind Spike', 2, {range: 60, sight: true, concentration: true, duration: 3600, effects: [
+    damage(dmg('3d8', 'psychic', {upcast: '1d8'}), {save: 'wis', onSave: 'half'}),
   ]}),
   xge("Maximilian's Earthen Grasp", 2, {range: 30, concentration: true, duration: 60, targets: {base: 1, side: 'enemy'},
     effects: [

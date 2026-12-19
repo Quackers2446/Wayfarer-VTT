@@ -274,7 +274,7 @@ export function partyActor(record) {
       if (!resources[key]) resources[key] = structuredClone(feature.resource);
     }
   }
-  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy,reference,timing,stormPower}) => {
+  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy,reference,timing,stormPower,artificerSpell}) => {
     const bare = name.split(" (")[0];
     const sourceCode = source == null ? "" : String(source);
     const homebrewSource = /^HB$/i.test(sourceCode) || /^hb\|/i.test(sourceCode);
@@ -296,7 +296,7 @@ export function partyActor(record) {
     return {name:spell?.name ?? bare, key:ruleKey(spell?.name ?? bare),
       edition:spell?.edition ?? "2014", level:spell?.level ?? level, note, customUse:customUse || Boolean(castUsage?.ritual), prepared,
       reference:reference ?? ruleReference, timing:timing ?? spell?.time?.[0]?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
-      castingAbility,grantedBy,stormPower,components:spell?.components,school:spell?.school};
+      castingAbility,grantedBy,stormPower,artificerSpell,components:spell?.components,school:spell?.school};
   });
   const scores = Object.fromEntries(character.abilities.map(({abbr, score, modifier:mod}) => [abbr.toLowerCase(),mod ?? modifier(score)]));
   const saves = Object.fromEntries(character.abilities.map(({abbr, save}) => [abbr.toLowerCase(),save]));

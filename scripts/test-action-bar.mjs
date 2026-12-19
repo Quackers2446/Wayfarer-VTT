@@ -67,14 +67,15 @@ for (const [name,,symbol,role] of roles) {
   assert.equal(entry.spellRole,role,name);
 }
 const spells=[spell("Cantrip",0),spell("Magic Missile",1),spell("Fireball",3),spell("Unprepared",1,{prepared:false}),
-  {...spell("Unimplemented",1),usable:false,manual:true}];
+  {...spell("Unimplemented",1,{prepared:true}),usable:false,manual:true}];
 entries=buildActionBar(caster,battle,spells);
 assert.equal(find("spell:fireball").reason,"","A Pact slot can cover a spell without an ordinary slot");
-assert.match(find("spell:unprepared").reason,/not prepared/);
+assert.equal(find("spell:unprepared"),undefined,"Unprepared spells are omitted from the hotbar");
+assert.equal(find("spell:unimplemented").index,4,"Skipping an unprepared spell preserves the original choice index");
 assert.match(find("spell:unimplemented").reason,/manual ruling/);
-assert.deepEqual(filterActionBar(entries,"spell","slot:1").map(entry=>entry.level),[1,1,1]);
+assert.deepEqual(filterActionBar(entries,"spell","slot:1").map(entry=>entry.level),[1,1]);
 assert.deepEqual(filterActionBar(entries,"spell","slot:2").map(entry=>entry.level),[]);
-assert.deepEqual(filterActionBar(entries,"spell","slot:1,slot:3").map(entry=>entry.level).sort(),[1,1,1,3]);
+assert.deepEqual(filterActionBar(entries,"spell","slot:1,slot:3").map(entry=>entry.level).sort(),[1,1,3]);
 assert.ok(filterActionBar(entries,"spell","pact:3").some(entry=>entry.level===3));
 assert.equal(toggleHotbarFilter("","slot:1"),"slot:1");
 assert.equal(toggleHotbarFilter("slot:1","slot:3"),"slot:1,slot:3");

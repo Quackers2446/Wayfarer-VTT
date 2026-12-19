@@ -47,9 +47,8 @@ export function createGameChat(id, senderId) {
   const controllerId = isLocal ? null : senderId;
   let displayName = isLocal ? (senderId || "Player") : "Player";
   let localSeq = 0;
-  // Message ids and roll-body fingerprints we already animated (avoids echo restarts).
   const playedRolls = new Set();
-  const rollFingerprint = (body) => "roll:" + String(body || "").slice(0, 240);
+  const localRolls = new Map();
   const seenKey = "wayfarer-chat-seen:" + id;
   let seen = 0;
   let open = false;
@@ -234,21 +233,18 @@ export function createGameChat(id, senderId) {
       chatMessages.set(message.id,{...message,key:'chat:'+message.id,sequence:message.id,system:false});
       if (message.body && !playedRolls.has(message.id)) {
         playedRolls.add(message.id);
-        const parsed = parseRollMessage(message.body);
-        const fingerprint = parsed ? rollFingerprint(message.body) : "";
-        // Skip theatre for rolls we already played locally (multiplayer echo).
-        if (parsed && fingerprint && !playedRolls.has(fingerprint)
-          && (!message.time || Date.now() - message.time < 15000)) {
-          playedRolls.add(fingerprint);
+        if (playedRolls.size > 200) playedRolls.delete(playedRolls.values().next().value);
+        // Older room servers omit the client message ID.
+        const localId = message.messageId ?? [...localRolls].find(([,body])=>body===message.body)?.[0];
+        const parsed = !localRolls.delete(localId) && (!message.time || Date.now() - message.time < 15000) && parseRollMessage(message.body);
+        if (parsed) {
           document.dispatchEvent(new CustomEvent('wayfarer:chat-roll', { detail: {
+            id: message.messageId ?? message.id,
             name: parsed.name || message.author,
             action: parsed.action,
-            kind: "chat-roll",
-            side: "party",
+            compactDice: true,
             rolls: parsed.rolls
           }}));
-        } else if (fingerprint) {
-          playedRolls.add(fingerprint);
         }
       }
       if (toast && isNew) showToast(message);
@@ -262,7 +258,7 @@ export function createGameChat(id, senderId) {
   function applyLiveChat(messages, { toast = true } = {}) {
     if (stopped || !Array.isArray(messages) || !messages.length) return;
     empty.textContent = "No messages yet.";
-    cursor = messages.at(-1)?.id ?? cursor ?? 0;
+    cursor = Math.max(cursor ?? 0,...messages.map(message=>message.id));
     appendMessages(messages, { toast: chatPrimed && toast });
     chatPrimed = true;
   }
@@ -286,7 +282,7 @@ export function createGameChat(id, senderId) {
       const response = await readChat(id,cursor);
       if (stopped || !response) return;
       const messages = response.messages;
-      cursor = messages.at(-1)?.id ?? cursor ?? 0;
+      cursor = Math.max(cursor ?? 0,...messages.map(message=>message.id));
       empty.textContent = "No messages yet.";
       // First poll is history catch-up — don't flash a stack of old bubbles.
       appendMessages(messages, { toast: chatPrimed });
@@ -368,8 +364,12 @@ export function createGameChat(id, senderId) {
         }
         status.textContent = "";
         const formatted = formatRollMessage(rollResult);
-        playedRolls.add(rollFingerprint(formatted));
-        document.dispatchEvent(new CustomEvent('wayfarer:chat-roll', { detail: rollResult.event }));
+        const messageId = crypto.randomUUID();
+        if (!isLocal) {
+          localRolls.set(messageId,formatted);
+          if (localRolls.size > 64) localRolls.delete(localRolls.keys().next().value);
+        }
+        document.dispatchEvent(new CustomEvent('wayfarer:chat-roll', { detail: {...rollResult.event,id:messageId} }));
         body.value = "";
         updateSend();
 
@@ -382,7 +382,7 @@ export function createGameChat(id, senderId) {
 
         submitting = true;
         try {
-          const draftMsg = { messageId: crypto.randomUUID(), sender: controllerId, body: formatted };
+          const draftMsg = { messageId, sender: controllerId, body: formatted };
           await deliverChat(draftMsg);
           if (!liveChannel?.connected) refresh();
         } catch (error) {

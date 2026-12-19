@@ -126,7 +126,7 @@ assert.equal(enrichCharacter(sheet('Barbarian',5,{sheetEdits:{armor:'plate'}})).
   endTurn(battle,()=>.5);
   assert.ok(condition(barbarian,'Raging'),'Persistent Rage does not end for lack of combat');
   barbarian.hp=1;barbarian.relentlessUses=5;
-  applyDamage(battle,barbarian,50,'cold');
+  applyDamage(battle,barbarian,50,'cold',false,()=>.45);
   assert.equal(condition(barbarian,'Raging'),undefined,'unconsciousness ends the rage');
 }
 

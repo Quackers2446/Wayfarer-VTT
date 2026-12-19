@@ -6,9 +6,10 @@ const option = (value,label,selected,disabled=false) => '<option value="'+escape
 const activeFeatures=new Set(["Ki","Martial Arts","Flurry of Blows","Patient Defense","Step of the Wind","Stunning Strike","Focused Aim",
   "Quickened Healing","Ki-Fueled Attack","Cunning Action","Second Wind","Action Surge","Bardic Inspiration","Master of Tactics","Steady Aim","Bladesong","Stillness of Mind",
   "Rage","Reckless Attack","Lay on Hands","Divine Smite","Arcane Recovery","Natural Recovery","Wild Shape","Combat Wild Shape",
-  "Elemental Wild Shape","Homunculus Servant","Font of Magic","Channel Divinity: Turn Undead"]);
+  "Elemental Wild Shape","Homunculus Servant","Font of Magic","Channel Divinity: Turn Undead","Infuse Item","Tinker's Magic",
+  "Replicate Magic Item","Magic Item Tinker","Experimental Elixir","Alchemical Savant","Flash of Genius","Restorative Reagents"]);
 const automaticFeatures=new Set(["Unarmored Defense","Unarmored Movement","Extra Attack","Sneak Attack","Evasion","Ki-Empowered Strikes","Reliable Talent","Font of Inspiration","Jack of All Trades",
-  "Danger Sense","Fast Movement","Feral Instinct","Brutal Critical","Relentless Rage","Persistent Rage","Indomitable Might","Improved Divine Smite","Destroy Undead","Song of Rest","Superior Inspiration","Divine Health","Aura of Protection","Sorcerous Restoration"]);
+  "Danger Sense","Fast Movement","Feral Instinct","Brutal Critical","Relentless Rage","Persistent Rage","Indomitable Might","Improved Divine Smite","Destroy Undead","Song of Rest","Superior Inspiration","Divine Health","Aura of Protection","Sorcerous Restoration","Alchemical Savant"]);
 function featureMode(feature) {
   const name=feature.name.replace(/ \(.*\)$/,'');
   if(activeFeatures.has(name)) return "Play controls";

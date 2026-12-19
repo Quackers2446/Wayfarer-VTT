@@ -14,6 +14,11 @@ export const lineSquares = (a, b) => {
   return cells;
 };
 
+export function zoneBlocksVision(zone) {
+  // Older Cloudkill saves inherited obscuration without storing an explicit flag.
+  return zone.blocksVision ?? zone.rule?.blocksVision ?? (!zone.custom || zone.rule?.reference === 'phb|cloudkill');
+}
+
 /** Wall/ring vision blockers use a centerline so the occupied tiles (and their FX) stay visible. */
 export function isCenterlineVisionZone(zone) {
   const shape = zone?.rule?.shape ?? zone?.shape;

@@ -536,10 +536,10 @@ body:has(.game-main) {
   justify-content: center;
   gap: 5px;
   min-width: 34px;
-  padding: 5px 7px;
-  border: 1px solid var(--game-button-border);
-  border-radius: 5px;
-  background: var(--game-raised);
+  padding: 4px 7px;
+  border: 1px solid color-mix(in srgb, var(--game-text) 19%, transparent);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--game-deep) 87%, transparent);
   color: var(--game-text);
   font-weight: 700;
   font-size: .85rem
@@ -551,13 +551,13 @@ body:has(.game-main) {
 }
 
 .game-turn-hostile {
-  background: var(--game-danger);
-  border-color: var(--game-danger-border)
+  background: color-mix(in srgb, var(--game-danger) 41%, var(--game-deep));
+  border-color: color-mix(in srgb, var(--game-danger-glow) 36%, transparent)
 }
 
 .game-turn-current {
   border-color: var(--game-gold-soft);
-  box-shadow: 0 0 0 1px var(--game-gold-dim)
+  background: color-mix(in srgb, var(--game-gold) 15%, var(--game-deep));
 }
 
 .game-turn-shared {
@@ -565,22 +565,20 @@ body:has(.game-main) {
 }
 
 .game-turn-yours {
-  border-color: var(--game-gold-soft, #d4b56a);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-gold, #edcf90) 45%, transparent);
-  background: color-mix(in srgb, var(--game-gold, #edcf90) 16%, var(--game-raised))
+  border-color: var(--game-gold-dim);
 }
 
 .game-turn-yours.game-turn-current {
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--game-gold, #edcf90) 65%, transparent)
+  border-color: var(--game-gold-soft);
+  box-shadow: 0 2px 8px #0005;
 }
 
 .game-turn-ready {
-  outline: 1px solid color-mix(in srgb, var(--game-gold, #edcf90) 55%, transparent)
+  border-color: color-mix(in srgb, var(--game-gold) 63%, transparent);
 }
 
 .game-turn-acting {
-  outline: 1px solid color-mix(in srgb, var(--game-danger, #c45c48) 70%, transparent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--game-danger, #c45c48) 35%, transparent)
+  border-color: var(--game-danger-glow);
 }
 
 .game-turn-done {
@@ -604,12 +602,14 @@ body:has(.game-main) {
 }
 
 .combat-cue {
+  --cue-accent: var(--game-danger-glow);
   position: absolute;
   max-width: min(238px, calc(100% - 16px));
-  padding: 7px 10px;
-  border: 1px solid var(--game-gold-dim);
-  border-radius: 7px;
-  background: var(--game-deep);
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--cue-accent) 36%, transparent);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--game-deep) 87%, transparent);
+  backdrop-filter: blur(9px);
   color: var(--game-text);
   box-shadow: 0 4px 14px var(--game-shadow-deep);
   font-size: .85rem;
@@ -661,7 +661,8 @@ body:has(.game-main) {
 }
 
 .combat-cue-heading strong {
-  color: var(--game-gold-soft)
+  color: var(--game-text);
+  font: 650 .95rem/1.15 var(--display);
 }
 
 .cue-dismiss {
@@ -674,17 +675,17 @@ body:has(.game-main) {
   min-width: 22px;
   min-height: 22px;
   padding: 0 4px;
-  border: 1px solid var(--game-border-soft);
-  border-radius: 4px;
-  background: var(--game-ground);
-  color: var(--game-gold-soft);
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--game-text) 8%, transparent);
+  color: var(--game-muted);
   font: 600 1rem var(--body);
   cursor: pointer
 }
 
 .combat-cue-result {
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
   background: var(--game-raised-2);
   color: var(--game-text);
   font-size: .75rem;
@@ -693,8 +694,8 @@ body:has(.game-main) {
 }
 
 .combat-cue-result.hit {
-  background: var(--game-danger);
-  color: var(--game-danger-text)
+  background: color-mix(in srgb, var(--cue-accent) 17%, transparent);
+  color: var(--cue-accent);
 }
 
 .combat-cue-result.critical {
@@ -704,12 +705,25 @@ body:has(.game-main) {
 
 .combat-cue-roll {
   font-variant-numeric: tabular-nums;
-  color: var(--game-text)
+  color: var(--game-muted);
+  font-size: .77rem;
 }
 
 .combat-cue-detail {
   font-weight: 700
 }
+
+.combat-cue-action { color: var(--game-text); font-weight: 650; }
+.combat-cue-action span { color: var(--game-muted); font-weight: 500; }
+.combat-cue-reaction,
+.combat-reaction-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  color: var(--game-danger-glow);
+}
+.combat-cue-reaction { margin: 1px 0 4px; font: 650 .72rem/1.2 var(--body); }
+.combat-reaction-heading { font: 650 1rem/1.3 var(--display); }
 
 .combat-cue-note {
   color: var(--game-muted);
@@ -717,8 +731,7 @@ body:has(.game-main) {
 }
 
 .combat-cue[data-side="party"] {
-  border-color: var(--game-ok);
-  background: var(--game-raised)
+  --cue-accent: var(--game-gold-soft);
 }
 
 .combat-cue[data-outcome="Critical hit"] {
@@ -1404,13 +1417,6 @@ body:has(.game-main) {
   font-size: .84rem;
   line-height: 1.35;
   color: var(--game-muted)
-}
-
-.game-board-meta .game-move-preview:not(:empty) {
-  color: var(--game-ok-soft);
-  border-inline-start: 2px solid var(--game-ok);
-  font-weight: 650;
-  margin-bottom: 5px
 }
 
 .game-choices {
@@ -2260,12 +2266,24 @@ body:has(.game-main) {
   to {opacity: 0; transform: translateY(6px)}
 }
 
-.game-sheet-dialog {
-  width: min(870px, calc(100% - 20px))
+.game-sheet-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(870px, calc(100% - 20px));
+  overflow: hidden;
+}
+
+.game-sheet-dialog .dialog-header {
+  position: static;
+  flex: none;
 }
 
 .game-sheet-dialog .dialog-content {
-  padding: 12px
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-top: 52px;
 }
 
 .game-sheet-dialog .sheet-tab {
@@ -2488,8 +2506,8 @@ body:has(.game-main) {
 .game-hud {
   position: relative;
   min-width: 0;
-  background: linear-gradient(180deg, var(--game-panel), var(--game-deep));
-  border-top: 2px solid var(--game-gold-dim);
+  background: linear-gradient(180deg, var(--game-shade), var(--game-deep));
+  border-top: 1px solid color-mix(in srgb, var(--game-gold) 33%, var(--game-line));
   box-shadow: 0 -8px 22px var(--game-shadow)
 }
 
@@ -2497,7 +2515,8 @@ body:has(.game-main) {
   gap: 9px;
   padding: 4px 10px;
   min-height: 35px;
-  background: var(--game-glass-soft)
+  background: color-mix(in srgb, var(--game-text) 4%, transparent);
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--game-text) 8%, transparent);
 }
 
 .game-hud-top .game-active {
@@ -2556,8 +2575,8 @@ body:has(.game-main) {
   align-items: center;
   gap: 5px;
   white-space: nowrap;
-  border: 1px solid var(--game-line);
-  background: var(--game-deep);
+  border: 1px solid color-mix(in srgb, var(--game-text) 13%, transparent);
+  background: color-mix(in srgb, var(--game-text) 5%, transparent);
   border-radius: 20px;
   padding: 3px 7px;
   min-height: 24px;
@@ -2649,7 +2668,7 @@ body:has(.game-main) {
 .hotbar-expand {
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 7px;
   padding: 3px 7px;
   color: var(--game-muted);
   font: 600 .72rem var(--body);
@@ -2658,9 +2677,9 @@ body:has(.game-main) {
 }
 
 .hotbar-tab[aria-pressed=true] {
-  background: color-mix(in srgb, var(--game-panel) 55%, var(--game-text) 12%);
-  border-color: color-mix(in srgb, var(--game-line) 50%, var(--game-gold) 40%);
-  color: var(--game-gold)
+  background: color-mix(in srgb, var(--game-gold) 12%, transparent);
+  border-color: color-mix(in srgb, var(--game-gold) 31%, transparent);
+  color: var(--game-gold-soft);
 }
 
 .hotbar-tab:hover,
@@ -2727,7 +2746,7 @@ body:has(.game-main) {
 
 .hotbar-grid {
   display: flex;
-  gap: 4px;
+  gap: 5px;
   flex: 1;
   min-width: 0;
   height: 76px;
@@ -2753,6 +2772,7 @@ body:has(.game-main) {
 }
 
 .hotbar-tile {
+  --tile-accent: var(--game-gold-soft);
   position: relative;
   display: flex;
   flex: 0 0 68px;
@@ -2763,11 +2783,11 @@ body:has(.game-main) {
   min-width: 0;
   min-height: 0;
   padding: 7px 3px 3px;
-  border: 1px solid var(--game-line);
-  border-radius: 5px;
-  background: linear-gradient(155deg, var(--game-raised), var(--game-deep) 80%);
+  border: 1px solid color-mix(in srgb, var(--tile-accent) 23%, transparent);
+  border-radius: 9px;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--tile-accent) 10%, var(--game-deep)), var(--game-deep) 82%);
   color: var(--game-muted);
-  box-shadow: inset 0 0 0 2px var(--game-shadow), 0 2px 4px var(--game-shadow);
+  box-shadow: inset 0 1px #ffffff0b, 0 2px 5px #0003;
   cursor: pointer;
   transition: border-color .12s, background .12s;
   touch-action: manipulation
@@ -2778,23 +2798,14 @@ body:has(.game-main) {
   height: 23px
 }
 
-.hotbar-tile.tone-weapon {
-  background: linear-gradient(155deg, var(--game-gold-deep), var(--game-deep) 80%)
-}
-
-.hotbar-tile.tone-spell {
-  background: linear-gradient(155deg, var(--game-info), var(--game-info) 80%);
-  border-color: #6b8494
-}
-
-.hotbar-tile.tone-feature {
-  background: linear-gradient(155deg, var(--game-magic), #2c3036 80%);
-  border-color: #8c7d9f
-}
-
-.hotbar-tile.tone-potion {
-  background: linear-gradient(155deg, var(--game-line), var(--game-panel) 80%)
-}
+.hotbar-tile.tone-weapon { --tile-accent: #e8c68c; }
+.hotbar-tile.tone-spell { --tile-accent: #b4d7f7; }
+.hotbar-tile.tone-feature { --tile-accent: #d7bdf4; }
+.hotbar-tile.tone-potion { --tile-accent: #a5dbbb; }
+.hotbar-tile.tone-move { --tile-accent: #9bdbcb; }
+.hotbar-tile[data-spell-role="Attack"] { --tile-accent: #f6b497; }
+.hotbar-tile[data-spell-role="Area of effect"] { --tile-accent: #d2bcff; }
+.hotbar-tile[data-spell-role="Healing"] { --tile-accent: #a5e1bb; }
 
 .hotbar-tile kbd {
   position: absolute;
@@ -2817,23 +2828,11 @@ body:has(.game-main) {
 }
 
 .hotbar-glyph {
-  color: var(--game-gold-soft);
-  filter: drop-shadow(0 2px 2px #0008);
+  color: var(--tile-accent);
+  filter: drop-shadow(0 2px 3px #0005);
   display: flex;
   align-items: center;
   justify-content: center
-}
-
-.tone-spell .hotbar-glyph {
-  color: #b7d9f3
-}
-
-.tone-feature .hotbar-glyph {
-  color: #dbc5f5
-}
-
-.tone-potion .hotbar-glyph {
-  color: var(--game-ok-soft)
 }
 
 .hotbar-name {
@@ -2905,15 +2904,15 @@ body:has(.game-main) {
 
 .hotbar-tile:hover,
 .hotbar-tile:focus-visible {
-  border-color: var(--game-gold-soft);
-  outline: 2px solid color-mix(in srgb, var(--game-gold-dim) 31%, transparent);
+  border-color: var(--tile-accent);
+  outline: 1px solid color-mix(in srgb, var(--tile-accent) 32%, transparent);
   outline-offset: 1px
 }
 
 .hotbar-tile[aria-pressed=true] {
-  border-color: var(--game-gold-soft);
-  box-shadow: inset 0 0 12px color-mix(in srgb, var(--game-gold) 13%, transparent), 0 0 0 1px var(--game-gold-dim);
-  background: linear-gradient(155deg, var(--game-gold-deep), var(--game-raised) 80%)
+  border-color: color-mix(in srgb, var(--tile-accent) 76%, transparent);
+  box-shadow: inset 0 1px color-mix(in srgb, var(--tile-accent) 28%, transparent);
+  background: linear-gradient(150deg, color-mix(in srgb, var(--tile-accent) 25%, var(--game-deep)), var(--game-deep) 92%);
 }
 
 .hotbar-tooltip {
@@ -2927,17 +2926,18 @@ body:has(.game-main) {
   width: 280px;
   max-width: calc(100vw - 20px);
   padding: 12px 14px;
-  border: 1px solid var(--game-gold-dim);
-  border-radius: 8px;
-  background: var(--game-glass-strong);
-  box-shadow: 0 8px 28px #0009;
+  border: 1px solid color-mix(in srgb, var(--tile-accent) 33%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--game-deep) 92%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 25px #0008;
   color: var(--game-muted);
   font: 400 .8rem/1.4 var(--body);
   text-align: left
 }
 
 .hotbar-tooltip strong {
-  color: var(--game-gold-soft);
+  color: var(--tile-accent);
   font: 600 1.2rem var(--display)
 }
 
@@ -3033,9 +3033,10 @@ body:has(.game-main) {
   max-height: min(420px, 50dvh);
   overflow-y: auto;
   scrollbar-width: thin;
-  border: 1px solid var(--game-gold-dim);
-  border-radius: 8px;
-  background: var(--game-panel) !important;
+  border: 1px solid color-mix(in srgb, var(--game-gold) 30%, var(--game-line));
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--game-panel) 86%, transparent) !important;
+  backdrop-filter: blur(13px);
   color: var(--game-text);
   box-shadow: 0 5px 24px #0008;
   display: flex;
@@ -5447,6 +5448,9 @@ body:has(.game-main) {
     margin-bottom: 8px
   }
 
+  .game-compact .hotbar-tabs { flex: 0 0 100%; }
+  .game-compact .hotbar-search { flex: 1 1 9rem; max-width: none; }
+
   .game-compact .hotbar-scroll {
     display: none
   }
@@ -5457,8 +5461,8 @@ body:has(.game-main) {
     justify-content: space-between;
     gap: 10px;
     padding: 10px 12px;
-    border-top: 1px solid var(--game-gold-dim);
-    background: color-mix(in srgb, var(--game-panel) 88%, var(--game-gold) 12%);
+    border-top: 1px solid color-mix(in srgb, var(--game-gold) 32%, var(--game-line));
+    background: color-mix(in srgb, var(--game-deep) 94%, var(--game-gold));
     color: var(--game-text)
   }
 
@@ -5505,13 +5509,15 @@ body:has(.game-main) {
   }
 }
 
-/* Local player turn start — brief center cue over the board. */
+/* Keep the turn alert beside the header, clear of the active tokens. */
 .combat-turn-hud {
   position: fixed;
   inset: 0;
   z-index: 11900;
   display: grid;
-  place-items: center;
+  justify-items: center;
+  align-items: start;
+  padding: calc(55px + env(safe-area-inset-top, 0px)) 12px 0;
   pointer-events: none;
   color: var(--game-text, #f4efdf)
 }
@@ -5520,22 +5526,22 @@ body:has(.game-main) {
   display: none
 }
 
+@media (max-width: 700px) {
+  .combat-turn-hud { padding-block-start: calc(100px + env(safe-area-inset-top, 0px)); }
+}
+
 .combat-turn-cue {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  gap: .2rem;
-  padding: clamp(1rem, 3vw, 1.6rem) clamp(1.4rem, 6vw, 3rem);
-  text-align: center;
-  isolation: isolate;
-  border-radius: 14px;
-  background:
-    linear-gradient(180deg, color-mix(in srgb, var(--game-panel, #24352a) 78%, transparent), color-mix(in srgb, var(--game-ground, #19271f) 88%, transparent));
-  border: 1px solid color-mix(in srgb, var(--game-gold, #edcf90) 45%, transparent);
-  box-shadow:
-    0 12px 40px color-mix(in srgb, #000 45%, transparent),
-    0 0 0 1px color-mix(in srgb, var(--game-gold, #edcf90) 18%, transparent);
-  animation: combat-turn-in .55s cubic-bezier(.16, 1, .3, 1) both
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  max-width: 100%;
+  padding: .4rem .65rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--game-deep) 89%, transparent);
+  border: 1px solid color-mix(in srgb, var(--game-gold) 43%, transparent);
+  box-shadow: 0 5px 16px #0005;
+  backdrop-filter: blur(9px);
+  animation: combat-turn-in .3s ease-out both;
 }
 
 .combat-turn-cue.is-settled {
@@ -5548,37 +5554,30 @@ body:has(.game-main) {
   animation: combat-turn-out .28s ease-in forwards
 }
 
-.combat-turn-kicker {
-  margin: 0;
-  font-size: .72rem;
-  font-weight: 800;
-  letter-spacing: .14em;
-  text-transform: uppercase;
-  color: var(--game-gold, #edcf90)
-}
+.combat-turn-cue .icon { flex:none; color:var(--game-gold-soft); }
 
 .combat-turn-title {
-  font: 700 clamp(1.55rem, 4vw, 2.15rem)/1.05 var(--display, Georgia, "Times New Roman", serif);
-  color: var(--game-text, #f4efdf);
-  text-shadow: 0 2px 18px color-mix(in srgb, #000 45%, transparent)
+  font: 650 .92rem/1.2 var(--display);
+  color: var(--game-text);
+  white-space:nowrap;
 }
 
 .combat-turn-detail {
-  margin: .15rem 0 0;
-  max-width: 22rem;
-  color: var(--game-muted, #b9c8b6);
-  font-size: .92rem;
-  line-height: 1.35
+  border-inline-start:1px solid color-mix(in srgb,var(--game-text) 19%,transparent);
+  padding-inline-start:.45rem;
+  color:var(--game-muted);
+  font-size:.76rem;
+  line-height:1.25;
 }
 
 @keyframes combat-turn-in {
-  from { opacity: 0; transform: translateY(10px) scale(.96) }
+  from { opacity: 0; transform: translateY(-5px) }
   to { opacity: 1; transform: none }
 }
 
 @keyframes combat-turn-out {
   from { opacity: 1; transform: none }
-  to { opacity: 0; transform: translateY(-8px) scale(.98) }
+  to { opacity: 0; transform: translateY(-5px) }
 }
 
 @keyframes your-turn-pulse {
@@ -5927,26 +5926,34 @@ body:has(.game-main) {
   }
 }
 
-.tactical-readout {
+.tactical-readout,
+.game-board-meta .game-move-preview:not(:empty) {
   max-inline-size:min(36rem,calc(100vw - 2rem));
-  background:#172820f5;
-  color:#f7ebd0;
-  border:1px solid #7f9272;
-  border-radius:.4rem;
-  padding:.4rem .55rem;
+  background:color-mix(in srgb,var(--game-deep) 86%,transparent);
+  color:var(--game-text);
+  border:1px solid color-mix(in srgb,var(--game-text) 19%,transparent);
+  border-radius:10px;
+  padding:.45rem .65rem;
+  backdrop-filter:blur(9px);
+  box-shadow:0 3px 12px #0004;
   font-size:.85rem;
-  line-height:1.2;
+  line-height:1.3;
   overflow-wrap:anywhere;
 }
+.game-board-meta .game-move-preview:not(:empty) { margin:.3rem 0; color:var(--game-text); font-weight:550; }
+.game-board-meta .game-move-preview[data-danger]:not(:empty) {
+  color:#ffd9c4;
+  border-color:color-mix(in srgb,var(--game-danger-glow) 47%,transparent);
+}
 .tactical-readout strong { display:block; }
-.tactical-pills { display:flex; flex-wrap:wrap; gap:.2rem .35rem; margin-top:.2rem; }
-.tactical-pills span, .tactical-pills strong { border-radius:.25rem; background:#30473a; padding:.12rem .3rem; }
-.tactical-pills strong { color:var(--game-gold-soft); font-variant-numeric:tabular-nums; }
+.tactical-pills { display:flex; flex-wrap:wrap; align-items:center; gap:.2rem .4rem; margin-top:.25rem; }
+.tactical-pills span, .tactical-pills strong { border-radius:999px; background:#ffffff0d; padding:.12rem .42rem; }
+.tactical-pills strong { color:var(--game-gold-soft); background:color-mix(in srgb,var(--game-gold) 12%,transparent); font-variant-numeric:tabular-nums; }
 .tactical-controls,.tactical-ping-menu { display:flex; flex-wrap:wrap; gap:.25rem; }
 .tactical-controls button,.tactical-ping-menu button { pointer-events:auto; }
 .tactical-ping-menu { background:#172820f5; border-radius:.4rem; padding:.3rem; }
 .tactical-readout[hidden],.tactical-controls button[hidden],.tactical-ping-menu[hidden] { display:none; }
-.token-name-tooltip[data-actor] { white-space:pre-line; }
+.tactical-readout .token-conditions { justify-content:flex-start; }
 .game-compact .tactical-readout { max-inline-size:min(25rem,calc(100vw - 2rem)); }
 .tactical-inspect-summary { color:var(--theme-text); }
 .level-up-badge { margin:0 0 .35rem; border:1px solid var(--game-line); background:#3d3420; color:var(--game-text); border-radius:.35rem; font:600 .72rem/1 Spectral, serif; padding:.2rem .4rem; }

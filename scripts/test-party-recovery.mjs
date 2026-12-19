@@ -6,6 +6,7 @@ import { makeActor, newBattle, castSpell, startInitiative, deathSave, recoverDow
 import { commitRoomState } from "../dist/room-state.mjs";
 import { trainingMap } from "../dist/encounters.mjs";
 import { ypDefaultMap, seedYpHubScene, hubActions, runHubAction, planHubDeparture, expeditionStateForParties } from "../dist/hub-quests.mjs";
+import {createSession,retryRoomRequest} from '../dist/multiplayer.mjs';
 import { fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "../dist/party-recovery.mjs";
 import { MAX_PARTY_SIZE, partyFull, partyMembers } from "../dist/parties.mjs";
 import {createSpellCommand} from "../dist/session-commands.mjs";
@@ -194,6 +195,21 @@ async function launchRoster(mode) {
   const response = await api("/api/sessions","POST",{map,state,controller:initiator,expeditionId:plan.id},rosterSeatCookie);
   assert.equal(response.status,201);
   const {id} = await response.json();
+  if (mode==='together') {
+    const requests=[];
+    const originalFetch=globalThis.fetch;
+    try {
+      globalThis.fetch=async (path,init)=>{
+        requests.push(init.body);
+        const result=await api(path,init.method,JSON.parse(init.body),rosterSeatCookie);
+        if (requests.length===1) throw new TypeError('Failed to fetch');
+        return result;
+      };
+      const resumed=await createSession(map,state,null,new Map(),initiator,plan.id);
+      assert.equal(resumed.id,id,'retrying a lost expedition response opens the reserved room');
+      assert.deepEqual(requests,[requests[0],requests[0]],'the retry uses the identical expedition request');
+    } finally { globalThis.fetch=originalFetch; }
+  }
   const stored = await (await api("/api/sessions/"+id)).json();
   assert.equal(Object.keys(stored.state.battle.controllers).length,mode==="together"?12:6);
   const updatedHub = await (await api(fullHubPath)).json();
@@ -204,4 +220,8 @@ async function launchRoster(mode) {
 
 await launchRoster("separate");
 await launchRoster("together");
+let invalidAttempts=0;
+const permission=Object.assign(new Error('Claim a character first.'),{status:403});
+await assert.rejects(retryRoomRequest(()=>{ invalidAttempts++; throw permission; }),error=>error===permission);
+assert.equal(invalidAttempts,1,'a player permission error does not retry');
 console.log("Six per party, all twelve claims, seventh-member rejection and separate/joint expeditions verified.");

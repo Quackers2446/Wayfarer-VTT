@@ -17,6 +17,8 @@ function clip(id, label, spells, {kind = 'burst', anchor, length, diameter = 2, 
 
 // Boss Loot BLFX catalogue clips wired to the newer XGE/TCE built-ins.
 const blfxDedicated = [
+  clip('fx-reuse-gaseous-form', 'Gaseous form',
+    ['gaseous form'], {url:'/assets/animations/1st-level-fog-cloud-fogcloud-01-white-800x800.webm',duration:1800}),
   clip('blfx-ice-knife-05ft', 'ice knife 05ft',
     ['ice knife'], {kind: 'ray', duration: 1800, url: '/assets/animations/blfx-ice-knife-05ft.webm'}),
   clip('blfx-ice-knife-15ft', 'ice knife 15ft',

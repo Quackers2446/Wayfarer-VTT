@@ -3,6 +3,7 @@ import {ruleKey} from "./rules-library.mjs";
 import {choiceValues, preparedCount, prerequisiteProblems, sourceAllowed, sourceProficiencies} from "./class-choice-rules.mjs";
 import {additionalSpellChoices} from "./class-spell-choices.mjs";
 import {loreholdSource} from './lorehold-rules.mjs';
+import {efaPlanChoice,replicationOptions} from './artificer-rules.mjs';
 
 export const UNLIMITED_USES = 99;
 let database = {optionalFeatures:[],feats:[],spells:[]};
@@ -112,6 +113,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   const tables = {};
   const pools = {};
   let lorehold;
+  let artificer;
   const bonusBookSpells=[];
   const grantSources = (character.creation?.spellSources ?? []).map(source => ({...source,grantLevel:character.level}));
   if(character.creation?.fixedFeats?.length){
@@ -131,13 +133,26 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     details.push({id:key,name:rules.name,source:rules.source,hitDie:rules.hitDie,level,subclass:subclass?.name,
       subclassId:subclass ? subclassKey(subclass) : "",subclassTitle:rules.subclassTitle ?? "Subclass",
       subclassLevel:Math.min(...(rules.subclasses.flatMap(entry=>entry.featureDetails.map(feature=>feature.level)))),
-      subclasses:rules.subclasses.filter(entry=>edition==='2014' || entry.source!==loreholdSource)
+      subclasses:rules.subclasses.filter(entry=>entry.source!==loreholdSource || edition==='2014')
+        .filter(entry=>rules.source!=='EFA' || !rules.subclasses.some(revised=>revised.name===entry.name && revised.source==='EFA') || entry.source==='EFA')
         .map((entry) => ({id:subclassKey(entry),name:entry.name,source:entry.source})),
       tables:tableValues(rules,level)});
     if (!level) continue;
     levels[rules.name] = level;
     if (subclass?.source===loreholdSource) lorehold={level,ability:rules.spellcastingAbility};
     Object.assign(tables,tableValues(rules,level),subclass ? tableValues(subclass,level) : {});
+    if (rules.source==='EFA' && rules.name==='Artificer') {
+      artificer={source:'EFA',itemLimit:Number(tables['Magic Items']) || 0};
+      if (level>=2) choices.push({id:efaPlanChoice,label:'Magic Item Plans',level,count:Number(tables['Plans Known']),
+        kind:'plans',instruction:'Choose plans to learn. When you gain an Artificer level, you can replace one known plan.',
+        options:(database.artificerPlans ?? []).filter(plan=>plan.level<=level)
+          .sort((a,b)=>a.level-b.level || a.name.localeCompare(b.name))});
+      pools.tinkersMagic={name:"Tinker's Magic",maximum:Math.max(1,mod.int ?? 0),rest:'long'};
+      if (level>=6) {
+        pools.drainMagicItem={name:'Drain Magic Item',maximum:1,rest:'long'};
+        pools.transmuteMagicItem={name:'Transmute Magic Item',maximum:1,rest:'long'};
+      }
+    }
     const unlocked = (rules.featureDetails ?? []).filter((feature) => feature.level <= level);
     const subFeatures = (subclass?.featureDetails ?? []).filter((feature) => feature.level <= level);
     for (const feature of [...unlocked,...subFeatures]) {
@@ -200,7 +215,13 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
         if (!count) continue;
         const options = database.optionalFeatures.filter((entry) => sourceAllowed(entry,edition) &&
           entry.featureType?.some((type) => progress.featureType.includes(type)) && optionalAllowed(entry,level,rules))
-          .map((entry) => ({id:idOf(entry),...entry}));
+          .flatMap(entry=>entry.source==='TCE' && entry.name==='Replicate Magic Item' ? [
+            {id:idOf(entry),...entry},
+            ...replicationOptions.filter(recipe=>level>=recipe.level).map(recipe=>({
+              id:idOf({...entry,name:recipe.name}),name:recipe.name,source:entry.source,featureType:entry.featureType,
+              entries:[`Infuse a mundane ${recipe.vessel} to create ${recipe.item}.`],
+            })),
+          ] : [{id:idOf(entry),...entry}]);
         const aliases=[...unlocked,...subFeatures].filter(feature=>feature.name===progress.name).flatMap(feature=>inlineOptions(feature).map(choice=>choice.id));
         const id=key+"|"+progress.name;
         const previous=choices.find(choice=>choice.id===id);
@@ -224,8 +245,12 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     }
     const cantrips = (subclass?.cantripProgression ?? rules.cantripProgression)?.[level-1] ?? 0;
     const known = (subclass?.spellsKnownProgression ?? rules.spellsKnownProgression)?.[level-1];
-    const catalog = database.spells.filter((spell) => sourceAllowed(spell,edition) &&
+    let catalog = database.spells.filter((spell) => sourceAllowed(spell,edition) &&
       (spell.classes?.[rules.source]?.[spellList] || spell.classes?.PHB?.[spellList] || expandedIds.has(idOf(spell))));
+    if (rules.source==='EFA') {
+      const preferred=new Set(catalog.filter(spell=>spell.edition==='2024').map(spell=>ruleKey(spell.name)));
+      catalog=catalog.filter(spell=>spell.edition==='2024' || !preferred.has(ruleKey(spell.name)));
+    }
     for (const feature of [...unlocked,...subFeatures]) {
       if (!/Magical Secrets/.test(feature.name)) continue;
       if ([rules,subclass].some(record=>record?.additionalSpells?.some(addition=>addition.name===feature.name))) continue;
@@ -342,6 +367,12 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   if (edition === "2014" && traitNames.has("Wholeness of Body")) pools.wholeness = {name:"Wholeness of Body",maximum:1,rest:"long"};
   if (traitNames.has("Bladesong")) pools.bladesong = {name:"Bladesong",maximum:pb,rest:"long"};
   if (traitNames.has("War Echoes")) pools.warEchoes={name:"War Echoes",maximum:pb,rest:"long"};
+  if ((edition==='2014' || artificer) && traitNames.has('Restorative Reagents')) {
+    pools.restorativeReagents={name:'Restorative Reagents',maximum:Math.max(1,mod.int ?? 0),rest:'long'};
+  }
+  if ((edition==='2014' || artificer) && traitNames.has('Flash of Genius')) {
+    pools.flashOfGenius={name:'Flash of Genius',maximum:Math.max(1,mod.int ?? 0),rest:'long'};
+  }
   if (traitNames.has("History’s Whims")) pools.historyWhims={name:"History’s Whims",maximum:1,rest:"long"};
   // The source gives Rage counts as strings ("2", "Unlimited"); unlimited keeps a large counter so saves and sheet edits stay numeric.
   const rageText = String(tables["Rages"] ?? "").trim();
@@ -373,26 +404,32 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     const die=feature.name.match(/\bd(6|8|10|12)\b/) ?? feature.entries.find(entry=>typeof entry==='string' && /\bd6\b/.test(entry))?.match(/\bd(6)\b/);
     return Number(die?.[1] ?? 6);
   });
+  const plans=choices.find(choice=>choice.id===efaPlanChoice);
   return {classes:details,needsStartingClass:classes.length>1 && !starting,features:[...features,...validSelected],choices,pools,grantedSpells,spellGrants:[...grantData.grants,...bonusBookSpells],traits:[...traitNames],fixedProficiencies,
     mechanics:{levels,edition,traits:[...traitNames],martialDie:martial?.faces,sneakDice:sneak?.number,
       movement:tables["Unarmored Movement"]?.value ?? 0,swings:extraAttack ? fighterSwings : 1,
       kiDC:Number.isFinite(mod.wis) && Number.isFinite(pb) ? 8+pb+mod.wis : null,
       inspirationDie:Math.max(6,...inspirationDice),featureCosts,
       dedicatedWeapon:dedicated?.options.find(option=>dedicated.selected.includes(option.id))?.name,
-      ...(lorehold ? {lorehold} : {}),rageDamage:tables["Rage Damage"],resources:pools,pact:classes.some(({rules}) => rules.casterProgression === "pact")}};
+      ...(lorehold ? {lorehold} : {}),...(artificer ? {artificer:{...artificer,
+        plans:plans && !plans.over ? plans.options.filter(plan=>plans.selected.includes(plan.id)) : []}} : {}),
+      rageDamage:tables["Rage Damage"],resources:pools,pact:classes.some(({rules}) => rules.casterProgression === "pact")}};
 }
 
 export function classChosenSpells(details) {
   const result = details.choices.filter((choice) => ["spells","prepared","spellbook"].includes(choice.kind) && !choice.over)
     .flatMap((choice) => choice.options.filter((option) => choice.selected.includes(option.id)).map(spell=>({name:spell.name,level:spell.level,
-      prepared:choice.kind!=="spellbook",source:spell.source,grantedByClass:true,castingAbility:choice.castingAbility})));
+      prepared:choice.kind!=="spellbook",source:spell.source,grantedByClass:true,castingAbility:choice.castingAbility,
+      artificerSpell:choice.id.startsWith('artificer|') || undefined})));
   for (const name of details.grantedSpells) {
     const spell = database.spells.find((record) => record.name.toLowerCase() === name.toLowerCase() && record.edition === "2014");
     if (spell) result.push({name:spell.name,level:spell.level,prepared:true,source:spell.source,grantedByClass:true});
   }
   for (const spell of details.spellGrants ?? []) {
+    const restorative=details.mechanics?.artificer && spell.grantedBy==='Alchemist' && ruleKey(spell.name)==='lesser restoration';
+    if (restorative) continue;
     result.push({name:spell.name,source:spell.source,level:spell.level,prepared:spell.prepared!==false,castUsage:spell.castUsage,
-      castingAbility:spell.castingAbility,grantedByClass:true,grantedBy:spell.grantedBy});
+      castingAbility:spell.castingAbility,grantedByClass:true,grantedBy:spell.grantedBy,artificerSpell:spell.grantedBy==='Alchemist' || undefined});
   }
   const merged=new Map();
   for(const spell of result) {

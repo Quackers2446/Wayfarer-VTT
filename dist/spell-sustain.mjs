@@ -40,8 +40,8 @@ export function heatMetalContact(ctx,target,equipment,addStatus) {
   const {battle,caster,rule,map,random,dc}=ctx;
   if (!actorIsUp(target) || ctx.heatedContact!==target.id || caster.concentration?.sustain?.mode!=='heat-metal') return;
   const save=savingThrow(target,'con',{battle,dc,map,random});
-  log(battle,target.name+' Constitution save vs DC '+dc+' · '+(save.total>=dc?'succeeds.':'fails.'));
-  if (save.total<dc && !equipment.worn) {
+  log(battle,target.name+' Constitution save vs DC '+dc+' · '+(save.saved?'succeeds.':'fails.'));
+  if (!save.saved && !equipment.worn) {
     if (!equipment.instanceId) target.attacks=target.attacks.filter(attack=>attack.name!==equipment.name);
     const item=target.items?.find(item=>inventoryQuantity(item)>0 &&
       (equipment.instanceId ? item.instanceId===equipment.instanceId : item.name===equipment.name));

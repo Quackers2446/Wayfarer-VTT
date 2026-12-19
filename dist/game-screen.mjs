@@ -1,7 +1,7 @@
 import {audioControls} from './audio-engine.mjs';
 import {diceStyles,readDiceStyle} from './dice-styles.mjs';
 import { tavernGamesPanel } from "./tavern-games-view.mjs";
-import {canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft} from "./combat.mjs";
+import {canEndTurn, canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft, needsDeathSave} from "./combat.mjs";
 import {canFly} from "./elevation.mjs";
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
@@ -150,7 +150,7 @@ export function gameScreen({
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
   defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
-  compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="",
+  compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
   yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[],
 }) {
   const active = battle.round > 0;
@@ -164,8 +164,11 @@ export function gameScreen({
     : battle.movement
       ? battle.actors.find((entry) => entry.id === battle.movement.actor)
       : null;
-  const selectedPhase = sharedTurnPhase(battle, selected);
-  const movingEarly = active && selected && !canTakeTurn(battle,selected) && !reacting && !yourTurn && selectedPhase !== "acting";
+  const selectedActor = battle.actors.find(actor=>actor.id===selected?.id);
+  const selectedPhase = sharedTurnPhase(battle, selectedActor);
+  const selectedCanTakeTurn = canTakeTurn(battle,selectedActor);
+  const endingSelectedTurn = Boolean(selectedActor && endingTurn === selectedActor.id);
+  const movingEarly = active && selected && !selectedCanTakeTurn && !reacting && !yourTurn && selectedPhase !== "acting";
   const enemyTurn = active && selected?.side === "hostile";
   const phaseLabel = !active ? "Exploring"
     : yourTurn ? `Your turn · Round ${battle.round}`
@@ -310,7 +313,7 @@ export function gameScreen({
         ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen && !shopOpen && !restOpen
           ? `<button type="button" class="game-button game-actions-toggle" data-play="actions-open" aria-expanded="false">${icon("plus",16)}<span>Actions</span></button>` : ""}
         ${pvpLeave ? `<button class="game-button game-leave-combat" type="button" data-play="leave-combat" aria-label="${truceVoted ? 'Truce offered' : 'Leave combat'}" title="PvP ends when every player in the scrap agrees" ${busy || battle.movement || reacting ? "disabled" : ""}>${icon("users",17)}<span>${truceVoted ? "Truce offered…" : "Leave combat"}</span></button>` : ""}
-        ${active && !enemyTurn && !movingEarly && !reacting ? `<button class="game-button game-end-turn" type="button" data-play="end" aria-label="End turn" aria-keyshortcuts="Space" title="End turn (Space)" ${battle.movement || !canAct || busy ? "disabled" : ""}>${icon("check",17)}<span>End turn</span><kbd aria-hidden="true">Space</kbd></button>` : ""}
+        ${selectedCanTakeTurn && !enemyTurn && !reacting ? `<button class="game-button game-end-turn" type="button" data-play="end" data-id="${escape(selectedActor.id)}" aria-label="${endingSelectedTurn ? 'Ending turn' : 'End turn for ' + escape(selectedActor.name)}" aria-keyshortcuts="Space" title="${needsDeathSave(battle,selectedActor) ? 'Roll the death save first' : 'End turn for ' + escape(selectedActor.name) + ' (Space)'}" ${battle.movement || !canAct || endingSelectedTurn || !canEndTurn(battle,selectedActor) ? "disabled" : ""}>${icon("check",17)}<span>${endingSelectedTurn ? 'Ending turn…' : 'End turn'}</span><kbd aria-hidden="true">Space</kbd></button>` : ""}
       </div>
       <div class="game-hud-body">
         ${canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && actionsSheetOpen ? `
@@ -326,7 +329,7 @@ export function gameScreen({
             <div class="hub-action-heading"><span>Nearby</span><button type="button" class="hub-action-dismiss" data-play="hub-actions-hide" aria-label="Hide nearby actions" title="Hide nearby actions">${icon("close",14)}</button></div>
           ${
             (rescueAvailable ? button("Free Sildar","users","rescue-sildar") : "") +
-            storyActions.map((entry) => button(entry.label, "flag", "hub-action", `data-id="${escape(entry.id)}"`)).join("")
+            storyActions.map((entry) => button(entry.label, "flag", "hub-action", `data-id="${escape(entry.id)}"${busy ? ' disabled' : ''}`)).join("")
           }</div>` : ""}
           ${actions}
         </div>

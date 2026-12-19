@@ -2,6 +2,7 @@ import {presentActionEvent} from './action-events.mjs';
 import {createDamageEffects} from './damage-effects.mjs';
 import {keyAt} from "./combat.mjs";
 import {escape} from "./format.mjs";
+import {icon} from './icons.mjs';
 import {tokenRadius} from "./actor-space.mjs";
 import {cellCenter} from "./map-grid.mjs";
 import {createDiceTheatre} from "./dice-theatre.mjs";
@@ -46,7 +47,7 @@ function groupActions(events, sight,fogEnabled) {
         partyInitiative:true,partyEvents:[...(previous.partyEvents ?? [previous]),event]};
       continue;
     }
-    const related = visible && previous?.actor === event.actor && !event.reaction && !previous.outcome &&
+    const related = visible && previous && previous.actor === event.actor && !event.reaction && !previous.outcome &&
       !previous.rolls?.length && /^(Moved |Dash|Disengage|Stood up)/.test(previous.action);
     const context = related ? [...previous.context,previous.action] : [];
     if (related) cues.pop();
@@ -120,10 +121,10 @@ function cueText(event) {
   return `${word ? `<div class="combat-impact" aria-hidden="true">${word}</div>` : ""}<div class="combat-cue-heading"><strong>${escape(name)}</strong>
     <button type="button" class="cue-dismiss" aria-label="Dismiss action message">×</button>
     ${outcome ? `<span class="combat-cue-result ${result}">${escape(outcome)}</span>` : ""}</div>
-    ${reaction ? '<div class="combat-cue-note">Opportunity attack</div>' : ""}
-    <div>${escape(action)}${target ? " vs " + escape(target) : ""}</div>
+    ${reaction ? `<div class="combat-cue-reaction">${icon('sword',13)}Opportunity attack</div>` : ""}
+    <div class="combat-cue-action">${escape(action)}${target ? `<span> vs ${escape(target)}</span>` : ""}</div>
     ${event.roll != null ? `<div class="combat-cue-roll">d20 ${escape(event.roll)} = <strong>${escape(event.total)}</strong></div>` : ""}
-    ${!event.roll && event.rolls?.length ? `<div class="combat-cue-roll">${event.rolls.slice(0,3).map(roll=>escape(roll.label)+" · "+escape(roll.breakdown)+" = <strong>"+roll.total+"</strong>").join("<br>")}</div>` : ""}
+    ${!event.roll && event.rolls?.length ? `<div class="combat-cue-roll">${event.rolls.slice(0,3).map(roll=>escape(roll.label)+" · "+escape(roll.breakdown)+" = <strong>"+escape(roll.total)+"</strong>").join("<br>")}</div>` : ""}
     ${detail.length ? `<div class="combat-cue-detail">${escape(detail.join(" · "))}</div>` : ""}
     ${context.length ? `<div class="combat-cue-note">${escape(context.join(" · "))}</div>` : ""}
     ${messages.map(message=>'<div class="combat-cue-note">'+escape(message)+"</div>").join("")}`;
@@ -144,6 +145,7 @@ export function createCombatCues({skipDice = false} = {}) {
   let generation = 0;
   let nextSlot = 0;
   let wakeTimer = 0;
+  let chatRollId = 0;
   let view;
   const spellVisuals=createSpellVisuals(()=>view);
   const zoneVisuals=createZoneVisuals(()=>view);
@@ -165,8 +167,12 @@ export function createCombatCues({skipDice = false} = {}) {
     if (!view?.canOfferReaction || reactionHold) return false;
     try { return Boolean(view.canOfferReaction(event)); } catch { return false; }
   }
+  function animateDice(event) {
+    return !skipDice && dice.enabled && hasDice(event) &&
+      ((!event.compactDice && (event.kind === 'chat-roll' || view?.fullDice?.(event) !== false)) || reactionAvailable(event));
+  }
 
-  function appendFeed(events, pending=false) {
+  function appendFeed(events, isPending=()=>false) {
     if (!events.length) return;
     const scroller=feed.closest('.game-event-body');
     const following=scroller && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<24;
@@ -180,8 +186,9 @@ export function createCombatCues({skipDice = false} = {}) {
       item.dataset.kind=movementEvent(event) ? 'move' : event.kind ?? '';item.dataset.actor=event.actor;
       const heading=document.createElement("strong"),message=document.createElement("span");
       heading.textContent=visible.name+" · "+visible.action;
-      const roll=visible.rolls?.find(roll=>roll.kept != null) ?? visible.rolls?.[0];
-      message.textContent=pending && (waitsForImpact(visible) || hasDice(visible)) ? "Resolving…" : [visible.outcome,roll ? roll.breakdown+" = "+roll.total : "",
+      const rolls=(visible.rolls ?? []).map(roll=>roll.breakdown+" = "+roll.total).join(" · ");
+      message.textContent=isPending(event) && (waitsForImpact(visible) || hasDice(visible)) ?
+        (rolls && !animateDice(visible) ? rolls : "Resolving…") : [visible.outcome,rolls,
         visible.messages?.at(-1) ?? (visible.damage ? visible.damage.damage+" damage" : "")].filter(Boolean).join(" · ");
       item.replaceChildren(heading,message);if(!item.parentElement) feed.append(item);
     }
@@ -394,7 +401,7 @@ export function createCombatCues({skipDice = false} = {}) {
       return;
     }
     if (isRolling) {
-      if (!reactionHold && queue.some(hasDice)) dice.expedite();
+      if (!reactionHold && queue.some(animateDice)) dice.expedite();
       return;
     }
 
@@ -411,19 +418,19 @@ export function createCombatCues({skipDice = false} = {}) {
     }
 
     // Keep reaction rolls interactive, even during a crowded enemy turn.
-    if (skipDice || !dice.enabled || !hasDice(next) || next.compactDice && !reactionAvailable(next)) {
+    if (!animateDice(next)) {
       launchResolve([queue.shift()]);
       return;
     }
 
     // Batch simultaneous attacks from the same actor in this cycle (e.g. multiattack)
     const batch = [queue.shift()];
-    while (queue.length > 0 && queue[0].actor === batch[0].actor && hasDice(queue[0]) && batch.length < 4) {
+    while (queue.length > 0 && queue[0].actor === batch[0].actor && animateDice(queue[0]) && batch.length < 4) {
       batch.push(queue.shift());
     }
 
     isRolling = true;
-    const hasMore = queue.some(hasDice) || backlogDepth() > 1;
+    const hasMore = queue.some(animateDice);
     const offerEvent = batch.length === 1 ? batch[0] : {
       ...batch[0],
       action: batch.map(e => e.action).join(" & "),
@@ -506,13 +513,14 @@ export function createCombatCues({skipDice = false} = {}) {
       if(!feed.childElementCount && latest===cursor) appendFeed(events.filter(allowed));
       if (latest > cursor) {
         const fresh=events.filter(event=>event.id>cursor && allowed(event));
-        appendFeed(fresh,true);
         const grouped=groupActions(fresh.filter(event=>!movementEvent(event)),view.sight,view.fogEnabled);
         const hostileRolls=grouped.filter(event=>event.side==='hostile' && hasDice(event));
         if (hostileRolls.length>=4) for (const event of hostileRolls) event.compactDice=true;
-        const queued=new Set(grouped.flatMap(event=>(event.partyEvents ?? [event]).map(entry=>entry.id)));
+        const presented = grouped.flatMap(event => event.partyEvents ?? [event]);
+        const queued=new Set(presented.map(entry=>entry.id));
         const immediate=fresh.filter(event=>!queued.has(event.id));
-        appendFeed(immediate.filter(event=>waitsForImpact(event) || hasDice(event)));
+        const byId=new Map(presented.map(event=>[event.id,event]));
+        appendFeed(fresh.map(event=>byId.get(event.id) ?? event),event=>queued.has(event.id));
         for(const event of immediate) view.onReveal?.(event);
         const wasIdle = !queue.length && !inFlight && !isRolling;
         queue.push(...grouped);
@@ -522,7 +530,7 @@ export function createCombatCues({skipDice = false} = {}) {
         cursor = latest;
         // A new burst after the queue drains should not inherit the previous stagger slot.
         if (wasIdle) nextSlot = 0;
-        if (dice.isPlaying && !reactionHold && !dice.isReactionPaused && queue.some(hasDice)) {
+        if (dice.isPlaying && !reactionHold && !dice.isReactionPaused && queue.some(animateDice)) {
           dice.expedite();
         }
         processQueue();
@@ -539,46 +547,26 @@ export function createCombatCues({skipDice = false} = {}) {
       }
       notifySettled();
     },
-    /**
-     * Queue a single authored roll (e.g. /roll from chat) through the normal cue
-     * pipeline exactly once. Prefer this over triggerRoll + pushing actionEvents,
-     * which sync would re-play and expedite mid-animation.
-     */
-    ingest(event) {
+    /** Chat rolls use their own IDs so they never advance the committed combat cursor. */
+    ingestChatRoll(event) {
       if (!event) return null;
-      const id = Number.isFinite(event.id) ? event.id : (cursor + 1);
-      const entry = { ...event, id };
-      if (id <= cursor) return entry;
+      const entry = { ...event, id:'chat:'+(event.id ?? ++chatRollId), kind:'chat-roll', side:'party' };
       if (!view) {
-        // Board cues not mounted yet — still show the theatre once.
-        if (!skipDice && dice.enabled) dice.play(entry, () => {});
-        else reveal(entry);
-        cursor = id;
+        if (animateDice(entry)) dice.play(entry, () => {});
         return entry;
       }
-      appendFeed([entry], true);
-      if (!movementEvent(entry)) {
-        queue.push(...groupActions([entry], view.sight, view.fogEnabled));
-      } else {
-        view.onReveal?.(entry);
-      }
-      cursor = id;
+      appendFeed([entry], () => true);
+      queue.push(...groupActions([entry], view.sight, view.fogEnabled));
       processQueue();
       return entry;
     },
-    triggerRoll(event, done) {
-      if (!event) return;
-      if (!skipDice && dice.enabled) {
-        dice.play(event, () => {
-          reveal(event);
-          done?.();
-        });
-      } else {
-        reveal(event);
-        done?.();
-      }
-    },
     place,
+    hasSummonAnimation:zoneVisuals.hasSummonAnimation,
+    zoneView(sight, visibleActors) {
+      if (!view) return;
+      view.zoneSight = sight;
+      view.zoneVisibleActors = visibleActors;
+    },
     previewDice(actor) {
       if (dice.isPlaying || !settled()) return;
       dice.play({

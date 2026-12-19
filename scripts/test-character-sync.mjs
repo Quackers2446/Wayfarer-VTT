@@ -7,6 +7,7 @@ import {makeActor, newBattle} from '../dist/combat.mjs';
 import {restParty} from '../dist/class-actions.mjs';
 import {expeditionStateForParties} from '../dist/hub-quests.mjs';
 import {applyReturnedTavernSupplies, tavernSupplyFingerprint} from '../dist/tavern-life.mjs';
+import {addGold} from '../dist/coin-purse.mjs';
 import {
   applyEconomy, applyRoomVitals, economyOf, freshRoomVitals, mergeEconomy, reconcileEconomy, recordEconomy, syncActorEconomy,
 } from '../dist/character-sync.mjs';
@@ -24,6 +25,20 @@ const sheet = (extra = {}) => ({
   spellSlots: {1: {current: 4, maximum: 4}, 2: {current: 3, maximum: 3}}, ...extra,
 });
 const qty = (list, name) => list.find(item => item.name === name)?.quantity ?? 0;
+
+assert.deepEqual(addGold(undefined, 3), {gp:3}, 'a character without a purse can receive gold');
+assert.deepEqual(addGold({gp:'10', sp:4, pp:2}, 7), {gp:17, sp:4, pp:2});
+for (const amount of [0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER]) assert.throws(() => addGold({gp:3}, amount));
+{
+  const record=sheet(), token=partyActor(record);
+  token.currency=addGold(token.currency, 7);
+  record.currency=addGold(record.currency, 3);
+  syncActorEconomy(token,record);
+  assert.deepEqual(token.currency, {gp:60, sp:4});
+  assert.deepEqual(record.currency, token.currency, 'separate room and library additions merge once each');
+  syncActorEconomy(token,record);
+  assert.equal(token.currency.gp,60);
+}
 
 // ── three-way economy merge ──
 const base = economyOf({items: [{name: 'Rope', quantity: 1}, {name: 'Torch', quantity: 3}], currency: {gp: 50}, xp: 100});

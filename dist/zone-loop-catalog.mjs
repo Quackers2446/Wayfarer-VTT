@@ -40,6 +40,10 @@ export const zoneLoopReuse = [
     kind: 'burst', diameter: 1,
     url: '/assets/animations/2nd-level-flaming-sphere-flamingsphere-02-orange-400x400.webm',
   }),
+  clip('zone-loop-spiritual-weapon', ['spiritual weapon'], {
+    diameter: 2,
+    url: '/assets/animations/2nd-level-spiritual-weapon-spiritualweapon-club01-02-spectral-green-400x400.webm',
+  }),
   clip('zone-loop-moonbeam', ['moonbeam'], {
     kind: 'burst', diameter: 2,
     url: '/assets/animations/2nd-level-moonbeam-moonbeamcomplete-01-regular-blue-400x400.webm',

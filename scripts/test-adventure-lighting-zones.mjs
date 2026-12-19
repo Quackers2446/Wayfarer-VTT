@@ -108,8 +108,9 @@ const observer=token('Observer','party',2,3);
 const target=token('Target','hostile',5,3);
 const spellBoard={...newBattle(),actors:[observer,target],
   wallData:{manual:true,walls:[],doors:[],sceneLighting:{mode:'authored',ambient:'dark',regions:{},sources:[]}},
-  spellZones:[{id:'sphere',custom:true,name:'Flaming Sphere',square:{x:5,y:3},cells:['5:3'],blocksVision:false}]};
+  spellZones:[{id:'sphere',custom:true,name:'Flaming Sphere',square:{x:5,y:3},cells:['5:3']}]};
 assert.equal(perceivedLight(spellBoard,spellLightMap,observer,target),'bright','Flaming Sphere illuminates its square and 20 ft bright radius');
+assert.equal(canSee(spellBoard,observer,target,spellLightMap),true,'A saved sphere with no obscuration flag does not hide its own square');
 spellBoard.wallData.walls.push({x1:4,y1:0,x2:4,y2:10});
 assert.equal(canSee(spellBoard,observer,target,spellLightMap),false);
 spellBoard.spellZones=[{id:'moon',custom:true,name:'Moonbeam',square:{x:2,y:3},cells:['2:3'],blocksVision:false}];

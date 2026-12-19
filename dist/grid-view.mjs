@@ -6,7 +6,7 @@ import {itemLightPolygon,lightMasks} from "./dynamic-fog.mjs";
 import {drawTokenHealth} from './token-health.mjs';
 import {elevationLabel} from './elevation.mjs';
 import {drawMonsterArtwork} from "./monster-art.mjs";
-import {keyAt, occupies} from "./combat.mjs";
+import {isSpectralSummon, keyAt, occupies} from "./combat.mjs";
 import {regionAt} from "./encounters.mjs";
 import {hasExplored} from "./fog-memory.mjs";
 import {artworkDestination, cellAt, cellBounds, cellCenter, firstLine} from "./map-grid.mjs";
@@ -318,25 +318,9 @@ function drawMovement(c,map,cursor,path,scale,fog,showDestinationIcon) {
   const known=cell=>!fog||fog.visible.has(keyAt(cell.x,cell.y))||hasExplored(fog.memory,cell.x,cell.y);
   const unit=Math.min(map.cellWidth??map.size,map.cellHeight??map.size);
   const px=1/Math.max(.01,scale);
-  function tile(cell,fill,stroke){
-    const [x,y,w,h]=cellBounds(map,cell);
-    const inset=Math.min(w,h)*.07;
-    c.beginPath();c.roundRect(x+inset,y+inset,w-2*inset,h-2*inset,unit*.09);
-    c.fillStyle=fill;c.fill();
-    if(stroke){c.strokeStyle=stroke;c.lineWidth=Math.min(unit*.045,1.5*px);c.stroke();}
-  }
   c.save();
   const last=path?.at(-1);
-  const painted=new Set(path?.length?[...actorCells(path[0]),...actorCells(last)].map(cell=>keyAt(cell.x,cell.y)):[]);
-  for(const cell of path?.slice(1,-1)??[]){
-    for(const square of actorCells(cell)){
-      const key=keyAt(square.x,square.y);
-      if(painted.has(key)||!known(square))continue;
-      painted.add(key);
-      tile(square,'#8ce2bc47');
-    }
-  }
-  if (path?.some(step=>step.via)) {
+  if (path?.length>1) {
     c.beginPath();
     for (let i=1;i<path.length;i++) {
       const from=path[i-1], to=path[i];
@@ -345,35 +329,48 @@ function drawMovement(c,map,cursor,path,scale,fog,showDestinationIcon) {
       for (const point of to.via ?? []) c.lineTo(...cellCenter(map,{...to,...point}));
       c.lineTo(...cellCenter(map,to));
     }
-    c.strokeStyle='#c5f7df';
-    c.lineWidth=Math.min(unit*.08,3*px);
     c.lineCap=c.lineJoin='round';
+    c.strokeStyle='#0f201eaa';
+    c.lineWidth=Math.min(unit*.2,5*px);
     c.stroke();
+    c.strokeStyle='#a5e1c5d9';
+    c.lineWidth=Math.min(unit*.1,2*px);
+    c.stroke();
+    c.fillStyle='#d7f4e1';
+    for(const step of path.slice(1,-1)) if(known(step)) {
+      c.beginPath();c.arc(...cellCenter(map,step),Math.min(unit*.065,2.4*px),0,Math.PI*2);c.fill();
+    }
   }
   const destination=last??cursor;
   if(destination&&cursor?.known!==false&&known(destination)){
     const blocked=!last&&cursor?.blocked;
-    const squares=blocked?[destination]:actorCells(destination);
-    for(const square of squares)if(known(square)){
-      tile(square,blocked?'#bf74564d':'#a6efc579',blocked?'#edb196':'#bdf7d7');
+    const danger=Boolean(cursor?.warning);
+    const color=blocked||danger?'#f5b49a':'#b6e8cd';
+    const area=blocked?{x:destination.x,y:destination.y}:destination;
+    const squares=actorCells(area);
+    if(squares.some(square=>known(square))){
+      const [x,y,w,h]=cellBounds(map,destination);
+      const size=tokenSize(area), inset=Math.min(unit*.12,8*px);
+      c.save();
+      c.beginPath();
+      for(const square of squares) if(known(square)) c.rect(...cellBounds(map,square));
+      c.clip();
+      c.beginPath();c.roundRect(x+inset,y+inset,w*size-2*inset,h*size-2*inset,Math.min(unit*.16,10*px));
+      c.fillStyle=blocked||danger?'#e47f4f26':'#9cebc324';c.fill();
+      c.strokeStyle=color;c.lineWidth=Math.min(unit*.09,1.5*px);
+      if(blocked)c.setLineDash?.([3*px,2*px]);
+      c.stroke();
+      c.restore();
     }
-    if(!blocked && showDestinationIcon){
-      const [cx,cy]=cellCenter(map,destination);
-      const size=Math.min(unit*.55,Math.max(14,18*px));
-      drawBoardIcon(c,"movement/walking",cx,cy-unit*.06,size,'#e8f8ee');
+    const [x,y]=cellCenter(map,area);
+    if(showDestinationIcon){
+      const size=Math.min(unit*.43,22*px);
+      const glyph=blocked?'util/cross':cursor?.jump?'skill/acrobatics':'movement/walking';
+      drawBoardIcon(c,glyph,x,y,size,color,true);
     }
-    const label=blocked?"Can't move here":cursor?.label;
+    const label=blocked?"Can't move here":[cursor?.label,cursor?.warning].filter(Boolean).join(' · ');
     if(label){
-      const [x,y]=cellCenter(map,destination);
-      const font=Math.min(unit*.36,Math.max(unit*.18,12*px));
-      const h=font*1.55,pad=font*.55;
-      c.font='650 '+font+'px system-ui';
-      const width=c.measureText(label).width+2*pad;
-      c.textBaseline='middle';c.textAlign='center';
-      const cy=y+unit*.32;
-      c.beginPath();c.roundRect(x-width/2,cy-h/2,width,h,h*.36);
-      c.fillStyle='#14251fec';c.fill();c.strokeStyle=blocked?'#af775f':'#62ae8c';c.lineWidth=px;c.stroke();
-      c.fillStyle=blocked?'#ffdccb':'#ddfbea';c.fillText(label,x,cy);
+      tacticalBadge(c,x,y+unit*.38*tokenSize(area),unit,label,color,px,danger?'weapon/sword':undefined);
     }
   }
   c.restore();
@@ -399,9 +396,13 @@ function drawBoardIcon(c, source, x, y, size, color, outlined = false) {
   c.restore();
 }
 
-function drawToken(c,map,actor,portrait,highlight,scale) {
+function drawToken(c,map,actor,portrait,highlight,scale,hasSummonAnimation) {
   const [x,y] = cellCenter(map,actor);
   const radius = tokenRadius(map,actor);
+  if (isSpectralSummon(actor)) {
+    if (!hasSummonAnimation?.(actor.id)) drawBoardIcon(c,'weapon/hammer',x,y,2*radius,highlight || '#94dfcf',true);
+    return;
+  }
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.save();
@@ -425,12 +426,6 @@ function drawToken(c,map,actor,portrait,highlight,scale) {
     c.fillText(letter,x,y);
   }
   c.restore();
-  if(!actor.dead&&actor.hp>0&&actor.hp*2<actor.maxHp){
-    c.save();
-    c.strokeStyle='#ce4155';c.lineWidth=Math.max(1.5,stroke*1.2);
-    c.setLineDash?.([radius*.5,radius*.14,radius*.19,radius*.26]);
-    c.beginPath();c.arc(x,y,radius+stroke*.75,0,Math.PI*2);c.stroke();c.restore();
-  }
   // Passive cue: ready recharge abilities glow on the token until spent.
   if (!actor.dead && actor.rechargeReady?.length) {
     c.save();
@@ -653,7 +648,7 @@ function drawCarriedLight(c,map,battle,actor,light,fog,mask) {
   c.restore();
 }
 
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, doorPicking = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, hasSummonAnimation, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, doorPicking = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -901,18 +896,18 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     const hoveringFeature = typeof hovered === "string" && hovered.startsWith("feature:");
     drawMovement(c, map, cursor, path, scale, fog, !hoveringFeature);
   }
-  if (!hoveredDoor) drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog);
+  if (!hoveredDoor) drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog,scale);
   if (showDoorHints && !wallEditor && !showWalls) {
     drawVisibleDoorHints(c,map,battle,fog,scale,{left,top,right:left+width,bottom:top+height},
       {artwork:Boolean(art),picking:doorPicking,hoveredDoor});
   }
   const highlight=actor=>actor.id===selected?'#ffe7a6':actor.id===target?'#ffb6a6':actor.id===hovered?'#fff7dc':'';
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.
-  for (const actor of tokens.filter(defeatedCreature)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale);
+  for (const actor of tokens.filter(defeatedCreature)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale,hasSummonAnimation);
   for (const actor of tokens.filter(occupies)){
     const offset=boardEffects?.offset(actor.id);
     const shown=offset?{...actor,x:actor.x+offset.x,y:actor.y+offset.y}:actor;
-    drawToken(c,map,shown,tokenImages?.get(actor.id),highlight(actor),scale);
+    drawToken(c,map,shown,tokenImages?.get(actor.id),highlight(actor),scale,hasSummonAnimation);
   }
   for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
   for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
@@ -1015,49 +1010,57 @@ function drawAllyAims(c,map,ghosts,tokens) {
   }
 }
 
-function tacticalBadge(c, x, y, unit, label, color) {
-  c.font='700 '+unit*.24+'px system-ui';
+function tacticalBadge(c, x, y, unit, label, color, px, glyph) {
+  const font=px ? Math.max(9*px,Math.min(unit*.32,12*px)) : unit*.22;
+  const height=font*1.8,padding=font*.65,iconGap=glyph?font*1.35:0;
+  c.font='600 '+font+'px system-ui';
   c.textAlign='center'; c.textBaseline='middle';
-  const width=c.measureText(label).width+unit*.22;
-  c.fillStyle='#182420f5';
-  c.beginPath(); c.roundRect(x-width/2,y-unit*.16,width,unit*.32,unit*.075); c.fill();
-  c.fillStyle=color; c.fillText(label,x,y);
+  const width=c.measureText(label).width+2*padding+iconGap;
+  c.beginPath();c.roundRect(x-width/2,y-height/2,width,height,height*.42);
+  c.fillStyle='#14221eef';c.fill();
+  c.strokeStyle=px?'#d3e4ce38':'#d3e4ce22';c.lineWidth=px??unit*.018;c.stroke();
+  if(glyph)drawBoardIcon(c,glyph,x-width/2+padding+font*.5,y,font*.92,color);
+  c.fillStyle=color;c.fillText(label,x+iconGap/2,y);
 }
 
-function drawMovementTactics(c,map,tactics,tokens,sight,fog) {
+function drawMovementTactics(c,map,tactics,tokens,sight,fog,scale) {
   if (!tactics) return;
-  const unit=map.size;
-  const seen=({x,y})=>sight?.has(keyAt(x,y));
+  const unit=map.size,px=1/Math.max(.01,scale);
+  const seen=({x,y})=>!sight||sight.has(keyAt(x,y));
   c.save();
-  c.strokeStyle='#ecba69bb';
-  c.lineWidth=unit*.04;
+  c.strokeStyle='#e5c181b9';
+  c.lineWidth=Math.min(unit*.04,1.25*px);
+  c.lineCap='round';
   for (const step of tactics.difficult) {
     if (fog && !seen(step) && !hasExplored(fog.memory,step.x,step.y)) continue;
     const [x,y,w,h]=cellBounds(map,step);
     c.beginPath();
-    c.moveTo(x+w*.18,y+h*.63);c.lineTo(x+w*.46,y+h*.35);
-    c.moveTo(x+w*.43,y+h*.68);c.lineTo(x+w*.72,y+h*.39);
+    const size=Math.min(unit*.19,7*px);
+    c.moveTo(x+w*.5-size,y+h*.5+size*.9);c.lineTo(x+w*.5+size,y+h*.5+size*.9);
+    c.moveTo(x+w*.5-size*.62,y+h*.5+size*1.6);c.lineTo(x+w*.5+size*.62,y+h*.5+size*1.6);
     c.stroke();
   }
-  c.strokeStyle='#ff996f';
-  c.lineWidth=unit*.065;
+  const shown=new Set();
   for (const threat of tactics.oaThreats) {
     if (!seen(threat.fromCell) || !seen(threat.toCell)) continue;
+    const edge=keyAt(threat.fromCell.x,threat.fromCell.y)+'>'+keyAt(threat.toCell.x,threat.toCell.y);
+    if(shown.has(edge)) continue;
+    shown.add(edge);
     const [x,y]=cellCenter(map,threat.fromCell),[endX,endY]=cellCenter(map,threat.toCell);
-    const midX=(x+endX)/2,midY=(y+endY)/2;
-    const angle=Math.atan2(endY-y,endX-x);
-    c.beginPath();c.arc(midX,midY,unit*.23,angle-.95,angle+.95);c.stroke();
-    tacticalBadge(c,midX,midY-unit*.3,unit,'OA','#ffb291');
+    const midX=x+(endX-x)*.57,midY=y+(endY-y)*.57,radius=Math.min(unit*.25,10*px);
+    c.beginPath();c.arc(midX,midY,radius,0,Math.PI*2);
+    c.fillStyle='#392721f5';c.fill();c.strokeStyle='#f1a783';c.lineWidth=1.5*px;c.stroke();
+    drawBoardIcon(c,'weapon/sword',midX,midY,radius*1.03,'#ffd7bf');
   }
   for (const entry of tactics.sightlines) {
     const target=tokens.find(token=>token.id===entry.id);
     if (!target || !actorCells(target).some(seen)) continue;
-    const tier={none:'',half:'+2',threeQuarters:'+5',total:'total'};
+    if(entry.visible && entry.cover==='none' && entry.destinationCover==='none') continue;
+    const tier={none:'',half:'+2',threeQuarters:'+5',total:'full'};
     const cover=tier[entry.cover], destination=tier[entry.destinationCover];
-    const label=cover || destination ? [cover && 'Target '+cover,destination && 'You '+destination].filter(Boolean).join(' · ') :
-      entry.visible ? 'In sight' : 'Out of sight';
+    const label=cover || destination ? [cover && 'Target cover '+cover,destination && 'Your cover '+destination].filter(Boolean).join(' · ') : 'Out of sight';
     const [x,y]=cellCenter(map,target);
-    tacticalBadge(c,x,y-tokenRadius(map,target)-unit*.2,unit,label,entry.visible ? '#f3ddb3' : '#c3c5bd');
+    tacticalBadge(c,x,y-tokenRadius(map,target)-13*px,unit,label,entry.visible ? '#e9dbb9' : '#c5d3ce',px);
   }
   c.restore();
 }

@@ -14,7 +14,8 @@ export function customSpellRule(key,rules=context??loadSpellRules()){
  const id=String(key).toLowerCase(),rule=rules?.[id] ?? (!id.includes('|')?Object.values(rules??{}).find(rule=>rule.edition==='2014'&&ruleKey(rule.name)===ruleKey(id)):null);
  if(rule?.enabled && !ruleProblems(rule).length)return migrateRule(rule);
  // Prefer an exact source|name hit, then any built-in with the same spell name (sheet books often differ from the automation source).
- const builtin=(id.includes('|')?builtinRule(id):null)??builtinRuleByName(id.includes('|')?id.split('|').at(-1):id);
+const named=builtinRuleByName(id.includes('|')?id.split('|').at(-1):id);
+const builtin=(id.includes('|')?builtinRule(id):null)??(named?.edition==='2014' || !id.includes('|') ? named : null);
  if(builtin?.enabled)return builtin;
  return id===wallOfFire.reference||id==="wall of fire"?wallOfFire:null;
 }

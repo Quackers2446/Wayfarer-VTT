@@ -3,10 +3,10 @@ import {actorCells, creatureSize, overlaps, tokenSize} from './actor-space.mjs';
 import {hazardMatchesEncounter, runAdventureHooks, writeSceneFlag} from './adventure-triggers.mjs';
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {
-  actorIsUp, applyDamage, approachPath, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
-  occupies, rollDice, savingThrow, scoredApproach, speedOf, turnAction,
+  actorIsUp, approachPath, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
+  occupies, recordDamage, rollDice, saveDamageOutcome, savingThrow, scoredApproach, speedOf, turnAction,
 } from './combat.mjs';
-import {withActionEvent} from './action-events.mjs';
+import {captureSave,withActionEvent} from './action-events.mjs';
 import {actorPartyId} from './parties.mjs';
 import {shapeCells} from './spell-shapes.mjs';
 import {createCoverReader} from './tactical-preview.mjs';
@@ -366,6 +366,7 @@ export function scoreAoePlacement(battle, map, origin, radiusFt = 15, {side = 'h
 export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role = classifyEnemyRole(actor), {
   segments,visible,cover=createCoverReader(battle,map,segments,visible),
   readLight=sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null,
+  preferredTargets, remaining,
 }={}) {
   const from = {...actor, ...cell};
   let score = 0;
@@ -382,6 +383,9 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
     threat += packTacticsBonus(battle, actor, cell, target);
     if (role === AI_ROLES.artillery && distanceFt(from, target) >= 30) threat += 2;
     if (role === AI_ROLES.brute && distanceFt(from, target) <= 5) threat += 2;
+    // Close on another opponent when the enemy can still attack this turn.
+    if (preferredTargets?.has(target) && (cell.cost ?? 0) <= remaining &&
+        weapons.some(weapon => distanceFt(from,target) <= weaponRange(weapon))) threat += 10;
     bestThreat = Math.max(bestThreat, threat);
   }
   score += bestThreat * threatWeight;
@@ -446,11 +450,12 @@ export function chooseEnemyTile(battle, map, actor, targets, weapons, {
   role = classifyEnemyRole(actor),
   allowDash = !battle.action && speedOf(actor) > 0,
   pursue = true,
+  preferredTargets,
 } = {}) {
   if (!occupies(actor) || !targets.length || !weapons.length) return null;
   const remaining=moveLeft(battle,actor);
   const budget=remaining+(allowDash ? speedOf(actor) : 0);
-  const geometry={cover:createCoverReader(battle,map),
+  const geometry={cover:createCoverReader(battle,map),preferredTargets,remaining,
     readLight:sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null};
   const score=cell=>scoreEnemyTile(battle,map,actor,cell,targets,weapons,role,geometry);
   let route=budget>0 ? scoredApproach(battle,actor,map,score,{budget}) : null;
@@ -653,14 +658,15 @@ export function useRechargeAbility(battle,map,actor,targets,random=Math.random) 
     const rolled=typeof ability.damage==='number' ? ability.damage :
       rollDice(ability.damage,{random,label:ability.name+' damage'}).total;
     for (const target of victims) {
-      let amount=rolled;
+      let save=null;
       if (ability.save && ability.dc) {
-        const saved=!autoFailsSave(target,ability.save) && savingThrow(target,ability.save,{battle,map,dc:ability.dc,
-          damaging:true,random}).total>=ability.dc;
-        log(battle,target.name+(saved ? ' resists ' : ' fails the save against ')+ability.name+'.');
-        if (saved) amount=ability.half ? Math.floor(rolled/2) : 0;
+        const automatic=autoFailsSave(target,ability.save) || target.hp===0 && ['str','dex'].includes(ability.save);
+        if (!automatic) save=savingThrow(target,ability.save,{battle,map,dc:ability.dc,damaging:true,random});
+        if (automatic) captureSave(battle,target,ability.save,false,ability.dc);
+        log(battle,target.name+(save?.saved ? ' resists ' : ' fails the save against ')+ability.name+'.');
       }
-      if (amount>0) applyDamage(battle,target,amount,ability.type || 'force',false,random,actor,{map});
+      const {scale,note}=saveDamageOutcome(target,ability.save,save,ability.dc && ability.half);
+      recordDamage(battle,target,Math.floor(rolled*scale),ability.type || 'force',note || ability.name,false,random,actor,{map});
     }
     return {ability,aim,victims,cells};
   });
@@ -702,14 +708,15 @@ function applyHazardToActor(battle, map, hazard, actor, random) {
   if (hazard.zone) return;
   const amount = typeof hazard.damage === 'number' ? hazard.damage :
     rollDice(String(hazard.damage), {random, label: hazard.name + ' damage'}).total;
-  let dealt = amount;
+  let save=null;
   if (hazard.save && hazard.dc) {
-    const saved = !autoFailsSave(actor,hazard.save) && savingThrow(actor,hazard.save,{battle,map,dc:hazard.dc,
-      damaging:true,random}).total>=hazard.dc;
-    log(battle, actor.name + (saved ? ' resists ' : ' fails the save against ') + hazard.name + '.');
-    if (saved) dealt = hazard.half ? Math.floor(dealt / 2) : 0;
+    const automatic=autoFailsSave(actor,hazard.save) || actor.hp===0 && ['str','dex'].includes(hazard.save);
+    if (!automatic) save=savingThrow(actor,hazard.save,{battle,map,dc:hazard.dc,damaging:true,random});
+    if (automatic) captureSave(battle,actor,hazard.save,false,hazard.dc);
+    log(battle, actor.name + (save?.saved ? ' resists ' : ' fails the save against ') + hazard.name + '.');
   }
-  if (dealt > 0) applyDamage(battle, actor, dealt, hazard.type || 'fire', false, random, null, {map});
+  const {scale,note}=saveDamageOutcome(actor,hazard.save,save,hazard.dc && hazard.half);
+  recordDamage(battle,actor,Math.floor(amount*scale),hazard.type || 'fire',note || hazard.name,false,random,null,{map});
 }
 
 export function resolveHazardTelegraphs(battle, map, random = Math.random, scope = {}) {

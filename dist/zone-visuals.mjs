@@ -1,9 +1,14 @@
-import {cellCenter} from './map-grid.mjs';
+import {actorCells} from './actor-space.mjs';
+import {lightingZoneActive} from './adventure-lighting.mjs';
+import {isSpectralSummon, lineClear, occupies} from './combat.mjs';
+import {cellBounds, cellCenter} from './map-grid.mjs';
+import {mapFloor} from './map-walls.mjs';
 import {resolveSpellAnimation,spellAnimationSuppressed} from './spell-animation-library.mjs';
+import {isCenterlineVisionZone, lineSquares, zoneBlocksVision} from './spell-shapes.mjs';
 import {ruleKey, spellVisualValid} from './spell-rule-schema.mjs';
+import {customSpellRule} from './spell-rule-store.mjs';
 import {zoneLoopCatalog} from './zone-loop-catalog.mjs';
 
-const MAX_ZONE_LOOPS = 8;
 const aliases = {
   'arcane hand': 'bigbys hand',
   'black tentacles': 'evards black tentacles',
@@ -25,6 +30,7 @@ function shapeMatches(clip, shape) {
 
 /** Footprint diameter in cells for burst overlays. */
 export function zoneDiameter(zone) {
+  if (zone.actor) return 2;
   const rule = zone?.rule;
   if (!rule) return diameterFromCells(zone?.cells) ?? 2;
   if (rule.shape === 'movable' || rule.shape === 'sphere')
@@ -53,6 +59,7 @@ export function zoneLoopVisual(zone) {
   const rule = zone?.rule;
   // Explicit “no animation” / empty visual must not fall back to the zone-loop catalogue.
   if (spellAnimationSuppressed(rule)) return null;
+  if (rule?.visual?.url) return {...rule.visual, loop: true};
   const key = zoneSpellKey(zone);
   const shape = rule?.shape;
   const matches = zoneLoopCatalog.filter((clip) => clip.spells.includes(key) && shapeMatches(clip, shape));
@@ -71,11 +78,12 @@ export function zoneLoopVisual(zone) {
   return null;
 }
 
-function zoneAnchor(zone, battle) {
-  if (zone.follow) {
-    const caster = battle?.actors?.find((actor) => actor.id === zone.caster);
-    if (caster && Number.isFinite(caster.x) && Number.isFinite(caster.y))
-      return {x: caster.x, y: caster.y};
+function zoneAnchor(zone, view) {
+  if (zone.actor || zone.follow) {
+    const actor = view.battle?.actors?.find(entry=>entry.id === (zone.actor ?? zone.caster));
+    if (!actor || !occupies(actor)) return null;
+    const at = view.motion?.positions?.get(actor.id) ?? actor;
+    return {x: at.x, y: at.y, creatureSize: actor.creatureSize};
   }
   const square = zone.square;
   if (square && Number.isFinite(square.x) && Number.isFinite(square.y)) return square;
@@ -85,74 +93,48 @@ function zoneAnchor(zone, battle) {
   return Number.isFinite(x) && Number.isFinite(y) ? {x, y} : null;
 }
 
-/** True only when the full footprint is in current sight — a continuous video must not span into fog. */
-export function zoneOverlayAllowed(zone, view) {
-  if (zone?.preview) return true;
-  if (!view?.fogEnabled) return true;
-  const sight = view.sight;
-  if (!sight) return true;
-  const cells = zone.cells?.length
-    ? zone.cells
-    : [zoneAnchor(zone, view.battle), zone.end].filter((point) => Number.isFinite(point?.x)).map((point) => point.x + ':' + point.y);
-  if (!cells.length) {
-    const at = zoneAnchor(zone, view.battle);
-    return Boolean(at && sight.has(at.x + ':' + at.y));
-  }
-  // Partial sight keeps soft cell tints only; the looping clip would reveal the rest of the wall/area.
-  return cells.every((key) => sight.has(key));
+const cellKey = ({x, y}) => x + ':' + y;
+const adjacent = [[-1,0],[1,0],[0,-1],[0,1]];
+
+export function visibleZoneCells(zone, view, at = zoneAnchor(zone, view)) {
+  if (zone.preview || !view.fogEnabled) return null;
+  const sight = view.zoneSight ?? view.sight;
+  if (!at || !sight) return [];
+  const anchor = {...at,x:Math.round(at.x),y:Math.round(at.y)};
+  const cells = zone.actor ? actorCells(anchor).map(cellKey) : zone.cells?.length ? zone.cells :
+    (zone.end ? lineSquares(anchor,zone.end) : [anchor]).map(cellKey);
+  const obscures = !zone.actor && zoneBlocksVision(zone) && !isCenterlineVisionZone(zone);
+  return cells.filter(key=>{
+    if (sight.has(key)) return true;
+    if (!obscures || !view.map || !view.battle) return false;
+    const [x,y] = key.split(':').map(Number);
+    // Dense clouds hide their own cells from sight. Show the near edge, where it borders sight with a clear path.
+    return mapFloor(view.map,x,y,view.battle) && adjacent.some(([dx,dy])=>{
+      const from = {x:x+dx,y:y+dy};
+      return sight.has(cellKey(from)) && lineClear(view.battle,from,{x,y},view.map,{vision:true});
+    });
+  });
 }
 
-function signature(zone, battle, visual) {
-  const at = zoneAnchor(zone, battle);
-  const end = zone.end;
-  return [
-    zone.id,
-    visual?.url,
-    visual?.kind,
-    at?.x, at?.y,
-    end?.x, end?.y,
-    zone.rule?.shape,
-    zone.hotSide,
-    zoneDiameter(zone),
-  ].join(':');
-}
-
-function placeEntry(entry, view) {
-  const {video, zone, visual, battle} = entry;
-  if (!view?.layer?.isConnected || !view.grid || !view.map) return;
-  const at = zoneAnchor(zone, battle);
-  if (!at) { video.style.display = 'none'; return; }
-  if (!zoneOverlayAllowed(zone, view)) { video.style.display = 'none'; return; }
-  video.style.display = '';
-  const {map, grid, layer} = view;
-  const rect = grid.getBoundingClientRect();
-  const origin = layer.getBoundingClientRect();
-  const project = (point) => {
-    const [x, y] = cellCenter(map, point);
-    return [rect.left - origin.left + x / map.width * rect.width, rect.top - origin.top + y / map.height * rect.height];
-  };
-  const [sx, sy] = project(at);
-  const unit = map.size / map.width * rect.width;
-  const line = visual.kind === 'line' && zone.end && Number.isFinite(zone.end.x);
-  if (line) {
-    const [tx, ty] = project(zone.end);
-    const distance = Math.hypot(tx - sx, ty - sy);
-    video.style.width = (distance + unit) + 'px';
-    video.style.height = unit + 'px';
-    video.style.left = ((sx + tx) / 2) + 'px';
-    video.style.top = ((sy + ty) / 2) + 'px';
-    video.style.transformOrigin = 'center';
-    video.style.transform = `translate(-50%,-50%) rotate(${Math.atan2(ty - sy, tx - sx)}rad)`;
-  } else {
-    const diameter = Math.max(1, zoneDiameter(zone)) * (visual.scale ?? 1);
-    video.style.width = unit * diameter + 'px';
-    video.style.height = unit * diameter + 'px';
-    video.style.left = sx + 'px';
-    video.style.top = sy + 'px';
-    video.style.transformOrigin = 'center';
-    video.style.transform = 'translate(-50%,-50%)';
+function cellClip(cells, map, scaleX, scaleY, left, top) {
+  const rows = new Map();
+  for (const key of cells) {
+    const [x,y] = key.split(':').map(Number);
+    if (!rows.has(y)) rows.set(y,[]);
+    rows.get(y).push(x);
   }
-  if (video.parentElement !== layer) layer.append(video);
+  const paths = [];
+  for (const [y,columns] of rows) {
+    columns.sort((a,b)=>a-b);
+    for (let i=0;i<columns.length;i++) {
+      const start=columns[i];
+      while(columns[i+1]===columns[i]+1)i++;
+      const [x0,y0,width,height] = cellBounds(map,{x:start,y});
+      const px=left+x0*scaleX, py=top+y0*scaleY;
+      paths.push(`M${px} ${py}h${width*scaleX*(columns[i]-start+1)}v${height*scaleY}H${px}Z`);
+    }
+  }
+  return `path("${paths.join(' ')}")`;
 }
 
 /** Prefer native WebM alpha. Screen-blend is a soft fallback for glowing clips when the
@@ -184,26 +166,27 @@ function makeVideo(visual, key) {
   video.setAttribute('aria-hidden', 'true');
   const blend = spellClipBlend(visual, key);
   if (blend) video.dataset.blend = blend;
+  video.dataset.spell = key;
   video.muted = true;
   video.loop = true;
   video.playsInline = true;
   video.preload = 'auto';
   video.referrerPolicy = 'no-referrer';
   video.src = visual.url;
-  video.play().catch(() => {});
   return video;
 }
 
 export function createZoneVisuals(getView) {
   const active = new Map();
+  const motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
   let aimEntry = null;
 
   function disposeEntry(entry) {
-    if (!entry) return;
+    if (!entry?.video) return;
     entry.video.pause();
     entry.video.removeAttribute('src');
     entry.video.load();
-    entry.video.remove();
+    entry.mask.remove();
   }
 
   function stopAll() {
@@ -216,37 +199,126 @@ export function createZoneVisuals(getView) {
     aimEntry = null;
   }
 
+  function hideEntry(entry) {
+    if (!entry.mask || entry.mask.hidden) return;
+    entry.mask.hidden = true;
+    entry.video.pause();
+  }
+
+  function placeEntry(entry, view, layout) {
+    const {zone, visual} = entry;
+    const {map, layer, zoneVisibleActors} = view;
+    const at = zoneAnchor(zone, view);
+    if (!at || zone.actor && zoneVisibleActors && !zoneVisibleActors.has(zone.actor)) { hideEntry(entry); return; }
+    const {left, top, scaleX, scaleY, viewport} = layout;
+    const project = point=>{
+      const [x,y] = cellCenter(map,point);
+      return [left+x*scaleX,top+y*scaleY];
+    };
+    const [sx,sy] = project(at);
+    const line = visual.kind === 'line' && zone.end && Number.isFinite(zone.end.x);
+    const [tx,ty] = line ? project(zone.end) : [sx,sy];
+    const x = (sx+tx)/2, y = (sy+ty)/2;
+    const angle = Math.atan2(ty-sy,tx-sx);
+    const scale = visual.scale ?? 1, unit = map.size*scaleX;
+    const diameter = (entry.diameter ??= zoneDiameter(zone));
+    const width = (line ? Math.hypot(tx-sx,ty-sy)+unit : diameter*unit)*scale;
+    const height = (line ? unit : diameter*map.size*scaleY)*scale;
+    const halfW = (Math.abs(Math.cos(angle))*width+Math.abs(Math.sin(angle))*height)/2;
+    const halfH = (Math.abs(Math.sin(angle))*width+Math.abs(Math.cos(angle))*height)/2;
+    if (x+halfW<0 || x-halfW>viewport.width || y+halfH<0 || y-halfH>viewport.height) { hideEntry(entry); return; }
+
+    // Camera motion reprojects the existing clip. Only visibility/footprint changes need to rescan cells.
+    const sight = view.fogEnabled && !zone.preview ? view.zoneSight ?? view.sight : null;
+    const actorCell = zone.actor ? Math.round(at.x)+':'+Math.round(at.y) : null;
+    if (!entry.visibility || entry.visibility.sight!==sight || entry.visibility.fog!==view.fogEnabled || entry.visibility.zone!==zone ||
+        entry.visibility.actorCell!==actorCell || entry.visibility.map!==map || entry.visibility.battle!==view.battle) {
+      entry.visibility={sight,fog:view.fogEnabled,zone,actorCell,map,battle:view.battle,cells:visibleZoneCells(zone,view,at)};
+      entry.maskLayout=null;
+    }
+    const cells=entry.visibility.cells;
+    if (cells?.length === 0) { hideEntry(entry); return; }
+
+    if (!entry.video) {
+      entry.mask=document.createElement('div');
+      entry.mask.className='zone-loop-mask';
+      entry.mask.hidden=true;
+      entry.video=makeVideo(visual,zoneSpellKey(zone));
+      if (entry.video.dataset.blend) entry.mask.dataset.blend=entry.video.dataset.blend;
+      entry.video.dataset.zoneId=zone.id;
+      if (zone.actor) {
+        const refresh=()=>{
+          if (active.get(zone.id)===entry) getView()?.onSummonVisualChange?.();
+        };
+        entry.video.addEventListener('loadeddata',refresh);
+        entry.video.addEventListener('playing',refresh);
+        entry.video.addEventListener('error',refresh);
+      }
+      if (zone.preview) entry.video.classList.add('wall-aim-preview');
+      if (/fog cloud|cloudkill|stinking cloud|sleet storm/.test(zoneSpellKey(zone))) entry.video.dataset.obscuring='true';
+      entry.mask.append(entry.video);
+    }
+    if (entry.maskLayout!==layout) {
+      entry.mask.style.clipPath=cells ? cellClip(cells,map,scaleX,scaleY,left,top) : '';
+      entry.maskLayout=layout;
+    }
+    Object.assign(entry.video.style,{width:width+'px',height:height+'px',left:x+'px',top:y+'px',
+      transform:`translate(-50%,-50%) rotate(${angle}rad)`});
+    const transferred=entry.mask.parentElement!==layer;
+    if (transferred) layer.append(entry.mask);
+    if (transferred || entry.mask.hidden) {
+      entry.mask.hidden=false;
+      entry.video.play().catch(()=>{});
+    }
+  }
+
+  let layout;
   function place() {
     const view = getView();
-    if (!view?.layer?.isConnected) return;
-    for (const entry of active.values()) placeEntry(entry, view);
-    if (aimEntry) placeEntry(aimEntry, view);
+    if (!active.size && !aimEntry || !view?.layer?.isConnected || !view.grid || !view.map) return;
+    if (motionPreference.matches) {
+      for(const entry of active.values()) hideEntry(entry);
+      if(aimEntry) hideEntry(aimEntry);
+      return;
+    }
+    const rect=view.grid.getBoundingClientRect(), viewport=view.layer.getBoundingClientRect();
+    const left=rect.left-viewport.left, top=rect.top-viewport.top;
+    const scaleX=rect.width/view.map.width, scaleY=rect.height/view.map.height;
+    if (!layout || layout.left!==left || layout.top!==top || layout.scaleX!==scaleX || layout.scaleY!==scaleY ||
+      layout.viewport.width!==viewport.width || layout.viewport.height!==viewport.height) layout={left,top,scaleX,scaleY,viewport};
+    for (const entry of active.values()) placeEntry(entry, view, layout);
+    if (aimEntry) placeEntry(aimEntry, view, layout);
   }
 
   function sync(battle) {
     const view = getView();
-    if (!view?.layer || !battle || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!view?.layer || !battle) {
       stopAll();
       clearAim();
       return;
     }
-    const zones = (battle.spellZones ?? [])
-      .filter((zone) => zone && (zone.cells?.length || zone.square || zone.follow))
-      .slice(0, MAX_ZONE_LOOPS);
+    const zones = (battle.spellZones ?? []).filter(zone=>zone && lightingZoneActive(battle,view.map,zone) &&
+      (!zone.environment?.partyId || zone.environment.partyId===view.partyId));
+    for (const actor of battle.actors ?? []) {
+      if (!isSpectralSummon(actor) || actor.dismissed || !occupies(actor) || actor.sceneKey && actor.sceneKey!==view.map?.key ||
+        actor.summonExpires!=null && actor.summonExpires<=(battle.elapsed ?? 0)) continue;
+      const rule=customSpellRule(actor.summonSpell ?? 'spiritual weapon',battle.spellRules);
+      zones.push({id:'summon:'+actor.id,actor:actor.id,caster:actor.summoner,name:'Spiritual Weapon',rule});
+    }
     const keep = new Set();
-    for (const zone of zones) {
+    for (const effect of zones) {
+      const zone=effect.id ? effect : {...effect,id:[effect.caster,effect.name,effect.square?.x,effect.square?.y].join(':')};
       const visual = zoneLoopVisual(zone);
       if (!visual || !spellVisualValid(visual) || !visual.url) continue;
-      const sig = signature(zone, battle, visual);
       keep.add(zone.id);
       let entry = active.get(zone.id);
-      if (!entry || entry.sig !== sig) {
+      if (!entry || entry.visual.url !== visual.url) {
         disposeEntry(entry);
-        entry = {video: makeVideo(visual, zoneSpellKey(zone)), zone, visual, battle, sig};
+        entry = {zone, visual};
         active.set(zone.id, entry);
       } else {
+        if(entry.zone!==zone) entry.diameter=null;
         entry.zone = zone;
-        entry.battle = battle;
         entry.visual = visual;
       }
     }
@@ -262,7 +334,7 @@ export function createZoneVisuals(getView) {
   function aimPreview(preview) {
     const view = getView();
     if (!preview?.square || !preview?.end || !view?.layer?.isConnected ||
-        matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        motionPreference.matches) {
       clearAim();
       return;
     }
@@ -277,24 +349,26 @@ export function createZoneVisuals(getView) {
     };
     const visual = zoneLoopVisual(zone) ?? resolveSpellAnimation(preview.name, preview.rule);
     if (!visual?.url || !spellVisualValid(visual)) { clearAim(); return; }
-    const clipKey = visual.url;
-    if (!aimEntry || aimEntry.clipKey !== clipKey) {
+    if (!aimEntry || aimEntry.visual.url !== visual.url) {
       disposeEntry(aimEntry);
-      const video = makeVideo(visual, zoneSpellKey(zone));
-      video.classList.add('wall-aim-preview');
-      aimEntry = {video, zone, visual, battle: view.battle, clipKey};
+      aimEntry = {zone, visual};
     } else {
       aimEntry.zone = zone;
       aimEntry.visual = visual;
-      aimEntry.battle = view.battle;
+      aimEntry.diameter = null;
     }
-    placeEntry(aimEntry, view);
+    place();
   }
 
   return {
     sync,
     place,
     aimPreview,
+    hasSummonAnimation(id) {
+      const entry=active.get('summon:'+id);
+      return !motionPreference.matches && Boolean(entry?.mask?.isConnected &&
+        !entry.mask.hidden && entry.video.readyState>=2 && !entry.video.error);
+    },
     reset() { stopAll(); clearAim(); },
     get size() { return active.size; },
   };

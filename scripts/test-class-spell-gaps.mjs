@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {setup,addRule,face,natural,sequence,fixed,hasStatus,passUntil,nextRound} from './spell-test-kit.mjs';
-import {applyDamage,advanceTime,d20,fallingDamage,moveToken,rollStrike,savingThrow,turnView,canSee,lineClear,turnAction} from '../dist/combat.mjs';
+import {applyDamage,advanceTime,d20,endTurn,fallingDamage,moveToken,rollStrike,savingThrow,turnView,canSee,lineClear,turnAction} from '../dist/combat.mjs';
 import {createInspirationReplay} from '../dist/inspiration-roll.mjs';
 import {bindAdventureBoard} from '../dist/adventure-triggers.mjs';
 import {sustainCustomSpell} from '../dist/custom-spells.mjs';
@@ -11,6 +11,64 @@ import {pocketFamiliar,recallFamiliar} from '../dist/summons.mjs';
 const sword={name:'Longsword',bonus:9,damage:'1d8+3',type:'slashing',reach:5};
 const bow={name:'Longbow',bonus:9,damage:'1d8+3',type:'piercing',normalRange:150,longRange:600};
 const close={x:3,y:10};
+
+test('saving throws halve a shared damage roll only when the spell allows it',()=>{
+  const strong={saves:{dex:20}};
+  const fireball=setup('phb|fireball',{targets:[{},strong,{...strong,resist:['fire'],
+    conditions:[{name:'Fire Ward',mods:{resist:['fire']}}]}],random:sequence([face(4,6)],face(3,6))});
+  fireball.cast(null,{square:{x:8,y:10}});
+  assert.deepEqual(fireball.targets.map(target=>target.hp),[175,188,194]);
+  const event=fireball.battle.actionEvents.find(entry=>entry.action==='Fireball');
+  assert.deepEqual(event.rolls.filter(roll=>roll.label==='Fireball · fire').map(roll=>roll.total),[25]);
+
+  const sacred=setup('phb|sacred flame',{targets:[strong]});
+  sacred.cast(sacred.targets[0]);
+  assert.equal(sacred.targets[0].hp,200);
+  const mind=setup('xge|mind spike',{targets:[{saves:{wis:20}}]});
+  mind.cast(mind.targets[0]);
+  assert.equal(mind.targets[0].hp,194,'A successful save halves 3d8 psychic damage');
+
+  const whispers=setup('phb|dissonant whispers',{targets:[{conditions:[{name:'Deafened'}]}]});
+  const deaf=whispers.targets[0];
+  whispers.cast(deaf);
+  assert.equal(deaf.hp,196,'A deafened target takes half damage from its automatic save');
+  assert.ok(!deaf.reactionUsed);
+  const [save]=whispers.battle.actionEvents.find(entry=>entry.action==='Dissonant Whispers').saves;
+  assert.equal(save.saved,true);
+  assert.equal(save.total,undefined,'An automatic success does not roll a d20');
+});
+
+test('mixed spell damage is one hit with one concentration check',()=>{
+  const ice=setup('phb|ice storm',{targets:[{concentration:{name:'Bless',expires:60},saves:{con:20}},
+    {saves:{dex:20}},{saves:{dex:20},resist:['cold']},{hp:0,resolveDeath:true}],
+    random:sequence([face(4,8),face(5,8),face(3,6),face(3,6),face(3,6),face(4,6)])});
+  ice.cast(null,{square:{x:8,y:10}});
+  assert.deepEqual(ice.targets.map(target=>target.hp),[178,189,193,0]);
+  assert.equal(ice.targets[3].failures,1,'One hit causes one failed death save');
+  const checks=ice.battle.actionEvents.filter(event=>event.actor===ice.targets[0].id&&event.action==='Concentration');
+  assert.deepEqual(checks.map(check=>check.dc),[11]);
+  assert.ok(ice.targets[0].concentration);
+});
+
+test('Phantasmal Killer damages only on failed end-of-turn saves and ends on success',()=>{
+  const initial=setup('phb|phantasmal killer',{targets:[{saves:{wis:20}}]});
+  initial.cast(initial.targets[0]);
+  assert.equal(initial.targets[0].hp,200);
+  assert.ok(!hasStatus(initial.targets[0],'Frightened')&&!initial.caster.concentration);
+
+  const ongoing=setup('phb|phantasmal killer');
+  const target=ongoing.targets[0];
+  ongoing.cast(target,{},5);
+  assert.equal(target.hp,200);
+  assert.ok(hasStatus(target,'Frightened')&&ongoing.caster.concentration);
+  passUntil(ongoing,target.id);
+  endTurn(ongoing.battle,fixed(natural(1)));
+  assert.equal(target.hp,195,'A 5th-level slot deals 5d10 on the failed repeat save');
+  passUntil(ongoing,target.id);
+  endTurn(ongoing.battle,fixed(natural(20)));
+  assert.equal(target.hp,195);
+  assert.ok(!hasStatus(target,'Frightened')&&!ongoing.caster.concentration);
+});
 
 test('Ice Knife bursts around the point of impact even on a miss',()=>{
   const s=setup('xge|ice knife',{targets:[{},{}],random:sequence([natural(1)],.1)});
@@ -116,10 +174,11 @@ test('the five strike riders consume once, only on an eligible hit',()=>{
     assert.ok(hasStatus(s.targets[0],name));
     assert.ok(s.caster.concentration);
   }
-  const hail=setup('phb|hail of thorns',{targets:[{},{}]});
+  const hail=setup('phb|hail of thorns',{targets:[{},{},{x:8,y:11,saves:{dex:20},classRules:{edition:'2014',traits:['Evasion']}}]});
   hail.cast(null);
   rollStrike(hail.battle,hail.caster,hail.targets[0],bow,{map:hail.map},hail.random);
   assert.equal(hail.targets[1].hp,195);
+  assert.equal(hail.targets[2].hp,200,'Evasion negates the thorn burst on a successful save');
   assert.ok(!hail.caster.concentration);
 });
 

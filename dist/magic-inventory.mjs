@@ -1,12 +1,12 @@
 import {shopOffers} from './shop-stock.mjs';
-import {usesEquippedGear} from './equipment.mjs';
+import {itemAttunement,itemAttunedBy,usesEquippedGear} from './equipment.mjs';
 import {equipmentSlots} from './loadout-state.mjs';
 
 export const ATTUNEMENT_LIMIT = 3;
 export const inventoryKey = item => String(item?.instanceId ?? item?.reference ?? item?.name ?? '').toLowerCase();
 export const inventoryQuantity = item => item?.quantity == null ? 1 : Math.max(0, Math.trunc(Number(item.quantity)) || 0);
-export const itemIdentity = item => item?.unidentified ? 'Unidentified magic item' : item?.name;
-export const attunedGear = actor => (actor.items ?? []).filter(item => inventoryQuantity(item)>0 && !item.unidentified && item.attunedBy===actor.id);
+export const itemIdentity = item => item?.unidentified ? 'Unidentified magic item' : item?.artificerInfusion?.item ?? item?.name;
+export const attunedGear = actor => (actor.items ?? []).filter(item => inventoryQuantity(item)>0 && !item.unidentified && itemAttunedBy(item)===actor.id);
 const boundTo=(actor,item)=>Boolean(item.attunedBy && [actor.id,actor.gameActorId,'party:'+actor.id,
   actor.id?.replace(/^party:/,'')].includes(item.attunedBy));
 export const gearBonus = (actor, key) => actor.wildShape ? 0 : (actor.items ?? [])
@@ -30,23 +30,24 @@ export function lootItem(item, {newTreasure = false} = {}) {
 export function manageMagicItem(actor, key, action, {atSage = false, afterRest = false, castIdentify = false} = {}) {
   const item = actor.items?.find(entry => inventoryKey(entry)===key && inventoryQuantity(entry)>0);
   if (!item) throw Error('That item is no longer in your inventory.');
+  const binding=item.artificerInfusion?.attunement ? item.artificerInfusion : item;
   if (action==='identify') {
     if (!item.unidentified) throw Error('This item is already identified.');
     if (!atSage && !afterRest && !castIdentify) throw Error('Inspect it after a rest, see Obaya at the tavern, or cast Identify.');
     item.unidentified = false;
   } else if (action==='attune') {
-    if (item.unidentified || !item.attunement) throw Error('Choose an identified item that requires attunement.');
+    if (item.unidentified || !itemAttunement(item)) throw Error('Choose an identified item that requires attunement.');
     if (!afterRest && !atSage) throw Error('Attunement requires a completed rest.');
-    if (item.attunedBy===actor.id) return item;
+    if (binding.attunedBy===actor.id) return item;
     const bound = attunedGear(actor);
     if (bound.length>=ATTUNEMENT_LIMIT) throw Error('All three attunement slots are in use.');
     if (bound.some(entry => (entry.reference ?? entry.name).toLowerCase()===(item.reference ?? item.name).toLowerCase())) {
       throw Error('You can only attune to one copy of this item.');
     }
-    item.attunedBy = actor.id;
+    binding.attunedBy = actor.id;
   } else if (action==='unattune') {
     if (!afterRest && !atSage) throw Error('Ending attunement requires a completed rest.');
-    delete item.attunedBy;
+    delete binding.attunedBy;
     delete item.equippedBy;
     if (item.instanceId) for (const slot of equipmentSlots) if (actor.loadout?.[slot]===item.instanceId) actor.loadout[slot]=null;
   } else if (action==='equip') {

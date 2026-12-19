@@ -30,11 +30,13 @@ function canonical(value) {
   }
   return value;
 }
+const roomItem = item => item.experimentalElixir || item.efaReplica || item.efaGear;
 const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** Normalised economy of an actor or a plain `{items, currency, xp}` object. */
 export function economyOf(source) {
-  const items=structuredClone(Array.isArray(source?.items) ? source.items : []);
+  const items=structuredClone((Array.isArray(source?.items) ? source.items : []).filter(item=>!roomItem(item))
+    .map(({artificerInfusion,...item})=>item));
   const loadout=cleanLoadout(source?.loadout,items);
   return {
     items,
@@ -187,11 +189,15 @@ export function reconcileEconomy(base, room, record) {
 /** Write an economy onto a room actor, rebuilding the quick-use potion view when the items changed. */
 export function applyEconomy(actor, economy) {
   const next = economyOf(economy);
-  const itemsChanged = !same(actor.items ?? [], next.items);
-  actor.items = next.items;
+  const itemsChanged = !same(economyOf(actor).items, next.items);
+  const temporarySlots=Object.fromEntries(Object.entries(actor.loadout ?? {}).filter(([,id])=>
+    actor.items?.some(item=>item.instanceId===id && roomItem(item))));
+  const local=new Map((actor.items ?? []).filter(item=>item.artificerInfusion).map(item=>[item.instanceId,item.artificerInfusion]));
+  actor.items = [...next.items.map(item=>local.has(item.instanceId) ? {...item,artificerInfusion:local.get(item.instanceId)} : item),
+    ...(actor.items ?? []).filter(roomItem)];
   actor.currency = next.currency;
   actor.xp = next.xp;
-  if (next.loadout) actor.loadout=next.loadout;
+  if (next.loadout || Object.keys(temporarySlots).length) actor.loadout={...next.loadout,...temporarySlots};
   else delete actor.loadout;
   if (itemsChanged) actor.potions = healingItems(actor.items);
   return actor;

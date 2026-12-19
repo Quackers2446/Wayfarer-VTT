@@ -2,11 +2,11 @@ import {sceneLighting,sceneLightReader,perceivedLight} from './adventure-lightin
 import {carriedLights} from './weapon-effects.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {armorClass,attackMode,canSee,diceTerms,distanceFt,exploringMovement,lineClear,moveLeft,previewMovement,
-  hasFeature,rangedBlockedByZone,rollModifiersFor,savingThrowProfile,spellcastingScores,spellSaveOptions,threatensOpportunity,weaponAttackProfile,zoneAlongLine} from './combat.mjs';
+  hasFeature,passesD20,rangedBlockedByZone,rollModifiersFor,savingThrowProfile,spellcastingScores,spellSaveOptions,threatensOpportunity,weaponAttackProfile,zoneAlongLine} from './combat.mjs';
 import {actorCells,tokenSize} from './actor-space.mjs';
 import {blockingSegments} from './dynamic-fog.mjs';
 import {segmentEnds,segmentIntersection} from './wall-geometry.mjs';
-import {modsOf} from './conditions.mjs';
+import {activeConditionNames,modsOf} from './conditions.mjs';
 import {customSaveOptions} from './custom-spells.mjs';
 import {martialArtsWeapon} from './attack-scaling.mjs';
 import {weaponProperties} from './weapon-properties.mjs';
@@ -53,12 +53,12 @@ function diceDistribution(formulas) {
   return result;
 }
 
-export function d20Odds({bonus,threshold,advantage,disadvantage,modifiers=[],attack=false,autoCrit=false,
+export function d20Odds({bonus,threshold,advantage,disadvantage,modifiers=[],attack=false,save=false,autoCrit=false,
   focusedAim=0,precisionFaces=0,seeking=false,mirror=0}) {
   if (!Number.isFinite(bonus) || !Number.isFinite(threshold)) return null;
   const adjustments=diceDistribution(modifiers);
   const mode=Boolean(advantage)===Boolean(disadvantage) ? 0 : advantage ? 1 : -1;
-  const passes=(face,total)=>attack ? face===20 || face!==1 && total>=threshold : total>=threshold;
+  const passes=(face,total)=>attack || save ? passesD20(face,total,threshold) : total>=threshold;
   let success=0,crit=0;
   function tally(face,total,weight) {
     if (attack && face!==1 && face!==20 && total<threshold) {
@@ -173,8 +173,7 @@ export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
 
 export function enemyDetails(actor) {
   const resistances = [...new Set([...(actor.resist ?? []), ...modsOf(actor).resist])];
-  const conditions = [...new Set([...(actor.conditions ?? []).map(entry => entry.name),
-    ...(actor.prone ? ['Prone'] : []), ...(actor.hp === 0 && !actor.dead ? ['Unconscious'] : [])])];
+  const conditions = activeConditionNames(actor);
   return [actor.hp+'/'+actor.maxHp+' HP',
     'Resistances '+(resistances.join(', ') || 'none'), 'Conditions '+(conditions.join(', ') || 'none')];
 }
@@ -235,7 +234,7 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   pills.push(...mods.map(({name,formula})=>name+' '+(/^[+−–-]/.test(formula)?'':'+')+formula));
   if (def?.carefulTargets?.includes(target.id)) return {saveFailChance:0,pills:[...pills,'Careful Spell']};
   if (saveOptions?.autoFail) return {saveFailChance:1,pills:[...pills,'Automatic failure']};
-  const images=(weapon || custom) && (target.conditions ?? []).find(entry=>(entry.mods?.images ?? entry.images)>0);
+  const images=type==='attack' && (weapon || custom) && (target.conditions ?? []).find(entry=>(entry.mods?.images ?? entry.images)>0);
   const count=images ? images.mods?.images ?? images.images : 0;
   if (count) pills.push('Mirror Image');
   const ki=weapon && hasFeature(actor,'Focused Aim') ? Math.min(3,focusedAim,actor.resources?.ki?.current ?? 0) : 0;
@@ -244,7 +243,7 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   if (precision) pills.push('Precision Attack');
   if (def?.seeking) pills.push('Seeking Spell');
   const odds=d20Odds({...modes,bonus:profile.bonus,threshold:type==='attack' ? armorClass(target)+bonusCover : spellDC,
-    modifiers:mods.map(mod=>mod.formula),attack:type==='attack',focusedAim:2*ki,precisionFaces:precision,
+    modifiers:mods.map(mod=>mod.formula),attack:type==='attack',save:type==='save',focusedAim:2*ki,precisionFaces:precision,
     seeking:Boolean(def?.seeking),mirror:count>=3 ? .75 : count===2 ? .65 : count===1 ? .5 : 0});
   if (!odds) return null;
   return type==='attack' ? {hitChance:odds.success,critChance:odds.crit,pills} : {saveFailChance:1-odds.success,pills};

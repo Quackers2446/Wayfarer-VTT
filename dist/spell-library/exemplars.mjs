@@ -68,6 +68,8 @@ export const exemplars = [
     effects: onTriggers(damage(dmg('3d8', 'radiant', {upcast: '1d8'}), {save: 'wis', onSave: 'half', affects: 'enemies'}), zoneTriggers.entering)}),
   spell('Web', 2, {range: 60, shape: 'cube', side: 20, persistent: true, difficult: true, concentration: true, duration: 3600,
     effects: onTriggers(condition('Restrained', {save: 'dex', escape: {ability: 'str'}}), zoneTriggers.casting)}),
+  spell('Web',2,{source:'XPHB',edition:'2024',range:60,shape:'cube',side:20,persistent:true,difficult:true,concentration:true,duration:3600,
+    effects:onTriggers(condition('Restrained',{save:'dex',escape:{ability:'str'}}),zoneTriggers.entering)}),
 
   // ── dispel ──
   spell('Dispel Magic', 3, {range: 120, sight: true, effects: [dispel(3)]}),

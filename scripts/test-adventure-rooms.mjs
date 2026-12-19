@@ -43,8 +43,11 @@ const room=(await list(alice)).find(room=>room.id===alpha);assert.equal(room.nam
 const latest=await saved(alpha),oldClientState={battle:latest.state.battle,alignment:latest.state.alignment};
 assert.equal((await api('/api/sessions/'+alpha,{method:'PUT',body:{revision:latest.revision,state:oldClientState}})).status,200);
 assert.equal((await saved(alpha)).state.room.name,'Sunday campaign');assert.equal((await saved(alpha)).state.room.createdAt,first.state.room.createdAt);
-const chat=await api('/api/sessions/'+alpha+'/chat',{method:'POST',body:{sender:alice,messageId:crypto.randomUUID(),body:'Sunday party only'}});assert.equal(chat.status,204);
-assert.equal((await(await api('/api/sessions/'+alpha+'/chat')).json()).messages[0].body,'Sunday party only');
+const messageId=crypto.randomUUID();
+const chat=await api('/api/sessions/'+alpha+'/chat',{method:'POST',body:{sender:alice,messageId,body:'Sunday party only'}});assert.equal(chat.status,204);
+const [message]=(await(await api('/api/sessions/'+alpha+'/chat')).json()).messages;
+assert.equal(message.body,'Sunday party only');
+assert.equal(message.messageId,messageId,'Chat echo carries the sender’s ID for roll deduplication');
 assert.deepEqual((await(await api('/api/sessions/'+beta+'/chat')).json()).messages,[]);
 const invalid=await api('/api/sessions',{method:'POST',body:{map:trainingMap,state:{...state,room:{name:'\n'}}}});assert.equal(invalid.status,400);
 assert.deepEqual((await saved(beta)).state,second.state);

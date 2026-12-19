@@ -180,7 +180,7 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
       return `<div class="dice-tally"><small>${escape(roll.label || 'Roll')} · <b class="dice-types">${escape(diceNotation(roll))}</b>${roll.advantage ? ' · advantage' : roll.disadvantage ? ' · disadvantage' : ''}</small>
         <div><span class="dice-natural" data-value="${escape(base)}">${phase==='rolling' ? '…' : escape(base)}</span>
         <span class="dice-modifier">${modifier<0 ? '−' : '+'} ${Math.abs(modifier)}</span><span class="dice-equals">=</span>
-        <strong class="dice-total">${roll.total}</strong></div><span class="dice-formula">${escape(roll.breakdown)}</span></div>`;
+        <strong class="dice-total">${escape(roll.total)}</strong></div><span class="dice-formula">${escape(roll.breakdown)}</span></div>`;
     }).join('')+(active.rolls.length>6 ? '<small class="dice-overflow">More rolls are recorded in the combat log.</small>' : '')+
       (active.rolls.reduce((n,r)=>n+(r.diceCount ?? r.dice.length),0)>dice.length ? '<small class="dice-overflow">Showing '+dice.length+' of '+active.rolls.reduce((n,r)=>n+(r.diceCount ?? r.dice.length),0)+' dice. Full results are in the combat log.</small>' : '');
   }

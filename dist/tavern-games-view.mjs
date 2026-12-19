@@ -117,10 +117,11 @@ function roulette(result,stake,bet,balance,elapsed,pending,busy) {
 
 export function tavernGamesPanel(model,busy) {
   const {tab,stake,bet,state,elapsed,pending,balance,animations} = model;
+  busy ||= model.pendingAction;
   const activeHand = Boolean(state.blackjack && !state.blackjack.outcome);
   const spinning = pending || (elapsed != null && elapsed < ROULETTE_DURATION);
   const tabButton = (id,label,locked) => `<button class="game-button" type="button" data-play="tavern-game-tab"
-    data-id="${id}" aria-pressed="${tab===id}" ${locked ? "disabled" : ""}>${label}</button>`;
+    data-id="${id}" aria-pressed="${tab===id}" ${locked || busy ? "disabled" : ""}>${label}</button>`;
   const visibleBalance = pending?.balance ?? (spinning ? balance - (state.roulette?.payout ?? 0) : balance);
   return `<div class="tavern-casino">
     <div class="casino-menu">

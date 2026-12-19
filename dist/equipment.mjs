@@ -20,6 +20,8 @@ const quantity=item=>item?.quantity ?? 1;
 const ownsSlot=(actor,slot)=>Object.hasOwn(actor.loadout ?? {},slot);
 const identified=item=>item && quantity(item)>0 && !item.unidentified;
 const flat=n=>n>0 ? '+'+n : n<0 ? String(n) : '';
+export const itemAttunement = item => item?.artificerInfusion?.attunement || item?.attunement;
+export const itemAttunedBy = item => item?.artificerInfusion?.attunement ? item.artificerInfusion.attunedBy : item?.attunedBy;
 
 function baseItemName(item) {
   return item.name.replace(/^\+[123]\s+|,?\s+\+[123]$|\s+\(\+[123]\)$/g,'').trim();
@@ -27,11 +29,12 @@ function baseItemName(item) {
 
 export function equipmentItem(item) {
   if (!identified(item) || typeof item.name!=='string') return null;
+  const infusion=item.artificerInfusion;
   const type=item.type?.split('|')[0];
   const name=baseItemName(item), baseName=item.baseArmor || String(item.baseItem ?? '').split('|')[0];
   const key=armorKey(baseName || name);
   const armor=Object.hasOwn(armorTable,key) && key!=='unarmored' ? armorTable[key] : null;
-  const enhancement=item.enhancement ?? Number(item.name.match(/\+([123])\b/)?.[1] ?? 0);
+  const enhancement=(item.enhancement ?? Number(item.name.match(/\+([123])\b/)?.[1] ?? 0)) + (infusion?.bonus ?? 0);
   if (type==='S' || key==='shield') return {kind:'shield',slots:['offHand'],ac:2+enhancement};
   if (armor || typeName(type) && Number.isFinite(item.ac)) {
     const cap=armor ? armor[2] : type==='LA' ? Infinity : type==='MA' ? 2 : null;
@@ -49,7 +52,14 @@ export function equipmentItem(item) {
       light:item.light===true || Boolean(weapon?.property?.includes('L'))});
     return {kind:'weapon',slots:props.twoHanded ? ['mainHand'] : ['mainHand','offHand'],weapon,props,enhancement};
   }
-  if (item.bonuses && (type==='RG' || /^ring of /i.test(name))) return {kind:'accessory',slots:['ring1','ring2']};
+  if (infusion?.name==='Weapon of Warning' && !weapon) return {kind:'accessory',slots:['mainHand','offHand']};
+  if (infusion?.name==='+1 Wraps of Unarmed Power') return {kind:'accessory',slots:['gloves']};
+  if ((item.bonuses || infusion) && (type==='RG' || /\bring\b/i.test(name))) return {kind:'accessory',slots:['ring1','ring2']};
+  if (infusion?.vessel==='focus' || infusion?.vessel==='wand') return {kind:'accessory',slots:['mainHand','offHand']};
+  if (infusion?.name==='Mind Sharpener') return {kind:'accessory',slots:infusion.source==='EFA' ? ['ring1','ring2'] : ['cloak']};
+  if (infusion?.vessel==='boots' || infusion?.vessel==='head' || infusion?.vessel==='gloves' || infusion?.vessel==='cloak') {
+    return {kind:'accessory',slots:[infusion.vessel]};
+  }
   if (item.bonuses && /^cloak of /i.test(name)) return {kind:'accessory',slots:['cloak']};
   return null;
 }
@@ -57,11 +67,19 @@ export function equipmentItem(item) {
 export function slotItem(actor,slot) {
   const id=actor.loadout?.[slot];
   return id ? actor.items?.find(item=>item.instanceId===id && identified(item) &&
-    (!item.attunement || attunedTo(actor,item))) : undefined;
+    (!itemAttunement(item) || attunedTo(actor,item))) : undefined;
 }
 
-const attunedTo=(actor,item)=>Boolean(item.attunedBy &&
-  [actor.id,actor.gameActorId,'party:'+actor.id,actor.id?.replace(/^party:/,'')].includes(item.attunedBy));
+const attunedTo=(actor,item)=>Boolean(itemAttunedBy(item) &&
+  [actor.id,actor.gameActorId,'party:'+actor.id,actor.id?.replace(/^party:/,'')].includes(itemAttunedBy(item)));
+
+export function equippedInfusion(actor,name) {
+  if (actor?.wildShape || !actor) return null;
+  return equipmentSlots.map(slot=>slotItem(actor,slot)).find(item=>item?.artificerInfusion?.name===name)?.artificerInfusion ?? null;
+}
+
+export const darkvisionRange = actor => (actor.darkvision ?? 0) +
+  (equippedInfusion(actor,'Replicate Magic Item · Goggles of Night') ? 60 : 0);
 
 export function legacyEquipment(actor) {
   return actor.equipmentRules ?? {
@@ -118,7 +136,7 @@ export function equipmentArmorClass(actor) {
 }
 
 export const managesWeapons=actor=>ownsSlot(actor,'mainHand') || equipmentItem(slotItem(actor,'offHand'))?.kind==='weapon';
-export const equipmentSlotNames={mainHand:'Main hand',offHand:'Off hand',armor:'Armor',cloak:'Cloak',ring1:'Ring',ring2:'Second ring'};
+export const equipmentSlotNames={mainHand:'Main hand',offHand:'Off hand',armor:'Armor',cloak:'Cloak',ring1:'Ring',ring2:'Second ring',boots:'Boots',head:'Head',gloves:'Gloves'};
 
 function newInstance(actor,item) {
   const stem='equipment:'+String(actor.gameActorId ?? actor.id).replace(/^party:/,'').toLowerCase()+':'+
@@ -140,7 +158,7 @@ export function planEquipmentChange(actor,{slot,item:chosen,grip}={}) {
   const info=equipmentItem(chosen);
   if (chosen) {
     if (!items.includes(chosen) || !info?.slots.includes(slot)) throw Error('Choose a compatible item from the backpack.');
-    if (chosen.attunement && !attunedTo(actor,chosen)) {
+    if (itemAttunement(chosen) && !attunedTo(actor,chosen)) {
       throw Error('Attune to this item before equipping it.');
     }
   }
@@ -220,16 +238,18 @@ export function equippedAttacks(actor,attacks=actor.attacks ?? []) {
     const existing=attacks.find(attack=>ident(attack)===ident(item));
     const {weapon,props,enhancement}=info;
     const base=existing ?? item;
-    const scaled=existing ?? scaleAttack({...base,...props,name:item.name,baseWeapon:weapon?.name ?? base.baseWeapon,
+    const bonus=(item.artificerInfusion?.bonus ?? 0)+(item.efaReplica && !item.artificerInfusion.bonus ? enhancement : 0);
+    const scaled=existing ? {...existing,bonus:existing.bonus+bonus,damage:existing.damage} : scaleAttack({...base,...props,name:item.name,baseWeapon:weapon?.name ?? base.baseWeapon,
       weaponDice:base.weaponDice ?? weapon?.dmg1,autoWeapon:true,enhancement,damageType:base.damageType ?? damageType(weapon?.dmgType)},context,context);
     const twoHands=slot==='mainHand' && actor.loadout.grip==='two' && props.versatile && !slotItem(actor,'offHand');
     const range=String(weapon?.range ?? '').split('/').map(Number);
     const suffix=String(scaled.damage ?? '').match(/\s+(bludgeoning|piercing|slashing|acid|cold|fire|force|lightning|necrotic|poison|psychic|radiant|thunder)$/i);
     let damage=suffix ? scaled.damage.slice(0,suffix.index) : scaled.damage;
+    if (existing && bonus && damage) damage+=flat(bonus);
     if (twoHands && weapon?.dmg2 && !existing?.damageOverride) damage=damage?.replace(/^\d*d\d+/i,weapon.dmg2);
     result.push({...props,...scaled,name:item.name,damage,type:scaled.type ?? suffix?.[1] ?? damageType(weapon?.dmgType),
       reach:scaled.reach ?? (weapon?.property?.includes('R') ? 10 : 5),magical:Boolean(scaled.magical || item.magic || enhancement),
-      equipmentId:item.instanceId,equipmentSlot:slot,
+      equipmentId:item.instanceId,equipmentSlot:slot,infusion:item.artificerInfusion?.name,
       monkWeapon:monkWeapon(scaled,weapon,context.dedicatedWeapon),twoHanded:Boolean(props.twoHanded || twoHands),
       ...(weapon?.type==='R' && range[0] && !scaled.normalRange ? {normalRange:range[0],longRange:range[1] ?? range[0]} : {}),
       ...(weapon?.property?.includes('T') && range[0] ? {thrown:{normalRange:range[0],longRange:range[1]}} : {})});

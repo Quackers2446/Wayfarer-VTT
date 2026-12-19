@@ -3,7 +3,7 @@ import {recordAction,withActionEvent} from './action-events.mjs';
 import {registerAdventureHandler,writeSceneFlag} from './adventure-triggers.mjs';
 import {setAuthoredPropState} from './adventure-props.mjs';
 import {actorIsUp,addCondition,canStand,condition,d20,distanceFt,incapacitated,joinInitiative,lineClear,log,occupies,placeToken,
-  armorClass,recordDamage,removeCondition,rollDice,savingThrow} from './combat.mjs';
+  armorClass,recordDamage,removeCondition,rollDice,saveDamageOutcome,savingThrow} from './combat.mjs';
 import {UNDERTAKERS_ALARM,UNDERTAKERS_WARNED} from './adventure-library/wdmm/dungeon-level.mjs';
 import {parleyGraphs,parleyPassage} from './adventure-parley-data.mjs';
 import {revealBasiliskGlobe} from './adventure-library/wdmm/level-1-defaults.mjs';
@@ -143,8 +143,8 @@ function springThrone(battle,map,actor,action,random) {
       if (actor.dead) break;
       const save=savingThrow(actor,'con',{battle,map,random,dc:13,damaging:true});
       const poison=rollDice('7d6',{random,label:'Poison damage'});
-      recordDamage(battle,actor,save.total>=13 ? Math.floor(poison.total/2) : poison.total,
-        'poison',poison.breakdown,false,random,undefined,{map});
+      const {scale,note}=saveDamageOutcome(actor,'con',save,true);
+      recordDamage(battle,actor,Math.floor(poison.total*scale),'poison',[poison.breakdown,note].filter(Boolean).join(' · '),false,random,undefined,{map});
     }
     recordAction(battle,actor,{outcome:hits ? hits+' '+(hits===1 ? 'bite' : 'bites') : 'Both missed'});
     const status=lifted ? 'The snakes lunge, then go still. The compartment under the seat is empty.'

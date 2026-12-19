@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { applyStatePatch, computeStatePatch, STATE_PATCH_VERSION } from '../dist/state-patch.mjs';
 import { commitRoomState } from '../dist/room-state.mjs';
 import { trainingActors, trainingMap } from '../dist/encounters.mjs';
-import { moveToken, newBattle, startInitiative } from '../dist/combat.mjs';
+import { endTurn, moveToken, newBattle, rollStrike, startInitiative } from '../dist/combat.mjs';
+import { runEnemyTurns } from '../dist/enemy-turn.mjs';
+import { setup } from './spell-test-kit.mjs';
 
 function roomState(extra = {}) {
   const battle = { ...newBattle(), actors: trainingActors(), controllers: {}, ...extra.battle };
@@ -60,6 +62,23 @@ afterMove.room.updatedAt = beforeMove.room.updatedAt + 50;
 const movePatch = computeStatePatch(beforeMove, afterMove);
 assert.ok(movePatch, 'token moves that rewrite world.maps still patch');
 assert.deepEqual(applyStatePatch(structuredClone(beforeMove), movePatch), afterMove);
+
+{
+  const bow = {name:'Bow',bonus:10,normalRange:80,damage:'1d6',type:'piercing'};
+  const {battle,caster,targets,map,cast} = setup('phb|bless',{caster:{attacks:[bow]},targets:[{attacks:[bow]}]});
+  let before = {battle:structuredClone(battle),currentMap:map};
+  for (const act of [() => rollStrike(battle,caster,targets[0],bow,{map},()=>.6),
+    () => { endTurn(battle,()=>.6,caster); runEnemyTurns(battle,map,()=>.6); },
+    () => cast(caster)]) {
+    act();
+    const after = {battle:structuredClone(battle),currentMap:map};
+    const delta = computeStatePatch(before,after);
+    assert.ok(delta,'Attacks, enemy turns and spell casts can fan out as a patch');
+    assert.ok(delta.ops.some(op => op.op === 'append' && op.path.at(-1) === 'actionEvents'));
+    assert.deepEqual(applyStatePatch(structuredClone(before),delta),after);
+    before = after;
+  }
+}
 
 const trimmedBase = structuredClone(moved);
 trimmedBase.battle.actionEvents = Array.from({ length: 48 }, (_, index) => ({

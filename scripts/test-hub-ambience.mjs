@@ -53,7 +53,7 @@ assert.ok(battle.story.hub.ambience.nextBark > Date.now());
 
 console.log("Hub ambience: patrons, sit, talk, and ambient barks verified.");
 
-const {blackjackCanSplit,blackjackHands,blackjackValue,rouletteMultiplier,ROULETTE_WHEEL,runTavernGame} = await import("../dist/tavern-games.mjs");
+const {blackjackCanSplit,blackjackHands,blackjackValue,prepareTavernGame,rouletteMultiplier,ROULETTE_WHEEL,runTavernGame,tavernGameState} = await import("../dist/tavern-games.mjs");
 const {tavernWallet} = await import("../dist/tavern-life.mjs");
 assert.equal(blackjackValue(["A♥","A♣","9♠"]),21);
 assert.equal(blackjackValue(["K♥","Q♣","2♠"]),22);
@@ -82,6 +82,25 @@ assert.ok(casino.log.some(line=>/wins roulette.*pocket 0 green.*\+35 sp/i.test(l
 assert.ok(casino.log.some(line=>/blackjack/i.test(line)), "blackjack settlement is logged");
 assert.throws(()=>runTavernGame(casino,bettor,"spin",{stake:1000,bet:0}),/wager/);
 console.log("Blackjack dealing, double down, roulette zero, and saved wagers verified.");
+
+{
+  const first=makeActor({name:'First player',side:'party',currency:{sp:5}});
+  const second=makeActor({name:'Second player',side:'party',currency:{sp:5}});
+  const room={...newBattle(),actors:[first,second]};
+  const pending=prepareTavernGame(room,second,'deal',{stake:1},()=>1);
+  const prediction=structuredClone(room);
+  const predicted=pending.run(prediction,prediction.actors[1]);
+  const firstHand=runTavernGame(room,first,'deal',{stake:2},()=>1);
+  assert.equal(pending.matches(room,second),true,'another player’s hand does not invalidate the deal');
+  const secondHand=pending.run(room,second);
+  assert.deepEqual(secondHand.player,predicted.player);
+  assert.deepEqual(secondHand.dealer,predicted.dealer);
+  assert.equal(tavernGameState(room,first).blackjack.id,firstHand.id);
+  assert.equal(tavernGameState(room,second).blackjack.id,secondHand.id);
+  assert.equal(first.currency.sp,3);
+  assert.equal(second.currency.sp,4);
+  assert.throws(()=>pending.run(room,second),/hand or purse changed/,'a stale same-character action cannot charge twice');
+}
 
 // Splitting: pairs of equal value only, matching wager charged, one card per new hand.
 {

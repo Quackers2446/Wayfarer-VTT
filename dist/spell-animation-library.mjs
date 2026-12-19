@@ -78,6 +78,9 @@ export function defaultSpellAnimation(name,definition,options={}){
  const original=ruleKey(String(name??'').split('|').at(-1));
  const key=({'arcane hand':'bigbys hand','black tentacles':'evards black tentacles'})[original]??original;
  const matches=spellAnimations.filter(clip=>clip.spells.includes(key));
+ // Fireball's ray variants animate the projectile, which can't show its blast radius.
+ // At its peak the explosion fills about 85% of the clip's width.
+ if(key==='fireball')return {...matches.find(clip=>clip.id==='fireball'),scale:1.18};
  if(key==='detect magic')return matches.find(clip=>clip.kind==='burst')??matches[0];
  const matched=pickMatch(matches,definition,options);
  if(matched)return matched;

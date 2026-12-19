@@ -1,7 +1,8 @@
 import {playSound} from './audio-engine.mjs';
 import {escape} from "./format.mjs";
+import {icon} from './icons.mjs';
 
-/** Brief center cue when a local player's combat turn becomes ready. */
+/** Brief cue when a local player's combat turn becomes ready. */
 
 const DURATION_MS = 2400;
 let host;
@@ -40,7 +41,7 @@ function dismiss({ immediate = false } = {}) {
   }
   banner.classList.add("is-leaving");
   setTimeout(() => {
-    if (!host) return;
+    if (host?.querySelector('.combat-turn-cue') !== banner) return;
     host.hidden = true;
     host.replaceChildren();
   }, 280);
@@ -71,9 +72,9 @@ export function announceCombatTurn(active, {
   const banner = document.createElement("div");
   banner.className = "combat-turn-cue" + (reducedMotion() ? " is-settled" : "");
   banner.innerHTML = `
-    <p class="combat-turn-kicker">Combat</p>
+    ${icon('sword',17)}
     <strong class="combat-turn-title">${escape(title)}</strong>
-    ${detail ? `<p class="combat-turn-detail">${escape(detail)}</p>` : ""}`;
+    ${detail ? `<span class="combat-turn-detail">${escape(detail)}</span>` : ""}`;
   layer.append(banner);
 
   const settle = () => banner.classList.add("is-settled");

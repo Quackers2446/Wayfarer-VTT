@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createCombatCues, cueDuration, resolvePace} from '../dist/combat-cues.mjs';
+import {createZoneVisuals} from '../dist/zone-visuals.mjs';
 
 console.log('Testing concurrent combat cues and rapid dice execution...');
 
@@ -141,6 +142,10 @@ class MockElement {
   setAttribute(k, v) {
     this[k] = v;
   }
+  removeAttribute(k) { delete this[k]; }
+  play() { this.paused=false; return Promise.resolve(); }
+  pause() { this.paused=true; }
+  load() {}
 }
 
 globalThis.document = {
@@ -180,6 +185,48 @@ const viewport = {
   feed: new MockElement('div'),
   motion: {remaining: () => 0}
 };
+
+{
+  const sphere = {id:'sphere',name:'Flaming Sphere',rule:{name:'Flaming Sphere',shape:'movable',radius:0},
+    square:{x:5,y:5},cells:['5:5'],expires:60,sceneKey:'floor'};
+  const weapon = {id:'weapon',name:'Spiritual Weapon',summonSpell:'phb|spiritual weapon',spectralWeapon:true,summonExpires:60,
+    x:6,y:6,sceneKey:'floor',hp:1};
+  const view = {...viewport,map:{...map,key:'floor',offsetX:0,offsetY:0},layer:new MockElement('div'),fogEnabled:true,
+    battle:{actors:[weapon],spellZones:[sphere],elapsed:0},motion:{positions:new Map()}};
+  const loops=createZoneVisuals(()=>view);
+  const video=id=>view.layer.children.flatMap(node=>node.children).find(node=>node.dataset.zoneId===id);
+  loops.sync(view.battle);
+  const sphereVideo=video(sphere.id),weaponVideo=video('summon:weapon');
+  assert.ok(sphereVideo.loop && weaponVideo.loop);
+  assert.equal(sphereVideo.paused,false);
+  assert.match(sphereVideo.parentElement.style.clipPath,/^path\(/);
+
+  const originalLeft=sphereVideo.style.left;
+  view.battle.spellZones=[{...sphere,square:{x:7,y:5},cells:['7:5']}];
+  view.zoneSight=new Set(['7:5','6:6']);
+  loops.sync(view.battle);
+  assert.equal(video(sphere.id),sphereVideo,'moving the sphere keeps the same running video');
+  assert.notEqual(sphereVideo.style.left,originalLeft);
+  view.motion.positions.set(weapon.id,{x:6.3,y:6});
+  const weaponLeft=weaponVideo.style.left;
+  loops.place();
+  assert.notEqual(weaponVideo.style.left,weaponLeft,'the weapon follows the token slide');
+
+  view.zoneSight=new Set(['6:6']);
+  loops.place();
+  assert.equal(sphereVideo.paused,true,'fog suspends a hidden loop');
+  view.zoneSight=new Set(['7:5','6:6']);
+  loops.place();
+  assert.equal(video(sphere.id),sphereVideo,'returning to sight reuses the clip');
+  assert.equal(sphereVideo.paused,false);
+
+  view.battle.spellZones=[];
+  loops.sync(view.battle);
+  assert.equal(video(sphere.id),undefined,'dropping concentration removes the sphere video');
+  view.battle.elapsed=60;
+  loops.sync(view.battle);
+  assert.equal(video('summon:weapon'),undefined,'summon duration removes the weapon video');
+}
 
 // Test 1: Non-dice events reveal immediately and multiple can co-exist
 const event1 = {
@@ -280,6 +327,23 @@ assert.deepEqual(crowdedReveals,crowdedRolls.map(event=>event.id));
 for(const line of crowdedView.feed.children[0].children) {
   assert.match(line.children[1].textContent,/13 \+ 4 = 17/);
 }
+
+combatCues.reset();
+const remoteReveals = [];
+const remoteView = {...viewport, layer:new MockElement('div'), feed:new MockElement('div'),
+  fullDice:()=>false, onReveal:event=>remoteReveals.push(event.id)};
+combatCues.sync('remote-rolls', [], remoteView);
+combatCues.ingestChatRoll({id:1, name:'Ally', action:'Check', rolls:crowdedRolls[0].rolls, compactDice:true});
+const remoteSettled = new Promise(resolve=>{remoteView.onSettled=resolve;});
+combatCues.sync('remote-rolls', [{...crowdedRolls[0], id:1, side:'party',
+  visual:{kind:'burst',builtin:'force',url:'',scale:1,duration:480}}], remoteView);
+const remoteFeed = remoteView.feed.children[0].children;
+assert.deepEqual(remoteFeed.map(line=>line.dataset.event), ['chat:1','1'], 'Chat never consumes a committed combat ID');
+assert.match(remoteFeed[1].children[1].textContent, /13 \+ 4 = 17/, 'The ally sees the recorded dice before impact');
+assert.equal(document.body.querySelector('.dice-theatre'), null, 'An incoming allied roll uses the compact cue');
+assert.deepEqual(remoteReveals,['chat:1'], 'Roll totals are immediate and HP still waits for impact');
+await remoteSettled;
+assert.deepEqual(remoteReveals,['chat:1',1], 'Both rolls reveal exactly once');
 
 combatCues.reset();
 const animatedHits=crowdedRolls.slice(0,2).map(event=>({

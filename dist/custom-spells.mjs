@@ -4,16 +4,18 @@ import {adventureBoard,bindAdventureBoard} from './adventure-triggers.mjs';
 import {adventurePointCell} from './adventure-projection.mjs';
 import {noteKennelAttack} from './kennel-wolves.mjs';
 import {empoweredRerolls,prepareMetamagic,spendMetamagic} from "./metamagic.mjs";
-import {deliverChannelMagic,evasionApplies} from "./class-companions.mjs";
+import {deliverChannelMagic} from "./class-companions.mjs";
+import {resistKnockdown} from './artificer-play.mjs';
+import {savantRollBonus} from './artificer-rules.mjs';
 // Data-driven spell engine (rule schema v2).  Pure: no DOM, randomness is injected, all state lives in `battle` (JSON).
 // A rule is cast with castCustomSpell(); persistent areas live in battle.spellZones and are driven by customZoneTriggers().
 import {resolveSpellAnimation,spellVisualEvent,formRule} from './spell-animation-library.mjs';
-import {actorIsUp,occupies,incapacitated,canTakeTurn,turnView,distanceFt,lineClear,canStand,rollDice,d20,armorClass,savingThrow,applyDamage,heal,log,checkCast,spendCast,startConcentration,endConcentration,addCondition,hasFeature,charmedBy,breakInvisibility,advanceTime,spendObjectAction,addSpellRollModifiers,addInspiration,seekSpellAttack,resolveAttackHit,considerRiposte,attackMode,canSee,checkSpellTethers,joinInitiative,applyAttackRiders,fleeFrom,condition as getCondition,removeCondition,weaponAttackForSpell} from './combat.mjs';
+import {actorIsUp,occupies,incapacitated,canTakeTurn,turnView,distanceFt,lineClear,canStand,rollDice,d20,armorClass,savingThrow,applyDamage,recordDamage,saveDamageOutcome,heal,log,checkCast,spendCast,startConcentration,endConcentration,addCondition,hasFeature,charmedBy,breakInvisibility,advanceTime,spendObjectAction,addSpellRollModifiers,addInspiration,seekSpellAttack,resolveAttackHit,considerRiposte,attackMode,canSee,checkSpellTethers,joinInitiative,applyAttackRiders,fleeFrom,condition as getCondition,removeCondition,weaponAttackForSpell} from './combat.mjs';
 import {ceilingOverActor} from './elevation.mjs';
 import {heatMetalEquipment,heatMetalContact,spellSustainActions} from './spell-sustain.mjs';
 import {actorCells} from './actor-space.mjs';
 import {mapFloor,crossesMapWall} from './map-walls.mjs';
-import {captureImpact,recordAction,withActionEvent} from './action-events.mjs';
+import {captureImpact,captureSave,recordAction,withActionEvent} from './action-events.mjs';
 import {customSpellRule} from './spell-rule-store.mjs';
 import {migrateRule} from './spell-rule-schema.mjs';
 import {shapeCells,lineSquares,isAimed,directional,originatesAtCaster} from './spell-shapes.mjs';
@@ -98,17 +100,20 @@ export function customSaveOptions(battle,target,ability,heightened=false) {
  return {battle,disadvantage:heightened,advantage:ability==='dex'&&target.dodging&&actorIsUp(target),
   autoFail:target.hp===0&&['str','dex'].includes(ability)||autoFailsSave(target,ability)};
 }
-function resolveSave(ctx,target,ability,cacheKey,damaging,disadvantagedTypes){
+function resolveSave(ctx,target,{save:ability,disadvantagedTypes,autoSucceedCondition},cacheKey,damaging){
  const {battle,random,dc}=ctx;
  if(cacheKey&&ctx.saves?.has(cacheKey+':'+ability))return ctx.saves.get(cacheKey+':'+ability);
  const heightened = ctx.heightenedTarget === target.id && !ctx.heightenedUsed;
  if (heightened) ctx.heightenedUsed = true;
  const options=customSaveOptions(battle,target,ability,heightened||disadvantagedTypes?.includes(target.creatureType));
  if(ability==='dex'&&!cacheKey?.includes(':splash')&&!ctx.rule.ignoresCover&&target===ctx.coverTarget) options.extra=Number(ctx.options?.cover)||0;
- const saved=ctx.carefulTargets?.includes(target.id) || !options.autoFail && savingThrow(target,ability,{...options,dc,map:ctx.map,random,damaging}).total>=dc;
- log(battle,target.name+' '+ability.toUpperCase()+' save vs DC '+dc+' · '+(saved?'succeeds':'fails')+'.');
- ctx.saves?.set(cacheKey+':'+ability,saved);
- return saved;
+ const automatic=ctx.carefulTargets?.includes(target.id) || Boolean(autoSucceedCondition&&getCondition(target,autoSucceedCondition));
+ const save=automatic ? {saved:true} : options.autoFail ? null : savingThrow(target,ability,{...options,dc,map:ctx.map,random,damaging});
+ const saved=Boolean(save?.saved);
+ if(automatic||options.autoFail)captureSave(battle,target,ability,saved,dc);
+ log(battle,target.name+' '+ability.toUpperCase()+' save vs DC '+dc+' · '+(saved?'succeeds':'fails')+(automatic||options.autoFail?' automatically':'')+'.');
+ ctx.saves?.set(cacheKey+':'+ability,save);
+ return save;
 }
 function dispelOn(ctx,target,level){
  const {battle,caster,random}=ctx;
@@ -220,7 +225,8 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
  }
  const components=addAbility?(block.damage??[]).map(component=>({...component,addAbility:true})):block.damage??[];
  const rolls=components.map(component=>{
-  const result=rollDice(componentFormula(component,rule,slot,ctx.level,ctx.ability),{
+  const bonus=savantRollBonus(ctx.options?.alchemicalSavant,component.type,healing);
+  const result=rollDice(componentFormula(component,rule,slot,ctx.level,ctx.ability)+(bonus ? '+'+bonus : ''),{
    random,doubleDice:critical&&!healing,selectRerolls:healing ? undefined : ctx.empoweredRerolls,
    label:rule.name+' · '+(healing?'healing':block.chaos?'damage':component.type),diceResult:Boolean(block.chaos)
   });
@@ -237,18 +243,38 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
  });
  const tempFormula=block.tempHp?stepFormula(block.tempHp,block.tempHpUpcast,extraSlots(rule,slot)):'';
  const missiles=isMagicMissile(rule);
+ const damageByType=new Map();
+ if(!healing)for(const {component,result} of rolls){
+  damageByType.set(component.type,(damageByType.get(component.type)??0)+Math.max(0,result.total)*multiplier);
+ }
+ const mixed=damageByType.size>1;
+ const rollBreakdown=rolls.map(({component,result})=>result.breakdown+(mixed?' '+component.type:'')).join(' + ');
  for(const target of targets){
   if(missiles&&!healing){
    // 2014 Shield: cast as a reaction when targeted by Magic Missile, then take no damage from it.
    fireReactions(battle,'magicMissile',{reactor:target,source:caster,map:ctx.map},random);
    if(modsOf(target).blockMagicMissile){log(battle,target.name+' takes no damage from Magic Missile (Shield).');continue;}
   }
-  const saved=block.save?resolveSave(ctx,target,block.save,entryKey+target.id,!healing&&components.length>0,block.disadvantagedTypes):false;
+  const save=block.save?resolveSave(ctx,target,block,entryKey+target.id,!healing&&components.length>0):null;
+  const saved=save?.saved;
   let dealt=0;
-  for(const {component,result} of rolls){
-   if(healing){const restored=heal(target,loreholdHealing(target,Math.max(0,result.total),random));captureImpact(battle,target,{amount:restored,healing:true});log(battle,target.name+' regains '+restored+' HP ('+result.breakdown+').');continue;}
-   const base=Math.max(0,result.total)*multiplier,evasion=block.save==='dex'&&block.onSave==='half'&&evasionApplies(target),amount=evasion?(saved?0:Math.floor(base/2)):saved?(block.onSave==='half'?Math.floor(base/2):0):base;
-   const outcome=applyDamage(battle,target,amount,component.type,critical,random,caster,{spell:caster.id!=null,spellLevel:rule.level,disintegrate:block.disintegrate,magical:caster.id!=null,meleeAttack:ctx.meleeTarget===target.id,map:ctx.map});dealt+=outcome.damage;log(battle,target.name+' takes '+outcome.damage+' '+component.type+' damage ('+(multiplier>1?multiplier+' × ':'')+result.breakdown+').');
+  if(healing){
+   for(const {result} of rolls){const restored=heal(target,loreholdHealing(target,Math.max(0,result.total),random));captureImpact(battle,target,{amount:restored,healing:true});log(battle,target.name+' regains '+restored+' HP ('+result.breakdown+').');}
+  }else if(damageByType.size){
+   const {scale,note}=saveDamageOutcome(target,block.save,save,block.onSave==='half');
+   // Round the whole hit once, reserving each type's share for resistances and immunities.
+   let rolled=0,applied=0;
+   const parts=Array.from(damageByType,([type,amount])=>{
+    rolled+=amount;
+    const total=Math.floor(rolled*scale),part={type,amount:total-applied};
+    applied=total;
+    return part;
+   });
+   const breakdown=(multiplier>1?multiplier+' × ':'')+rollBreakdown+(note?' · '+note:'');
+   dealt=recordDamage(battle,target,applied,mixed?null:parts[0].type,breakdown,critical,random,caster,{
+    damageParts:mixed?parts:null,spell:caster.id!=null,spellLevel:rule.level,disintegrate:block.disintegrate,
+    magical:caster.id!=null,meleeAttack:ctx.meleeTarget===target.id,map:ctx.map
+   }).damage;
   }
   if(rule.sustain==='heat-metal' && dealt>0)ctx.heatedContact=target.id;
   if(block.cure?.length&&!saved){
@@ -267,14 +293,20 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
    log(battle,target.name+' has '+target.tempHp+' temporary HP.');
   }
   if(block.condition){
-   if(block.condition==='Prone'){if(!(target.conditionImmune??[]).includes('prone'))target.prone=true;}
+   if(block.condition==='Prone'){if(!(target.conditionImmune??[]).includes('prone')&&!resistKnockdown(battle,target))target.prone=true;}
    else{
     const extra={source:caster.id,concentration:rule.concentration?caster.id:null,spell:rule.reference,spellLevel:rule.level};
     if(block.repeatSave){extra.repeatSave=block.save;extra.repeatWhen=block.repeatSave;extra.dc=dc;}
+    if(block.repeatDamage){
+     extra.spellName=rule.name;
+     extra.repeatDamage={formula:componentFormula(block.repeatDamage,rule,slot,ctx.level,ctx.ability),type:block.repeatDamage.type};
+    }
     if(block.escape)extra.escape={ability:block.escape.ability,dc};
     if(block.endsOnDamage)extra.ends={onDamaged:true};
     if(block.dominated)extra.dominated=true;
-    addCondition(battle,target,block.condition,block.conditionDuration||scaledDuration(rule,slot)||6,extra);
+    const duration=block.conditionDuration||scaledDuration(rule,slot)||6;
+    const added=addCondition(battle,target,block.condition,duration,extra);
+    if(!added&&block.repeatDamage)addCondition(battle,target,rule.name,duration,{...extra,statusOnly:true});
    }
   }
   if(block.status){
@@ -310,7 +342,12 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
 export const chaosTypes=['acid','cold','fire','force','lightning','poison','psychic','thunder'];
 
 function applyImpact(ctx,primary,block,{hit,critical=false,multiplier=1,entryKey='',addAbility=false}) {
- if (!hit && !block.always) return;
+ if (!hit && !block.always) {
+  if (block.pendingDamage && ruleKey(ctx.rule.name)==='melfs acid arrow') {
+   applyBlock(ctx,[primary],{...block,pendingDamage:undefined},{multiplier:.5,entryKey,addAbility});
+  }
+  return;
+ }
  if (!block.splash) {
   applyBlock(ctx,[primary],block,{critical,multiplier,entryKey,addAbility});
   return;
@@ -359,7 +396,8 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  }
  const baseRule=customSpellRule(spell.reference ?? spell.key,battle.spellRules);if(!baseRule)throw Error('This spell has no enabled rules in this room.');
  if(baseRule.level!==spell.level||baseRule.edition!==spell.edition)throw Error('The automation must match this spell’s source level and edition.');
- const reaction=options.reaction,usage=spell.castUsage&&slot===0?spell.castUsage:undefined,effectiveSlot=usage?baseRule.level:slot,map=options.map;
+ const reaction=options.reaction,usage=spell.castUsage&&slot===0?spell.castUsage:undefined,
+  effectiveSlot=usage ? usage.rank ?? baseRule.level : slot,map=options.map;
  if (baseRule.reactionTrigger==='falling' && reaction?.trigger!=='falling') throw Error('Arm this spell to cast it when a creature falls.');
  if (baseRule.reference===silveryBarbsRef && !reaction?.silveryBarbs) throw Error('Arm Silvery Barbs to use it when a foe succeeds on a roll.');
  const rule=prepareMetamagic(caster,spell,formRule(baseRule,options.form),effectiveSlot,battle,options.metamagic,options);
@@ -451,7 +489,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   if(!canStand(battle,caster,square.x,square.y,map))throw Error('Choose an unoccupied destination that fits the caster.');
   if(teleport.teleport.sight!==false&&!canSee(battle,caster,square,map))throw Error('You must be able to see the destination.');
  }
- if(rule.effects.some(block=>block.status?.moveDamage?.addAbility||block.damage?.some(component=>component.addAbility)||block.summon?.attacks?.some(attack=>attack.addAbility))&&!Number.isFinite(caster.spellAbility))throw Error('Set the spellcasting ability modifier first.');
+ if(rule.effects.some(block=>block.status?.moveDamage?.addAbility||block.repeatDamage?.addAbility||block.damage?.some(component=>component.addAbility)||block.summon?.attacks?.some(attack=>attack.addAbility))&&!Number.isFinite(caster.spellAbility))throw Error('Set the spellcasting ability modifier first.');
  if(rule.shape==='creature'&&chosenTargets.length&&rule.effects.every(block=>block.excludeTypes&&chosenTargets.some(chosen=>block.excludeTypes.includes(chosen.creatureType))))throw Error('This spell excludes that kind of creature.');
  if(rule.effects.some(block=>block.save||block.escape||block.status?.strike)&&!Number.isFinite(caster.spellDC))throw Error('Set this character’s spell save DC first.');
  if((rule.attack||rule.effects.some(block=>block.summon?.attacks?.some(attack=>attack.bonus==='spell')))&&!Number.isFinite(caster.spellAttack))throw Error('Set this character’s spell attack bonus first.');
@@ -596,7 +634,8 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  if(rule.concentration&&!transferring&&caster.concentration?.name===rule.name&&!rule.persistent&&!anchored(battle,caster))endConcentration(battle,caster);
  if(rule.persistent&&(!rule.concentration||caster.concentration?.name===rule.name)){
   const zoneRule=structuredClone(sized),cells=shapeCells(zoneRule,caster,square??caster,map,options),effectCells=zoneRule.effects.map(effect=>[...shapeCells(zoneRule,caster,square??caster,map,{...options,area:effect.area})]);
-  const zone={id:crypto.randomUUID(),custom:true,caster:caster.id,name:rule.zoneName||rule.name,sceneKey:map?.key,rule:zoneRule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,concentration:rule.concentration,blocksVision:rule.blocksVision,blocksRanged:rule.blocksRanged,blocksMovement:rule.blocksMovement,difficult:rule.difficult,difficultFor:rule.difficultFor,tint:rule.tint,side:caster.side,cells:[...cells],effectCells,square:square??{x:caster.x,y:caster.y},end:options.end,hotSide:options.hotSide??'left',triggered:{},createdElapsed:battle.elapsed??0,expires:rule.endNextTurn?(battle.round?null:(battle.elapsed??0)+6):(battle.elapsed??0)+duration,endRound:rule.endNextTurn?battle.round+1:null};
+  const zone={id:crypto.randomUUID(),custom:true,caster:caster.id,name:rule.zoneName||rule.name,sceneKey:map?.key,rule:zoneRule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,concentration:rule.concentration,blocksVision:rule.blocksVision===true,blocksRanged:rule.blocksRanged,blocksMovement:rule.blocksMovement,difficult:rule.difficult,difficultFor:rule.difficultFor,tint:rule.tint,side:caster.side,cells:[...cells],effectCells,square:square??{x:caster.x,y:caster.y},end:options.end,hotSide:options.hotSide??'left',triggered:{},createdElapsed:battle.elapsed??0,expires:rule.endNextTurn?(battle.round?null:(battle.elapsed??0)+6):(battle.elapsed??0)+duration,endRound:rule.endNextTurn?battle.round+1:null};
+  if (options.alchemicalSavant && !options.alchemicalSavant.used) zone.alchemicalSavant=options.alchemicalSavant;
   if(rule.shape==='aura'&&rule.spellBarrier==null)zone.follow=true;
   battle.spellZones=[...(battle.spellZones??[]),zone];
   if(map)settleLightingZone(battle,map,zone);
@@ -713,7 +752,7 @@ export function syncZoneStatuses(battle,random=Math.random){
  dropOrphanZoneStatuses(battle);
 }
 export function expireCustomZones(battle){const before=battle.spellZones?.length??0;battle.spellZones=(battle.spellZones??[]).filter(zone=>{if(!zone.custom)return true;upgradeZone(zone);if(!battle.round&&zone.endRound!=null&&(battle.elapsed??0)>=(zone.createdElapsed??0)+6)return false;if(zone.expires!=null&&zone.expires<=(battle.elapsed??0))return false;if(zone.endRound!=null && (battle.round>zone.endRound || battle.actors.find(actor=>actor.id===zone.caster)?.dead && battle.round===zone.endRound && battle.turn>battle.order.indexOf(zone.caster)))return false;return true;});if(before!==battle.spellZones.length)dropOrphanZoneStatuses(battle);}
-function zoneContext(battle,zone,caster,random){return {battle,caster,rule:zone.rule,slot:zone.slot,dc:zone.dc,level:zone.level??caster.level??1,ability:zone.ability??caster.spellAbility,random,saves:new Map()};}
+function zoneContext(battle,zone,caster,random){return {battle,caster,rule:zone.rule,slot:zone.slot,dc:zone.dc,level:zone.level??caster.level??1,ability:zone.ability??caster.spellAbility,random,saves:new Map(),options:{alchemicalSavant:zone.alchemicalSavant}};}
 function runZoneBlock(battle,zone,caster,actor,index,label,random,map){
  const block=zone.rule.effects[index];
  withActionEvent(battle,zone.environment ? actor : caster,{action:zone.name+' · '+label,kind:zone.environment ? 'hazard' : 'spell',target:actor.name,targetActor:actor.id},()=>applyBlock({...zoneContext(battle,zone,caster,random),map},[actor],block,{entryKey:'zone'+index}));

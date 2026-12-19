@@ -22,6 +22,7 @@ import {
   occupies,
   placeToken,
   rollDice,
+  saveDamageOutcome,
   savingThrow,
 } from "./combat.mjs";
 import { actorCells } from "./actor-space.mjs";
@@ -119,19 +120,20 @@ export function collapseWesternLedge(battle, map, trigger, random = Math.random)
     const dodged = [];
     for (const actor of victims) {
       land(battle, map, actor, taken);
-      const save = savingThrow(actor, "dex", { battle, random });
+      const save = savingThrow(actor, "dex", { battle, map, random, dc:LEDGE_SAVE_DC });
       log(battle, actor.name + " Dexterity save (DC " + LEDGE_SAVE_DC + ") — " + save.breakdown + " = " + save.total + ".");
-      const failed = save.total < LEDGE_SAVE_DC;
+      const failed = !save.saved;
       const roll = rollDice(LEDGE_DAMAGE, { random, label: "rockfall bludgeoning" });
-      const damage = failed ? roll.total : Math.floor(roll.total / 2);
-      applyDamage(battle, actor, damage, "bludgeoning", false, random, "Rockfall");
+      const {scale} = saveDamageOutcome(actor, null, save, true);
+      applyDamage(battle, actor, Math.floor(roll.total * scale), "bludgeoning", false, random, "Rockfall");
       if (failed) {
         actor.prone = true;
         hurt.push(actor.name);
       } else {
         dodged.push(actor.name);
       }
-      log(battle, actor.name + (failed ? " is buried in tumbling rubble and knocked prone." : " scrambles clear of the worst of it."));
+      log(battle, actor.name + (failed ? " is buried in tumbling rubble and knocked prone." : scale === 0
+        ? " rolls a natural 20 and avoids all the rubble." : " scrambles clear of the worst of it."));
     }
 
     let status = "The ledge between the escarpments collapses and slides east.";

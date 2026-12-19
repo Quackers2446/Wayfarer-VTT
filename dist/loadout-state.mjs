@@ -1,4 +1,4 @@
-export const equipmentSlots = ['mainHand','offHand','armor','cloak','ring1','ring2'];
+export const equipmentSlots = ['mainHand','offHand','armor','cloak','ring1','ring2','boots','head','gloves'];
 
 // A present but empty slot supersedes equipment inferred from an imported sheet.
 export function cleanLoadout(loadout,items=[]) {

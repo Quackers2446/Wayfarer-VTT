@@ -6,6 +6,8 @@ import {actorIsUp, approachPath, canSee, canStand, distanceFt, lineClear, log, m
   moveToken, occupies, rollStrike, turnAction, incapacitated} from "./combat.mjs";
 import {canReact} from "./conditions.mjs";
 import {cellsNearSpawn} from "./spawn-points.mjs";
+import {activeInfusions} from './artificer-play.mjs';
+import {infusionLimit} from './artificer-rules.mjs';
 
 export const companionInitiativeOwner = actor => actor?.homunculusOwner ?? actor?.loreholdOwner;
 export const ownInitiativeAlly = actor => Boolean(actor?.kennelAlly || actor?.summonOwnTurn || companionInitiativeOwner(actor));
@@ -25,6 +27,7 @@ export function homunculusGems(actor) {
 export function createHomunculus(battle,owner,key,map) {
   if (battle.round || !owner.homunculusInfusionReady) throw Error("Finish a long rest before applying this infusion.");
   if (!hasClassTrait(owner,"Homunculus Servant") || homunculusOf(battle,owner)) throw Error("This character cannot create another Homunculus Servant.");
+  if (activeInfusions(battle,owner).length>=infusionLimit(owner)) throw Error('End an active infusion to free a slot for the Homunculus Servant.');
   const gem = homunculusGems(owner).find(item => gemKey(item) === key);
   if (!gem) throw Error("Choose a gem or crystal worth at least 100 gp.");
   if (!occupies(owner) || !map) throw Error("Place the artificer on the board first.");

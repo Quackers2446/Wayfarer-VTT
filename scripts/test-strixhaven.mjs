@@ -59,8 +59,11 @@ const sword={name:'Sword',bonus:5,damage:'1d8+3',type:'slashing',reach:5};
 {
   const kit=setup('phb|sacred flame',{caster:{spells:[barbs],slots:{},resources:{pactMagic:{slotLevel:2,current:1,maximum:1}}}});
   armReaction(kit.caster,silveryBarbsRef);
-  assert.equal(savingThrow(kit.targets[0],'wis',{battle:kit.battle,dc:12,map,
-    random:sequence([natural(20),natural(9)])}).kept,9);
+  const rerolled=savingThrow(kit.targets[0],'wis',{battle:kit.battle,dc:25,map,
+    random:sequence([natural(20),natural(1)])});
+  assert.equal(rerolled.kept,1,'the natural 20 triggers the reaction even below the DC');
+  assert.equal(rerolled.saved,false);
+  assert.ok(condition(kit.targets[0],'Off Balance'),'only the final kept face determines the fumble');
   assert.equal(kit.caster.resources.pactMagic.current,0);
 }
 
