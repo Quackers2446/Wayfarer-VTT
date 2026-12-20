@@ -3,8 +3,8 @@
 //  • Account-wide ("economy"): inventory, equipment slots, currency, XP. Every room the character joins sees the same
 //    values; whatever happens in one room is merged into the character record and the others.
 //  • Room-local ("vitals"): HP, temp HP, spell slots, class resources, conditions, death saves and
-//    the party's short/long-rest counter. They live on the room's actor and never leak into the
-//    record or into another room.
+//    the party's short/long-rest counter. They live on the room's actor. Linked expeditions
+//    explicitly transfer HP and death saves at the tavern. The account record stays separate.
 //
 // The economy merge is three-way. `actor.economyBase` is the last value room and record agreed on,
 // so deltas (gold spent here, loot found there) combine instead of one side overwriting the other.
@@ -276,8 +276,55 @@ export function applyRoomVitals(actor, {hp, tempHp, slots} = {}) {
   return actor;
 }
 
-/** Reset a character to its starting vitals for a room that has never seen it. */
-export function freshRoomVitals(actor) {
+function expeditionHealth(actor) {
+  return {
+    hp: Math.max(0, Math.min(actor.hp, (actor.maxHp ?? Infinity) - (actor.aid ?? 0))),
+    stable: actor.hp === 0 && Boolean(actor.stable),
+    successes: actor.hp === 0 ? actor.successes ?? 0 : 0,
+    failures: actor.hp === 0 ? actor.failures ?? 0 : 0,
+  };
+}
+
+function applyExpeditionHealth(actor, health) {
+  if (actor.dead) return;
+  Object.assign(actor, health, {hp: Math.min(health.hp, actor.maxHp ?? Infinity)});
+  if (actor.hp === 0) actor.prone = true;
+}
+
+const expeditionHealthKey = (actor, health = expeditionHealth(actor)) =>
+  JSON.stringify([health, actor.tavernHealthVisit ?? null]);
+
+/** Transfer injuries once for each saved expedition health state. Other returns can arrive after a rest. */
+export function recordTavernReturnHealth(hubActor, campaignActor, campaignId, revision) {
+  if (hubActor.dead || campaignActor.dead) return false;
+  const health = expeditionHealth(campaignActor), key = expeditionHealthKey(campaignActor, health);
+  const previous = hubActor.tavernHealthCheckpoint;
+  if (previous?.campaignId === campaignId) {
+    if (previous.revision > revision) return false;
+    if (previous.key === key) {
+      if (Number.isInteger(revision) && (!Number.isInteger(previous.revision) || previous.revision < revision)) previous.revision = revision;
+      return false;
+    }
+  }
+  applyExpeditionHealth(hubActor, health);
+  hubActor.tavernHealthCheckpoint = {campaignId, revision, key};
+  return true;
+}
+
+/** Bring tavern recovery to the same expedition, if its copy of the character has not taken new damage. */
+export function applyReturnedTavernHealth(campaignActor, hubActor, campaignId) {
+  const checkpoint = hubActor.tavernHealthCheckpoint;
+  if (hubActor.dead || campaignActor.dead || checkpoint?.campaignId !== campaignId || checkpoint.key !== expeditionHealthKey(campaignActor)) return false;
+  const health = expeditionHealth(hubActor);
+  if (checkpoint.key === expeditionHealthKey(campaignActor, health)) return false;
+  applyExpeditionHealth(campaignActor, health);
+  campaignActor.tavernHealthVisit = crypto.randomUUID();
+  return true;
+}
+
+/** Reset room-local resources for a fresh room, carrying injuries from the tavern when requested. */
+export function freshRoomVitals(actor, {preserveHealth = false} = {}) {
+  const health = preserveHealth ? expeditionHealth(actor) : null;
   if (actor.aid) { actor.maxHp -= actor.aid; delete actor.aid; }
   actor.hp = actor.maxHp;
   actor.tempHp = 0;
@@ -290,5 +337,8 @@ export function freshRoomVitals(actor) {
   delete actor.concentration;
   for (const slot of Object.values(actor.slots ?? {})) if (Number.isFinite(slot.maximum)) slot.current = slot.maximum;
   for (const pool of Object.values(actor.resources ?? {})) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
+  if (health) applyExpeditionHealth(actor, health);
+  delete actor.tavernHealthCheckpoint;
+  delete actor.tavernHealthVisit;
   return actor;
 }

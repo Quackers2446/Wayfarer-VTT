@@ -1,5 +1,5 @@
 import {readFile,readdir,writeFile} from 'node:fs/promises';
-import {monsterAttack,repeatedAttacks} from '../dist/encounters.mjs';
+import {monsterAttack,repeatedAttacks,monsterRechargeActions} from '../dist/encounters.mjs';
 import {adventureRestPolicies} from '../dist/rest-tables.mjs';
 const root=new URL('../../5etools-v2.41.2/data/',import.meta.url),maps={},policies={},monsters={};
 for(const file of await readdir(new URL('adventure/',root))){if(!/^adventure-.*\.json$/.test(file))continue;const data=JSON.parse(await readFile(new URL('adventure/'+file,root))),module=data.id??file.slice(10,-5),result=adventureRestPolicies(data,module);Object.assign(maps,result.maps);Object.assign(policies,result.policies);}
@@ -14,8 +14,12 @@ function resolve(m,depth=0){if(!m||depth>12)return null;const parent=m._copy?res
  }
  if(m._copy?._templates?.some(t=>t.name==='Reduced Threat')){result.hp.average=Math.floor(result.hp.average/2);if(['H','G'].includes(result.size?.[0]))result.size=['L'];for(const ability of ['str','dex','con','int','wis','cha'])(result.save??={})[ability]=String(Number(result.save?.[ability]??Math.floor((result[ability]-10)/2))-2);for(const field of ['action','trait'])if(result[field])result[field]=JSON.parse(JSON.stringify(result[field]).replace(/\{@(hit|dc) ([-+]?\d+)\}/g,(_,kind,n)=>'{@'+kind+' '+(Number(n)-2)+'}'));result.restXpMultiplier=.5;}
  return result;}
+// Dragon's Forge: who lives in a delve floor that no printed rest table calls on.
+const forge=['magma mephit','fire snake','azer','hell hound','helmed horror','red dragon wyrmling','black dragon wyrmling','young red dragon'].map(name=>name+'|mm');
+for(const id of forge)required.add(id);
 for(const id of required){const m=resolve(raw.get(id));if(!m?.hp?.average||!m.ac?.[0])continue;const keys=['name','source','size','hp','ac','speed','str','dex','con','int','wis','cha','save','cr','type','attachedItems','resist','immune','vulnerable','conditionImmune','senses','passive','tokenHref','hasToken','token','isNpc','restXpMultiplier'];const attacks=m.action?.flatMap(monsterAttack)??[];
- monsters[id]={...Object.fromEntries(keys.filter(k=>m[k]!=null).map(k=>[k,m[k]])),attacks,multiattack:repeatedAttacks(m.action,attacks),// Only the traits the combat engine reads. Regeneration needs its wording for the amount and what stops it.
+ const breath=forge.includes(id)?monsterRechargeActions(m.action):[];
+ monsters[id]={...Object.fromEntries(keys.filter(k=>m[k]!=null).map(k=>[k,m[k]])),...(breath.length&&{rechargeActions:breath}),attacks,multiattack:repeatedAttacks(m.action,attacks),// Only the traits the combat engine reads. Regeneration needs its wording for the amount and what stops it.
   trait:(m.trait??[]).filter(t=>/^(Pack Tactics|Nimble Escape|Magic Resistance|Undead Fortitude|Regeneration|Legendary Resistance.*)$/.test(t.name)).map(t=>t.name==='Regeneration'?{name:t.name,entries:t.entries}:{name:t.name})};}
 for(const policy of Object.values(policies))for(const row of policy.rows){
  if(row.none)row.text='No encounter.';

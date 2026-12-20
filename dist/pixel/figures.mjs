@@ -1,12 +1,14 @@
 // The game's creatures as standing sprites or raised art tokens. Nothing here decides anything: it shows the battle state.
-import {THREE,art,DOTS,CELL,FACES,scene,view,mesh,bones,redrawShadows,setDetail} from './scene.mjs';
+import {THREE,art,DOTS,CELL,FACES,scene,view,mesh,bones,redrawShadows,setDetail,footing,isPainted} from './scene.mjs';
 import {paintTokenFace} from '../monster-art.mjs';
-import {tokenSize} from '../actor-space.mjs';
+import {figureScale,tokenSize} from '../actor-space.mjs';
 import {defeatedCreature} from '../grid-view.mjs';
+import {altitudeOf} from '../elevation.mjs';
 import {stockPixelPalette,raisedPortrait} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
-import {gearFor,composeToken} from '../pixel-gear.mjs';
-import {monsterSprites,monsterTile,TILE,SPRAWLED} from './monster-tiles.mjs';
+import {gearFor,composeToken,paintSpectre} from '../pixel-gear.mjs';
+import {isSpectralSummon} from '../combat.mjs';
+import {HOVERING,isMonsterAtlasSprite,monsterSprites,monsterTile,SPRAWLED,TILE} from './monster-tiles.mjs';
 
 // The camera looks down, so figures are built taller to come out the right shape on screen.
 const uprightGeometry=new THREE.PlaneGeometry(1,1).translate(0,.5,0),UPRIGHT=1/Math.cos(THREE.MathUtils.degToRad(42));
@@ -18,9 +20,24 @@ const partyRing=flat(0x6fb4ff),foeRing=flat(0xe0503c),friendRing=flat(0xe8c06a),
 // Creatures that borrow another's sprite are told apart by colour; a loose sword hangs in the air.
 const TINTS=[[/shadow/i,[.1,.07,.22]],[/animated armor/i,[.16,.2,.3]],[/ghoul/i,[.75,.4,.38]]];
 export const figures=new Map();
+const SWING=[0,.2,0,-.2];
+// A Medium hero stands about this many squares tall. Smaller folk are held to their share of it,
+// however big their art was drawn; art already that small is left as it is.
+const MEDIUM_TALL=.85,inked=new Map();
+/** How many rows of dots a sprite's idle pose really covers. */
+function inkHeight(base){
+  if(!inked.has(base)){
+    const name=base+'_idle_anim_f0',{w,h}=art.size(name),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+    const c=canvas.getContext('2d',{willReadFrequently:true});art.tile(c,name,0,0);
+    const dots=c.getImageData(0,0,w,h).data,rows=[];
+    for(let i=3;i<dots.length;i+=4)if(dots[i]>128)rows.push(Math.floor(i/4/w));
+    inked.set(base,rows.length?rows.at(-1)-rows[0]+1:h);
+  }
+  return inked.get(base);
+}
 function create(id){
   const group=new THREE.Group(),body=new THREE.Group();
-  mesh(shadowGeometry,shadow,group,{cast:false,receive:false}).position.y=.015;
+  const blob=mesh(shadowGeometry,shadow,group,{cast:false,receive:false});blob.position.y=.015;
   const edge=mesh(thinRing,partyRing,group,{cast:false,receive:false});edge.position.y=.02;
   const canvas=document.createElement('canvas');canvas.width=canvas.height=16;
   const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
@@ -32,7 +49,7 @@ function create(id){
   const ghost=mesh(uprightGeometry,hidden,body,{cast:false,receive:false});ghost.renderOrder=5;
   const ring=mesh(wideRing,selectedRing,group,{cast:false,receive:false});ring.position.y=.025;ring.visible=false;
   group.add(body);scene.add(group);card.userData.id=id;
-  return {id,group,body,card,ghost,edge,canvas,texture,material,hidden,ring,painted:'',fall:0,hurt:0,hp:null,crumbled:null,walk:0};
+  return {id,group,body,blob,card,ghost,edge,canvas,texture,material,hidden,ring,painted:'',fall:0,hurt:0,hp:null,crumbled:null,walk:0};
 }
 // A thick round token bearing the creature's own art: what monsters stand as, and heroes without a custom look.
 const THICK=.16,RIMS={party:0x3d6f9f,hostile:0x8f3a2e,neutral:0x9a7a42};
@@ -44,6 +61,8 @@ const TILT=THREE.MathUtils.degToRad(90-42),REST=RADIUS*Math.sin(TILT);
 const monster=actor=>actor.side!=='party'?!actor.hubId&&!actor.hubPatron:Boolean(actor.summoner||actor.wildShape);
 function tokenArt(actor,picture){
   if(monster(actor))return picture??null;
+  // A patron nobody has drawn is a raised token, not one more copy of the same stock figure.
+  if((actor.hubPatron||actor.hubId)&&!art.person(actor))return picture??{path:'initial:'+actor.name};
   if(actor.side!=='party'||actor.hubId||actor.hubPatron||!raisedPortrait(actor))return null;
   return picture??{path:'initial:'+actor.name};
 }
@@ -78,34 +97,53 @@ function setToken(figure,picture){
   redrawShadows();
 }
 
+/** A summoned weapon has nobody holding it: it hangs in the air, swinging, for as long as it lasts. */
+function animateSpectre(figure,t){
+  const angle=Math.round((.45+Math.sin(t*2.2)*.35)*12)/12,name=figure.spectre+':'+angle;
+  figure.drawn=true;figure.fine=false;figure.flat=false;
+  if(name===figure.painted)return;
+  figure.painted=name;
+  paintSpectre(figure.canvas,figure.spectre,angle);
+  figure.texture.needsUpdate=true;
+  // Larger than a carried weapon: it is a thing of its own.
+  for(const sheet of [figure.card,figure.ghost]){
+    sheet.scale.set(figure.canvas.width/DOTS*1.2,figure.canvas.height/DOTS*1.2*UPRIGHT,1);
+    sheet.rotation.x=0;sheet.position.set(0,0,0);
+  }
+}
 /** Show this frame of the figure's animation. */
 function animate(figure,t){
+  if(figure.spectre)return animateSpectre(figure,t);
   const base=figure.tile??art.spriteFor(figure.actor), palette=figure.actor.wildShape?undefined:figure.actor.pixelPalette;
   // A player's drawing has its own swing; it shows while the token lunges.
   const strike=figure.striking&&!figure.down&&art.isDrawing(base);
   figure.drawn=art.isDrawing(base);
+  figure.fine=art.isFine(base);
   const name=strike?base+'_hit_anim_f0':art.frame(base,figure.walk>0,figure.down?0:t+figure.id.length*.37);
   const paletteKey=base+':'+(palette?.main??'')+':'+(palette?.accent??'');
   // Weapons are in hand in a fight and put away otherwise; the fallen drop them out of sight.
-  const gear=figure.down?null:figure.gear, inHand=Boolean(state?.battle.round);
+  const gear=figure.down?null:figure.gear, inHand=Boolean(state?.battle.round||state?.options.armed);
   const carried=gear?JSON.stringify(gear)+inHand+Boolean(figure.striking):'';
-  if(name===figure.painted&&paletteKey===figure.paletteKey&&carried===figure.carried)return;
+  const share=figureScale(figure.actor);
+  if(name===figure.painted&&paletteKey===figure.paletteKey&&carried===figure.carried&&share===figure.share)return;
   if(paletteKey!==figure.paletteKey){
     figure.paletteKey=paletteKey;
     figure.look=art.person(figure.actor)??stockPixelPalette(base,palette);
   }
-  figure.painted=name;figure.carried=carried;
+  figure.painted=name;figure.carried=carried;figure.share=share;
   const {w,h}=art.size(name);
   const sprite=figure.sprite??=document.createElement('canvas');sprite.width=w;sprite.height=h;
   const s=sprite.getContext('2d',{willReadFrequently:true});art.tile(s,name,0,0);
   if(figure.look)art.dress(s,figure.look,w,h);
   const {width,height}=figure.canvas;
-  composeToken(figure.canvas,sprite,gear,art.anchorsFor(base,name),{inHand,attacking:figure.striking});
+  // Carried things dip with the body, and swing with the stride.
+  const sway=name.includes('_run_anim_f')?SWING[name.at(-1)%4]:0;
+  composeToken(figure.canvas,sprite,gear,art.anchorsFor(base,name),{inHand,attacking:figure.striking,bob:gear?art.bob(base,name):0,sway});
   if(figure.canvas.width!==width||figure.canvas.height!==height)figure.texture.dispose();
   figure.texture.needsUpdate=true;
   // Drawings are bigger pictures than the tileset's: a whole one spans a square, so small folk stay small.
-  const unit=figure.tile?TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
-  const scale=base==='meelit' ? .78 : 1;
+  const unit=isMonsterAtlasSprite(base)?TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
+  const scale=share<1?Math.min(1,MEDIUM_TALL*share*unit/inkHeight(base)):1;
   const wide=figure.canvas.width/unit*scale,tall=figure.canvas.height/unit*scale;
   figure.flat=SPRAWLED.has(base);
   for(const sheet of [figure.card,figure.ghost]){
@@ -132,25 +170,31 @@ export function syncFigures(next){
     if(actor.carriedBy||!Number.isFinite(actor.x)||shown&&!shown.has(actor.id))continue;
     present.add(actor.id);
     let figure=figures.get(actor.id);
-    if(!figure){figure=create(actor.id);figures.set(actor.id,figure);redrawShadows();}
+    if(!figure){
+      figure=create(actor.id);figures.set(actor.id,figure);redrawShadows();
+      // Coming into view already down, it is found lying there: the fall is for those seen to drop.
+      figure.fall=actor.hp<=0||actor.dead?1:0;
+    }
     figure.actor=actor;
-    const tile=monsterSprites()?monsterTile(actor):null;
+    figure.spectre=isSpectralSummon(actor)?(/sword/i.test(actor.summonSpell??'')?'greatsword':'maul'):null;
+    const tile=!figure.spectre&&monsterSprites()?monsterTile(actor):null;
     figure.tile=tile&&art.availableSprite(tile)?tile:null;
-    figure.gear=figure.tile?null:gearFor(actor);
+    figure.gear=figure.tile||figure.spectre?null:gearFor(actor);
     const kind=String(actor.statName??actor.name);
     figure.tint=!figure.tile&&TINTS.find(([pattern])=>pattern.test(kind))?.[1]||[1,1,1];
-    figure.lift=/flying sword/i.test(kind)?.4:0;figure.down=actor.hp<=0||actor.dead;figure.defeated=defeatedCreature(actor);
+    figure.lift=figure.spectre?.35:/flying sword/i.test(kind)?.4:HOVERING.has(figure.tile)?.26:0;
+    figure.down=actor.hp<=0||actor.dead;figure.defeated=defeatedCreature(actor);
     figure.edge.material=actor.side==='party'?partyRing:actor.side==='neutral'?friendRing:foeRing;
     if(figure.hp!==null&&actor.hp<figure.hp)figure.hurt=1;
     figure.hp=actor.hp;
-    setToken(figure,figure.tile?null:tokenArt(actor,options.tokenImages?.get(actor.id)));
+    setToken(figure,figure.tile||figure.spectre?null:tokenArt(actor,options.tokenImages?.get(actor.id)));
     if(!figure.painted)animate(figure,0);
     const ring=options.selected===actor.id?selectedRing:options.target===actor.id?targetRing:options.hovered===actor.id?hoverRing:null;
     figure.ring.visible=Boolean(ring);if(ring)figure.ring.material=ring;
   }
   for(const figure of [...figures.values()])if(!present.has(figure.id))remove(figure);
-  // Token art, drawings and monster sprites have finer dots than the board; four render dots to one of its own fit them.
-  setDetail([...figures.values()].some(figure=>figure.drawn||figure.tile||figure.token?.group.visible)?4:1);
+  // Token art, drawings, the party's sprites and monster sprites have finer dots than the board; four render dots to one of its own fit them.
+  setDetail([...figures.values()].some(figure=>figure.fine||figure.tile||figure.token?.group.visible)?4:1);
 }
 /** Where a creature stands right now, part way through a step or a lunge. */
 function standing(actor){
@@ -166,7 +210,8 @@ export function moveFigures(dt,t){
     const at=standing(figure.actor),{position}=figure.group;
     // A token between squares is mid-step, so give it a little hop.
     const part=value=>Math.abs(value-Math.round(value-.5)-.5);
-    const hop=Math.sin(Math.min(1,Math.max(part(at.x-at.span/2+.5),part(at.z-at.span/2+.5)))*Math.PI)*.16;
+    // A live fight moves freely, so there are no steps to hop between.
+    const hop=state.options.free?0:Math.sin(Math.min(1,Math.max(part(at.x-at.span/2+.5),part(at.z-at.span/2+.5)))*Math.PI)*.16;
     const stepping=Math.abs(position.x-at.x)>1e-4||Math.abs(position.z-at.z)>1e-4;
     if(stepping){
       redrawShadows();
@@ -178,16 +223,20 @@ export function moveFigures(dt,t){
     figure.striking=Boolean(state.options.boardEffects?.striking?.(figure.actor.id));
     const token=figure.token?.group.visible?figure.token:null;
     if(!token)animate(figure,t);
-    position.set(at.x,hop,at.z);
+    // The spell's own looping clip stands in for the drawn weapon once it is playing.
+    if(figure.spectre)figure.material.visible=figure.hidden.visible=!state.options.hasSummonAnimation?.(figure.actor.id);
+    // Anyone flying, levitating or up on something is drawn that much off the floor.
+    position.set(at.x,hop+footing(at.x,at.z)+Math.min(1.4,Math.max(0,altitudeOf(figure.actor))/15),at.z);
     figure.body.position.y=figure.down||token?0:figure.lift&&figure.lift+Math.sin(t*3+figure.id.length)*.08;
     figure.group.scale.setScalar(at.span);
+    const share=figureScale(figure.actor);figure.blob.scale.setScalar(share);
     figure.body.rotation.y=view.azimuth;
     const fallen=figure.down?1:0;
     if(figure.fall!==fallen){figure.fall=THREE.MathUtils.clamp(figure.fall+Math.sign(fallen-figure.fall)*dt*1.8,0,1);redrawShadows();}
     figure.hurt=Math.max(0,figure.hurt-dt*2.5);
     const [red,green,blue]=figure.tint;
     // The board's exposure bleaches fine colours, and a drawing's colours were chosen dot by dot.
-    const shade=figure.drawn?.4:1;
+    const shade=figure.drawn&&!isPainted()?.4:1;
     // Something already flat can't topple, so the dead just go dark.
     const dim=shade*(figure.flat?1-figure.fall*.6:1);
     figure.material.color.setRGB(red*dim,green*dim*(1-figure.hurt),blue*dim*(1-figure.hurt));
@@ -195,7 +244,7 @@ export function moveFigures(dt,t){
     if(token){
       const lit=1-figure.fall*.6,up=1-figure.fall;
       token.face.color.setRGB(lit,lit*(1-figure.hurt),lit*(1-figure.hurt));
-      token.group.rotation.x=TILT*up;token.group.position.y=REST*up;
+      token.group.rotation.x=TILT*up;token.group.scale.setScalar(share);token.group.position.y=REST*share*up;
     }
     figure.body.rotation.z=(token||figure.flat?0:figure.fall*figure.fall*1.45)+Math.sin(t*50)*(token?.05:.12)*figure.hurt;
     // The restless dead fall apart instead of lying there.

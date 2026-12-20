@@ -104,7 +104,7 @@ function closeEnough(battle, map, actor, target) {
 
 export const hasTavernConversation = place => Object.hasOwn(contacts,place);
 
-// Supplies are account-wide goods. HP is room-local, so a tavern treatment never follows a hero into an expedition.
+// Supplies are account-wide goods. The linked expedition has a separate checkpoint for returning HP.
 const tavernSupplies = ["currency","items","potions"];
 const legacyTavernSupplies = [...tavernSupplies,"hp"];
 export async function tavernSupplyFingerprint(actor, fields = tavernSupplies) {
@@ -340,6 +340,7 @@ function delveBoard(battle,actor,scope) {
   const pitch = {
     keep:"The Count’s Keep has one floor, with its lord guarding the final chest. ",
     underdark:"The Underdark: one floor of caverns, black but for the fungus. A torch shows you the way and shows them where you are. Chasms, webs, and spores that burst underfoot. ",
+    forge:"Dragon’s Forge: one floor of dwarf-cut halls. Channels of lava, vents that spit fire, and a dragon asleep on a chest you can rob if you are quiet enough. ",
   }[theme];
   let text = pitch
     + "Difficulty: " + difficulty.name + (step ? " (" + signed(step) + ")" : "") + ", built for a party of level "

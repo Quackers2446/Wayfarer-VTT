@@ -14,11 +14,12 @@ import {regionCells} from '../dist/encounters.mjs';
 import {commitRoomState,roomBattle,travelRoom} from '../dist/room-state.mjs';
 import {searchRegion,takeLoot} from '../dist/world-interactions.mjs';
 import {dropItems} from '../dist/item-exchange.mjs';
-import {sceneLightReader} from '../dist/adventure-lighting.mjs';
+import {looseLights,sceneLightReader} from '../dist/adventure-lighting.mjs';
 import {projectEnvironmentZones} from '../dist/custom-spells.mjs';
 import {raiseAlarm} from '../dist/enemy-ai-roles.mjs';
 import {takeDungeonRest} from '../dist/dungeon-rests.mjs';
 import {sceneRestStatus} from '../dist/rest-manager.mjs';
+import {authoredFloor,pixelMapSpace} from '../dist/pixel/authored-floor.mjs';
 
 const spell=(name,level)=>({name,key:name.toLowerCase(),level,reference:'phb|'+name.toLowerCase(),
   edition:'2014',timing:'action',prepared:true});
@@ -27,6 +28,29 @@ const scout=(x,y,extra={})=>makeActor({id:'scout',name:'Scout',side:'party',part
 const scene=actor=>({...newBattle(),actors:[actor]});
 const use=(battle,actor,id,m=map,random=()=>.91)=>runAdventureHooks('use',battle,m,{actor,action:'wdmm:'+id,random})[0];
 
+test('The 2.5D view uses the same Level 1 floor cells and calibrated map coordinates',()=>{
+  const floor=authoredFloor(map);
+  assert.equal(authoredFloor({...map}),floor,'the renderer can reuse the same floor between updates');
+  for(let y=0;y<map.rows;y++)for(let x=0;x<map.cols;x++){
+    const open=mapFloor(map,x,y);
+    assert.equal(floor.grid[y][x]!== '#',open);
+    assert.equal(floor.area[y][x]>=0,open);
+  }
+  const aligned={...map,offsetX:-18,offsetY:5,cellWidth:14,cellHeight:12};
+  const space=pixelMapSpace(aligned);
+  const point={x:48.55,y:147.35};
+  assert.ok(Math.abs(space.column(space.x(point.x))-point.x)<1e-9);
+  assert.ok(Math.abs(space.row(space.y(point.y))-point.y)<1e-9);
+  assert.notEqual(space.width,space.height);
+  assert.equal(map.pixel,undefined,'the shared adventure map keeps its original format');
+});
+
+test('Lit spells and put-down torches are listed for the 2.5D view to glow, apart from the map\'s own lights',()=>{
+  const actor=scout(57,107,{spellLights:[{bright:20,dim:40,color:'#7fb8ff',expires:100}]});
+  const battle={...scene(actor),markers:[{id:'light:test',x:53,y:107,light:{bright:20,dim:40,expires:100}}]};
+  assert.deepEqual(looseLights(battle,map).map(light=>[light.holder??null,light.x,light.y]),[['scout',57,107],[null,53,107]]);
+  assert.deepEqual(looseLights(scene(scout(57,107)),map),[]);
+});
 test('Every printed room is reachable from the winch with its doors open',()=>{
   const battle={...newBattle(),wallData:{...map.wallData,doors:map.wallData.doors.map(door=>({...door,state:'open'}))}};
   for (const prop of adventurePropsFor(map,battle.wallData).filter(prop=>prop.kind==='secretDoor')) {

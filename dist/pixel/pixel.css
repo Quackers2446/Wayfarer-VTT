@@ -10,9 +10,11 @@
 .crypt-plate b{position:relative;min-width:46px;padding:0 5px;border:1px solid #bca677;border-radius:7px;background:#100f12ee;font-size:10px;text-align:center;overflow:hidden;isolation:isolate}
 .crypt-plate b::before{content:'';position:absolute;inset:0 auto 0 0;width:var(--full);background:var(--tone);z-index:-1}
 .crypt-plate i{font-style:normal;font-size:10px;color:#d7f3ff}
+.crypt-plate i.asleep{margin-top:1px;padding:0 6px;border:1px solid #a99be0;border-radius:7px;background:#1d1830ee;font-size:11px;color:#e2d8ff}
 .crypt-chip{padding:3px 9px;border:1px solid #d3e4ce55;border-radius:999px;background:#14221ef2;font-size:13px;font-weight:600;box-shadow:0 2px 8px #000a}
 .crypt-labels>.crypt-chip{z-index:1}
 .crypt-labels.far .crypt-plate span,.crypt-labels.far .crypt-plate i{display:none}
+.crypt-labels.far .crypt-plate i.asleep{display:block}
 .crypt-labels.far .crypt-plate b{min-width:26px;height:5px;padding:0;border-radius:3px;font-size:0}
 .board-frame.iso-pixel #play-grid canvas{image-rendering:pixelated}
 /* People to talk to: a name, always. */

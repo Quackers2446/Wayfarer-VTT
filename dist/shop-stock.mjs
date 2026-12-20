@@ -37,11 +37,12 @@ export const shopOffers = [
 // What can be cut from a monster or picked out of the wreckage, and what it fetches, in copper.
 // Nobody stocks these, so they can only be sold.
 export const monsterParts = [
-  ['Spider eye',30],['Spider silk',200],['Old bone',10],['Ghoul claw',200],['Shadow residue',300],['Enchanted steel',200],
-  ['Grave wrappings',150],['Wight signet',1000],['Vampire fang',2500],['Troglodyte gland',100],['Kuo-toa scale',60],
-  ['Drow house badge',300],['Myconid spores',150],['Darkmantle hide',400],['Quaggoth pelt',500],['Duergar steel',500],
-  ['Grick beak',1000],['Mouther eye',200],['Grell beak',1500],['Hook horror claw',1200],['Umber hulk mandible',3000],
-  ['Drider venom sac',5000],['Glowcap',20],['Underdark crystal',150],
+  ['Spider eye',15],['Spider silk',100],['Old bone',5],['Ghoul claw',100],['Shadow residue',150],['Enchanted steel',100],
+  ['Grave wrappings',75],['Wight signet',500],['Vampire fang',1250],['Troglodyte gland',50],['Kuo-toa scale',30],
+  ['Drow house badge',150],['Myconid spores',75],['Darkmantle hide',200],['Quaggoth pelt',250],['Duergar steel',250],
+  ['Grick beak',500],['Mouther eye',100],['Grell beak',750],['Hook horror claw',600],['Umber hulk mandible',1500],
+  ['Drider venom sac',2500],['Glowcap',10],['Underdark crystal',75],
+  ['Iron ingot',50],['Ember gland',100],['Azer brass',250],['Salamander scale',600],['Dragon scale',750],
 ].map(([name,sell]) => ({id:name.toLowerCase()+'|wayfarer',category:'Monster parts',buy:0,sell,
   item:{name,reference:name.toLowerCase()+'|wayfarer',weight:.5,valueCp:sell,part:true}}));
 shopOffers.push(...monsterParts);

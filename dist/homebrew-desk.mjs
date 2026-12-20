@@ -5,15 +5,29 @@ import {icon} from './icons.mjs';
 import {damageTypes} from './spell-rule-schema.mjs';
 import {
   homebrewSizes, homebrewCreatureTypes, homebrewItemKinds, homebrewRests,
-  blankMonster, blankItem, blankFeature, homebrewId,
-  monsterProblems, itemProblems, featureProblems,
+  blankMonster, blankItem, blankFeature, blankSpecies, homebrewId,
+  monsterProblems, itemProblems, featureProblems, speciesProblems,
   monsterStatBlock, itemToSheetEntry, itemToAttack, featureToSheetEntry,
-} from './homebrew-schema.mjs';
+} from './homebrew-schema.mjs?v=species-library';
 import {
-  loadHomebrew, listHomebrew, saveHomebrewMonster, saveHomebrewItem, saveHomebrewFeature,
+  loadHomebrew, listHomebrew, saveHomebrewMonster, saveHomebrewItem, saveHomebrewFeature, saveHomebrewSpecies,
   removeHomebrew, importHomebrewPack, exportHomebrewPack,isWeaponPreset,
-} from './homebrew-store.mjs';
+} from './homebrew-store.mjs?v=species-library';
 import {loadSpellRules} from './spell-rule-store.mjs';
+import {editSpeciesRows, readSpeciesForm, speciesForm, speciesSizes} from './homebrew-species-editor.mjs';
+
+const draftFactories = {monsters:blankMonster, items:blankItem, features:blankFeature, species:blankSpecies};
+const entryTypes = {monsters:'monster', items:'item', features:'feature', species:'species'};
+
+function downloadJSON(value, name) {
+  const blob = new Blob([JSON.stringify(value, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 const option = (value, label, selected) =>
   `<option value="${escape(value)}"${selected ? ' selected' : ''}>${escape(label)}</option>`;
@@ -49,9 +63,7 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
 
   function ensureDraft() {
     if (draft) return draft;
-    if (tab === 'monsters') draft = blankMonster();
-    else if (tab === 'items') draft = blankItem();
-    else draft = blankFeature();
+    draft = draftFactories[tab]?.();
     selectedId = null;
     return draft;
   }
@@ -66,12 +78,13 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
 
   function createNew() {
     selectedId = null;
-    draft = tab === 'monsters' ? blankMonster() : tab === 'items' ? blankItem() : blankFeature();
+    draft = draftFactories[tab]();
     render();
     host.querySelector('[name=name]')?.focus();
   }
 
   function readForm(form) {
+    if (tab === 'species') return readSpeciesForm(form);
     const data = new FormData(form);
     if (tab === 'monsters') {
       const name = String(data.get('name') || '').trim();
@@ -311,8 +324,8 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
 
   function listPanel() {
     const entries = listHomebrew(tab).filter((entry) =>
-      !query || (entry.name + ' ' + (entry.note ?? '') + ' ' + (entry.className ?? '')+' '+(entry.baseWeapon ?? '')).toLowerCase().includes(query.toLowerCase()));
-    const kind = tab === 'monsters' ? 'monster' : tab.slice(0, -1);
+      !query || [entry.name, entry.note, entry.className, entry.baseWeapon, tab === 'species' && entry.aliases?.join(' ')].filter(Boolean).join(' ').toLowerCase().includes(query.toLowerCase()));
+    const kind = entryTypes[tab];
     return `<div class="homebrew-workspace-tools">
       <label class="search-field homebrew-search-field">${icon('search', 16)}<span class="sr-only">Search homebrew</span>
         <input type="search" class="homebrew-search" value="${escape(query)}" placeholder="Search ${escape(tab)}…"></label>
@@ -322,7 +335,8 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
       <div class="homebrew-entry-list">${entries.map((entry) => `<button type="button" data-homebrew-select="${escape(entry.id)}" aria-pressed="${selectedId === entry.id}">
         <strong>${escape(entry.name)}</strong>
         <span>${tab === 'monsters' ? escape(entry.creatureType) + ' · AC ' + entry.ac
-          : tab === 'items' ? escape(entry.kind) : escape(entry.className || 'Feature')}</span>
+          : tab === 'items' ? escape(entry.kind) : tab === 'species' ? escape(speciesSizes[entry.size]) + ' · ' + entry.speed + ' ft'
+          : escape(entry.className || 'Feature')}</span>
       </button>`).join('') || '<p class="homebrew-empty">No matching entries.</p>'}</div>
     </aside>`;
   }
@@ -334,16 +348,16 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
       <header class="homebrew-heading">
         <div>
           <h1>Homebrew</h1>
-          <p>Add custom creatures, items, features, and spell rules the table can use without waiting on the published archive.</p>
+          <p>Create and share custom species, creatures, items, features and spell rules.</p>
         </div>
         <div class="homebrew-actions">
           <button type="button" class="button outline small" data-homebrew-action="export">${icon('upload', 14)} Export pack</button>
-          <button type="button" class="button outline small" data-homebrew-action="import">${icon('file', 14)} Import pack</button>
+          <button type="button" class="button outline small" data-homebrew-action="import">${icon('file', 14)} Import JSON</button>
           <input type="file" accept="application/json,.json" class="homebrew-import" hidden>
         </div>
       </header>
       <div class="library-tabs" aria-label="Homebrew kind">
-        ${[['monsters', 'Creatures', pack.monsters], ['items', 'Items', pack.items], ['features', 'Features', pack.features], ['spells', 'Spells', null]].map(([id, label, group]) =>
+        ${[['monsters', 'Creatures', pack.monsters], ['species', 'Species', pack.species], ['items', 'Items', pack.items], ['features', 'Features', pack.features], ['spells', 'Spells', null]].map(([id, label, group]) =>
           `<button type="button" data-homebrew-tab="${id}" aria-pressed="${tab === id}">${escape(label)}${group ? `<span>${Object.keys(group).length}</span>` : ''}</button>`).join('')}
       </div>
       ${tab === 'spells' ? spellsPanel() : `<div class="homebrew-workspace">
@@ -351,11 +365,11 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         <div class="homebrew-editor">
           <header class="homebrew-selected"><div><h2>${escape(draft.name || 'Untitled')}</h2>
             <p>${selectedId ? 'Editing saved homebrew' : 'New draft · save to keep it in this browser'}</p></div></header>
-          ${tab === 'monsters' ? monsterForm(draft) : tab === 'items' ? itemForm(draft) : featureForm(draft)}
+          ${{monsters:monsterForm, items:itemForm, features:featureForm, species:speciesForm}[tab](draft,selectedId)}
         </div>
       </div>`}
       <p class="homebrew-status" role="status">${escape(statusText)}</p>
-      <p class="homebrew-hint">Homebrew packs stay in this browser (export/import to share). Homebrew <em>spells</em> sync with your account through the Spell library. Items and features copied onto a character sheet travel with that sheet.</p>
+      <p class="homebrew-hint">Import a Wayfarer pack or a single species JSON file. Species assigned to a character travel with the sheet. Export your library to share it.</p>
     </section>`;
   }
 
@@ -380,18 +394,21 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
       return;
     }
     const action = event.target.closest('[data-homebrew-action]')?.dataset.homebrewAction;
-    if (!action) return;
+    const speciesAction = event.target.closest('[data-species-action]');
+    if (!action && !speciesAction) return;
     try {
-      if (action === 'new') createNew();
+      if (speciesAction) editSpeciesRows(speciesAction);
+      else if (action === 'new') createNew();
       else if (action === 'export') {
-        const blob = new Blob([JSON.stringify(exportHomebrewPack(), null, 2)], {type: 'application/json'});
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = 'wayfarer-homebrew.json';
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        downloadJSON(exportHomebrewPack(), 'wayfarer-homebrew.json');
         setStatus('Homebrew pack exported.');
+        host.querySelector('.homebrew-status').textContent = statusText;
+      } else if (action === 'export-species') {
+        const entry = readForm(host.querySelector('[data-homebrew-form]'));
+        const problems = speciesProblems(entry);
+        if (problems.length) throw Error(problems.join(' '));
+        downloadJSON(entry, (entry.id.slice(3).replaceAll(' ', '-') || 'species') + '.json');
+        setStatus('Species exported.');
         host.querySelector('.homebrew-status').textContent = statusText;
       } else if (action === 'import') host.querySelector('.homebrew-import')?.click();
       else if (action === 'delete') {
@@ -438,6 +455,7 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         monsterStatBlock(entry);
         saveHomebrewMonster(entry);
       } else if (tab === 'items') saveHomebrewItem(entry);
+      else if (tab === 'species') saveHomebrewSpecies(entry, selectedId);
       else saveHomebrewFeature(entry);
       selectedId = entry.id;
       draft = structuredClone(entry);
@@ -455,11 +473,20 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         try {
           const file = event.target.files?.[0];
           if (!file || file.size > 1_500_000) throw Error('Choose a homebrew JSON pack up to 1.5 MB.');
-          importHomebrewPack(JSON.parse(await file.text()));
+          const data = JSON.parse(await file.text());
+          const pack = importHomebrewPack(data);
           selectedId = null;
           draft = null;
-          setStatus('Homebrew pack imported.');
-          render();
+          const speciesId = data.version == null ? homebrewId(data.name) : Object.keys(data.species ?? {})[0];
+          if (speciesId && Object.hasOwn(pack.species,speciesId)) {
+            tab = 'species';
+            query = '';
+            setStatus(data.version == null ? 'Species imported.' : 'Homebrew pack imported.');
+            choose(speciesId);
+          } else {
+            setStatus('Homebrew pack imported.');
+            render();
+          }
         } catch (error) {
           setStatus(error.message);
           host.querySelector('.homebrew-status').textContent = statusText;

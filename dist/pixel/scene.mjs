@@ -3,13 +3,18 @@ import * as THREE from './vendor/three.module.js';
 import {mergeGeometries} from './vendor/BufferGeometryUtils.js';
 import * as art from './art.mjs';
 import {BREAKABLE} from '../delve-objects.mjs';
+import {forgetWalls,growth,roughWalls,terrainMaterials} from './terrain.mjs';
+import {buildDiorama,inside,LOW as PAINTED_LOW,PARTITION,PLAN_HEIGHT,PLAN_WIDTH,TALL} from './diorama.mjs';
+import {fitFloor} from './authored-floor.mjs';
 
 export {THREE,art};
 /** Rendered pixels to one square; a 16-wide sprite is two thirds of a square. */
 export const DOTS=24,CELL=64;
 /** The layer for art that skips the pixel finish: the faces of raised tokens. */
 export const FACES=1;
-const WALL=1.75,LOW=.32,ELEVATION=THREE.MathUtils.degToRad(42),POOL=14,SHADOWED=2;
+const WALL=1.75,LOW=.32,
+  /** A wall in front of floor that is only remembered: solid, but still low enough to see the room's shape. */
+  MID=WALL*.75,ELEVATION=THREE.MathUtils.degToRad(42),POOL=20,SHADOWED=2;
 let seed=11;
 const rand=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const between=(a,b)=>a+(b-a)*rand();
@@ -37,9 +42,10 @@ export function placeCamera(){
   camera.lookAt(view.target);
   camera.updateMatrixWorld();
   // Move the camera a whole rendered pixel at a time, so edges do not crawl while panning.
+  const grain=floor?.painted?256:DOTS;
   for(const column of [0,1]){
     const axis=new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,column),along=view.target.dot(axis);
-    camera.position.addScaledVector(axis,Math.round(along*DOTS)/DOTS-along);
+    camera.position.addScaledVector(axis,Math.round(along*grain)/grain-along);
   }
   camera.updateMatrixWorld();
 }
@@ -54,18 +60,22 @@ export function panBy(dx,dy){
 
 const small=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(1,1)});
 const finish=new THREE.ShaderMaterial({
-  uniforms:{image:{value:small.texture},depth:{value:small.depthTexture},step:{value:new THREE.Vector2()}},
+  uniforms:{image:{value:small.texture},depth:{value:small.depthTexture},step:{value:new THREE.Vector2()},natural:{value:0}},
   vertexShader:'varying vec2 at;void main(){at=uv;gl_Position=vec4(position.xy,0.,1.);}',
   depthFunc:THREE.AlwaysDepth,
-  fragmentShader:`uniform sampler2D image,depth;uniform vec2 step;varying vec2 at;
+  fragmentShader:`uniform sampler2D image,depth;uniform vec2 step;uniform float natural;varying vec2 at;
     void main(){
       float here=texture2D(depth,at).x,behind=0.;
       gl_FragDepth=here;
       behind=max(behind,texture2D(depth,at+vec2(step.x,0.)).x-here);behind=max(behind,texture2D(depth,at-vec2(step.x,0.)).x-here);
       behind=max(behind,texture2D(depth,at+vec2(0.,step.y)).x-here);behind=max(behind,texture2D(depth,at-vec2(0.,step.y)).x-here);
-      gl_FragColor=vec4(texture2D(image,at).rgb*(behind>.0011?.42:1.),1.);
-      #include <tonemapping_fragment>
+      gl_FragColor=vec4(texture2D(image,at).rgb*(behind>mix(.0011,.00055,natural)?mix(.42,.46,natural):1.),1.);
+      // A painting already has the colours it should have: no film curve, no banding.
+      if(natural<.5){
+        #include <tonemapping_fragment>
+      }
       #include <colorspace_fragment>
+      if(natural>.5)return;
       vec2 cell=mod(floor(gl_FragCoord.xy),2.);
       float dither=(cell.x*2.+cell.y*3.-cell.x*cell.y*4.)/4.-.375;
       gl_FragColor.rgb=floor(gl_FragColor.rgb*20.+.5+dither*.45)/20.;
@@ -76,17 +86,19 @@ screenScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2),finish));
 let ratio=0,detail=1;
 /** Render finer while something on the board, such as a token's art, needs more than the pixel grid. */
 export function setDetail(next){if(next!==detail){detail=next;ratio=0;}}
+/** Render dots to one of the board's; a painting is drawn as finely as the screen allows. */
+const fineness=()=>floor?.painted?Math.max(detail,8):detail;
 function matchDots(){
-  const next=Math.min(1,detail*DOTS/pixelsPerUnit());
+  const next=Math.min(1,fineness()*DOTS/pixelsPerUnit());
   renderer.setPixelRatio(next);renderer.setSize(view.width,view.height,false);
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   small.setSize(size.x,size.y);// Outlines stay one art pixel wide however fine the render.
-  const dot=Math.max(1,next*pixelsPerUnit()/DOTS);
+  const dot=floor?.painted?1:Math.max(1,next*pixelsPerUnit()/DOTS);
   finish.uniforms.step.value.set(dot/size.x,dot/size.y);ratio=next;
 }
 export function resize(width,height){view.width=Math.max(1,width);view.height=Math.max(1,height);matchDots();}
 function draw(){
-  if(Math.abs(Math.min(1,detail*DOTS/pixelsPerUnit())-ratio)>1e-4)matchDots();
+  if(Math.abs(Math.min(1,fineness()*DOTS/pixelsPerUnit())-ratio)>1e-4)matchDots();
   renderer.setRenderTarget(small);renderer.render(scene,camera);
   renderer.setRenderTarget(null);renderer.render(screenScene,flat);
   // Token faces go on top, tested against the board's depth so walls and furniture still hide them.
@@ -101,7 +113,7 @@ const moon=new THREE.DirectionalLight(0x93a6da,1.1);
 moon.position.set(-8,20,6);
 scene.add(sky,moon);
 // Cold stone underground; a warm room upstairs.
-const DAYLIGHT={keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9]};
+const DAYLIGHT={painted:[0xfff4e4,0xb89878,2.7,0xffe8c8,.8],authored:[0xb4bfe4,0x6a5442,3.3,0xd2d8f0,1.6],keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],forge:[0x8c8290,0x7a3416,1.6,0xd0a08a,.9],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9]};
 /** Everything belonging to the floor on show, so the next one can take its place. */
 const world=new THREE.Group();
 scene.add(world);
@@ -155,12 +167,36 @@ function materials(style){
     cap:stone(rock('#68636f','#827c8a','#48434f'),32,1.4),
     carved:stone(rock('#756e6b','#938b86','#4f4947',16),16,1.4),
   };
+  if(style==='forge')return {...made,
+    // Cut black basalt, lit from below.
+    floor:stone(slabs('#4a4248','#5d535a','#241e22'),16,3,{color:0xf2e8e4,vertexColors:true}),
+    wall:stone(rock('#41363a','#56474a','#261e22'),32,1.3),
+    cap:stone(rock('#574a4c','#6e5d5c','#352b2e'),32,1.4),
+    carved:stone(slabs('#6d5f5c','#8d7b73','#332a2a'),16,1.4),
+    lava:new THREE.MeshBasicMaterial({map:molten()}),
+  };
   if(style!=='tavern')return made;
   return {...made,
     floor:stone(planks('#9a6b42','#b98a5a','#5b3a22'),32,1,{color:0xfff0dc,vertexColors:true}),
     wall:stone(timbered,32,1.2),
     cap:stone(planks('#6b4529','#83593a','#3d2617'),32,1),
   };
+}
+/** Lava seen from above: bright veins between rafts of crust, meeting itself on every side. */
+function molten(){
+  const size=64,texture=painted(c=>{
+    const turn=Math.PI*2/size,ramp=['#2b0f0a','#451509','#73200a','#b23c0a','#e8690f','#ffb02e'];
+    const wave=(x,y,p,q,shift)=>Math.sin((x*p+y*q)*turn+shift);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+      // Rafts of crust: warped waves, none of them a whole number of squares apart, so no square repeats.
+      const a=x+4*wave(x,y,1,2,0),b=y+4*wave(x,y,3,1,2);
+      const field=Math.abs(wave(a,b,2,1,0)+wave(a,b,-1,3,1)+wave(a,b,3,-2,4))/3;
+      c.fillStyle=ramp[field<.035?5:field<.09?4:field<.17?3:field<.32?2:field<.6?1:0];
+      c.fillRect(x,y,1,1);
+    }
+  },size);
+  texture.wrapS=texture.wrapT=THREE.RepeatWrapping;
+  return texture;
 }
 /** A web seen from above: spokes and two rings. */
 function spun(c){
@@ -180,6 +216,7 @@ function shared(){
     red:plain(0x9c3230),blue:plain(0x3a6ea6),green:plain(0x4f8a4a),
     velvet:plain(0x9a3b36),moss:plain(0x53703c),cushion:plain(0xe0a94a),leaf:plain(0x5d8f42),clay:plain(0xb0603a),
     bread:plain(0xd29a54),cream:plain(0xe8d8b4),night:new THREE.MeshBasicMaterial({color:0x2b4677}),
+    ember:new THREE.MeshBasicMaterial({color:0xd8480c}),copper:plain(0xa86a38),steel:plain(0x9aa0a8),water:plain(0x2f5a78),coal:plain(0x1b1619),
     deep:plain(0x221c1f),abyss:new THREE.MeshBasicMaterial({color:0x03030a}),stem:plain(0xc9c0ac),root:plain(0x6d5a62),
     capTeal:new THREE.MeshLambertMaterial({color:0x5fd0c0,emissive:0x1d6a60}),capViolet:new THREE.MeshLambertMaterial({color:0xa77ad8,emissive:0x3c2468}),
     crystal:new THREE.MeshLambertMaterial({color:0x8fd8ff,emissive:0x2b6c8c}),puff:new THREE.MeshLambertMaterial({color:0xa8c860,emissive:0x2c4412}),
@@ -206,18 +243,24 @@ export function mesh(geometry,material,parent=world,{cast=true,receive=true}={})
   parent.add(item);
   return item;
 }
-function tinted(geometry,shade){
-  return geometry.setAttribute('color',new THREE.BufferAttribute(new Float32Array(geometry.attributes.position.count*3).fill(shade),3));
+function tinted(geometry,shade,wash){
+  const colours=new Float32Array(geometry.attributes.position.count*3).fill(shade);
+  if(wash)for(let i=0;i<colours.length;i++)colours[i]*=wash[i%3];
+  return geometry.setAttribute('color',new THREE.BufferAttribute(colours,3));
 }
 
 // ---------- flames and lamps ----------
 let licks=null,glow=null;
 const flames=[],sources=[],standees=[];
-function flame(parent,x,y,z,size,hue=0xff8a2a){
+const tileTextures=new Map(),springs=[],trapTiles=new Map();
+const SPIKE_FRAMES=['floor_spikes_anim_f0','floor_spikes_anim_f1','floor_spikes_anim_f2','floor_spikes_anim_f3'];
+const SPIKE_MOTION=[1,2,3,3,3,2,1,0];
+let trapsSynced=false;
+function flame(parent,x,y,z,size,hue=0xff8a2a,set,scale=1){
   const item=new THREE.Sprite(new THREE.SpriteMaterial({map:licks[0],transparent:true,alphaTest:.5}));
   item.position.set(x,y+.2*size,z);parent.add(item);
-  const dots=(size>.3?16:8)/DOTS;
-  flames.push({item,w:dots,h:dots,phase:rand()*9});
+  const dots=(size>.3?16:8)/DOTS*scale;
+  flames.push({item,w:dots,h:dots,phase:rand()*9,set});
   const halo=new THREE.Sprite(new THREE.SpriteMaterial({map:glow,color:new THREE.Color(hue).multiplyScalar(.7),
     blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity:.45}));
   halo.position.set(x,y+.1*size,z);halo.scale.setScalar(size*1.3);parent.add(halo);
@@ -226,7 +269,7 @@ function flame(parent,x,y,z,size,hue=0xff8a2a){
 function lamp(area,x,y,z,{color=0xff9a4a,power=9,reach=9,shadow=false,wall=null,holder=null}={}){
   sources.push({area,position:new THREE.Vector3(x,y,z),color:new THREE.Color(color),power,reach,shadow,wall,holder});
 }
-/** Torches and lanterns in people's hands: lamps that go where their carriers go. */
+/** Torches in hands, lit spells and things put down: lamps that go where their carriers go. */
 const carried=new Map();
 export function setCarried(spots){
   const here=new Set(spots.map(spot=>spot.id));
@@ -234,13 +277,15 @@ export function setCarried(spots){
     if(here.has(id))continue;
     sources.splice(sources.indexOf(source),1);carried.delete(id);sorted=0;
   }
-  for(const {id,x,z} of spots){
+  for(const {id,x,z,color=0xffa24a,power=10,reach=8} of spots){
     let source=carried.get(id);
     if(!source){
-      lamp(areaAt(x,z),x+.5,1.5,z+.5,{color:0xffa24a,power:10,reach:8});
+      lamp(areaAt(x,z),x+.5,1.5,z+.5,{color,power,reach});
       carried.set(id,source=sources.at(-1));sorted=0;
       continue;
     }
+    source.color.set(color);source.power=power;source.reach=reach;
+    for(const slot of pool)if(slot.source===source){slot.light.color.copy(source.color);slot.light.distance=reach;}
     if(source.position.x===x+.5&&source.position.z===z+.5)continue;
     source.area=areaAt(x,z);source.position.set(x+.5,1.5,z+.5);
     for(const slot of pool)if(slot.source===source){slot.light.position.copy(source.position);if(slot.light.castShadow)shadowsDirty=true;}
@@ -253,7 +298,7 @@ const pool=Array.from({length:POOL},(_,i)=>{
   return {light,source:null,fade:0,phase:i*1.7};
 });
 function assignLamps(){
-  const near=sources.filter(source=>shown[source.area]&&!(source.wall&&cut.has(source.wall)))
+  const near=sources.filter(source=>shown[source.area]&&!source.hidden&&!(source.wall&&cut.has(source.wall)))
     .sort((a,b)=>a.position.distanceToSquared(view.target)-b.position.distanceToSquared(view.target));
   const shadowed=[...near.filter(source=>source.shadow),...near.filter(source=>!source.shadow)].slice(0,SHADOWED);
   const rest=near.filter(source=>!shadowed.includes(source)).slice(0,POOL-SHADOWED);
@@ -274,17 +319,28 @@ function assignLamps(){
 
 // ---------- the floor itself ----------
 let floor=null,groups=[],shown=[],cells=[];
+let painting=null,paintedOutline=[],paintedWalls=null;
 const walls=new THREE.Group(),cut=new Set();
+const authoredCells=new Set(),authoredFloors=new Map();
+/** Squares in view right now (or with a creature on them), as against merely remembered. */
+const litCells=new Set();
+let litStamp='';
+/** Traced walls are merged in patches of this many squares, so a wall can move without rebuilding the floor's worth. */
+const PATCH=8,wallPatches=new Map(),sliding=new Set();
+let tracedWalls=[],tracedKeys='',tracedData=null,tracedRevision=null;
+/** The floor cut to the walls in play (see fitFloor); until there are walls it is laid in whole squares. */
+let fitted=null,fitting=0;
 const open=(x,z)=>(floor.grid[z]?.[x]??'#')!=='#';
 const areaAt=(x,z)=>floor.area[z]?.[x]??-1;
 /** Set while a breakable is being built: its pieces go into its own group. */
 let host=null;
 const groupAt=(x,z)=>host??groups[areaAt(Math.floor(x),Math.floor(z))]??world;
-const breakables=new Map(),levers=[];
+const breakables=new Map(),levers=[],captives=new Map();
 const shownAt=(x,z)=>shown[areaAt(x,z)]===true;
 const sconceGroups=[];
 
 function buildWalls(){
+  if(floor.authored){buildTracedWalls();return;}
   for(const child of [...walls.children]){child.geometry.dispose();walls.remove(child);}
   cut.clear();
   const sx=Math.sign(Math.round(Math.sin(view.goal)*10)),sz=Math.sign(Math.round(Math.cos(view.goal)*10));
@@ -305,7 +361,10 @@ function buildWalls(){
     if(!flanks.has(id)&&![[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dz])=>standing.has((x+dx)+','+(z+dz)))){standing.delete(id);cut.add(id);}
   }
   // Every standing wall is the same height, so a run of them reads as one wall.
-  for(const [ids,height] of [[standing,WALL],[cut,LOW]])for(const id of ids){
+  if(mat.walls){
+    const blocks=[[standing,WALL],[cut,LOW]].flatMap(([ids,height])=>[...ids].map(id=>[...id.split(',').map(Number),height]));
+    for(const [geometry,material] of roughWalls(blocks,open,mat,worldUV))mesh(geometry,material,walls);
+  }else for(const [ids,height] of [[standing,WALL],[cut,LOW]])for(const id of ids){
     const [x,z]=id.split(',').map(Number);
     bodies.push(block(1,height,1,x+.5,-.2,z+.5));
     caps.push(block(1.03,.13,1.03,x+.5,height-.2,z+.5,1.4));
@@ -327,6 +386,11 @@ function buildWalls(){
 
 function layFloor(){
   const gridLines=new THREE.LineBasicMaterial({color:0x000000,transparent:true,opacity:.12,depthWrite:false});
+  if(floor.authored){
+    authoredGridLines=gridLines;
+    paleFloor??=Object.assign(mat.floor.clone(),{color:mat.floor.color.clone().multiplyScalar(1.5)});
+    return;
+  }
   const drop=(x,z)=>floor.grid[z]?.[x]==='~';
   for(const [id,list] of cells.entries()){
     const tiles=[],lines=[];
@@ -341,9 +405,383 @@ function layFloor(){
   }
 }
 
+let authoredGridLines=null;
+/** A drawn map has no soft lamp over each room, so its flagstones are paler to begin with. */
+let paleFloor=null;
+/** Draw only the explored cells of each chunk. Newly explored cells only rebuild their own chunk. */
+function setAuthoredSeen(seen,lit){
+  let changed=false;
+  const inView=[];
+  const ink=mask.getContext('2d');ink.fillStyle='#fff';
+  authoredCells.clear();
+  for(const [id,list] of cells.entries()){
+    const visible=list.filter(([x,z])=>seen(x,z));
+    for(const [x,z] of visible){authoredCells.add(x+':'+z);if(lit(x,z))inView.push(x+':'+z);}
+    const stamp=fitting+'|'+visible.map(point=>point.join(':')).join(',');
+    let entry=authoredFloors.get(id);
+    if(entry?.stamp===stamp)continue;
+    if(!entry){
+      entry={group:new THREE.Group()};
+      groups[id].add(entry.group);authoredFloors.set(id,entry);
+    }
+    entry.stamp=stamp;changed=true;
+    const {group}=entry;
+    for(const item of [...group.children]){item.geometry.dispose();group.remove(item);}
+    for(const [x,z] of list)ink.clearRect(x,z,1,1);
+    shown[id]=groups[id].visible=Boolean(visible.length);
+    if(!visible.length)continue;
+    // The painting is the floor; only the marks on it need to know what is in sight.
+    if(floor.painted){for(const [x,z] of visible)ink.fillRect(x,z,1,1);continue;}
+    const tiles=[],lines=[];
+    for(const [x,z] of visible){
+      ink.fillRect(x,z,1,1);
+      const shade=.87+((x*13+z*17)%9)*.015;
+      for(const [left,top,w,d] of fitted?fitted.get(z*floor.cols+x)??[]:[[x,z,1,1]]){
+        tiles.push(tinted(block(w,.16,d,left+w/2,-.16,top+d/2,3),shade,floor.tint?.[z]?.[x]));
+        if(Number.isInteger(top))lines.push(left,.008,top,left+w,.008,top);
+        if(Number.isInteger(left))lines.push(left,.008,top,left,.008,top+d);
+      }
+    }
+    if(!tiles.length)continue;
+    mesh(mergeGeometries(tiles),paleFloor,group,{cast:false});
+    for(const tile of tiles)tile.dispose();
+    group.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(lines,3)),authoredGridLines));
+  }
+  const looking=inView.join();
+  if(looking!==litStamp){
+    litStamp=looking;litCells.clear();
+    for(const key of inView)litCells.add(key);
+    changed=true;
+  }
+  if(changed)buildWalls();
+}
+
+const tracedSegmentKey=({x1,y1,x2,y2})=>[x1,y1,x2,y2].join(':');
+const nearAuthoredCell=(x,z)=>authoredCells.has(Math.floor(x)+':'+Math.floor(z));
+function tracedSideSeen(segment,side){
+  const {x1,y1,x2,y2}=segment,dx=x2-x1,dz=y2-y1,length=Math.hypot(dx,dz);
+  const nx=-dz/length*side,nz=dx/length*side;
+  for(const at of [.2,.5,.8])for(const distance of [.14,.43]){
+    if(nearAuthoredCell(x1+dx*at+nx*distance,y1+dz*at+nz*distance))return true;
+  }
+  return false;
+}
+/**
+ * A full wall covers nearly two squares of whatever lies behind it. It stands full only over rock, part way
+ * over floor that is just remembered, and is cut right down where someone can see what is behind.
+ */
+function standsOver({x1,y1,x2,y2}){
+  const ax=-Math.sin(view.goal),az=-Math.cos(view.goal);
+  let height=WALL;
+  for(const at of [.15,.5,.85])for(const far of [.2,.65,1.1,1.55,1.9]){
+    const x=x1+(x2-x1)*at+ax*far,z=y1+(y2-y1)*at+az*far;
+    if(!nearAuthoredCell(x,z))continue;
+    if(litCells.has(Math.floor(x)+':'+Math.floor(z)))return LOW;
+    height=MID;
+  }
+  return height;
+}
+/** Round a painted building, only the wall at the back stands tall: nothing of the room lies behind it. */
+function paintedWallHeight({x1,y1,x2,y2,low}){
+  if(low)return PAINTED_LOW;
+  const ax=-Math.sin(view.goal),az=-Math.cos(view.goal),x=(x1+x2)/2,z=(y1+y2)/2;
+  const within=way=>[.35,1,1.7].some(far=>inside(paintedOutline,x+ax*far*way,z+az*far*way));
+  const behind=within(1),before=within(-1);
+  return before&&!behind?TALL:behind&&!before?PAINTED_LOW:PARTITION;
+}
+/** A converted map (its plan gives a size) that is not a building seen from outside. */
+const wallsBySight=()=>Boolean(floor.painted.plan.size)&&!paintedOutline.length;
+function tracedWallHeight(segment){
+  if(!tracedSideSeen(segment,1)&&!tracedSideSeen(segment,-1))return 0;
+  if(!floor.painted)return segment.low?LOW:standsOver(segment);
+  if(!wallsBySight())return paintedWallHeight(segment);
+  // With no building outline to go by, a converted dungeon stands its walls by what is in sight.
+  return segment.low?PAINTED_LOW:Math.max(PARTITION,standsOver(segment));
+}
+/** A stretch of full wall under two squares reads as a stray post, so it is cut down with the rest. */
+function lowerStubs(){
+  const tall=tracedWalls.filter(segment=>segment.height>LOW),meeting=new Map();
+  const ends=({x1,y1,x2,y2})=>[x1.toFixed(1)+','+y1.toFixed(1),x2.toFixed(1)+','+y2.toFixed(1)];
+  for(const segment of tall)for(const end of ends(segment))(meeting.get(end)??meeting.set(end,[]).get(end)).push(segment);
+  const seen=new Set();
+  for(const first of tall){
+    if(seen.has(first))continue;
+    const stretch=[first];seen.add(first);let length=0;
+    for(const segment of stretch){
+      length+=Math.hypot(segment.x2-segment.x1,segment.y2-segment.y1);
+      for(const end of ends(segment))for(const other of meeting.get(end))if(!seen.has(other)){seen.add(other);stretch.push(other);}
+    }
+    if(length<1.9)for(const segment of stretch)segment.height=LOW;
+  }
+}
+/** The patches the traced walls are merged in, made afresh whenever the walls themselves change. */
+function patchWalls(){
+  for(const patch of wallPatches.values())for(const item of patch.meshes){item.geometry.dispose();walls.remove(item);}
+  wallPatches.clear();sliding.clear();
+  for(const segment of tracedWalls){
+    const key=Math.floor((segment.x1+segment.x2)/2/PATCH)+':'+Math.floor((segment.y1+segment.y2)/2/PATCH);
+    let patch=wallPatches.get(key);
+    if(!patch)wallPatches.set(key,patch={segments:[],meshes:[],stamp:''});
+    patch.segments.push(segment);segment.patch=patch;
+  }
+}
+/** Rebuild whichever of these patches has a wall standing differently from before. */
+function raiseWalls(patches){
+  for(const patch of patches){
+    const stamp=patch.segments.map(segment=>segment.drawn||0).join();
+    if(stamp===patch.stamp)continue;
+    patch.stamp=stamp;
+    for(const item of patch.meshes){item.geometry.dispose();walls.remove(item);}
+    patch.meshes=[];
+    const bodies=[],caps=[];
+    for(const {x1,y1,x2,y2,drawn:height} of patch.segments){
+      if(!height)continue;
+      const dx=x2-x1,dz=y2-y1,length=Math.hypot(dx,dz),angle=Math.atan2(dz,dx),x=(x1+x2)/2,z=(y1+y2)/2;
+      bodies.push(block(length+.04,height,.12,0,-.12,0,1.2).rotateY(-angle).translate(x,0,z));
+      caps.push(block(length+.045,.055,.15,0,height-.12,0,1.2).rotateY(-angle).translate(x,0,z));
+    }
+    if(!bodies.length)continue;
+    patch.meshes=[mesh(mergeGeometries(bodies),mat.wall,walls),mesh(mergeGeometries(caps),mat.cap,walls)];
+    for(const part of [...bodies,...caps])part.dispose();
+  }
+}
+/** Ease walls up or down, a third of a second from cut to full. */
+function slideWalls(dt){
+  if(!sliding.size)return;
+  const moved=new Set(),step=(WALL-LOW)*dt*3;
+  for(const segment of sliding){
+    const gap=segment.height-segment.drawn;
+    if(Math.abs(gap)<=step){segment.drawn=segment.height;sliding.delete(segment);}
+    else segment.drawn+=Math.sign(gap)*step;
+    moved.add(segment.patch);
+  }
+  raiseWalls(moved);
+  // Shadows are dear, so they catch up once the walls have settled.
+  if(!sliding.size)shadowsDirty=true;
+}
+function buildTracedWalls(){
+  const bodies=[],caps=[];
+  for(const segment of tracedWalls)segment.height=tracedWallHeight(segment);
+  if(floor.painted){
+    painting?.setWalls(tracedWalls.map(({x1,y1,x2,y2,height})=>({ax:x1,az:y1,bx:x2,bz:y2,height})));
+    for(const door of doors){
+      const height=tracedWallHeight(door.segment);
+      door.group.visible=Boolean(height);
+      door.group.scale.y=!wallsBySight()?(height===TALL?1:.55):height===WALL?1:height===MID?.86:.62;
+    }
+    return;
+  }
+  lowerStubs();
+  sliding.clear();
+  for(const segment of tracedWalls){
+    // A wall newly come to light is simply there; one already standing slides to its new height.
+    if(!segment.drawn||!segment.height)segment.drawn=segment.height;
+    else if(segment.drawn!==segment.height)sliding.add(segment);
+  }
+  raiseWalls(wallPatches.values());
+  for(const door of doors){
+    const height=tracedWallHeight(door.segment);
+    door.group.visible=Boolean(height);
+    // A door is something to click, so it keeps most of its height even where the walls are cut.
+    door.group.scale.y=height===LOW?.62:height===MID?.86:1;
+  }
+  placeFixtures();
+  shadowsDirty=true;
+}
+
+// ---------- torches and other lights on an authored map ----------
+const fixtureNodes=new Map(),tintedLicks=new Map();
+let fixtures=[],fixtureStamp='';
+const FIXTURE_LAMPS={torch:[13,10],lantern:[12,9],candles:[5,5],glow:[6,5.5],sword:[4,4.5],forge:[10,8]};
+/** The flame strip recoloured, keeping its light and shade. */
+function lickSet(color){
+  if(!color||color==='#ffad61')return null;
+  if(!tintedLicks.has(color))tintedLicks.set(color,[0,1,2].map(i=>painted(c=>{
+    art.flame(c,8,15,i/9);
+    const shape=document.createElement('canvas');shape.width=c.canvas.width;shape.height=c.canvas.height;
+    shape.getContext('2d').drawImage(c.canvas,0,0);
+    c.globalCompositeOperation='color';c.fillStyle=color;c.fillRect(0,0,shape.width,shape.height);
+    c.globalCompositeOperation='destination-in';c.drawImage(shape,0,0);
+  },16)));
+  return tintedLicks.get(color);
+}
+function fixtureNode({x,y,kind,color}){
+  const group=new THREE.Group(),post=new THREE.Group();
+  group.userData.moving=true;group.add(post);
+  groups[areaAt(x,y)].add(group);
+  const hue=new THREE.Color(color).getHex(),set=lickSet(color),quiet={cast:false};
+  const lit=()=>new THREE.MeshBasicMaterial({color:hue});
+  const halo=(px,py,pz,size,opacity)=>{
+    const item=new THREE.Sprite(new THREE.SpriteMaterial({map:glow,color:new THREE.Color(hue),blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,opacity}));
+    item.position.set(px,py,pz);item.scale.setScalar(size);group.add(item);
+  };
+  const part=(w,h,d,px,py,pz)=>new THREE.BoxGeometry(w,h,d).translate(px,py,pz);
+  let height=1.55;
+  if(kind==='torch'){
+    mesh(part(.13,.52,.13,0,.96,0),mat.darkWood,group,quiet);
+    mesh(mergeGeometries([part(.2,.08,.2,0,1.2,0),part(.06,.06,.16,0,.94,-.08)]),mat.iron,group,quiet);
+    mesh(part(.15,.1,.15,0,1.29,0),mat.bone,group,quiet);
+    mesh(part(.12,.75,.12,0,.375,0),mat.darkWood,post,quiet);
+    mesh(part(.32,.07,.32,0,.385,0),mat.iron,post,quiet);
+    flame(group,0,1.56,.05,.8,hue,set,1.35);
+  }else if(kind==='lantern'){
+    mesh(mergeGeometries([part(.22,.04,.22,0,.88,.1),part(.16,.04,.16,0,1.17,.1),part(.03,.08,.03,0,1.22,.1),
+      ...[-.1,.1].flatMap(a=>[-.1,.1].map(b=>part(.018,.27,.018,a,1.02,.1+b)))]),mat.iron,group,quiet);
+    mesh(part(.16,.24,.16,0,1.02,.1),lit(),group,quiet);
+    halo(0,1.02,.1,1.1,.55);height=1.35;
+  }else if(kind==='candles'){
+    mesh(part(.6,.05,.22,0,.62,.08),mat.iron,group,quiet);
+    for(const [px,tall,pz] of [[-.18,.16,.08],[.02,.26,.1],[.2,.11,.07]]){
+      mesh(new THREE.CylinderGeometry(.045,.05,tall,7).translate(px,.65+tall/2,pz),mat.wax,group,quiet);
+      flame(group,px,.67+tall,pz,.17,hue);
+    }
+    height=1.15;
+  }else if(kind==='sword'){
+    mesh(mergeGeometries([-.2,.2].map(px=>part(.08,.62,.08,px,.31,0)).concat(part(.5,.07,.1,0,.62,0))),mat.darkWood,group);
+    mesh(mergeGeometries([part(.07,.72,.03,0,.62,.08),part(.26,.05,.05,0,.99,.08)]),lit(),group,quiet);
+    halo(0,.7,.1,1.6,.5);height=1.1;
+  }else if(kind==='forge'){
+    mesh(part(.9,.42,.46,0,.21,.16),mat.carved,group);
+    mesh(part(.62,.05,.28,0,.44,.18),lit(),group,quiet);
+    for(const px of [-.16,.14])flame(group,px,.44,.18,.28,hue,set);
+    height=1.1;
+  }else{
+    for(const [px,pz,size] of [[-.16,.05,.13],[.14,-.08,.09],[.06,.17,.07]])
+      mesh(new THREE.OctahedronGeometry(size).scale(.7,1.4,.7).translate(px,size,pz),lit(),group,quiet);
+    halo(0,.3,0,1.2,.32);height=1;
+  }
+  const [power,reach]=FIXTURE_LAMPS[kind]??FIXTURE_LAMPS.torch;
+  lamp(areaAt(x,y),x+.5,height,y+.5,{color:hue,power,reach});
+  return {x,y,kind,group,post,height,source:sources.at(-1)};
+}
+/** The nearest stretch of wall to a square's middle, if the square stands against one. */
+function mountFor(x,z){
+  let best=null,gap=1.05;
+  for(const segment of tracedWalls){
+    const {x1,y1,x2,y2}=segment,dx=x2-x1,dz=y2-y1,along=THREE.MathUtils.clamp(((x-x1)*dx+(z-y1)*dz)/(dx*dx+dz*dz),0,1);
+    const px=x1+dx*along,pz=y1+dz*along,far=Math.hypot(x-px,z-pz);
+    if(far<gap){gap=far;best={segment,x:px,z:pz,nx:(x-px)/(far||1),nz:(z-pz)/(far||1)};}
+  }
+  return best;
+}
+/** Hang each light on its wall, lowered with a cut-away wall, and keep the unexplored ones out. */
+function placeFixtures(){
+  for(const node of fixtureNodes.values()){
+    const seen=node.wanted&&authoredCells.has(node.x+':'+node.y);
+    node.group.visible=seen;node.source.hidden=!seen;
+    if(!seen)continue;
+    const cx=node.x+.5,cz=node.y+.5,mount=node.kind==='glow'||node.kind==='sword'?null:mountFor(cx,cz);
+    let px=cx,pz=cz,drop=0,nx=0,nz=1,stands=!mount;
+    if(mount){
+      ({nx,nz}=mount);px=mount.x+nx*.11;pz=mount.z+nz*.11;
+      if(mount.segment.height===LOW&&node.kind!=='forge')drop=node.kind==='candles'?-.34:-.72;
+      // On a wall part way up, a light hangs that much lower.
+      else if(mount.segment.height===MID&&node.kind!=='forge')drop=MID-WALL;
+      // A torch by a cut-away wall stands on its own stake.
+      if(mount.segment.height===LOW&&node.kind==='torch'){drop=-.35;stands=true;}
+    }
+    node.group.position.set(px,drop,pz);node.group.rotation.y=Math.atan2(nx,nz);
+    node.post.visible=stands;
+    node.source.position.set(px+(mount?nx*.3:0),node.height+drop*.5,pz+(mount?nz*.3:0));
+    for(const slot of pool)if(slot.source===node.source)slot.light.position.copy(node.source.position);
+  }
+  sorted=0;shadowsDirty=true;
+}
+/** The torches, lanterns and glows that burn on this map right now. */
+/** Whoever is caged or wrapped: a figure of their own, so cutting them loose takes it away. */
+function held(x,z,parent,prop,wrapped){
+  const who=new THREE.Group();who.userData.moving=true;parent.add(who);
+  if(wrapped){
+    mesh(new THREE.SphereGeometry(.26,9,8).scale(1,2.1,1).translate(x,.56,z),mat.cream,who);
+    mesh(mergeGeometries([.3,.56,.82].map(y=>new THREE.TorusGeometry(.25,.018,4,12).rotateX(Math.PI/2).rotateZ(.2).translate(x,y,z))),mat.bone,who,{cast:false});
+  }else{
+    mesh(new THREE.ConeGeometry(.26,.72,8).translate(x,.44,z),mat.cream,who);
+    mesh(new THREE.SphereGeometry(.18,9,7).translate(x,.94,z),mat.bread,who);
+    mesh(new THREE.SphereGeometry(.19,9,4,0,Math.PI*2,0,Math.PI/2).translate(x,.98,z),mat.red,who,{cast:false});
+  }
+  if(prop.id)captives.set(prop.id,who);
+}
+/** Something tall in the rock behind the lord's room, lit from itself: it shows however dark the way there is. */
+function landmark({x,z,kind}){
+  const g=new THREE.Group();world.add(g);
+  // Built about its own foot, then stood up larger than anything near it.
+  g.position.set(x+.5,0,z+.5);g.scale.setScalar(1.5);
+  const px=0,pz=0,glow=color=>new THREE.MeshBasicMaterial({color});
+  if(kind==='statue'){
+    mesh(mergeGeometries([block(.9,1.6,.9,px,0,pz,1.4),block(1.05,.18,1.05,px,1.6,pz,1.4)]),mat.carved,g);
+    mesh(mergeGeometries([new THREE.ConeGeometry(.42,1.5,8).translate(px,2.5,pz),new THREE.SphereGeometry(.2,8,6).translate(px,3.36,pz),
+      new THREE.BoxGeometry(.08,.9,.08).translate(px+.34,3.25,pz)]),mat.carved,g);
+    mesh(new THREE.OctahedronGeometry(.2).translate(px+.34,3.86,pz),glow(0x8fd8ff),g,{cast:false,receive:false});
+  }else if(kind==='spire'){
+    mesh(mergeGeometries([[0,0,.34,1.8,0],[.3,.1,.18,1,.35],[-.3,-.1,.2,1.2,-.3]].map(([dx,dz,r,h,lean])=>
+      new THREE.OctahedronGeometry(r).scale(1,h/r,1).rotateZ(lean).translate(px+dx,h,pz+dz))),glow(0x8f7aff),g,{cast:false,receive:false});
+  }else{
+    mesh(mergeGeometries([block(1,2.6,1,px,0,pz,1.4),block(1.16,.22,1.16,px,2.6,pz,1.4)]),mat.carved,g);
+    mesh(new THREE.BoxGeometry(.7,.06,.7).translate(px,2.85,pz),glow(0xd8480c),g,{cast:false,receive:false});
+    for(const [dx,dz] of [[0,0],[.16,.12],[-.14,.08]])flame(g,px+dx,3.15,pz+dz,.9);
+  }
+}
+export function setFixtures(list){
+  if(!floor.authored)return;
+  const stamp=list.map(light=>light.id).join();
+  if(stamp===fixtureStamp)return;
+  fixtureStamp=stamp;fixtures=list;
+  const wanted=new Set(list.map(light=>light.id));
+  for(const light of fixtures)if(!fixtureNodes.has(light.id)&&areaAt(light.x,light.y)>=0)fixtureNodes.set(light.id,fixtureNode(light));
+  for(const [id,node] of fixtureNodes)node.wanted=wanted.has(id);
+  placeFixtures();
+}
+
+/** The effective map walls already include discoveries, edits, locks and open doors. */
+export function setTracedGeometry(data,revision){
+  if(!floor.authored)return;
+  // A painted map nobody has walled yet borrows the walls traced in its plan.
+  if(floor.painted&&!data?.walls?.length&&!data?.doors?.length){data=paintedWalls;revision=0;}
+  if(!data)return;
+  if(tracedData===data&&tracedRevision===revision){setDoors(data.doors);return;}
+  tracedData=data;tracedRevision=revision;
+  const shownDoors=(data.doors??[]).filter(door=>door.state!=='secret'&&Math.hypot(door.x2-door.x1,door.y2-door.y1)>.001);
+  const solid=[...(data.walls??[]).filter(wall=>wall.blocksVision!==false||wall.blocksMovement!==false),
+    ...(data.doors??[]).filter(door=>door.state==='secret')].filter(seg=>Math.hypot(seg.x2-seg.x1,seg.y2-seg.y1)>.001);
+  const signature=solid.map(wall=>tracedSegmentKey(wall)+':'+(wall.blocksVision===false)).join(',')+'|'+
+    shownDoors.map(door=>door.id+':'+tracedSegmentKey(door)+':'+(door.state==='window')).join(',');
+  if(signature!==tracedKeys){
+    tracedKeys=signature;
+    // Split long runs along their original line so fog reveals just the portion the party has reached.
+    tracedWalls=solid.flatMap(({x1,y1,x2,y2,blocksVision},run)=>{
+      const dx=x2-x1,dz=y2-y1,count=Math.ceil(Math.hypot(dx,dz));
+      return Array.from({length:count},(_,i)=>({x1:x1+dx*i/count,y1:y1+dz*i/count,x2:x1+dx*(i+1)/count,y2:y1+dz*(i+1)/count,
+        low:blocksVision===false,run}));
+    });
+    patchWalls();
+    const existing=new Map(doors.map(door=>[door.id,door]));
+    doors=shownDoors.map(segment=>{
+      const door=existing.get(segment.id);
+      if(door&&tracedSegmentKey(segment)===tracedSegmentKey(door.segment)&&door.window===(segment.state==='window')){
+        existing.delete(segment.id);return door;
+      }
+      return hangTraced(segment);
+    });
+    for(const {group} of existing.values()){
+      group.traverse(item=>item.geometry?.dispose());group.removeFromParent();
+    }
+    if(!floor.painted){fitted=solid.length?fitFloor(open,floor.cols,floor.rows,solid):null;fitting++;}
+    buildWalls();
+  }
+  setDoors(shownDoors);
+}
+
 /** A square with nothing in it: rock faces going down into the dark, and a lip where the floor breaks off. */
 function pit(x,z,group,drop){
   const quiet={cast:false};
+  if(mat.lava){
+    mesh(worldUV(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2).translate(x+.5,-.2,z+.5),4),mat.lava,group,{cast:false,receive:false});
+    for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      if(drop(x+dx,z+dz))continue;
+      mesh(block(dx?.1:1,.22,dx?1:.1,x+.5+dx*.45,-.21,z+.5+dz*.45,1.4),mat.cap,group,quiet);
+    }
+    return;
+  }
   mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2).translate(x+.5,-2,z+.5),mat.abyss,group,{cast:false,receive:false});
   for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
     if(drop(x+dx,z+dz))continue;
@@ -411,11 +849,27 @@ function setTable(x,z,y,g){
 }
 /** A flat sprite that keeps facing the camera: statues and the like. */
 function standee(parent,name,x,y,z){
-  const {w,h}=art.size(name),texture=painted(c=>art.tile(c,name,0,0),w,h);
-  const item=mesh(new THREE.PlaneGeometry(w/DOTS,h/DOTS/Math.cos(ELEVATION)).translate(0,h/DOTS/Math.cos(ELEVATION)/2,0),
-    new THREE.MeshLambertMaterial({map:texture,alphaTest:.5,side:THREE.DoubleSide}),parent);
-  item.position.set(x,y,z);standees.push(item);
+  return sceneryTile(parent,name,x,y,z,{cast:true});
 }
+function tileTexture(name){
+  if(!tileTextures.has(name)){
+    const {w,h}=art.size(name);
+    tileTextures.set(name,painted(c=>art.tile(c,name,0,0),w,h));
+  }
+  return tileTextures.get(name);
+}
+function sceneryTile(parent,name,x,y,z,{ground=false,scale=1,cast=false}={}){
+  const {w,h}=art.size(name),width=w/DOTS*scale,height=h/DOTS*scale/(ground?1:Math.cos(ELEVATION));
+  const geometry=new THREE.PlaneGeometry(width,height);
+  if(ground)geometry.rotateX(-Math.PI/2);
+  else geometry.translate(0,height/2,0);
+  const item=mesh(geometry,new THREE.MeshLambertMaterial({map:tileTexture(name),alphaTest:.5,side:THREE.DoubleSide}),parent,{cast});
+  item.position.set(x,y,z);
+  if(!ground)standees.push(item);
+  return item;
+}
+/** Which way a thing with its back to a wall faces: out into the room. */
+const awayFrom=prop=>[0-(prop?.dx??0),0-(prop?.dz??-1)];
 const FURNITURE={
   brazier(x,z,area){
     const g=groupAt(x,z);
@@ -459,6 +913,100 @@ const FURNITURE={
   rubble(x,z){rubble(x,z,10,.36);},
   candles(x,z){candles(x,z,0,4,.24);},
   hazard(x,z){rubble(x,z,14,.45);},
+  // Things with a front and a back: built facing +z, then turned with their backs to the wall.
+  rack(x,z,area,prop){
+    const g=groupAt(x,z),out=awayFrom(prop),blades=[-.24,0];
+    placed([-.4,.4].map(at=>box(.08,.95,.08,at,0,-.3)).concat([.3,.78].map(y=>box(.88,.07,.06,0,y,-.3))),out,x,z,mat.wood,g);
+    placed(blades.map(at=>box(.07,.6,.03,at,.14,-.24)).concat(new THREE.ConeGeometry(.06,.18,4).translate(.24,1.14,-.24)),out,x,z,mat.steel,g);
+    placed(blades.flatMap(at=>[box(.2,.05,.05,at,.74,-.24),box(.05,.2,.05,at,.79,-.24)]).concat(box(.04,1.05,.04,.24,0,-.24)),out,x,z,mat.wood,g);
+  },
+  bunk(x,z,area,prop){
+    const g=groupAt(x,z),out=awayFrom(prop);
+    placed([box(.96,.22,.56,0,0,-.18)],out,x,z,mat.carved,g);
+    placed([box(.62,.08,.52,.15,.22,-.18)],out,x,z,mat.red,g);
+    placed([box(.22,.1,.42,-.33,.22,-.18)],out,x,z,mat.cream,g);
+  },
+  bench(x,z,area,prop){
+    const g=groupAt(x,z),out=awayFrom(prop);
+    placed([box(.96,.09,.46,0,.5,-.22)],out,x,z,mat.wood,g);
+    placed([-.4,.4].flatMap(at=>[-.4,-.05].map(back=>box(.09,.5,.09,at,0,back))),out,x,z,mat.darkWood,g);
+    placed([box(.18,.09,.1,-.22,.59,-.18),box(.24,.03,.03,.12,.59,-.3)],out,x,z,mat.iron,g);
+    placed([box(.04,.04,.24,-.22,.59,-.04)],out,x,z,mat.darkWood,g);
+    placed([box(.2,.08,.11,.26,.59,-.1),box(.2,.08,.11,.3,.67,-.11)],out,x,z,mat.copper,g);
+  },
+  trough(x,z,area,prop){
+    const g=groupAt(x,z),out=awayFrom(prop);
+    placed([box(.9,.12,.48,0,0,-.18),box(.9,.28,.09,0,.12,-.375),box(.9,.28,.09,0,.12,.015),
+      ...[-.405,.405].map(at=>box(.09,.28,.3,at,.12,-.18))],out,x,z,mat.carved,g);
+    placed([box(.72,.02,.3,0,.3,-.18)],out,x,z,mat.water,g);
+  },
+  moulds(x,z,area,prop){
+    const g=groupAt(x,z),out=awayFrom(prop),at=[-.3,0,.3];
+    placed(at.map(x=>box(.25,.08,.56,x,0,-.1)),out,x,z,mat.iron,g);
+    placed([box(.15,.02,.44,0,.075,-.1)],out,x,z,mat.ember,g);
+    placed([box(.15,.02,.44,.3,.075,-.1)],out,x,z,mat.copper,g);
+  },
+  crucible(x,z){
+    const g=groupAt(x,z);
+    for(const turn of [0,2.1,4.2])mesh(block(.16,.16,.16,x+Math.cos(turn)*.24,0,z+Math.sin(turn)*.24,1),mat.carved,g);
+    mesh(new THREE.CylinderGeometry(.3,.2,.38,10,1,true).translate(x,.35,z),mat.iron,g);
+    mesh(new THREE.TorusGeometry(.3,.035,4,12).rotateX(Math.PI/2).translate(x,.54,z),mat.iron,g);
+    mesh(new THREE.CircleGeometry(.27,10).rotateX(-Math.PI/2).translate(x,.5,z),mat.ember,g,{cast:false,receive:false});
+  },
+  orecart(x,z,area,prop){
+    // It stands on its own bit of rail, run along the wall.
+    const g=groupAt(x,z),out=awayFrom(prop);
+    placed([-.3,.1].map(back=>box(1,.035,.05,0,0,back)),out,x,z,mat.steel,g);
+    placed([box(.64,.3,.46,0,.17,-.1)],out,x,z,mat.wood,g);
+    placed([-.22,.22].flatMap(at=>[-.34,.14].map(back=>new THREE.CylinderGeometry(.11,.11,.05,9).rotateX(Math.PI/2).translate(at,.13,back)))
+      .concat([-.33,.33].map(at=>box(.05,.34,.48,at,.16,-.1))),out,x,z,mat.iron,g);
+    placed([[-.18,-.14,.14],[.08,-.04,.16],[.2,-.18,.11],[-.04,-.2,.12]].map(([at,back,r])=>new THREE.DodecahedronGeometry(r).translate(at,.49,back)),out,x,z,mat.carved,g);
+    placed([[-.1,-.06],[.17,-.12]].map(([at,back])=>new THREE.OctahedronGeometry(.08).translate(at,.65,back)),out,x,z,mat.gold,g);
+  },
+  orepile(x,z){
+    const g=groupAt(x,z),lump=(r,dx,y,dz)=>new THREE.DodecahedronGeometry(r).rotateY(rand()*6).translate(x+dx,y,z+dz);
+    mesh(mergeGeometries([[.2,0,.13,0],[.16,.23,.1,.12],[.14,-.22,.09,.1],[.12,-.02,.08,-.24],[.11,.02,.3,0]].map(([r,dx,y,dz])=>lump(r,dx,y,dz))),mat.carved,g);
+    mesh(mergeGeometries([[.05,.1,.3,.08],[.04,-.2,.19,.14],[.045,.26,.21,.02]].map(([r,dx,y,dz])=>lump(r,dx,y,dz))),mat.copper,g,{cast:false});
+  },
+  coal(x,z,area,prop){
+    const g=groupAt(x,z),lumps=[];
+    placed([box(.86,.34,.07,0,0,-.4),...[-.4,.4].map(at=>box(.07,.24,.62,at,0,-.07))],awayFrom(prop),x,z,mat.wood,g);
+    for(let i=0;i<14;i++){
+      const reach=Math.sqrt(rand())*.34,turn=rand()*6.3,r=between(.07,.13);
+      lumps.push(new THREE.DodecahedronGeometry(r).translate(x+Math.cos(turn)*reach,r*.6+Math.max(0,.3-reach)*.55,z+Math.sin(turn)*reach));
+    }
+    mesh(mergeGeometries(lumps),mat.coal,g);
+    // The shovel is where somebody left it, stuck in the heap.
+    mesh(new THREE.CylinderGeometry(.025,.025,.6,6).rotateZ(-.7).translate(x+.22,.44,z+.06),mat.wood,g);
+    mesh(new THREE.BoxGeometry(.16,.03,.13).rotateZ(-.7).translate(x+.02,.24,z+.06),mat.iron,g);
+  },
+  anvil(x,z){
+    const g=groupAt(x,z);
+    mesh(new THREE.CylinderGeometry(.24,.29,.34,9).translate(x,.17,z),mat.darkWood,g);
+    mesh(mergeGeometries([box(.42,.08,.26,x,.34,z),box(.18,.14,.16,x,.42,z),box(.54,.14,.28,x-.04,.56,z),
+      new THREE.ConeGeometry(.11,.28,8).rotateZ(-Math.PI/2).translate(x+.37,.63,z)]),mat.iron,g);
+  },
+  vent(x,z){
+    // An iron grate with the fire showing through it.
+    const g=groupAt(x,z);
+    mesh(new THREE.CircleGeometry(.34,12).rotateX(-Math.PI/2).translate(x,.012,z),mat.ember,g,{cast:false,receive:false});
+    mesh(mergeGeometries([...[-.2,-.07,.07,.2].map(at=>box(.05,.04,.66,x+at,0,z)),
+      new THREE.TorusGeometry(.34,.045,4,14).rotateX(Math.PI/2).translate(x,.03,z)]),mat.iron,g,{cast:false});
+    flame(g,x,.2,z,.3);
+  },
+  coins(x,z){
+    const g=groupAt(x,z),piles=[[],[]];
+    mesh(new THREE.ConeGeometry(.34,.13,9).translate(x,.065,z),mat.copper,g,{cast:false});
+    for(let i=0;i<30;i++){
+      const reach=Math.sqrt(rand())*.46,turn=rand()*Math.PI*2,px=x+Math.cos(turn)*reach,pz=z+Math.sin(turn)*reach;
+      piles[i%3?0:1].push(new THREE.CylinderGeometry(.055,.055,.022,6).rotateZ(between(-.4,.4)).translate(px,.015+Math.max(0,.34-reach)*.4*(.6+rand()*.4),pz));
+    }
+    piles.forEach((coins,i)=>mesh(mergeGeometries(coins),i?mat.gold:mat.copper,g,{cast:false}));
+  },
+  ingots(x,z){
+    const g=groupAt(x,z);
+    mesh(mergeGeometries([[-.17,0,-.1],[.17,0,-.1],[0,0,.18],[0,.13,-.04]].map(([dx,y,dz],i)=>box(i===3?.18:.3,.13,i===3?.34:.17,x+dx,y,z+dz))),mat.copper,g);
+  },
   glowcap(x,z,area){
     const g=groupAt(x,z),teal=rand()<.5,cap=teal?mat.capTeal:mat.capViolet;
     for(const [dx,dz,h,r] of [[-.06,-.06,1.1,.42],[.27,.2,.6,.2],[-.27,.25,.42,.15]]){
@@ -681,6 +1229,56 @@ const FURNITURE={
     mesh(mergeGeometries([[0,0,.2,0],[.17,.08,.12,.5],[-.16,.05,.11,-.45]].map(([dx,dz,r,lean])=>
       new THREE.OctahedronGeometry(r).scale(.55,1.7,.55).rotateZ(lean).translate(x+dx,r*1.5,z+dz))),mat.crystal,g);
   },
+  dicetable(x,z){
+    const g=groupAt(x,z);
+    mesh(mergeGeometries([block(.82,.08,.7,x,.46,z),...[-1,1].flatMap(a=>[-1,1].map(b=>block(.08,.46,.08,x+a*.32,0,z+b*.26)))]),mat.wood,g);
+    mesh(mergeGeometries([[-.14,.02],[.06,-.12],[.12,.1]].map(([dx,dz])=>box(.08,.08,.08,x+dx,.54,z+dz).rotateY(0))),mat.bone,g,{cast:false});
+    mesh(mergeGeometries([[-.28,-.2],[-.22,-.14],[.26,.18],[.3,-.2]].map(([dx,dz])=>new THREE.CylinderGeometry(.05,.05,.025,6).translate(x+dx,.555,z+dz))),mat.gold,g,{cast:false});
+    mesh(new THREE.CylinderGeometry(.07,.06,.16,6).translate(x+.24,.62,z-.02),mat.clay,g);
+  },
+  cookfire(x,z,area){
+    // A ring of stones, a fire, and a black pot slung over it.
+    const g=groupAt(x,z);
+    mesh(mergeGeometries([0,1,2,3,4,5,6].map(i=>new THREE.DodecahedronGeometry(.11).translate(x+Math.cos(i*.9)*.34,.07,z+Math.sin(i*.9)*.34))),mat.carved,g);
+    for(const [dx,dz] of [[-.08,0],[.09,.05]])flame(g,x+dx,.14,z+dz,.36);
+    mesh(mergeGeometries([-.4,.4].map(at=>box(.06,.8,.06,x+at,0,z)).concat(box(.86,.05,.05,x,.78,z))),mat.darkWood,g);
+    mesh(new THREE.SphereGeometry(.2,9,6,0,Math.PI*2,Math.PI/2,Math.PI/2).translate(x,.62,z),mat.iron,g);
+    mesh(new THREE.CylinderGeometry(.012,.012,.18,4).translate(x,.7,z),mat.iron,g,{cast:false});
+    lamp(area,x,1,z,{power:7,reach:6});
+  },
+  cage(x,z,area,prop){
+    const g=groupAt(x,z),posts=[];
+    for(const a of [-.38,0,.38])for(const b of [-.38,.38])posts.push(box(.05,1.05,.05,x+a,.08,z+b),box(.05,1.05,.05,x+b,.08,z+a));
+    // Bars round an open top, so whoever is inside can be seen from above.
+    for(const b of [-.38,.38])posts.push(box(.82,.06,.06,x,1.13,z+b),box(.06,.06,.82,x+b,1.13,z));
+    mesh(mergeGeometries([...posts,box(.86,.08,.86,x,0,z)]),mat.steel,g);
+    held(x,z,g,prop,false);
+  },
+  cocoon(x,z,area,prop){
+    const g=groupAt(x,z);
+    mesh(new THREE.CircleGeometry(.44,10).rotateX(-Math.PI/2).translate(x,.014,z),mat.web,g,{cast:false});
+    held(x,z,g,prop,true);
+  },
+  column(x,z){
+    // Leaning, split, and its foot half gone: it would not take much.
+    const g=groupAt(x,z);
+    mesh(block(.7,.2,.7,x,0,z,1.4),mat.carved,g);
+    mesh(new THREE.CylinderGeometry(.19,.25,.62,8).translate(x,.51,z),mat.carved,g);
+    mesh(new THREE.CylinderGeometry(.22,.2,1,8).translate(0,.5,0).rotateZ(.16).translate(x+.05,.86,z),mat.carved,g);
+    mesh(block(.52,.14,.52,x-.14,1.82,z,1.2),mat.carved,g);
+    // The break: a gap clean through, and a crack running up out of it.
+    mesh(new THREE.CylinderGeometry(.235,.235,.09,8).translate(x+.03,.87,z),mat.hollow,g,{cast:false});
+    mesh(mergeGeometries([[-.04,1.02,.22,.6],[.03,1.2,.22,-.6],[-.03,.68,.23,.5]].map(([dx,y,dz,tilt])=>new THREE.BoxGeometry(.06,.28,.05).rotateZ(tilt).translate(x+dx,y,z+dz))),mat.hollow,g,{cast:false});
+    mesh(new THREE.DodecahedronGeometry(.17).translate(x+.34,.14,z+.28),mat.carved,g);
+    rubble(x,z,6,.4);
+  },
+  spire(x,z){
+    const g=groupAt(x,z);
+    mesh(worldUV(new THREE.CylinderGeometry(.13,.2,.5,7).translate(x,.25,z),1.2),mat.carved,g);
+    mesh(worldUV(new THREE.ConeGeometry(.34,1.5,7).rotateZ(-.08).translate(x-.02,1.2,z),1.2),mat.carved,g);
+    mesh(new THREE.BoxGeometry(.4,.04,.4).rotateZ(.2).translate(x,.5,z),mat.hollow,g,{cast:false});
+    rubble(x,z,7,.42);
+  },
   trader(x,z,area){
     // A hooded peddler behind a pack of wares.
     const g=groupAt(x,z);
@@ -697,21 +1295,20 @@ const FURNITURE={
   lever(x,z,area,prop){
     const g=groupAt(x,z),sign={moon:mat.cream,star:mat.gold,sun:mat.red,skull:mat.bone,crown:mat.gold,eye:mat.blue};
     mesh(block(.5,.26,.4,x,0,z,1.2),mat.carved,g);
-    mesh(box(.26,.14,.03,x,.07,z+.21),sign[prop.symbol]??mat.blue,g,{cast:false});
-    const arm=new THREE.Group();arm.position.set(x,.26,z);arm.rotation.z=.55;g.add(arm);
-    mesh(new THREE.CylinderGeometry(.03,.03,.5,6).translate(0,.25,0),mat.iron,arm);
-    mesh(new THREE.SphereGeometry(.07,8,6).translate(0,.52,0),sign[prop.symbol]??mat.blue,arm);
-    // Its own group, so pulling it moves only the arm.
-    arm.userData.moving=true;
-    levers.push({arm,room:prop.room,symbol:prop.symbol});
+    mesh(box(.26,.14,.03,x,.07,z+.21),sign[prop.symbol?.toLowerCase()]??mat.blue,g,{cast:false});
+    const tile=sceneryTile(g,'lever_left',x,.24,z,{scale:.85});
+    levers.push({tile,room:prop.room,symbol:prop.symbol});
   },
   fountain(x,z,area){
     const g=groupAt(x,z);
-    mesh(mergeGeometries([new THREE.CylinderGeometry(.46,.4,.26,12).translate(x,.13,z),new THREE.CylinderGeometry(.09,.13,.56,8).translate(x,.5,z),
-      new THREE.CylinderGeometry(.19,.09,.12,10).translate(x,.82,z)]),mat.carved,g);
-    mesh(new THREE.CylinderGeometry(.39,.39,.02,12).translate(x,.265,z),mat.crystal,g,{cast:false});
-    mesh(new THREE.OctahedronGeometry(.09).translate(x,.98,z),mat.crystal,g,{cast:false});
-    lamp(area,x,1.3,z,{color:0x8fd8ff,power:6,reach:6});
+    mesh(new THREE.CylinderGeometry(.43,.38,.18,10).translate(x,.09,z),mat.carved,g);
+    const scale=.88,base=.14;
+    for(const [row,part] of ['basin','mid'].entries()){
+      const frames=[0,1,2].map(i=>'wall_fountain_'+part+'_blue_anim_f'+i);
+      const tile=sceneryTile(g,frames[0],x,base+row*16/DOTS*scale/Math.cos(ELEVATION),z,{scale});
+      springs.push({tile,frames});
+    }
+    lamp(area,x,1.35,z,{color:0x8fd8ff,power:6,reach:6});
   },
   shrine(x,z,area){
     const g=groupAt(x,z);
@@ -748,8 +1345,10 @@ function sconce({x,z,dx,dz}){
     sconceGroups.push({source:sources.at(-1),group});
     return;
   }
-  mesh(mergeGeometries([new THREE.BoxGeometry(.09,.3,.09).translate(px,1,pz),new THREE.BoxGeometry(dx?.2:.14,.08,dz?.2:.14).translate(px+dx*.03,1.15,pz+dz*.03)]),mat.iron,group,{cast:false});
-  flame(group,px,1.3,pz,.45);
+  mesh(new THREE.BoxGeometry(.12,.46,.12).translate(px,.96,pz),mat.darkWood,group,{cast:false});
+  mesh(mergeGeometries([new THREE.BoxGeometry(.19,.08,.19).translate(px,1.18,pz),new THREE.BoxGeometry(dx?.16:.05,.05,dz?.16:.05).translate(px+dx*.09,.9,pz+dz*.09)]),mat.iron,group,{cast:false});
+  mesh(new THREE.BoxGeometry(.14,.09,.14).translate(px,1.26,pz),mat.bone,group,{cast:false});
+  flame(group,px,1.5,pz,.45,undefined,undefined,1.25);
   lamp(area,x+.5+dx*.22,1.55,z+.5+dz*.22,{power:6,reach:7,wall});
   sconceGroups.push({source:sources.at(-1),group});
 }
@@ -835,7 +1434,7 @@ function bake(group){
 
 // ---------- doors ----------
 export let doors=[];
-function hang({id,x1,y1,x2,y2,cell,room,side:wallSide}){
+function hang({id,x1,y1,x2,y2,cell,room,side:wallSide,barred}){
   // A door spans two squares; each leaf is one.
   const flanks=x1===x2?[cell.x+','+(cell.z-1),cell.x+','+(cell.z+2)]:[(cell.x-1)+','+cell.z,(cell.x+2)+','+cell.z];
   const g=new THREE.Group(),frame=new THREE.Group(),turned=x1===x2;
@@ -863,13 +1462,37 @@ function hang({id,x1,y1,x2,y2,cell,room,side:wallSide}){
   const lintel=new THREE.Group();frame.add(lintel);
   mesh(block(2,.1,1,0,WALL-.3,into*.5,1.4),mat.wall,lintel);
   mesh(block(2,.13,1.03,0,WALL-.2,into*.5,1.4),mat.cap,lintel);
+  // The bar is on the room's side, where only someone in the room can lift it.
+  const bar=barred?mesh(new THREE.BoxGeometry(1.9,.14,.1).translate(0,.78,-into*.2),floor.theme==='underdark'?mat.root:mat.iron,frame):null;
   g.visible=frame.visible=false;
-  return {id,flanks,edge:{x:(x1+x2)/2,z:(y1+y2)/2},areas:[areaAt(cell.x,cell.z),room],group:g,frame,lintel,leaves,open:false,cut:false,swing:0};
+  return {id,bar,flanks,edge:{x:(x1+x2)/2,z:(y1+y2)/2},areas:[areaAt(cell.x,cell.z),room],group:g,frame,lintel,leaves,open:false,cut:false,swing:0};
+}
+
+function hangTraced(segment){
+  const {id,x1,y1,x2,y2,state}=segment;
+  const dx=x2-x1,dz=y2-y1,width=Math.hypot(dx,dz),edge={x:(x1+x2)/2,z:(y1+y2)/2};
+  const group=new THREE.Group();
+  group.position.set(edge.x,0,edge.z);group.rotation.y=-Math.atan2(dz,dx);world.add(group);
+  group.visible=false;
+  const lintel=mesh(block(width,.1,.19,0,1.45,0),mat.cap,group);
+  for(const side of [-1,1])mesh(block(.07,1.45,.17,side*width/2,0,0),mat.cap,group);
+  const two=width>=1.45,leafWidth=two?width/2:width;
+  const leaves=(two?[-1,1]:[-1]).map(side=>{
+    const hinge=new THREE.Group();hinge.position.x=side*width/2;group.add(hinge);
+    const middle=-side*leafWidth/2;
+    if(state==='window'){
+      for(const offset of [-.33,0,.33])mesh(block(.05,1.37,.075,middle+offset*leafWidth,0,0),mat.iron,hinge);
+    }else mesh(block(leafWidth*.97,1.37,.075,middle,0,0),mat.wood,hinge);
+    for(const y of [.25,1.12])mesh(block(leafWidth*.97,.062,.1,middle,y,0),mat.iron,hinge);
+    return {hinge,side};
+  });
+  return {id,segment:{...segment},edge,group,lintel,leaves,open:false,swing:0,window:state==='window'};
 }
 /** Open or shut each door as the game's walls say. */
 export function setDoors(states=[]){
   for(const door of doors){
-    const isOpen=states.find(entry=>entry.id===door.id)?.state==='open';
+    const state=states.find(entry=>entry.id===door.id)?.state,isOpen=state==='open';
+    if(door.bar&&state&&door.bar.visible!==(state==='locked')){door.bar.visible=state==='locked';shadowsDirty=true;}
     if(isOpen!==door.open){door.open=isOpen;door.lintel.visible=!isOpen&&!door.cut;shadowsDirty=true;}
   }
 }
@@ -889,7 +1512,15 @@ export function setBroken(broken={}){
     if(gone&&!entry.litter){
       const parent=groups[areaAt(entry.x,entry.z)];
       entry.litter=new THREE.Group();parent.add(entry.litter);
-      host=entry.litter;rubble(entry.x+.5,entry.z+.5,7,.3);host=null;
+      host=entry.litter;rubble(entry.x+.5,entry.z+.5,7,.3);
+      const {fall,length}=broken[key];
+      // A toppled column lies in pieces the way it was pushed.
+      for(let i=0;i<(fall?length:0);i++){
+        const x=entry.x+.5+fall[0]*i,z=entry.z+.5+fall[1]*i;
+        mesh(new THREE.CylinderGeometry(.2,.22,.7,8).rotateZ(Math.PI/2).rotateY(fall[0]?0:Math.PI/2).rotateY((rand()-.5)*.4).translate(x,.2,z),mat.carved,entry.litter);
+        if(i)rubble(x,z,5,.4);
+      }
+      host=null;
     }else if(!gone&&entry.litter){
       entry.litter.traverse(node=>node.geometry?.dispose());entry.litter.removeFromParent();entry.litter=null;
     }
@@ -906,12 +1537,49 @@ export function setDrops(spots=[]){
     item.position.set(x+.5,.34,z+.5);item.userData.moving=true;glints.set(id,item);
   }
 }
-/** Levers that have been pulled lean the other way. */
+/** Levers flip with shared puzzle state, including a reset after a wrong pull. */
 export function setLevers(states={}){
-  for(const {arm,room,symbol} of levers){
-    const tilt=states['puzzle-'+room]?.pulled?.includes(symbol)?-.55:.55;
-    if(arm.rotation.z!==tilt){arm.rotation.z=tilt;shadowsDirty=true;}
+  for(const [id,who] of captives){
+    const here=!states[id]?.freed;
+    if(who.visible!==here){who.visible=here;shadowsDirty=true;}
   }
+  for(const {tile,room,symbol} of levers){
+    const pulled=states['puzzle-'+room]?.pulled?.includes(symbol);
+    tile.material.map=tileTexture(pulled?'lever_right':'lever_left');
+  }
+}
+
+/** Use the already-visible trap markers so sprites respect discovery, disarming and fog. */
+export function setTrapTiles(markers=[]){
+  const shown=new Set();
+  for(const marker of markers){
+    if((marker.kind??marker.type)!=='trap'||!['revealed','triggered'].includes(marker.state))continue;
+    const pressure=/\bpressure plate\b/i.test(marker.name),spiked=/\bspike[ds]?\b/i.test(marker.name);
+    if((!pressure&&!spiked)||areaAt(marker.x,marker.y)<0)continue;
+    const x=marker.x+.5,z=marker.y+.5;
+    let trap=trapTiles.get(marker.id);
+    if(!trap){
+      const group=new THREE.Group();
+      groupAt(x,z).add(group);group.position.set(x,0,z);
+      const spikes=spiked&&sceneryTile(group,SPIKE_FRAMES[0],0,.017,0,{ground:true,scale:1.22});
+      const plate=pressure&&sceneryTile(group,'button_red_up',0,.024,spikes ? .32 : 0,{ground:true,scale:spikes ? .48 : .8});
+      trap={group,spikes,plate,triggered:false,started:null};trapTiles.set(marker.id,trap);
+    }else if(trap.group.position.x!==x||trap.group.position.z!==z){
+      groupAt(x,z).add(trap.group);trap.group.position.set(x,0,z);
+    }
+    const triggered=marker.state==='triggered';
+    if(triggered&&!trap.triggered&&trapsSynced)trap.started=performance.now();
+    if(!triggered&&trap.triggered){
+      trap.started=null;
+      if(trap.spikes)trap.spikes.material.map=tileTexture(SPIKE_FRAMES[0]);
+    }
+    trap.triggered=triggered;
+    if(trap.plate)trap.plate.material.map=tileTexture(triggered?'button_red_down':'button_red_up');
+    trap.group.visible=true;shown.add(marker.id);
+  }
+  for(const [id,trap] of trapTiles)if(!shown.has(id))trap.group.visible=false;
+  trapsSynced=true;
+  return shown;
 }
 /** The chest under a ray, if any. */
 export function chestUnder(raycaster){
@@ -922,7 +1590,9 @@ export function chestUnder(raycaster){
 // ---------- what the party knows ----------
 let mask=null;
 /** Show each room and passage once the game says one of its squares has been seen. */
-export function setSeen(seen){
+/** `lit` says what is in view right now; without it, everything seen counts. */
+export function setSeen(seen,lit=seen){
+  if(floor.authored){setAuthoredSeen(seen,lit);return;}
   let changed=false;
   for(const [id,list] of cells.entries()){
     const next=list.some(([x,z])=>seen(x,z));
@@ -944,19 +1614,40 @@ export const decal=document.createElement('canvas');
 const decalTexture=new THREE.CanvasTexture(decal);
 decalTexture.colorSpace=THREE.SRGBColorSpace;
 decalTexture.magFilter=decalTexture.minFilter=THREE.NearestFilter;decalTexture.generateMipmaps=false;
+let decalSheet=null,decalDepth=null;
+export let decalWindow=null;
+function placeDecal(x,z,w,h){
+  decalWindow={x,z,w,h};
+  const center=[x+w/2,.03,z+h/2];
+  for(const item of [decalSheet,decalDepth]){item.position.set(...center);item.scale.set(w,1,h);}
+}
 function layDecal(){
-  decal.width=floor.cols*DOTS;decal.height=floor.rows*DOTS;
-  const sheet=new THREE.Mesh(new THREE.PlaneGeometry(floor.cols,floor.rows).rotateX(-Math.PI/2).translate(floor.cols/2,.03,floor.rows/2),
+  decal.width=floor.authored?1:floor.cols*DOTS;decal.height=floor.authored?1:floor.rows*DOTS;
+  decalSheet=new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
     new THREE.MeshBasicMaterial({map:decalTexture,transparent:true,depthWrite:false}));
-  world.add(sheet);
+  world.add(decalSheet);
   // A faint second pass where furniture or a wall is in the way, so a marked square is never swallowed.
-  const ghost=new THREE.Mesh(sheet.geometry,new THREE.MeshBasicMaterial({map:decalTexture,transparent:true,opacity:.4,depthFunc:THREE.GreaterDepth,depthWrite:false}));
-  ghost.renderOrder=4;world.add(ghost);
+  decalDepth=new THREE.Mesh(decalSheet.geometry,new THREE.MeshBasicMaterial({map:decalTexture,transparent:true,opacity:.4,depthFunc:THREE.GreaterDepth,depthWrite:false}));
+  decalDepth.renderOrder=4;world.add(decalDepth);
+  placeDecal(0,0,floor.authored?1:floor.cols,floor.authored?1:floor.rows);
+}
+/** Keep the floor overlay around the camera, with a buffer so panning can reuse it. */
+export function syncDecalWindow(){
+  if(!floor.authored)return false;
+  const half=view.span/(2*view.zoom)*(view.width/view.height+1/Math.sin(ELEVATION));
+  const extent=Math.ceil((half+2)/8)*8;
+  const [x,z]=[Math.floor(view.target.x/8)*8,Math.floor(view.target.z/8)*8];
+  const left=Math.max(0,x-extent),top=Math.max(0,z-extent);
+  const width=Math.min(floor.cols,x+extent+8)-left,height=Math.min(floor.rows,z+extent+8)-top;
+  if(decalWindow.x===left&&decalWindow.z===top&&decalWindow.w===width&&decalWindow.h===height)return false;
+  placeDecal(left,top,width,height);
+  return true;
 }
 // Flat marks must not hang in the dark beyond what is on show.
 export function clipDecal(){
+  const {x,z,w,h}=decalWindow;
   const g=decal.getContext('2d');g.save();g.setTransform(1,0,0,1,0,0);
-  g.imageSmoothingEnabled=false;g.globalCompositeOperation='destination-in';g.drawImage(mask,0,0,decal.width,decal.height);
+  g.imageSmoothingEnabled=false;g.globalCompositeOperation='destination-in';g.drawImage(mask,x,z,w,h,0,0,decal.width,decal.height);
   g.restore();
 }
 let decalSize='';
@@ -970,7 +1661,8 @@ export function decalChanged(){
 let last=performance.now(),running=0,tick=null,sorted=0;
 function frame(now){
   running=requestAnimationFrame(frame);
-  const dt=Math.min(.05,(now-last)/1000);last=now;
+  // A frame stamped before a long floor build finished must not run time backwards.
+  const dt=Math.max(0,Math.min(.05,(now-last)/1000));last=now;
   const t=now/1000;
   view.azimuth+=(view.goal-view.azimuth)*Math.min(1,dt*9);
   tick?.(dt,t);
@@ -983,8 +1675,19 @@ function frame(now){
       shadowsDirty=true;
     }
   }
-  for(const f of flames){f.item.material.map=licks[Math.floor(t*9+f.phase)%3];f.item.scale.set(f.w,f.h,1);}
+  for(const f of flames){f.item.material.map=(f.set??licks)[Math.floor(t*9+f.phase)%3];f.item.scale.set(f.w,f.h,1);}
   for(const item of standees)item.rotation.y=view.azimuth;
+  painting?.tick(t);
+  mat?.lava?.map.offset.set(t*.025%1,Math.sin(t*.4)*.04);
+  slideWalls(dt);
+  const waterFrame=Math.floor(t*7)%3;
+  for(const {tile,frames} of springs)if(tile.parent.visible)tile.material.map=tileTexture(frames[waterFrame]);
+  for(const trap of trapTiles.values()){
+    if(!trap.spikes||trap.started===null)continue;
+    const index=Math.max(0,Math.floor((now-trap.started)/110));
+    trap.spikes.material.map=tileTexture(SPIKE_FRAMES[SPIKE_MOTION[index]??0]);
+    if(index>=SPIKE_MOTION.length-1)trap.started=null;
+  }
   for(const item of glints.values()){item.rotation.y=t*2;item.position.y=.34+Math.sin(t*3+item.position.x)*.06;}
   if(now-sorted>150){sorted=now;assignLamps();}
   for(const slot of pool){
@@ -1003,26 +1706,66 @@ export function stop(){cancelAnimationFrame(running);running=0;tick=null;}
 
 /** Take down the floor on show. Shared art and materials stay. */
 function clear(){
-  const made=new Set(Object.values(mat??{}));
+  const made=new Set([...Object.values(mat??{}).flat(),paleFloor,authoredGridLines]);
+  const shared=new Set([...licks,...[...tintedLicks.values()].flat(),...tileTextures.values(),glow,decalTexture]);
   world.traverse(node=>{
     node.geometry?.dispose();
     for(const material of [node.material].flat())if(material&&!made.has(material)){
-      if(material.map&&!licks.includes(material.map)&&material.map!==glow&&material.map!==decalTexture)material.map.dispose();
+      if(material.map&&!shared.has(material.map))material.map.dispose();
       material.dispose();
     }
   });
-  world.clear();walls.clear();
-  for(const list of [flames,sources,standees,sconceGroups])list.length=0;
+  world.clear();walls.clear();forgetWalls();
+  painting?.dispose();painting=null;paintedOutline=[];paintedWalls=null;finish.uniforms.natural.value=0;ratio=0;
+  fixtureNodes.clear();fixtures=[];fixtureStamp='';
+  authoredCells.clear();authoredFloors.clear();authoredGridLines?.dispose();authoredGridLines=null;fitted=null;
+  litCells.clear();litStamp='';wallPatches.clear();sliding.clear();
+  tracedWalls=[];tracedData=null;tracedRevision=null;tracedKeys='';
+  for(const texture of tileTextures.values())texture.dispose();
+  tileTextures.clear();trapTiles.clear();trapsSynced=false;
+  for(const list of [flames,sources,standees,sconceGroups,springs])list.length=0;
   chestLids.clear();cut.clear();carried.clear();
-  breakables.clear();levers.length=0;glints.clear();host=null;
+  breakables.clear();captives.clear();levers.length=0;glints.clear();host=null;
   doors=[];
   for(const slot of pool){slot.source=null;slot.fade=0;slot.light.intensity=0;}
+}
+
+const loadPicture=source=>typeof source!=='string'?Promise.resolve(source):new Promise((resolve,reject)=>{
+  const image=new Image();
+  image.onload=()=>resolve(image);image.onerror=()=>reject(Error('The map painting did not load: '+source));
+  image.src=source;
+});
+function raisePainting(picture){
+  const {plan,bounds}=floor.painted,[x0,z0,x1,z1]=bounds,[across,down]=plan.size??[PLAN_WIDTH,PLAN_HEIGHT];
+  const px=value=>x0+value*(x1-x0)/across,pz=value=>z0+value*(z1-z0)/down;
+  paintedOutline=(plan.outline??[]).map(([x,y])=>[px(x),pz(y)]);
+  paintedWalls={walls:(plan.walls??[]).map(([ax,ay,bx,by,kind])=>({x1:px(ax),y1:pz(ay),x2:px(bx),y2:pz(by),blocksVision:kind!=='fence'})),doors:[]};
+  painting=buildDiorama(plan,picture,{cols:floor.cols,rows:floor.rows,bounds,flame:(group,x,y,z,size,scale)=>flame(group,x,y,z,size,undefined,undefined,scale)});
+  world.add(painting.group);
+  finish.uniforms.natural.value=1;ratio=0;
+}
+/** How brightly each square of a painted map shows. */
+export function setPaintedFog(level){painting?.setFog(level);}
+/** Where real people stand, in squares, so the tavern's own drinkers make room for them. */
+export function setPaintedSeats(spots){painting?.setTaken(spots);}
+/** The square under a ray that meets a piece of painted furniture, which stands above its floor. */
+export function furnitureUnder(raycaster){
+  const hit=painting&&raycaster.intersectObject(painting.furniture,true)[0];
+  return hit?{x:hit.point.x,z:hit.point.z}:null;
+}
+export const isPainted=()=>Boolean(floor?.painted);
+/** How far off the ground someone stands on a painted walkway or stage. */
+export function footing(x,z){
+  if(!painting)return 0;
+  const [x0,z0,x1,z1]=floor.painted.bounds,[across,down]=floor.painted.plan.size??[PLAN_WIDTH,PLAN_HEIGHT];
+  const u=(x-x0)/(x1-x0)*across,v=(z-z0)/(z1-z0)*down;
+  return floor.painted.plan.raised?.find(([ax,ay,bx,by])=>u>=ax&&u<=bx&&v>=ay&&v<=by)?.[4]??0;
 }
 
 let loaded=null;
 const painted_=new Map();
 /** Put up a floor: a generated one, or a place drawn by hand in the same shape. */
-export async function build(next){
+export async function build(next,{delveExit=false}={}){
   await (loaded??=art.load().catch(error=>{loaded=null;throw error;}));
   if(!licks){
     licks=[0,1,2].map(i=>painted(c=>art.flame(c,8,15,i/9),16));
@@ -1031,12 +1774,16 @@ export async function build(next){
     g.addColorStop(0,'#fff');g.addColorStop(.35,'#ffffffaa');g.addColorStop(1,'#ffffff00');c.fillStyle=g;c.fillRect(0,0,64,64);
     glow=new THREE.CanvasTexture(canvas);
   }
+  const picture=next.painted?await loadPicture(next.painted.asset):null;
   if(floor)clear();
   floor=next;seed=(floor.seed%2147483000)+11;
-  const style=floor.style==='tavern'?'tavern':floor.theme==='underdark'?'underdark':'keep';
-  if(!painted_.has(style))painted_.set(style,materials(style));
-  mat=painted_.get(style);
-  const [above,below,fill,colour,strength]=DAYLIGHT[style];
+  const style=floor.style==='tavern'?'tavern':floor.theme==='underdark'||floor.theme==='forge'?floor.theme:'keep';
+  // The delve's floors are natural stone; taverns and drawn maps keep what they had.
+  const look=floor.authored||floor.painted||style==='tavern'?null:floor.look??({underdark:'cave',forge:'forge'}[style]??'smooth');
+  const key=look??style;
+  if(!painted_.has(key))painted_.set(key,look?terrainMaterials(look,materials(style)):materials(style));
+  mat=painted_.get(key);
+  const [above,below,fill,colour,strength]=DAYLIGHT[floor.painted?'painted':floor.authored?'authored':style];
   sky.color.set(above);sky.groundColor.set(below);sky.intensity=fill;moon.color.set(colour);moon.intensity=strength;
   world.add(walls);
   const count=Math.max(...floor.area.flat())+1;
@@ -1047,6 +1794,11 @@ export async function build(next){
   mask=document.createElement('canvas');mask.width=floor.cols;mask.height=floor.rows;
   decalSize='';
   layFloor();layDecal();
+  if(floor.painted)raisePainting(picture);
+  if(delveExit&&floor.start[0]){
+    const [x,z]=floor.start[0],tile=floor.theme==='underdark'?'floor_ladder':'floor_stairs';
+    sceneryTile(groupAt(x,z),tile,x+.5,.016,z+.5,{ground:true,scale:1.5});
+  }
   for(const prop of floor.props){
     const key=prop.x+':'+prop.z;
     if(floor.fixtures&&BREAKABLE[prop.kind]){
@@ -1059,6 +1811,7 @@ export async function build(next){
     FURNITURE[prop.kind]?.(prop.x+.5,prop.z+.5,areaAt(prop.x,prop.z),fixture?{...prop,...fixture}:prop);
     host=null;
   }
+  if(floor.landmark)landmark(floor.landmark);
   for(const entry of floor.chests)chest(entry);
   for(const entry of floor.sconces)sconce(entry);
   for(const {kind,x,z} of floor.litter){
@@ -1066,11 +1819,29 @@ export async function build(next){
     else rubble(x+.5,z+.5,kind==='cobweb'?4:7);
   }
   for(const room of floor.rooms)if(room.type==='boss'&&style==='keep')throneRug(room);
+  if(mat.walls){
+    const grown=new Map(),taken=new Set(floor.props.map(prop=>prop.x+':'+prop.z));
+    growth(floor,mat,taken,(x,z,geometry,material)=>{
+      const key=areaAt(x,z)+'|'+material.uuid;
+      if(!grown.has(key))grown.set(key,{group:groupAt(x,z),material,parts:[]});
+      grown.get(key).parts.push(geometry);
+    });
+    for(const {group,material,parts} of grown.values()){
+      mesh(mergeGeometries(parts),material,group,{cast:false});
+      for(const part of parts)part.dispose();
+    }
+  }
   (floor.rugs??[]).forEach(rug);
   for(const entry of floor.decor??[])decor(entry);
   // A soft fill over each room, so one whose lamps all hang on the near walls is not left black.
-  const soft=style==='underdark'?0xc9b8cc:0xffc596;
-  const glowing=style==='underdark'?14:9;
+  const soft={underdark:0xc9b8cc,forge:0xff9a62}[style]??0xffc596;
+  const glowing={underdark:14,forge:11}[style]??9;
+  // Each room with lava in it is lit from where the lava lies.
+  if(mat.lava)for(const room of floor.rooms){
+    const molten=(cells[room.index]??[]).filter(([x,z])=>floor.grid[z][x]==='~');
+    if(molten.length)lamp(room.index,molten.reduce((sum,[x])=>sum+x+.5,0)/molten.length,.5,molten.reduce((sum,[,z])=>sum+z+.5,0)/molten.length,
+      {color:0xff6a1a,power:10,reach:7});
+  }
   for(const room of floor.rooms)lamp(room.index,room.x+room.w/2,2.6,room.z+room.d/2,{color:soft,power:glowing,reach:Math.max(room.w,room.d)});
   for(const {group} of breakables.values())bake(group);
   for(const group of groups)bake(group);
@@ -1079,5 +1850,6 @@ export async function build(next){
   // A lone room is shown whole; a floor opens on its party.
   const lone=floor.rooms.length===1&&floor.rooms[0];
   if(lone){view.target.set(lone.x+lone.w/2,0,lone.z+lone.d/2);view.zoom=Math.min(1.35,15/Math.max(lone.w,lone.d));}
-  else view.target.set(floor.start[0][0]+.5,0,floor.start[0][1]+.5);
+  else if(floor.start[0])view.target.set(floor.start[0][0]+.5,0,floor.start[0][1]+.5);
+  else view.target.set(floor.cols/2,0,floor.rows/2);
 }

@@ -64,14 +64,18 @@ function lean({grip, rows}, amount) {
 }
 const upsideDown = ({grip, rows}) => ({grip: [grip[0], rows.length - 1 - grip[1]], rows: [...rows].reverse()});
 
+// How far a held weapon leans forward when the sprite does not say: nobody holds one bolt upright.
+const RAKE = .45;
+
 /**
  * Where each carried thing goes on a sprite `w`×`h` with these `hand` and `belt` dots, facing right.
  * Layers with `behind` are drawn under the sprite. Positions may fall outside the sprite.
+ * `bob` is how far this frame's body has dipped, and `sway` how far a stride has swung the arm.
  */
-export function gearLayers(gear, {w, h, hand, belt, shield, rake = 0}, {inHand = false, attacking = false} = {}) {
+export function gearLayers(gear, {w, h, hand, belt, shield, rake = RAKE}, {inHand = false, attacking = false, bob = 0, sway = 0} = {}) {
   const layers = [];
   const place = (drawing, x, y, behind) => layers.push({rows: drawing.rows, behind,
-    x: x - drawing.grip[0], y: Math.min(y - drawing.grip[1], h - drawing.rows.length)});
+    x: x - drawing.grip[0], y: Math.min(y - drawing.grip[1], h - drawing.rows.length) + bob});
   const center = Math.round(w / 2);
   for (const [slot, shape] of Object.entries(gear ?? {})) {
     const second = slot === 'off';
@@ -81,29 +85,39 @@ export function gearLayers(gear, {w, h, hand, belt, shield, rake = 0}, {inHand =
       else place(face, center - 6, belt[1] - 3, true);
     } else if (inHand) {
       const drawing = GEAR[shape];
-      const angle = shape === 'bow' || shape === 'crossbow' ? 0 : rake + (attacking ? .9 : 0);
-      if (second) place(drawing, belt[0] - 1, hand[1], true);
+      const angle = shape === 'bow' || shape === 'crossbow' ? .2 + sway : rake + sway + (attacking ? .9 : 0);
+      if (second) place(lean(drawing, sway - .4), belt[0] - 1, hand[1], true);
       else place(lean(drawing, angle), hand[0], hand[1], false);
     } else if (ON_BACK.has(shape)) {
-      const drawing = lean(GEAR[shape], shape === 'bow' || shape === 'crossbow' ? -.2 : -.5);
+      const drawing = lean(GEAR[shape], (shape === 'bow' || shape === 'crossbow' ? -.2 : -.5) + sway / 2);
       // Slung across the back with its head over the shoulder.
       place({...drawing, grip: [Math.round(drawing.rows[0].length / 2), drawing.rows.length - 1]},
         center - (second ? -3 : 3), belt[1] + 4, true);
     } else {
       const drawing = SHEATHED[shape] ?? upsideDown(GEAR[shape]);
       // Hung a little high and raked back, so it shows against the body and stays off the floor.
-      place(lean(drawing, .6), belt[0] + (second ? 7 : -1), belt[1] - 2, false);
+      place(lean(drawing, .6 + sway), belt[0] + (second ? 7 : -1), belt[1] - 2, false);
     }
   }
   return layers;
 }
 
-export function paintGear(c, layer, ox, oy) {
+export function paintGear(c, layer, ox, oy, colors = COLORS) {
   layer.rows.forEach((row, y) => [...row].forEach((dot, x) => {
-    if (!COLORS[dot]) return;
-    c.fillStyle = COLORS[dot];
+    if (!colors[dot]) return;
+    c.fillStyle = colors[dot];
     c.fillRect(ox + layer.x + x, oy + layer.y + y, 1, 1);
   }));
+}
+
+// A weapon of pure force, for a summoned one with nobody holding it.
+const SPECTRAL = {k: '#1f6f5c', S: '#e6fff4', s: '#8ff0cc', W: '#5fd9ae', w: '#3fb48e', G: '#bfffe2', L: '#4cc59d', l: '#2f9a78'};
+export const SPECTRE_SIZE = 24;
+export function paintSpectre(canvas, shape, angle) {
+  const {rows} = lean(GEAR[shape], angle);
+  canvas.width = canvas.height = SPECTRE_SIZE;
+  const c = canvas.getContext('2d', {willReadFrequently: true});
+  paintGear(c, {rows, x: Math.round((SPECTRE_SIZE - rows[0].length) / 2), y: SPECTRE_SIZE - rows.length}, 0, 0, SPECTRAL);
 }
 
 /** Room to leave around a sprite for what it carries (none below: sprites stand on their bottom row). */

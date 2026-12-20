@@ -1,7 +1,8 @@
-import {listHomebrew} from './homebrew-store.mjs';
+import {listHomebrew} from './homebrew-store.mjs?v=species-library';
 import {attachSuggestions} from './search-suggestions.mjs';
 import {loadRules} from './rules-library.mjs';
 import {loadBuilderData,plain} from './character-builder-rules.mjs';
+import {homebrewSpeciesLabels} from './homebrew-species.mjs?v=species-library';
 function description(entries){return (entries??[]).flatMap(entry=>typeof entry==='string'?[plain(entry)]:[entry.name,entry.entry?plain(entry.entry):'',description(entry.entries??entry.items)]).filter(Boolean).join('\n\n');}
 function set(form,name,value){const field=form.elements.namedItem(name);if(field){field.value=value??'';field.dispatchEvent(new Event('input',{bubbles:true}));}}
 export function initSheetSuggestions(dialog){
@@ -14,7 +15,12 @@ export function initSheetSuggestions(dialog){
     else if(kind==='weapons')records=[...listHomebrew('items').filter(item=>item.kind==='weapon'),...(await loadRules()).weapons];
     else if(kind==='equipment')records=[...listHomebrew('items'),...(await loadBuilderData()).equipment];
     else records=(await loadBuilderData())[kind]??[];
-    return records.map(record=>({label:record.name,detail:[record.id?.startsWith('hb|') ? 'Homebrew' : record.source,kind==='spells'?(record.level?'Level '+record.level:'Cantrip')+' · '+record.edition:record.weaponCategory??(kind==='equipment'?'Equipment':'')].filter(Boolean).join(' · '),search:record.alias?.join(' '),record}));
+    const suggestions=records.filter(record=>kind!=='species'||!record.homebrewDefinition)
+      .map(record=>({label:record.name,detail:[record.id?.startsWith('hb|') ? 'Homebrew' : record.source,kind==='spells'?(record.level?'Level '+record.level:'Cantrip')+' · '+record.edition:record.weaponCategory??(kind==='equipment'?'Equipment':'')].filter(Boolean).join(' · '),search:record.alias?.join(' '),record}));
+    if(kind==='species') suggestions.push(...homebrewSpeciesLabels().map(entry=>({
+      ...entry,detail:'Homebrew',record:{name:entry.label},
+    })));
+    return suggestions;
    },
    select:({record})=>{
     chosenName=record.name;

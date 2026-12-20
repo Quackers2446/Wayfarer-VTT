@@ -420,10 +420,17 @@ export function interactableDoorAt(wallData, px, py, radius = 0.24, {
   return near;
 }
 
+/** A barred door lifts only from the side the bar is on: `bar` names the wall of the room it shuts. */
+export function barredAgainst(door, actor) {
+  if (!door?.bar || door.state !== "locked" || !actor) return false;
+  const x = actor.x + .5, y = actor.y + .5;
+  return !{north: y > door.y1, south: y < door.y1, west: x > door.x1, east: x < door.x1}[door.bar];
+}
+
 /** Hover / Use-style prompt for toggling a door. Combat toggles are free (no action). */
 export function doorInteractPrompt(door, { combat = false, inReach = true } = {}) {
   if (!door || door.state === "window") return "";
-  const verb = door.state === "open" ? "Close" : door.state === "locked" ? "Unlock" : "Open";
+  const verb = door.state === "open" ? "Close" : door.state === "locked" ? door.bar ? "Unbar" : "Unlock" : "Open";
   const label = door.label || "Door";
   if (!inReach) return `${label} — ${verb} · approaches`;
   return combat ? `${label} — ${verb} · free (no action)` : `${label} — ${verb}`;

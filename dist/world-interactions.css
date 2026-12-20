@@ -19,3 +19,48 @@
 .trade-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:3px 0}.trade-row input{width:64px}
 .trade-their-offer ul{margin:0;padding-left:18px}.trade-status{margin:0}.trade-start{margin-top:8px}.trade-start p{margin:0 0 4px}
 .world-loot li .button{margin-left:6px}
+
+/* Opening a chest. */
+.chest-reveal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;overflow:auto;background:radial-gradient(circle at 50% 35%,#1d1724f2,#07050af7 70%);color:#f5ead2;animation:chest-in .25s ease-out}
+.chest-reveal[data-best=mundane],.chest-reveal [data-rarity=mundane],.chest-reel[data-landed=mundane]{--tier:#a9a49a}
+.chest-reveal[data-best=common],.chest-reveal [data-rarity=common],.chest-reel[data-landed=common]{--tier:#e8e4d8}
+.chest-reveal[data-best=uncommon],.chest-reveal [data-rarity=uncommon],.chest-reel[data-landed=uncommon]{--tier:#5fd06a}
+.chest-reveal[data-best=rare],.chest-reveal [data-rarity=rare],.chest-reel[data-landed=rare]{--tier:#4aa3ff}
+.chest-reveal[data-best=veryRare],.chest-reveal [data-rarity=veryRare],.chest-reel[data-landed=veryRare]{--tier:#c06bff}
+.chest-reveal[data-best=legendary],.chest-reveal [data-rarity=legendary],.chest-reel[data-landed=legendary]{--tier:#ffa62b}
+.chest-stage{display:flex;flex-direction:column;align-items:center;gap:10px;width:min(680px,94vw);padding:16px 0;text-align:center}
+.chest-stage h2{position:relative;z-index:1;text-shadow:0 2px 8px #000,0 0 3px #000;margin:0;font:700 1.35rem var(--display,serif);letter-spacing:.04em}
+.chest-burst{position:relative;width:180px;height:150px;display:grid;place-items:end center}
+.chest-art{position:relative;width:144px;height:120px;overflow:visible;animation:chest-shake .6s ease-in-out infinite}
+.chest-lid{transition:transform .28s cubic-bezier(.2,1.8,.4,1)}
+.chest-reveal.open .chest-art{animation:none}
+.chest-reveal.open .chest-lid{transform:translate(0,-5px)}
+.chest-rays,.chest-beam{position:absolute;pointer-events:none;opacity:0}
+.chest-rays{width:420px;height:420px;left:-120px;top:-105px;border-radius:50%;background:repeating-conic-gradient(var(--tier) 0 6deg,transparent 6deg 24deg);-webkit-mask:radial-gradient(circle,#000 8%,transparent 62%);mask:radial-gradient(circle,#000 8%,transparent 62%)}
+.chest-beam{left:54px;bottom:62px;width:72px;height:240px;background:linear-gradient(to top,#fff,var(--tier) 25%,transparent);filter:blur(7px)}
+.chest-reveal.open .chest-rays{opacity:.4;animation:chest-turn 14s linear infinite}
+.chest-reveal.open .chest-beam{opacity:.85;animation:chest-beam .5s ease-out}
+.chest-reels{display:flex;flex-direction:column;gap:8px;width:100%}
+.chest-reel{position:relative;height:104px;overflow:hidden;border:2px solid #4b4058;border-radius:8px;background:#120e18;opacity:0;transform:translateY(10px);transition:opacity .3s,transform .3s,border-color .2s,box-shadow .3s}
+.chest-reveal.spinning .chest-reel{opacity:1;transform:none}
+.chest-reel::after{content:"";position:absolute;top:0;bottom:0;left:50%;width:2px;margin-left:-1px;background:#f0c75a;box-shadow:0 0 8px #f0c75a}
+.chest-reel[data-landed]{border-color:var(--tier);box-shadow:0 0 18px -2px var(--tier)}
+.chest-reel[data-landed]::after{opacity:0}
+.chest-strip{display:flex;gap:6px;width:max-content;height:100%;padding:5px 0;box-sizing:border-box;will-change:transform}
+.chest-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;flex:0 0 112px;width:112px;box-sizing:border-box;padding:4px;border-radius:6px;border-bottom:4px solid var(--tier);background:linear-gradient(#1d1826,color-mix(in srgb,var(--tier) 24%,#1d1826));overflow:hidden}
+.chest-card svg{width:40px;height:40px;flex:none}
+.chest-card span{font-size:.7rem;line-height:1.1;max-height:2.2em;overflow:hidden}
+.chest-card small{font-size:.6rem;color:var(--tier);text-transform:uppercase;letter-spacing:.05em}
+.chest-reel[data-landed] .chest-card{opacity:.3;transition:opacity .3s}
+.chest-reel[data-landed] .chest-card.won{opacity:1;box-shadow:inset 0 0 0 2px var(--tier);animation:chest-won .45s ease-out}
+.chest-coins{min-height:1.4em;margin:0;font-size:1.05rem;color:#f0c75a;opacity:0;transition:opacity .3s}
+.chest-reveal.done .chest-coins{opacity:1}
+.chest-skip{padding:7px 18px;border:1px solid #8c7a55;border-radius:6px;background:#2a2233;color:#f5ead2;cursor:pointer}
+.chest-reveal.done .chest-skip{background:#5a4a24;border-color:#f0c75a}
+@media(max-height:620px){.chest-burst{height:96px;transform:scale(.7);margin:-12px 0}.chest-reel{height:92px}}
+@keyframes chest-in{from{opacity:0}}
+@keyframes chest-shake{0%,100%{transform:none}20%{transform:rotate(-4deg)}45%{transform:rotate(4deg) translateY(-3px)}70%{transform:rotate(-2deg)}}
+@keyframes chest-turn{to{transform:rotate(1turn)}}
+@keyframes chest-beam{0%{transform:scaleY(.1) scaleX(.3);opacity:0}40%{transform:scaleY(1.25) scaleX(1.6);opacity:1}100%{transform:none}}
+@keyframes chest-won{40%{transform:scale(1.14)}}
+@media(prefers-reduced-motion:reduce){.chest-reveal,.chest-reveal *{animation:none!important;transition:none!important}}

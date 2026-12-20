@@ -241,6 +241,8 @@ function rulesContent(character, embedded) {
     ${facts.length ? `<dl class="profile-facts">${facts.map(([label,value]) => `<div><dt>${label}</dt><dd>${text(value)}</dd></div>`).join("")}</dl>` : ""}
     ${features.length ? `<div class="sheet-rule-groups">${features.map(({name,entries}) =>
       `<div><h3>${escape(name)}</h3><p>${escape(joined(entries))}</p></div>`).join("")}</div>` : ""}
+    ${rules.speciesNotes?.length ? `<div class="sheet-rule-groups sheet-species-traits">${rules.speciesNotes.map(({name,description}) =>
+      `<div><h3>${escape(name)}</h3><p>${escape(description)}</p></div>`).join("")}</div>` : ""}
     ${speciesSpells.length ? `<div class="sheet-rule-groups"><div><h3>Spells granted by species</h3><ul>${speciesSpells.map(([level,name,source,usage]) => {
       const spell = source ? spellByKey(String(source).toLowerCase()+"|"+ruleKey(name)) : matchSpell(name);
       const label = spell ? `<button type="button" class="spell-link" data-action="spell" data-id="${escape(spellKey(spell))}">${escape(spell.name)}</button>` : text(name);

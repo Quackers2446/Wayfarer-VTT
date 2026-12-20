@@ -1,23 +1,43 @@
 // Stands in for the game's flat board: same controls in, same pointer answers out, drawn as pixel isometric.
-import {THREE,DOTS,CELL,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setChests,setBroken,setDrops,setLevers,chestUnder,setSeen,areaShown,decal,clipDecal,decalChanged,doors,setCarried} from './scene.mjs';
+import {THREE,DOTS,CELL,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setDrops,setLevers,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried} from './scene.mjs';
 import {syncFigures,moveFigures,figureUnder,clearFigures,figures} from './figures.mjs';
 import {createLabels} from './labels.mjs';
 import {chestChances} from '../delve-loot.mjs';
 import {hasExplored} from '../fog-memory.mjs';
-import {sceneLighting} from '../adventure-lighting.mjs';
-import {activeHandLight} from '../carried-light.mjs';
+import {looseLights,sceneLighting} from '../adventure-lighting.mjs';
 import {delveLootBlock} from '../delve-result.mjs';
 import {lootLying} from '../delve-objects.mjs';
 import {itemIdentity} from '../magic-inventory.mjs';
+import {getWallData} from '../map-walls.mjs';
+import {pixelMapSpace} from './authored-floor.mjs';
+import {actorCells,figureScale} from '../actor-space.mjs';
+import {sceneFixtures} from '../adventure-library/wdmm/level-1-lights.mjs';
 
 const MIN_ZOOM=.45,MAX_ZOOM=3;
 const raycaster=new THREE.Raycaster(),ground=new THREE.Plane(new THREE.Vector3(0,1,0),0);
 const clampZoom=zoom=>THREE.MathUtils.clamp(zoom,MIN_ZOOM,MAX_ZOOM);
+
+/** One lamp for each creature or square giving off loose light; the widest wins where several share. */
+export function looseSpots(battle,map,visible){
+  const spots=new Map();
+  for(const {holder,x,y,bright=0,dim=bright*2,color} of looseLights(battle,map)){
+    if(!(dim>0)||holder&&visible&&!visible.has(holder))continue;
+    const id=holder??x+':'+y;
+    if(spots.get(id)?.dim>=dim)continue;
+    spots.set(id,{id,x,z:y,dim,color:color??0xffa24a,power:bright>0?10:5,reach:THREE.MathUtils.clamp(dim/5,4,10)});
+  }
+  return [...spots.values()];
+}
 let battleShown=null;
 
 /** `extras` adds the prototype's own panel to the board and hears how the fight stands. */
 export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
   return function createDungeonCamera(frame,controls,map,saved,onView,onTap,onGestureEnd){
+    const space=pixelMapSpace(map);
+    const mapPoint=(x,z)=>({x:space.x(x),y:space.y(z)});
+    const centerOn=({x,y})=>view.target.set(
+      THREE.MathUtils.clamp(space.column(x*map.width),0,floor.cols),0,
+      THREE.MathUtils.clamp(space.row(y*map.height),0,floor.rows));
     const surface=frame.querySelector('#play-grid'),listeners=new AbortController(),{signal}=listeners;
     surface.firstElementChild.hidden=true;
     frame.classList.add('iso-board','iso-pixel');
@@ -25,7 +45,15 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     const hint=frame.parentElement?.querySelector('.map-hint');
     if(hint)hint.textContent='WASD or drag to pan · Q/E to turn · scroll to zoom · arrows move your character';
     const zoomLabel=controls?.querySelector('.map-zoom');
+    if(floor.authored){
+      const fit=controls?.querySelector('[data-camera="fit"]');
+      if(fit){fit.title='Zoom out around this area';fit.setAttribute('aria-label',fit.title);}
+    }
     if(saved?.iso){view.zoom=saved.zoom;view.target.set(...saved.target);view.azimuth=view.goal=saved.azimuth;}
+    else if(floor.authored){
+      view.zoom=1.35;view.azimuth=view.goal=Math.PI/4;
+      if(saved?.center)centerOn(saved.center);
+    }
     const panel=extras.panel(frame);
     const mine=target=>target.closest?.('.map-controls,.dungeon-panel');
 
@@ -34,27 +62,36 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     function unproject(x,y){
       raycaster.setFromCamera(local(x,y),camera);
       const figure=figureUnder(raycaster);
-      if(figure)return figure;
+      if(figure)return mapPoint(figure.x/CELL,figure.y/CELL);
       const chest=chestUnder(raycaster),marker=chest&&floor.chests.find(entry=>entry.id===chest);
-      if(marker)return {x:(marker.x+.5)*CELL,y:(marker.z+.5)*CELL};
-      const door=doors.find(door=>door.group.visible&&!door.open&&raycaster.intersectObject(door.group,true).length);
-      if(door)return {x:door.edge.x*CELL,y:door.edge.z*CELL};
+      if(marker)return mapPoint(marker.x+.5,marker.z+.5);
+      let pickedDoor=null,nearestDoor=Infinity;
+      for(const door of doors){
+        if(!door.group.visible||door.open||door.window)continue;
+        const [hit]=raycaster.intersectObject(door.group,true);
+        if(hit&&hit.distance<nearestDoor){pickedDoor=door;nearestDoor=hit.distance;}
+      }
+      if(pickedDoor)return mapPoint(pickedDoor.edge.x,pickedDoor.edge.z);
+      const piece=furnitureUnder(raycaster);
+      if(piece)return mapPoint(piece.x,piece.z);
       const point=raycaster.ray.intersectPlane(ground,new THREE.Vector3())??new THREE.Vector3();
-      return {x:point.x*CELL,y:point.z*CELL};
+      return mapPoint(point.x,point.z);
     }
     // Labels hang from the middle of a standing figure, not from its feet.
-    function point(x,y){
-      const bounds=surface.getBoundingClientRect(),at=new THREE.Vector3(x/CELL,.5,y/CELL).project(camera);
+    function point(x,y,up=.5){
+      const bounds=surface.getBoundingClientRect(),at=new THREE.Vector3(space.column(x),up,space.row(y)).project(camera);
       return {x:bounds.left+(at.x+1)/2*bounds.width,y:bounds.top+(1-at.y)/2*bounds.height};
     }
-    surface.boardProjection=()=>{const scale=pixelsPerUnit()/CELL;return {scaleX:scale,scaleY:scale,point,unproject};};
+    surface.boardProjection=()=>({scaleX:pixelsPerUnit()/space.width,scaleY:pixelsPerUnit()/space.height,point,unproject,floor:(x,y)=>point(x,y,0)});
 
     const at3=new THREE.Vector3();
     const labels=createLabels(surface,{
       width:()=>view.width,cell:pixelsPerUnit,
       screen(x,up,z){at3.set(x,up,z).project(camera);return {x:(at3.x+1)/2*view.width,y:(1-at3.y)/2*view.height};},
       creatures:()=>[...figures.values()].map(({id,actor,body,defeated,group,token,flat})=>
-        ({id,actor,defeated,shown:body.visible,x:group.position.x,z:group.position.z,top:group.position.y+(token?.group.visible||flat?.92:1.6)*group.scale.y,drop:.17*group.scale.x})),
+        ({id,actor,defeated,shown:body.visible,x:group.position.x,z:group.position.z,
+          // Small folk wear their names lower.
+          top:group.position.y+(token?.group.visible||flat?.92:1.6)*group.scale.y*(1+figureScale(actor))/2,drop:.17*group.scale.x})),
     });
     let seen='';
     function settle(){
@@ -89,6 +126,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(!pan&&!swing)return;
       // The game would walk the chosen character with these; here the arrows still do that.
       event.preventDefault();event.stopImmediatePropagation();
+      if(pan&&!held.has(pan))frame.dispatchEvent(new CustomEvent('board-pan',{bubbles:true}));
       if(pan)held.add(pan);else if(!event.repeat)turn(swing);
     },{capture:true,signal});
     addEventListener('keyup',event=>held.delete(panCode(event)),{signal});
@@ -122,7 +160,8 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       view.zoom=clampZoom(view.zoom*Math.exp(-Math.max(-180,Math.min(180,event.deltaY))*.002));placeCamera();
       // Keep whatever was under the pointer under it.
       const after=unproject(event.clientX,event.clientY);
-      view.target.x+=(before.x-after.x)/CELL;view.target.z+=(before.y-after.y)/CELL;
+      view.target.x=THREE.MathUtils.clamp(view.target.x+(before.x-after.x)/space.width,0,floor.cols);
+      view.target.z=THREE.MathUtils.clamp(view.target.z+(before.y-after.y)/space.height,0,floor.rows);
     },{passive:false,signal});
 
     const fit=()=>{if(frame.clientWidth&&frame.clientHeight){resize(frame.clientWidth,frame.clientHeight);settle();}};
@@ -133,31 +172,39 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(right||up){const step=view.height*.8*dt/Math.hypot(right,up);panBy(right*step,up*step);}
       moveFigures(dt,t);
       if(!drag&&!held.size)follow(dt);
-      settle();labels.place();
+      settle();
+      if(floor.authored&&syncDecalWindow())draw();
+      labels.place();
     });
 
-    let painter=null,current=null,sight=null;
+    let painter=null,current=null,sight=null,sceneryMarkers=null;
     // In the dark, floor nobody can see goes black and floor seen only by darkvision stays murky.
     const shade=()=>{
-      if(!sight)return;
+      // A painted map dims its own surfaces, furniture and all.
+      if(!sight||floor.painted)return;
       const ink=decal.getContext('2d');
       ink.save();ink.setTransform(1,0,0,1,0,0);ink.globalCompositeOperation='destination-over';
-      floor.grid.forEach((line,z)=>[...line].forEach((mark,x)=>{
-        if(mark==='#')return;
-        const key=x+':'+z,depth=!sight.visible.has(key)?.74:sight.dim?.has(key)?.34:0;
-        if(!depth)return;
-        ink.fillStyle='rgba(3,4,12,'+depth+')';ink.fillRect(x*DOTS,z*DOTS,DOTS,DOTS);
-      }));
+      const {x,z,w,h}=decalWindow,px=decal.width/w,py=decal.height/h;
+      for(let row=z;row<z+h;row++)for(let column=x;column<x+w;column++){
+        if(floor.grid[row][column]==='#')continue;
+        // A drawn map is dungeon from wall to wall, so it keeps more of what is remembered or murky.
+        const key=column+':'+row,depth=!sight.visible.has(key)?floor.authored?.52:.74:sight.dim?.has(key)?floor.authored?.1:.34:0;
+        if(!depth)continue;
+        ink.fillStyle='rgba(3,4,12,'+depth+')';ink.fillRect((column-x)*px,(row-z)*py,px,py);
+      }
       ink.restore();
     };
     const draw=()=>{
       if(!painter||!frame.isConnected)return;
       const words=[];
       // The marks are painted at the scene's own grain, with lines to match.
-      const grain=DOTS/CELL;
-      painter(decal,{x:0,y:0,width:map.width*grain,height:map.height*grain,mapWidth:map.width*grain,mapHeight:map.height*grain,ratio:1,backgroundColor:'#000',decal:true,liftLabel:word=>words.push(word)});
+      if(floor.authored)syncDecalWindow();
+      const {x,z,w,h}=decalWindow,scaleX=DOTS/space.width,scaleY=DOTS/space.height;
+      painter(decal,{x:space.x(x)*scaleX,y:space.y(z)*scaleY,width:w*DOTS,height:h*DOTS,mapWidth:map.width*scaleX,mapHeight:map.height*scaleY,
+        ratio:1,backgroundColor:'#000',decal:true,terrain:Boolean(floor.authored),sceneryMarkers,liftLabel:word=>words.push({...word,x:space.column(word.x)*CELL,y:space.row(word.y)*CELL})});
       // Say what an unopened chest is and how to open it.
       for(const marker of current?.markers??[]){
+        if(floor.authored)break;
         if(marker.type!=='treasure'||marker.drop||marker.looted||!areaShown(marker.x,marker.y))continue;
         const near=current.actors.some(actor=>actor.side==='party'&&actor.hp>0&&Math.max(Math.abs(actor.x-marker.x),Math.abs(actor.y-marker.y))<=1);
         const hint=near&&(delveLootBlock(current,map,marker)||'Step on it, then click it.');
@@ -169,7 +216,8 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         for(const fixture of map.pixel.fixtures){
           if(!areaShown(fixture.x,fixture.z))continue;
           const name={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:fixture.symbol}[fixture.kind];
-          words.push({text:name,color:'#8fe3ff',up:fixture.kind==='lever'?.55:1.1,x:(fixture.x+.5)*CELL,y:(fixture.z+.5)*CELL});
+          const up={lever:1,fountain:1.8}[fixture.kind]??1.1;
+          words.push({text:name,color:'#8fe3ff',up,x:(fixture.x+.5)*CELL,y:(fixture.z+.5)*CELL});
         }
         for(const source of lootLying(current,map)){
           if(!areaShown(source.x,source.y))continue;
@@ -181,23 +229,33 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       shade();clipDecal();decalChanged();
     };
     return {
-      state:()=>({iso:true,zoom:view.zoom,target:view.target.toArray(),azimuth:view.goal,center:{x:view.target.x/floor.cols,y:view.target.z/floor.rows}}),
+      state:()=>({iso:true,zoom:view.zoom,flatZoom:saved?.flatZoom??saved?.zoom,target:view.target.toArray(),azimuth:view.goal,
+        center:{x:space.x(view.target.x)/map.width,y:space.y(view.target.z)/map.height}}),
       gesturing:()=>Boolean(drag&&dragged),
       scene(drawingMap,battle,options){
         current=battle;selected=options.selected;
         // A reset starts a new fight: sweep away the last one's bones.
         if(battle.combatId!==battleShown&&!battle.round)clearFigures();
         battleShown=battle.combatId;
-        setDoors(battle.wallData?.doors);
+        if(floor.authored)setTracedGeometry(getWallData(drawingMap,battle),battle.wallRevision);
+        else setDoors(battle.wallData?.doors);
         setChests(battle.markers);
         setBroken(battle.broken);
         setDrops(drawingMap.pixel?.fixtures?lootLying(battle,drawingMap).map(({id,x,y})=>({id,x,z:y})):[]);
         setLevers(battle.delveFixtures);
+        sceneryMarkers=setTrapTiles(options.markers);
         const fog=options.fog;
-        sight=fog&&sceneLighting(battle,drawingMap).mode==='authored'?fog:null;
-        setCarried(battle.actors.filter(actor=>actor.x!=null&&(actor.sceneKey??drawingMap.key)===drawingMap.key&&activeHandLight(actor,battle)&&
-          (!options.visible||options.visible.has(actor.id))).map(({id,x,y})=>({id,x,z:y})));
-        setSeen((x,y)=>!fog||fog.visible.has(x+':'+y)||hasExplored(fog.memory,x,y));
+        sight=fog&&(floor.authored||sceneLighting(battle,drawingMap).mode==='authored')?fog:null;
+        setCarried(looseSpots(battle,drawingMap,options.visible));
+        // Walls stay down in front of what is in sight, and of anyone on the board.
+        const stood=new Set(battle.actors.filter(actor=>(actor.sceneKey??drawingMap.key)===drawingMap.key&&Number.isInteger(actor.x)&&
+          (!options.visible||options.visible.has(actor.id))).flatMap(actor=>actorCells(actor).map(cell=>cell.x+':'+cell.y)));
+        setSeen((x,y)=>!fog||fog.visible.has(x+':'+y)||hasExplored(fog.memory,x,y),(x,y)=>!fog||fog.visible.has(x+':'+y)||stood.has(x+':'+y));
+        if(floor.painted)setPaintedFog((x,y)=>!sight||sight.visible.has(x+':'+y)?1:hasExplored(sight.memory,x,y)?.3:0);
+        if(floor.painted)setPaintedSeats(battle.actors.filter(actor=>(actor.sceneKey??drawingMap.key)===drawingMap.key&&Number.isInteger(actor.x))
+          .map(actor=>[actor.x+.5,actor.y+.5]));
+        // The candle hall's candles are drawn only while they still float.
+        if(floor.authored)setFixtures(sceneFixtures(drawingMap).filter(light=>light.kind!=='candles'||!battle.flags?.wdmm_candles_dispelled));
         syncFigures({map:drawingMap,battle,options});
         extras.watch(battle);
       },
@@ -206,8 +264,11 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       control(action,token){
         if(action==='in')view.zoom=clampZoom(view.zoom*1.25);
         if(action==='out')view.zoom=clampZoom(view.zoom/1.25);
-        if(action==='fit'){view.zoom=MIN_ZOOM;view.target.set(floor.cols/2,0,floor.rows/2);}
-        if(action==='token'&&token)view.target.set(token.x*floor.cols,0,token.y*floor.rows);
+        if(action==='fit'){
+          view.zoom=MIN_ZOOM;
+          if(!floor.authored)view.target.set(floor.cols/2,0,floor.rows/2);
+        }
+        if(action==='token'&&token)centerOn(token);
       },
       pan(dx,dy){panBy(-dx*view.width/5,-dy*view.height/5);},
       reveal({x,y}){

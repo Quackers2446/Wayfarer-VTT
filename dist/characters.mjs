@@ -1,5 +1,10 @@
 import {coinValues,coinsFromCopper} from './coin-purse.mjs';
 
+export function savedCharacterRecords(characters) {
+  if (!Array.isArray(characters)) return [];
+  return characters.filter(record => typeof record?.id === "string" && record.id.trim());
+}
+
 const abilities = [
   ["STR", "Strength"], ["DEX", "Dexterity"], ["CON", "Constitution"],
   ["INT", "Intelligence"], ["WIS", "Wisdom"], ["CHA", "Charisma"],

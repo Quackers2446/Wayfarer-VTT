@@ -48,8 +48,8 @@ export function roomList(rooms,{loading=false,error='',deleting=''}={}) {
   const campaigns=rooms.filter(room=>room.kind!=='hub' && room.adventure!=='YPHub');
   const date=value=>{try{return new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(value);}catch{return 'recently';}};
   return `<section class="adventure-rooms" aria-label="Your adventure rooms">
-    <header class="play-header"><div><h1>Adventure rooms</h1><p>Campaigns and practice tables live here. The Driftwood Tavern is a separate hub.</p></div>
-      <div class="play-header-actions"><a class="button outline small" href="#hub">Enter the Driftwood Tavern</a>
+    <header class="play-header"><div><h1>Adventure rooms</h1><p>Resume a campaign, start a practice table, or meet your party at a tavern.</p></div>
+      <div class="play-header-actions"><a class="button outline small" href="#hub">Enter a tavern</a>
       <button type="button" class="button primary small" data-play="new-room">New adventure room</button></div></header>
     <div class="room-grid">${campaigns.map(room=>`<article class="adventure-room" data-room="${escape(room.id)}">
       <div class="room-card-heading"><span class="tag">${escape(room.adventureName || room.adventure)}</span><small>${room.round ? 'Round '+escape(room.round) : 'Exploring'}</small></div>
@@ -58,7 +58,7 @@ export function roomList(rooms,{loading=false,error='',deleting=''}={}) {
       <div class="room-card-bottom"><small>Saved ${escape(date(room.updatedAt))}</small><a class="button outline small" href="${sessionHash(room.id)}" aria-label="Resume ${escape(room.name)}">Resume room</a></div>
       ${room.canDelete ? `<button type="button" class="room-delete" data-play="delete-room" data-id="${escape(room.id)}" aria-label="Delete ${escape(room.name)}" ${deleting?'disabled':''}>${deleting===room.id?'Deleting…':'Delete room'}</button>`:''}
     </article>`).join('')}</div>
-    ${!campaigns.length ? `<p class="room-empty">${loading ? 'Loading your rooms…' : 'Create a campaign room for an adventure, or meet friends first in the Driftwood Tavern.'}</p>` : ''}
+    ${!campaigns.length ? `<p class="room-empty">${loading ? 'Loading your rooms…' : 'Create a campaign room for an adventure, or meet your party at a tavern.'}</p>` : ''}
     <p class="room-list-status" role="status">${escape(error || (loading ? 'Checking saved rooms…' : 'Rooms save automatically. Each invite link returns to the same campaign.'))}</p>
   </section>`;
 }

@@ -20,7 +20,8 @@ export function passageOnRoute(map,from,to) {
 // steps and actual wall clearance. Only the visible motion takes that turn.
 export function narrowPassageStep(battle,map,actor,others) {
   const width=tokenSize(actor);
-  const radius=radii[creatureSize(actor)];
+  // Squirm: a Softpaw mousefolk gets through where only something Tiny would.
+  const radius=radii[actor.speciesTraits?.includes('Squirm') ? 'T' : creatureSize(actor)];
   const clear=movementClearance(map,battle,radius);
   if (!clear) return null;
   const base=battle.wallData && movementClearance(map,{...battle,wallData:undefined},radius);

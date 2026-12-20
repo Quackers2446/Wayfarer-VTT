@@ -13,6 +13,11 @@ export function partyHasRecoveryTurn(battle, partyId) {
     !actor.dead && (actorIsUp(actor) || !actor.stable && actor.resolveDeath && battle.round && battle.order.includes(actor.id)));
 }
 
+export function canWithdrawDefeatedParty(battle, actor, controller, shared = true) {
+  return Boolean(isPlayerCharacter(actor) && (!shared || battle.controllers?.[actor.id] === controller) &&
+    !battle.actors.some(member => isPlayerCharacter(member) && actorPartyId(member) === actorPartyId(actor) && actorIsUp(member)));
+}
+
 function recoverySpawn(battle,map,actor,partyId) {
   const allies = battle.actors.filter(actor => isPlayerCharacter(actor) && actorPartyId(actor) === partyId &&
     actorIsUp(actor) && occupies(actor) && (actor.sceneKey ?? map.key) === map.key);

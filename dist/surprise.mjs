@@ -6,7 +6,12 @@ import { actorPartyId } from "./parties.mjs";
 
 const SURPRISE_DURATION = 6; // one combat round (advanceTime 6s)
 
+/** Somebody busy with dice or supper notices less. */
 export function passivePerception(actor) {
+  return alertness(actor) - (actor?.offGuard ? 5 : 0);
+}
+
+function alertness(actor) {
   if (Number.isFinite(actor?.passivePerception)) return actor.passivePerception;
   const wis = actor?.ability?.wis ?? 0;
   const bonus = actor?.skillBonuses?.perception ?? actor?.skillBonuses?.Perception ?? wis;

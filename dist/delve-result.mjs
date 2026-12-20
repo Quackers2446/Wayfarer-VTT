@@ -92,7 +92,7 @@ export function saveDelveResult(battle,partyId,id,result){
 
 export function delveReceipt(result){
   if(!result)return null;
-  const place={underdark:'the Underdark'}[result.theme]??'the Count’s Keep';
+  const place={underdark:'the Underdark',forge:'Dragon’s Forge'}[result.theme]??'the Count’s Keep';
   const title={cleared:place[0].toUpperCase()+place.slice(1)+' was cleared.',withdrawn:'The party withdrew from '+place+'.',defeated:'The party fell in '+place+'.'}[result.status];
   const delta=(amount,unit)=>amount?(amount>0?'+':'−')+Math.abs(amount)+' '+unit:'';
   const rows=(result.members??[]).map(member=>{

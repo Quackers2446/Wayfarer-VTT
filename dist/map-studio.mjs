@@ -50,8 +50,8 @@ function rememberLastStudioMap(entry) {
   } catch { /* ignore */ }
 }
 import { createSpawnMarker, removeSpawnMarker, spawnMarkers } from "./spawn-points.mjs";
-import { listHomebrew } from "./homebrew-store.mjs";
-import { monsterStatBlock } from "./homebrew-schema.mjs";
+import { listHomebrew } from "./homebrew-store.mjs?v=species-library";
+import { monsterStatBlock } from "./homebrew-schema.mjs?v=species-library";
 import { fogSettings } from "./dynamic-fog.mjs";
 import { populateScene } from "./scene-populate.mjs";
 import { applyBakedWalls } from "./baked-walls.mjs";

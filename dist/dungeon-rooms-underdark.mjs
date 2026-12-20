@@ -6,11 +6,11 @@ const room=(id,type,size,text,grid,props)=>({id:'underdark-'+id,theme:'underdark
 export const underdarkRooms=[
   room('sinkhole','entrance','small','The rope creaks above you. Far off, something clicks twice. Watch the edges down here: what goes over one does not come back.',[
     '###D###',
-    '##...##',
-    '#f....#',
+    '#f...##',
     '#.....#',
-    '#....f#',
-    '##...##',
+    'D.....D',
+    '#.....#',
+    '##...f#',
     '###D###',
   ]),
   room('crossing','fight','medium','A chasm splits the cavern. One spine of rock still joins the two sides.',[
@@ -182,13 +182,29 @@ export const underdarkRooms=[
  * and `size` marks the ones that fill four squares.
  */
 export const underdarkMonsters=[
-  {name:'Troglodyte',cr:.25},{name:'Kuo-toa',cr:.25,boss:'The Wet Prophet'},{name:'Drow',cr:.25},{name:'Giant Wolf Spider',cr:.25},
+  {name:'Troglodyte',cr:.25},{name:'Kuo-toa',cr:.25,boss:'The Wet Prophet'},{name:'Drow',cr:.25,ranged:true},{name:'Giant Wolf Spider',cr:.25},
   {name:'Myconid Adult',cr:.5,boss:'The Elder Cap'},{name:'Darkmantle',cr:.5},
-  {name:'Giant Spider',cr:1,size:'L',boss:'The Silk Mother'},{name:'Quaggoth Spore Servant',cr:1,boss:'The Hollow One'},{name:'Duergar',cr:1},
+  {name:'Giant Spider',cr:1,size:'L',boss:'The Silk Mother'},{name:'Quaggoth Spore Servant',cr:1,boss:'The Hollow One'},{name:'Duergar',cr:1,ranged:true},
   {name:'Grick',cr:2},{name:'Gibbering Mouther',cr:2},{name:'Quaggoth',cr:2,boss:'The White Chief'},
   {name:'Hook Horror',cr:3,size:'L',boss:'The Knocker'},{name:'Grell',cr:3},
   {name:'Umber Hulk',cr:5,size:'L',boss:'The Burrower'},{name:'Drider',cr:6,size:'L',boss:'The Cast-Out'},
 ];
 export const underdark={id:'underdark',name:'The Underdark',rooms:underdarkRooms,monsters:underdarkMonsters,
-  props:{fire:'glowcap',pillar:'stalagmite',cover:'mushrooms',shrine:'crystals',hazard:'spores'},
-  scatter:['eggsac','eggsac','ore','gaspod','crate','pot']};
+  props:{fire:'glowcap',pillar:'stalagmite',column:'spire',cover:'mushrooms',shrine:'crystals',hazard:'spores'},
+  // What lies against the walls, and in which caves: a brood's nest, a seam, someone's last camp.
+  sets:{nest:['eggsac','eggsac','bones'],seam:['ore','ore','rubble'],camp:['crate','pot','bones'],pods:['gaspod','gaspod']},
+  dress:{'underdark-sinkhole':['camp'],'underdark-crossing':['camp'],'underdark-grove':['pods'],'underdark-hollow':['nest'],
+    'underdark-narrows':['seam'],'underdark-garden':['pods'],'underdark-web-lair':['nest','nest'],'underdark-shelf':['seam'],
+    'underdark-cache':['camp'],'underdark-geode':['seam'],'underdark-forager':['camp']},
+  history:'Drow cut these ways to march slaves to the surface. When their house fell, everything that hunts in the dark moved in.',
+  landmark:{kind:'spire',line:'Far off in the dark a great crystal glimmers. Whatever rules down here keeps close to it.'},
+  scenes:[
+    {for:['Drow'],pieces:['cage','candles'],captive:true,line:'The drow have a prisoner caged, and are putting questions to them, not gently.'},
+    {for:['Drow','Duergar'],pieces:['stool','dicetable','stool'],line:'They are gambling for a dead delver’s kit.'},
+    {for:['Duergar'],pieces:['stool','cookfire','stool'],line:'They sit round a low fire, grumbling over supper.'},
+    {for:['Troglodyte','Quaggoth','Quaggoth Spore Servant'],pieces:['cookfire','bones'],line:'They are cooking something with too many legs.'},
+    {for:['Kuo-toa'],pieces:['cage','candles'],captive:true,line:'The kuo-toa croak a hymn round a cage. The offering inside is still arguing.'},
+    {for:['Giant Spider','Giant Wolf Spider','Drider'],pieces:['cocoon','bones'],captive:true,line:'Spiders are stocking a larder. One of the bundles is still kicking.'},
+    {for:['Myconid Adult'],pieces:['mushrooms','mushrooms'],line:'The myconids stand in a ring, sharing one slow dream.'},
+    {for:['Grick','Hook Horror','Umber Hulk','Grell','Gibbering Mouther','Darkmantle'],pieces:['bones','bones'],line:'You catch them feeding.'},
+  ]};

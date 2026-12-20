@@ -122,7 +122,7 @@ function blast(battle, actor, action, map, random) {
   if (!caught.length) return 0;
   const rolled = action.damage ? rollDice(action.damage, {random, label: action.name ?? actor.name}) : null;
   for (const target of caught) {
-    const save = savingThrow(target, action.save, {battle, dc: action.dc, map, random, damaging: Boolean(rolled)});
+    const save = savingThrow(target, action.save, {battle, dc: action.dc, map, random, damaging: Boolean(rolled), frighten: action.condition === 'Frightened'});
     log(battle, target.name + ' ' + action.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + action.dc + (save.saved ? ', succeeds.' : ', fails.'));
     if (rolled) {
       const {scale} = saveDamageOutcome(target, action.save, save, action.half);

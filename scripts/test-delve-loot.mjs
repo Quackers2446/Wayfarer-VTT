@@ -56,6 +56,16 @@ await loadRules();
   assert.ok(count('wooden')>count('iron')&&count('iron')>count('gilded')&&count('gilded')>0);
 }
 
+// Coin is scarce: five gold to a plain chest for each level, whoever goes down.
+{
+  for(const [levels,gold] of [[[1],5],[[1,1,1,1],5],[[5,5,5],25]]){
+    const chests=generateFloor({theme:keep,seed:3,levels}).chests;
+    assert.ok(chests.every(chest=>chest.gp===(chest.boss?gold*2:gold)),JSON.stringify(levels));
+  }
+  const marks=chestMarkers({seed:1,step:0,chests:['wooden','iron','gilded'].map(grade=>({id:grade,x:0,z:0,gp:5,level:1,grade}))});
+  assert.deepEqual(marks.map(mark=>mark.lootCurrency.gp),[5,8,10]);
+}
+
 // The same seed finds the same things; over many chests, one-use finds far outnumber gear early on.
 {
   const roll=()=>rollChest({level:3,random:seeded(42)});

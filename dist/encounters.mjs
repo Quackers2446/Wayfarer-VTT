@@ -269,6 +269,7 @@ function attackFromSheet(item) {
 
 export function partyActor(record) {
   const character = enrichCharacter(record);
+  const customSpecies = Boolean(character.rulesDetails.creatureType);
   const speed = /^\d+(?:\s*ft\.?)?$/i.test(character.speed) ? Number.parseInt(character.speed,10) : null;
   if (!Number.isFinite(character.maxHp) || !Number.isFinite(character.ac) || speed == null) {
     throw new Error(character.name + " needs maximum HP, AC, and walking speed in the character sheet.");
@@ -329,12 +330,14 @@ export function partyActor(record) {
     economyBase:economyOf(character),sheetUpdatedAt:record.sheetUpdatedAt ?? 0,thundersmith:character.thundersmith,stormforgeStocked:character.stormforgeStocked,
     ...([...(character.items ?? []).map(item=>item.name),...(character.importedFeatures ?? [])].some(text=>/adamantine (armor|chain|plate|splint|scale|breastplate|half)/i.test(text)) ? {adamantineArmor:true} : {}),
     strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp:character.xp ?? 0,
-    id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name,
+    id:"party:" + character.id, side:"party", resolveDeath:true, name:character.name,
+    creatureSize:customSpecies ? character.rulesDetails.sizeCode : character.creation?.size ?? (character.rulesDetails.sizeCode === "S" ? "S" : undefined),
+    ...(customSpecies && {customSpecies:true}),
     ac:character.equipmentBaseAC ?? character.ac, tokenImage:character.tokenImage,
     pixelSprite:character.pixelSprite,pixelPalette:cleanPixelPalette(character.pixelPalette),
     pixelArt:cleanPixelArt(character.pixelArt),
     loadout:character.loadout ? structuredClone(character.loadout) : undefined,
-    equipmentRules:{...legacyEquipment(character),ignoreArmorSpeed:character.classRules?.edition==='2014' && /\bdwarf\b/i.test(character.species ?? '')},
+    equipmentRules:{...legacyEquipment(character),ignoreArmorSpeed:!customSpecies && character.classRules?.edition==='2014' && /\bdwarf\b/i.test(character.species ?? '')},
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
     initiative:character.initiative ?? scores.dex ?? 0, dex:character.abilities[1]?.score, ability:scores, saves,
     speed,
@@ -344,11 +347,12 @@ export function partyActor(record) {
     classRules:character.classRules,resources,swings:character.classRules?.swings ?? 1,
     feats:[...(character.rulesDetails?.feats ?? [])],
     hitDice:structuredClone(character.rulesDetails?.hitDice ?? {}),
-    powerfulBuild:/\b(?:goliath|firbolg|bugbear|loxodon|centaur|(?<!half-)orc)\b/i.test(character.species ?? ''),
+    powerfulBuild:!customSpecies && /\b(?:goliath|firbolg|bugbear|loxodon|centaur|(?<!half-)orc)\b/i.test(character.species ?? ''),
     proficiency:character.proficiency,
+    speciesTraits:[...(character.rulesDetails.speciesTraits ?? [])],
     skillBonuses:Object.fromEntries(character.skills.map((skill) => [ruleKey(skill.name),skill.bonus ?? skill.base])),
     proficientSkills:character.rulesDetails.skillTraining.map(ruleKey),
-    creatureType:"humanoid",sleepImmune:/\b(?:elf|half-elf|eladrin|shadar-kai|drow)\b/i.test(character.species ?? ""),
+    creatureType:character.rulesDetails.creatureType ?? "humanoid",sleepImmune:!customSpecies && /\b(?:elf|half-elf|eladrin|shadar-kai|drow)\b/i.test(character.species ?? ""),
     spells:[...new Map(spells.map(spell => [spell.stormPower ? spell.key+":"+spell.stormPower :
       spell.castUsage?.itemId ? spell.key+":"+spell.castUsage.itemId : spell.key,spell])).values()],
     slots:{...Object.fromEntries(spells.filter(spell => spell.level && !spell.stormPower && !spell.castUsage?.itemOnly).map((spell) =>

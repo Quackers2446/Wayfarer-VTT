@@ -210,23 +210,31 @@ export function createZoneVisuals(getView) {
     const {map, layer, zoneVisibleActors} = view;
     const at = zoneAnchor(zone, view);
     if (!at || zone.actor && zoneVisibleActors && !zoneVisibleActors.has(zone.actor)) { hideEntry(entry); return; }
-    const {left, top, scaleX, scaleY, viewport} = layout;
+    const {viewport, projection} = layout;
+    // On a tilted board a summoned weapon hangs upright over its square; everything else lies on the floor,
+    // drawn in map pixels and tipped into place with the board.
+    const floating = Boolean(projection && zone.actor);
+    const {left, top, scaleX, scaleY} = floating
+      ? {left:0, top:0, scaleX:projection.scaleX, scaleY:projection.scaleX} : layout;
     const project = point=>{
       const [x,y] = cellCenter(map,point);
-      return [left+x*scaleX,top+y*scaleY];
+      if (!floating) return [left+x*scaleX,top+y*scaleY];
+      const at = projection.point(x,y);
+      return [at.x-viewport.left,at.y-viewport.top];
     };
     const [sx,sy] = project(at);
     const line = visual.kind === 'line' && zone.end && Number.isFinite(zone.end.x);
     const [tx,ty] = line ? project(zone.end) : [sx,sy];
     const x = (sx+tx)/2, y = (sy+ty)/2;
     const angle = Math.atan2(ty-sy,tx-sx);
-    const scale = visual.scale ?? 1, unit = map.size*scaleX;
+    // Hung upright, the weapon in the clip reads small: give it a little more of the board.
+    const scale = (visual.scale ?? 1)*(floating ? 1.5 : 1), unit = map.size*scaleX;
     const diameter = (entry.diameter ??= zoneDiameter(zone));
     const width = (line ? Math.hypot(tx-sx,ty-sy)+unit : diameter*unit)*scale;
     const height = (line ? unit : diameter*map.size*scaleY)*scale;
     const halfW = (Math.abs(Math.cos(angle))*width+Math.abs(Math.sin(angle))*height)/2;
     const halfH = (Math.abs(Math.sin(angle))*width+Math.abs(Math.cos(angle))*height)/2;
-    if (x+halfW<0 || x-halfW>viewport.width || y+halfH<0 || y-halfH>viewport.height) { hideEntry(entry); return; }
+    if ((!projection || floating) && (x+halfW<0 || x-halfW>viewport.width || y+halfH<0 || y-halfH>viewport.height)) { hideEntry(entry); return; }
 
     // Camera motion reprojects the existing clip. Only visibility/footprint changes need to rescan cells.
     const sight = view.fogEnabled && !zone.preview ? view.zoneSight ?? view.sight : null;
@@ -259,7 +267,9 @@ export function createZoneVisuals(getView) {
       entry.mask.append(entry.video);
     }
     if (entry.maskLayout!==layout) {
-      entry.mask.style.clipPath=cells ? cellClip(cells,map,scaleX,scaleY,left,top) : '';
+      entry.mask.style.clipPath=cells && !floating ? cellClip(cells,map,scaleX,scaleY,left,top) : '';
+      entry.mask.style.transformOrigin='0 0';
+      entry.mask.style.transform=floating ? '' : layout.transform ?? '';
       entry.maskLayout=layout;
     }
     Object.assign(entry.video.style,{width:width+'px',height:height+'px',left:x+'px',top:y+'px',
@@ -281,16 +291,29 @@ export function createZoneVisuals(getView) {
       if(aimEntry) hideEntry(aimEntry);
       return;
     }
-    if(view.grid.boardProjection) {
+    const projection=view.grid.boardProjection?.(view.map);
+    // A tilted board that can say where its floor is gets the clips; any other custom board hides them.
+    if(view.grid.boardProjection && !projection?.floor) {
       for(const entry of active.values()) hideEntry(entry);
       if(aimEntry) hideEntry(aimEntry);
       return;
     }
-    const rect=view.grid.getBoundingClientRect(), viewport=view.layer.getBoundingClientRect();
-    const left=rect.left-viewport.left, top=rect.top-viewport.top;
-    const scaleX=rect.width/view.map.width, scaleY=rect.height/view.map.height;
+    const viewport=view.layer.getBoundingClientRect();
+    let left=0, top=0, scaleX=1, scaleY=1, transform='';
+    if (projection) {
+      // The board looks straight down its own lines, so three corners fix the whole floor.
+      const origin=projection.floor(0,0), across=projection.floor(view.map.width,0), down=projection.floor(0,view.map.height);
+      transform='matrix('+[(across.x-origin.x)/view.map.width,(across.y-origin.y)/view.map.width,
+        (down.x-origin.x)/view.map.height,(down.y-origin.y)/view.map.height,
+        origin.x-viewport.left,origin.y-viewport.top].map(value=>value.toFixed(4)).join(',')+')';
+    } else {
+      const rect=view.grid.getBoundingClientRect();
+      left=rect.left-viewport.left; top=rect.top-viewport.top;
+      scaleX=rect.width/view.map.width; scaleY=rect.height/view.map.height;
+    }
     if (!layout || layout.left!==left || layout.top!==top || layout.scaleX!==scaleX || layout.scaleY!==scaleY ||
-      layout.viewport.width!==viewport.width || layout.viewport.height!==viewport.height) layout={left,top,scaleX,scaleY,viewport};
+      layout.transform!==transform || layout.viewport.width!==viewport.width || layout.viewport.height!==viewport.height)
+      layout={left,top,scaleX,scaleY,transform,projection,viewport};
     for (const entry of active.values()) placeEntry(entry, view, layout);
     if (aimEntry) placeEntry(aimEntry, view, layout);
   }

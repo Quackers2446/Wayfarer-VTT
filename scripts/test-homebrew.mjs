@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {
-  blankMonster, blankItem, blankFeature, homebrewId, homebrewVersion,
-  monsterProblems, itemProblems, featureProblems, packProblems,
+  blankMonster, blankItem, blankFeature, blankSpecies, homebrewId, homebrewVersion,
+  monsterProblems, itemProblems, featureProblems, speciesProblems, packProblems,
   monsterStatBlock, itemToSheetEntry, itemToAttack, featureToSheetEntry,
   validHomebrewPack,
 } from '../dist/homebrew-schema.mjs';
 import {formulaValid} from '../dist/spell-rule-schema.mjs';
 import {creatureActor, partyActor} from '../dist/encounters.mjs';
 import {loadRules} from '../dist/rules-library.mjs';
+import {buildCharacter, loadBuilderData, availableOrigins, newBuilderDraft} from '../dist/character-builder-rules.mjs';
+import {characterSpeciesSnapshot, enrichCharacter} from '../dist/character-rules.mjs';
+import {exportHomebrewPack, importHomebrewPack, removeHomebrew, saveHomebrewSpecies} from '../dist/homebrew-store.mjs?v=species-library';
 
 const monster = blankMonster('Ash Drake');
 assert.equal(monster.id, 'hb|ash drake');
@@ -102,6 +105,61 @@ assert.equal(homebrewId("Orc's Fury"), 'hb|orcs fury');
 globalThis.fetch = async (path) => new Response(await readFile(new URL('../dist/' + path, import.meta.url)));
 await loadRules();
 
+const storage = new Map();
+globalThis.localStorage = {getItem:key => storage.get(key), setItem:(key, value) => storage.set(key, value)};
+importHomebrewPack(pack);
+await loadBuilderData(); // Species saved after the rules finish loading must still appear.
+const species = {
+  ...blankSpecies('Tidekin'), size:'T', creatureType:'fey', speed:25, swimSpeed:35, darkvision:60,
+  abilityBonuses:{dex:2}, skills:['Perception'], languages:['Aquan'], resistances:['cold'],
+  aliases:['Tide Folk'], traits:[{name:'Tidal Sense', description:'You feel the pull of the tide.'}],
+  variants:[{name:'Reef', aliases:['Coral Folk'], abilityBonuses:{wis:1}, skills:['Stealth'],
+    traits:[{name:'Coral Home', description:'Coral shelters you from the current.'}]}],
+};
+assert.deepEqual(speciesProblems(species), []);
+assert.ok(speciesProblems({...species, size:'Z'}).some(message=>message.includes('size')));
+assert.ok(speciesProblems({...species, variants:[{name:'Reef'}, {name:'reef'}]}).some(message=>message.includes('distinct')));
+saveHomebrewSpecies(species);
+const builderData = await loadBuilderData();
+for (const edition of ['2014','2024']) {
+  assert.ok(availableOrigins(builderData,'species',edition).some(option=>option.name==='Tidekin'));
+}
+const draft = Object.assign(newBuilderDraft(), {name:'Current', speciesId:'tidekin|hb', subraceId:'hb|reef'});
+const {raw, character} = buildCharacter(draft,builderData);
+assert.equal(character.species,'Reef Tidekin (HB)');
+assert.equal(character.abilities.find(ability=>ability.abbr==='DEX').score,12);
+assert.equal(character.abilities.find(ability=>ability.abbr==='WIS').score,11);
+assert.deepEqual(character.rulesDetails.speciesNotes.map(trait=>trait.name),['Tidal Sense','Coral Home']);
+const revised = buildCharacter({...draft, edition:'2024', classId:'fighter|xphb', backgroundId:'soldier|xphb'},builderData);
+assert.deepEqual(revised.abilityInfo.find(info=>info.id==='species').fixed,{});
+
+const imported = {
+  id:'current-import', name:'Current', species:'Coral Folk', characterClass:'Fighter', level:1, maxHp:10, ac:14, speed:'30',
+  abilities:[{abbr:'DEX',score:12}], skills:[], items:[], spells:[], attacks:[],
+};
+const snapshot = characterSpeciesSnapshot(imported.species);
+assert.deepEqual(snapshot, raw.homebrewSpecies);
+const roomActor = partyActor({...imported, homebrewSpecies:snapshot});
+assert.equal(roomActor.creatureSize,'T');
+assert.equal(roomActor.creatureType,'fey');
+assert.equal(roomActor.speed,30,'Workbook movement is kept when provided.');
+assert.equal(roomActor.swimSpeed,35);
+assert.ok(roomActor.proficientSkills.includes('stealth'));
+assert.ok(roomActor.proficientSkills.includes('perception'));
+assert.deepEqual(roomActor.resist,['cold']);
+assert.equal(enrichCharacter(imported).abilities[0].score,12,'Import keeps sheet totals.');
+assert.equal(characterSpeciesSnapshot('Tide Folk').name,'Tidekin');
+const speciesPack = exportHomebrewPack();
+removeHomebrew('species', species.id);
+assert.equal(characterSpeciesSnapshot('Tidekin'),null);
+assert.equal(partyActor(raw).creatureSize,'T','The saved sheet carries its species to another browser.');
+assert.equal(partyActor({...imported,homebrewSpecies:snapshot}).darkvision,60);
+importHomebrewPack(JSON.parse(JSON.stringify(speciesPack)));
+assert.equal(characterSpeciesSnapshot('Tidekin (Reef)').name,'Reef Tidekin');
+importHomebrewPack({name:'Ashkin', size:'S', speed:25});
+assert.equal(characterSpeciesSnapshot('Ashkin').size,'S');
+assert.ok(exportHomebrewPack().monsters[monster.id],'Existing pack entries survive species imports.');
+
 function partySheet(extra = {}) {
   return {
     id: 'test-homebrew-pc',
@@ -160,4 +218,4 @@ assert.equal(
   'Explicit PHB source still resolves to the catalog',
 );
 
-console.log('Homebrew schema, optional feature pools, weapon reach, HB spell source, and creatureActor placement passed.');
+console.log('Homebrew creature placement, weapon rules, feature pools, spell sources, and species import and character rules passed.');

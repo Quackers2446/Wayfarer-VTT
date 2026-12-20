@@ -87,8 +87,12 @@ function roll(face) {
 {
   const {hero,foe,battle}=setup();
   const jump=hero.spells.find(spell=>spell.stormPower==="jump");
-  const ally=makeActor({id:"friend",name:"Friend",side:"party",x:2,y:3,hp:16,maxHp:16});
+  const ally=makeActor({id:"friend",name:"Friend",side:"party",creatureSize:"S",x:2,y:3,hp:16,maxHp:16});
   battle.actors.push(ally);
+  // Meelit is Small, so someone Medium is too big to carry.
+  ally.creatureSize="M";
+  assert.throws(()=>castSpell(battle,hero,null,jump,0,{map,square:{x:9,y:6},jumpPassenger:ally.id},()=>0),/your size or smaller/);
+  ally.creatureSize="S";
   castSpell(battle,hero,null,jump,0,{map,square:{x:9,y:6},jumpPassenger:ally.id},()=>0);
   assert.ok(ally.x>=8 && ally.y>=5);
   assert.equal(ally.hp,16);

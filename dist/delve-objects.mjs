@@ -3,6 +3,7 @@
 import {actorIsUp,canTakeTurn,distanceFt,heal,incapacitated,lineClear,log,recordDamage,rollDice,savingThrow,turnView,weaponTurnReason} from './combat.mjs';
 import {withActionEvent} from './action-events.mjs';
 import {spendStormAttack} from './thundersmith-play.mjs';
+import {resistKnockdown} from './artificer-play.mjs';
 import {grantInventoryItem,syncRewardSheets,takeLoot,withinReach} from './world-interactions.mjs';
 import {spendCopper,copperBalance} from './coin-purse.mjs';
 import {monsterParts} from './shop-stock.mjs';
@@ -17,6 +18,9 @@ export const part=(name,quantity=1)=>({...partNamed.get(name).item,quantity});
 // ---------- parts from the fallen ----------
 // Stat block name to [part, fewest, most].
 const HARVEST={
+  'magma mephit':[['Ember gland',1,1]],'fire snake':[['Ember gland',1,1]],'hell hound':[['Ember gland',1,2]],azer:[['Azer brass',1,1]],
+  salamander:[['Salamander scale',1,3]],'helmed horror':[['Enchanted steel',1,2]],'black dragon wyrmling':[['Dragon scale',1,2]],
+  'red dragon wyrmling':[['Dragon scale',1,3]],'young red dragon':[['Dragon scale',3,6]],
   'giant spider':[['Spider eye',2,4],['Spider silk',1,1]],'giant wolf spider':[['Spider eye',1,2]],skeleton:[['Old bone',1,2]],zombie:[['Old bone',1,1]],
   ghoul:[['Ghoul claw',1,2]],shadow:[['Shadow residue',1,1]],'flying sword':[['Enchanted steel',1,1]],'animated armor':[['Enchanted steel',1,2]],
   wight:[['Wight signet',1,1]],mummy:[['Grave wrappings',1,2]],'vampire spawn':[['Vampire fang',1,2]],
@@ -34,7 +38,8 @@ export function monsterLoot(name,{cr=1,leader=false,random=Math.random}={}){
 }
 
 // ---------- breaking things ----------
-const coins=(random,level)=>({lootCurrency:random()<.5?{sp:whole(random,2,6)*level}:{gp:whole(random,1,3)*Math.ceil(level/2)}});
+// Small change only: gold is for chests.
+const coins=(random,level)=>({lootCurrency:random()<.5?{cp:whole(random,2,8)*level}:{sp:whole(random,1,2)*Math.ceil(level/2)}});
 const potion={name:'Potion of Healing',reference:'dmg|potion of healing',magic:true,formula:'2d4+2',quantity:1};
 const ration={name:'Rations (1 day)',reference:'rations (1 day)|phb',weight:2,quantity:1};
 /** `loot` says what may fall out; `burst` is what happens to whoever is beside it. */
@@ -52,6 +57,11 @@ export const BREAKABLE={
   eggsac:{name:'Egg sac',loot:random=>({items:[part('Spider eye',whole(random,1,4))]})},
   ore:{name:'Crystal cluster',loot:random=>({items:[part('Underdark crystal',whole(random,1,2))]})},
   gaspod:{name:'Gas pod',burst:{save:'con',type:'poison',text:'bursts into a choking cloud'}},
+  ingots:{name:'Ingot stack',loot:random=>random()<.4?{items:[part('Iron ingot')]}:null},
+  dicetable:{name:'Dice table',loot:(random,level)=>random()<.5?coins(random,level):null},
+  // Pushed over, these come down on whatever is beyond them.
+  column:{name:'Cracked column',topple:true},
+  spire:{name:'Cracked stalagmite',topple:true},
 };
 export const propKey=({x,z})=>x+':'+z;
 export const isBroken=(battle,prop)=>Boolean(battle.broken?.[propKey(prop)]);
@@ -67,10 +77,38 @@ function dropLoot(battle,prop,found){
     items:structuredClone(found.items??[]),lootCurrency:{...found.lootCurrency}});
 }
 
+/** Which way a thing falls when pushed from `from`, and the squares it comes down across. */
+function fallOf(map,prop,from){
+  const dx=prop.x-from.x,dz=prop.z-from.y;
+  const fall=Math.abs(dx)>=Math.abs(dz)?[Math.sign(dx)||1,0]:[0,Math.sign(dz)];
+  const cells=[{x:prop.x,y:prop.z}];
+  for(let i=1;i<3;i++){
+    const x=prop.x+fall[0]*i,y=prop.z+fall[1]*i;
+    // A wall or a sound pillar stops it short.
+    if('#p'.includes(map.pixel.grid[y]?.[x]??'#'))break;
+    cells.push({x,y});
+  }
+  return {fall,cells};
+}
+function topple(battle,map,prop,cells,random,hurt){
+  const dice=(levelOf(map)>=5?4:3)+'d6';
+  for(const actor of living(battle,map).filter(actor=>cells.some(cell=>distanceFt(actor,cell)===0))){
+    const rolled=rollDice(dice,{random}),save=savingThrow(actor,'dex',{battle,random,dc:13,map,damaging:true});
+    recordDamage(battle,actor,save.saved?Math.floor(rolled.total/2):rolled.total,'bludgeoning',
+      'DEX save '+save.total+' vs DC 13'+(save.saved?', half':''),false,random);
+    if(!save.saved&&!(actor.conditionImmune??[]).includes('prone')&&!resistKnockdown(battle,actor))actor.prone=true;
+    if(!hurt.includes(actor.id))hurt.push(actor.id);
+  }
+  // The pieces lie where they fell, and are hard going.
+  for(const {x,y} of cells)(battle.terrain??={})[x+':'+y]??='difficult';
+  for(const next of map.pixel.props.filter(next=>BREAKABLE[next.kind]&&!isBroken(battle,next)&&cells.some(cell=>cell.x===next.x&&cell.y===next.z)))
+    if(!isBroken(battle,next))shatter(battle,map,next,random,hurt,{x:prop.x,y:prop.z});
+}
+
 /** Break one thing where it stands, then whatever a blast from it takes with it. Returns who was hurt. */
-function shatter(battle,map,prop,random,hurt){
-  const rule=BREAKABLE[prop.kind],key=propKey(prop);
-  (battle.broken??={})[key]=true;
+function shatter(battle,map,prop,random,hurt,from){
+  const rule=BREAKABLE[prop.kind],key=propKey(prop),falling=rule.topple&&fallOf(map,prop,from);
+  (battle.broken??={})[key]=falling?{fall:falling.fall,length:falling.cells.length}:true;
   // What it was blocking is open now.
   if(map.pixel.grid[prop.z]?.[prop.x]==='c'){
     delete battle.terrain?.[key];
@@ -80,6 +118,7 @@ function shatter(battle,map,prop,random,hurt){
     }
   }
   dropLoot(battle,prop,rule.loot?.(random,levelOf(map)));
+  if(falling){log(battle,'The '+rule.name.toLowerCase()+' comes down with a crash!');topple(battle,map,prop,falling.cells,random,hurt);}
   if(!rule.burst)return;
   const level=levelOf(map),dice=(level>=5?4:level>=3?3:2)+'d6',at={x:prop.x,y:prop.z};
   log(battle,'The '+rule.name.toLowerCase()+' '+rule.burst.text+'!');
@@ -90,7 +129,7 @@ function shatter(battle,map,prop,random,hurt){
     if(!hurt.includes(actor.id))hurt.push(actor.id);
   }
   for(const next of map.pixel.props.filter(next=>BREAKABLE[next.kind]&&!isBroken(battle,next)&&Math.max(Math.abs(next.x-prop.x),Math.abs(next.z-prop.z))===1))
-    if(!isBroken(battle,next))shatter(battle,map,next,random,hurt);
+    if(!isBroken(battle,next))shatter(battle,map,next,random,hurt,at);
 }
 
 /**
@@ -111,12 +150,12 @@ export function smash(battle,map,actor,square,weapon=null,random=Math.random){
     const blocked=weaponTurnReason(turn,actor,weapon);
     if(blocked)fail(blocked);
   }
-  const hurt=[],name=BREAKABLE[prop.kind].name;
-  withActionEvent(battle,actor,{action:'Smash '+name.toLowerCase(),kind:'attack',target:name},()=>{
+  const hurt=[],{name,topple:pushed}=BREAKABLE[prop.kind],verb=pushed?'Topple':'Smash';
+  withActionEvent(battle,actor,{action:verb+' '+name.toLowerCase(),kind:'attack',target:name},()=>{
     if(weapon)spendStormAttack(actor,weapon);
     if(battle.round){turn.action='attack';turn.attacksMade+=1;}
-    log(battle,actor.name+' smashes the '+name.toLowerCase()+'.');
-    shatter(battle,map,prop,random,hurt);
+    log(battle,actor.name+(pushed?' pushes over the ':' smashes the ')+name.toLowerCase()+'.');
+    shatter(battle,map,prop,random,hurt,actor);
   });
   return {hurt};
 }
@@ -146,7 +185,7 @@ export function gather(battle,map,actor){
 const stateOf=(battle,id)=>battle.delveFixtures?.[id]??{};
 const touch=(battle,id)=>((battle.delveFixtures??={})[id]??={});
 export const puzzleSolved=(battle,room)=>Boolean(stateOf(battle,'puzzle-'+room).solved);
-const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers'};
+const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers',captive:'Prisoner'};
 const coinsText=cp=>cp%100===0?cp/100+' gp':cp%10===0?cp/10+' sp':cp+' cp';
 /** A peddler pays three quarters of what Mme Roseanne does. */
 const peddlerPrice=offer=>Math.floor(offer.sell*.75);
@@ -200,6 +239,10 @@ export function fixtureCard(battle,map,actor){
     if(state.used?.includes(actor.id))return card('A spring','One taste was enough.',[]);
     return card('A spring','The water glimmers. It may mend you, or it may not.',[action(first,'drink','Drink')]);
   }
+  if(first.kind==='captive'){
+    if(state.freed)return card('A freed prisoner','They have gone, as fast as their legs would take them.',[]);
+    return card('A prisoner',first.style==='cocoon'?'Something inside the silk is still breathing.':'“Please. Get me out of here.”',[action(first,'free','Cut them loose')]);
+  }
   if(first.kind==='trader'){
     const funds=copperBalance(actor.currency),worth=partsWorth(actor,peddlerPrice);
     const buy=first.stock.map((entry,i)=>{
@@ -249,6 +292,15 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
       once();
       log(battle,actor.name+' drinks from the spring.');
       SPRING[Math.floor(random()*SPRING.length)][1](battle,actor,random);
+    }else if(fixture.kind==='captive'){
+      const state=touch(battle,id);
+      if(choice!=='free'||state.freed)fail('They are already free.');
+      state.freed=true;
+      grantInventoryItem(actor,structuredClone(potion));actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+      const lord=battle.actors.find(other=>other.side==='hostile'&&other.catchesLedges&&!other.dead);
+      const barred=battle.wallData?.doors?.some(door=>door.bar&&door.state==='locked');
+      log(battle,actor.name+' cuts the prisoner loose. They press a healing potion on their rescuer.'+
+        (lord?' “'+lord.name+' rules down here. Go carefully.”':'')+(barred?' “One of the doors is barred. It lifts from the far side.”':''));
     }else if(fixture.kind==='trader'){
       if(choice==='sell'){
         const list=partsList(actor),paid=sellParts(actor,peddlerPrice);
@@ -270,6 +322,11 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
       if(solution[pulled.length]===fixture.symbol){
         pulled.push(fixture.symbol);
         puzzle.solved=pulled.length===solution.length;
+        // The same works draw any bar on the floor.
+        if(puzzle.solved)for(const door of (battle.wallData?.doors??[]).filter(door=>door.bar&&door.state==='locked')){
+          door.state='closed';delete door.bar;battle.wallRevision=(battle.wallRevision??0)+1;
+          log(battle,'Somewhere far off a heavy bar crashes down. A way has opened.');
+        }
         log(battle,actor.name+' pulls the '+fixture.symbol+' lever. '+(puzzle.solved?'Stone grinds, and the chest’s lock falls open.':'Something clicks into place.'));
       }else{
         puzzle.pulled=[];

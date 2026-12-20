@@ -51,10 +51,11 @@ const find=async(theme,pick)=>{
   const character=hero('Aria',{items:[part('Spider eye',3)],currency:{}}),purse={gold_cp:0,revision:0};
   const commit=kind=>planShopCommit({character,purse,workspaceRevision:1,receiptId:'receipt-'+kind,command:{kind,offerId:'spider eye|wayfarer',key:'spider eye|wayfarer',quantity:1,characterId:'Aria'}});
   assert.throws(()=>commit('buy'),/not in stock/);
-  assert.equal(commit('sell').proceeds,30);
-  assert.equal(sellParts(character),90);
+  assert.equal(commit('sell').proceeds,15);
+  assert.equal(sellParts(character),45);
   assert.deepEqual(carriedParts(character),[]);
-  assert.equal(character.currency.sp,9);
+  assert.equal(character.currency.sp,4);
+  assert.equal(character.currency.cp,5);
   assert.throws(()=>sellParts(character),/no monster parts/);
 }
 
@@ -66,8 +67,8 @@ const find=async(theme,pick)=>{
   const patron=battle.actors.find(actor=>actor.hubId==='roseanne'),aria=battle.actors.find(actor=>actor.id==='Aria');
   Object.assign(aria,{x:patron.x+1,y:patron.y});
   assert.ok(tavernConversation(battle,driftwoodMap,aria,'roseanne').choices.some(choice=>choice.id==='sell-parts'));
-  assert.match(performTavernChoice(battle,driftwoodMap,aria,'roseanne','sell-parts','Sell'),/10 gp/);
-  assert.equal(aria.currency.gp,10);
+  assert.match(performTavernChoice(battle,driftwoodMap,aria,'roseanne','sell-parts','Sell'),/ 5 gp/);
+  assert.equal(aria.currency.gp,5);
   assert.ok(!tavernConversation(battle,driftwoodMap,aria,'roseanne').choices.some(choice=>choice.id==='sell-parts'));
 }
 
@@ -114,7 +115,7 @@ const find=async(theme,pick)=>{
   const aria=battle.actors[0];
   beside(map,battle,aria,found.x,found.z);
   aria.items=[part('Spider eye',2)];
-  assert.equal(partsWorth(aria),60);
+  assert.equal(partsWorth(aria),30);
   assert.ok(fixtureCard(battle,map,aria).actions.some(action=>action.id===found.id+'|sell'));
   useFixture(battle,map,aria,found.id,'sell');
   assert.deepEqual(carriedParts(aria),[]);

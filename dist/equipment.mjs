@@ -78,7 +78,10 @@ export function equippedInfusion(actor,name) {
   return equipmentSlots.map(slot=>slotItem(actor,slot)).find(item=>item?.artificerInfusion?.name===name)?.artificerInfusion ?? null;
 }
 
-export const darkvisionRange = actor => (actor.darkvision ?? 0) +
+// Table ruling: Pebbly sees 60 ft in the dark, whatever species their imported sheet names.
+export const grantedDarkvision = name => /\bpebbly\b/i.test(name ?? '') ? 60 : 0;
+export const darkvisionRange = actor => Math.max(actor.darkvision ?? 0,
+    actor.side === 'party' && !actor.wildShape ? grantedDarkvision(actor.name) : 0) +
   (equippedInfusion(actor,'Replicate Magic Item · Goggles of Night') ? 60 : 0);
 
 export function legacyEquipment(actor) {

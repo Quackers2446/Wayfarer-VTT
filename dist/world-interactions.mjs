@@ -1,4 +1,5 @@
 import {inventoryKey,lootItem,itemIdentity} from "./magic-inventory.mjs";
+import {rummage} from './sleepers.mjs';
 import {perceivedLight,sightPerceptionPenalty} from "./adventure-lighting.mjs";
 import {discoverAdventureProps,useAdventureProp} from "./adventure-props.mjs";
 import {previewingInspiration} from "./inspiration-roll.mjs";
@@ -79,10 +80,12 @@ export function openChest(battle,actor,source,map){
  if(!withinReach(battle,actor,source,map))fail('Move within 5 feet of the chest with a clear path.');
  return withActionEvent(battle,actor,{action:'Open '+source.name,kind:'loot',target:source.name},()=>{
   delete source.sealed;
+  source.openedBy=actor.name;
   const {items,currency}=lootContents(source);
   const found=[...items.map(item=>item.name+(item.quantity>1?' × '+item.quantity:'')+(item.rarity&&item.rarity!=='Supplies'?' ('+item.rarity.toLowerCase()+')':'')),
    ...Object.entries(currency).map(([unit,n])=>n+' '+unit)];
   log(battle,actor.name+' opens '+source.name+': '+(found.join(', ')||'nothing')+'.');
+  rummage(battle,actor,source);
  });
 }
 export function takeLoot(battle,actor,source,map,index=null){

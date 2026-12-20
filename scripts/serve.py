@@ -5,11 +5,14 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import shutil
 from pathlib import Path
+from time import time_ns
 from urllib.parse import quote, unquote, urlsplit
 
 
 PROJECT = Path(__file__).resolve().parents[1]
 WORKBOOKS = PROJECT.parent / "Character Sheets"
+MODULE_PREFIX = "/__wayfarer_modules__/"
+ENTRY_PAGES = {"/": "index.html", "/index.html": "index.html", "/arena.html": "arena.html"}
 
 
 class CampaignHandler(SimpleHTTPRequestHandler):
@@ -20,6 +23,47 @@ class CampaignHandler(SimpleHTTPRequestHandler):
         ".webm": "video/webm",
         ".mp4": "video/mp4",
     }
+
+    def end_headers(self):
+        if not any(line.lower().startswith(b"cache-control") for line in getattr(self, "_headers_buffer", [])):
+            script = urlsplit(self.path).path.endswith((".mjs", ".js"))
+            self.send_header("Cache-Control", "no-store" if script else "no-cache")
+        super().end_headers()
+
+    def send_head(self):
+        parts = urlsplit(self.path)
+        if parts.path.startswith(MODULE_PREFIX):
+            generation, separator, path = parts.path.removeprefix(MODULE_PREFIX).partition("/")
+            if not generation.isalnum() or not separator or not path:
+                self.send_error(404)
+                return None
+            self.path = "/" + path + ("?" + parts.query if parts.query else "")
+            if path.endswith((".mjs", ".js")):
+                del self.headers["If-Modified-Since"]
+                del self.headers["If-None-Match"]
+        return super().send_head()
+
+    def send_entry_page(self, path, include_body=True):
+        filename = ENTRY_PAGES.get(path)
+        if filename is None:
+            return False
+        document = (Path(self.directory) / filename).read_text(encoding="utf-8")
+        # A fresh module URL on each navigation also versions its relative imports,
+        # including lazy renderer modules requested after the page has opened.
+        module_root = f"{MODULE_PREFIX}{time_ns():x}/"
+        document = document.replace('name="wayfarer-module-root" content="./"',
+                                    f'name="wayfarer-module-root" content="{module_root}"')
+        document = document.replace('<script type="module" src="./',
+                                    f'<script type="module" src="{module_root}')
+        content = document.encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(content)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if include_body:
+            self.wfile.write(content)
+        return True
 
     def get_workbooks(self):
         return {
@@ -76,6 +120,8 @@ class CampaignHandler(SimpleHTTPRequestHandler):
 
     def do_HEAD(self):
         path = urlsplit(self.path).path
+        if self.send_entry_page(path, include_body=False):
+            return
         if path.startswith("/api/"):
             self.send_response(503)
             self.send_header("Content-Type", "application/json")
@@ -89,6 +135,8 @@ class CampaignHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if self.send_entry_page(path):
+            return
         if path.startswith("/api/"):
             self.send_api_unavailable()
             return

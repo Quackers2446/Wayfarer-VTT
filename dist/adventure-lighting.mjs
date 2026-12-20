@@ -9,6 +9,7 @@ import {activeHandLight} from './carried-light.mjs';
 import {darkvisionRange} from './equipment.mjs';
 import {carriedLights} from './weapon-effects.mjs';
 import {changeStamp} from './change-stamp.mjs';
+import {sceneFixtures} from './adventure-library/wdmm/level-1-lights.mjs';
 
 const defaultLighting={mode:'legacy',ambient:'bright',regions:{},sources:[]};
 const presets=new WeakMap(),cellCache=new WeakMap(),motionBoards=new WeakMap();
@@ -52,31 +53,40 @@ export function sceneLighting(battle,map) {
   return presets.get(blueprint)[!optIn||battle?.authoredLighting?'authored':'legacy'];
 }
 
-function emitters(battle,map,config){
+/** Light that does not belong to the map itself: hands, gear, spells and things put down. */
+export function looseLights(battle,map){
+  return [...heldLights(battle,map),...zoneLights(battle,map).sources];
+}
+
+function heldLights(battle,map){
   const list=[];
   for(const actor of battle.actors??[]){
     if(!occupies(actor)||actor.dead||actor.carriedBy||(actor.sceneKey??map.key)!==map.key)continue;
     if(!actor.wildShape){
       const curseLight=actor.items?.find(item=>item.lightRadius>0 && item.quantity>0);
-      if (curseLight) list.push({x:actor.x,y:actor.y,bright:0,dim:curseLight.lightRadius,color:"#a7aabc"});
+      if (curseLight) list.push({holder:actor.id,x:actor.x,y:actor.y,bright:0,dim:curseLight.lightRadius,color:"#a7aabc"});
       const torch=activeHandLight(actor,battle);
-      if(torch)list.push({...torch,x:actor.x,y:actor.y});
-      for(const item of carriedLights(actor))list.push({x:actor.x,y:actor.y,bright:item.radius,dim:item.dimRadius??item.radius*2,color:item.color??'#ffa856'});
+      if(torch)list.push({...torch,holder:actor.id,x:actor.x,y:actor.y});
+      for(const item of carriedLights(actor))list.push({holder:actor.id,x:actor.x,y:actor.y,bright:item.radius,dim:item.dimRadius??item.radius*2,color:item.color??'#ffa856'});
     }
     for(const light of actor.spellLights??[]){
-      if(light.expires>(battle.elapsed??0))list.push({...light,x:actor.x,y:actor.y});
+      if(light.expires>(battle.elapsed??0))list.push({...light,holder:actor.id,x:actor.x,y:actor.y});
     }
   }
   for(const marker of battle.markers??[]){
     if(!marker.looted&&marker.light?.expires>(battle.elapsed??0))list.push({...marker.light,x:marker.x,y:marker.y});
   }
+  return list;
+}
+
+function emitters(battle,map,config){
   const props=adventurePropsFor(map,battle.wallData??map.wallData).filter(prop=>
     prop.light && !['broken','used'].includes(propDelta(battle,map,prop.id).state));
   const fixed=[...(config.sources??[]),...props.map(prop=>({...prop.light,point:prop.placement.point}))]
     .map(({point,bright,dim,color='#ffad61',flicker=true})=>({
       ...adventurePointCell(map,point),bright,dim,color,flicker,
     }));
-  return [...fixed,...list];
+  return [...fixed,...heldLights(battle,map)];
 }
 
 export function changeSceneLighting(battle,map,changes) {
@@ -104,10 +114,29 @@ function lightingForBoard(battle,map,config) {
     changeStamp(config),battle.flags?.wdmm_candles_dispelled,changeStamp(battle.terrain),changeStamp(walls?.walls),changeStamp(walls?.doors),
     sources,darkness,[...zLights.footprint]]);
   if(old?.signature===signature&&old.walls===walls)return old;
-  const next={signature,walls,sources,darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
+  // A map's own torches never move, so the signature (which names the map) need not list them.
+  const lit=sceneFixtures(map).filter(light=>light.dim>0);
+  const next={signature,walls,sources:lit.length?[...lit,...sources]:sources,darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
   cellCache.set(battle,next);
   return next;
 }
+// A big floor can hold well over a hundred torches: file them by neighbourhood so a square only asks its neighbours.
+const HOOD=8;
+function lightsNear(model,{x,y}){
+  if(!model.hoods){
+    model.hoods=new Map();
+    for(const light of model.sources){
+      const reach=light.dim/5+4;
+      for(let row=Math.floor((light.y-reach)/HOOD);row<=Math.floor((light.y+reach)/HOOD);row++)
+        for(let column=Math.floor((light.x-reach)/HOOD);column<=Math.floor((light.x+reach)/HOOD);column++){
+          const key=column+':'+row;
+          if(!model.hoods.get(key)?.push(light))model.hoods.set(key,[light]);
+        }
+    }
+  }
+  return model.hoods.get(Math.floor(x/HOOD)+':'+Math.floor(y/HOOD))??[];
+}
+
 export function movingLightBoard(battle,map,positions){
   if(!positions?.size||sceneLighting(battle,map).mode!=='authored')return battle;
   const changed=new Map();
@@ -147,9 +176,10 @@ export function sceneLightReader(battle,map) {
     const spellLevel=model.footprint.get(key);
     if (spellLevel==='bright' || spellLevel==='dim' && level==='dark') level=spellLevel;
     if (level!=='bright') {
-      for (const light of model.sources) {
+      for (const light of lightsNear(model,target)) {
         const distance=distanceFt(light,target);
-        if (distance>light.dim || !mapLineClear(map,light,target,(x,y)=>battle.terrain?.[x+':'+y]==='wall',true,battle)) continue;
+        // Once a square is dimly lit, only a light that would make it bright is worth tracing.
+        if (distance>light.dim || level==='dim' && !(light.bright>0 && distance<=light.bright) || !mapLineClear(map,light,target,(x,y)=>battle.terrain?.[x+':'+y]==='wall',true,battle)) continue;
         if (light.bright>0 && distance<=light.bright) {level='bright';break;}
         level='dim';
       }

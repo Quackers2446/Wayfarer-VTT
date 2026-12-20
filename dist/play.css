@@ -555,6 +555,13 @@ body:has(.session-entry-dark) {
 .talk-marker-arrow {
   display: none;
 }
+/* A way out says where it goes without being hovered, and stands still. */
+.talk-marker.is-door .talk-marker-label { opacity: 1; }
+.talk-marker.is-door .talk-marker-bang {
+  background: #e9dcb8;
+  animation: none;
+}
+.talk-marker.is-door .talk-marker-arrow { border-left-color: #e9dcb8; }
 .talk-marker.is-away .talk-marker-arrow {
   display: block;
   position: absolute;

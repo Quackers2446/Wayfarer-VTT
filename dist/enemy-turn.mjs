@@ -7,6 +7,7 @@ import {
   actorIsUp, approachPath, canStand, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, isSpectralSummon, lineClear,
   log, moveLeft, moveToken, needsDeathSave, occupies, opportunity, resolveOpportunity, rollStrike, sharedTurnGroup, speedOf, swingsOf, turnAction,
 } from "./combat.mjs";
+import {slumbers, wake} from './sleepers.mjs';
 import {modsOf} from './conditions.mjs';
 import {companionInitiativeOwner,ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
 import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
@@ -130,6 +131,12 @@ function enemyWeapons(actor) {
 }
 
 function enemyTurn(battle, map, actor, heroes, random) {
+  // In the initiative order and still asleep means the fight is on top of it: its turn goes on waking.
+  if (slumbers(actor)) {
+    wake(battle, actor);
+    log(battle, actor.name + " wakes to the noise of fighting.");
+    return;
+  }
   if (!canAct(actor) || incapacitated(actor) || actor.escaped || actor.surrendered) return;
   if (runDominatedTurn(battle, map, actor, random)) return;
   if (runTurnedTurn(battle, map, actor)) return;
@@ -282,6 +289,19 @@ function enemyTurn(battle, map, actor, heroes, random) {
   if (!battle.action && canAct(actor)) turnAction(battle,actor,"dodge");
 }
 
+/** For the live arena, which moves creatures itself: one turn's worth of a creature's kit, from where it stands. */
+export function takeStandingTurn(battle, map, actor, heroes, random = Math.random) {
+  const halted=actor.halted;
+  actor.halted=true;
+  try { enemyTurn(battle,map,actor,heroes,random); }
+  finally { if (halted) actor.halted=halted; else delete actor.halted; }
+}
+
+/** Whether a creature has a weapon that reaches one of these from where it stands, without a long shot. */
+export function standingReach(battle, map, actor, targets) {
+  return Boolean(attackTarget(battle,map,actor,targets,enemyWeapons(actor),true));
+}
+
 export function runEnemyTurns(battle, map, random = Math.random) {
   bindAdventureBoard(battle,map);
   const before = battle.log.at(-1);
@@ -321,7 +341,7 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       continue;
     }
     if (!battle.actors.some((actor) => actor.side === "hostile" && !actor.escaped && !actor.surrendered &&
-        battle.order.includes(actor.id) && (canAct(actor) || regeneratingDown(actor)))) break;
+        battle.order.includes(actor.id) && (canAct(actor) || regeneratingDown(actor) || slumbers(actor)))) break;
     if (companionInitiativeOwner(actor)) {
       if (actor.loreholdOwner) runLoreholdCompanionTurn(battle,map,actor,random);
       else runHomunculusTurn(battle,map,actor,random);

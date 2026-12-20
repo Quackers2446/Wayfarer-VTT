@@ -1,7 +1,7 @@
 import {audioControls} from './audio-engine.mjs';
 import {diceStyles,readDiceStyle} from './dice-styles.mjs';
 import { tavernGamesPanel } from "./tavern-games-view.mjs";
-import {canEndTurn, canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft, needsDeathSave} from "./combat.mjs";
+import {canEndTurn, canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft, needsDeathSave, isSpectralSummon} from "./combat.mjs";
 import {canFly} from "./elevation.mjs";
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
@@ -42,7 +42,9 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
     const initials = character.name.split(/\s+/).slice(0,2).map((word) => word[0]).join("");
     const hp = Math.max(0, Math.min(character.hp,character.maxHp));
     const allyNpc = Boolean(character.kennelAlly);
-    const summon=Boolean(character.summonOwnTurn);
+    // A summoned weapon is a spell, not a character: no face, no hit points, nothing to claim.
+    const conjured=isSpectralSummon(character);
+    const summon=Boolean(character.summonOwnTurn) || conjured;
     const owner = controllers?.[summon ? character.summoner : character.id];
     const mine = owner === controller;
     const selectable=!allyNpc&&!character.pocketed&&(!owner||mine)&&actorIsUp(character)&&(!inCombat||movers.includes(character));
@@ -53,16 +55,16 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
     return `<div class="game-character ${character.id === selected?.id ? "game-character-current" : ""} ${claimState}">
       <button type="button" class="game-portrait" id="game-portrait-${id}" data-play="party-portrait" data-id="${id}"
         aria-label="${selectable?'Select':'Inspect'} ${name}" aria-pressed="${selectedHere}" aria-keyshortcuts="Shift+Enter"
-        title="${escape(character.name+' · '+hint+' · '+character.hp+'/'+character.maxHp+' HP'+(allyNpc ? ' · Ally (AI)' : summon ? ' · Summoned companion' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
+        title="${escape(character.name+' · '+hint+(conjured ? '' : ' · '+character.hp+'/'+character.maxHp+' HP')+(allyNpc ? ' · Ally (AI)' : conjured ? ' · Conjured weapon' : summon ? ' · Summoned companion' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
         <span class="game-avatar palette-${index%4}" aria-hidden="true">
-          <span data-token-initial>${escape(initials)}</span><canvas data-creature-portrait="${id}" hidden></canvas>
+          ${conjured ? icon('sword',22) : `<span data-token-initial>${escape(initials)}</span><canvas data-creature-portrait="${id}" hidden></canvas>`}
         </span>
-        <span class="game-character-info"><strong>${name}</strong><small>${character.hp} / ${character.maxHp} HP${character.tempHp ? " · +" + character.tempHp : ""}</small>
-          <progress max="${character.maxHp}" value="${hp}" aria-label="${name} hit points"></progress>
+        <span class="game-character-info"><strong>${name}</strong>${conjured ? '' : `<small>${character.hp} / ${character.maxHp} HP${character.tempHp ? " · +" + character.tempHp : ""}</small>
+          <progress max="${character.maxHp}" value="${hp}" aria-label="${name} hit points"></progress>`}
           ${allyNpc
             ? `<small>Ally (AI)</small>`
             : summon
-            ? `<small>Summoned companion</small>`
+            ? `<small>${conjured ? "Conjured weapon" : "Summoned companion"}</small>`
             : owner
             ? `<small>${mine ? "Your character" : escape(names.get(owner) ?? "Claimed")}</small>`
             : (controllers ? `<small>Unclaimed</small>` : "")}
@@ -111,16 +113,22 @@ function tavernConversationPanel(conversation, busy) {
   </aside>`;
 }
 
-function characterRecoveryPanel(recovery, stranded, status, busy, hub) {
+function characterRecoveryPanel(recovery, stranded, withdraw, status, busy, hub) {
+  const returnButton = withdraw ? button("Return to the tavern","home","recovery-return",
+    `data-id="${escape(withdraw.id)}"${busy ? " disabled" : ""}`) : "";
   if (stranded) return `<aside class="game-defeated" aria-labelledby="downed-title"><div class="game-defeated-card">
     <h2 id="downed-title">${escape(stranded.name)} is down</h2>
     <p>${hub ? "Tavern staff can tend to your wounds." : stranded.stable ? "You’re stable. Take time to recover before moving." : "Roll a death save to find out whether you stabilize."}</p>
     ${status ? `<p role="status">${escape(status)}</p>` : ""}
-    <button type="button" class="game-button" data-play="recover-stranded" data-id="${escape(stranded.id)}" ${busy ? "disabled" : ""}>${hub ? "Get help from the staff" : stranded.stable ? "Wait to recover" : "Roll death save"}</button>
+    <div class="game-defeated-actions">
+      <button type="button" class="game-button" data-play="recover-stranded" data-id="${escape(stranded.id)}" ${busy ? "disabled" : ""}>${hub ? "Get help from the staff" : stranded.stable ? "Wait to recover" : "Roll death save"}</button>
+      ${returnButton}
+    </div>
   </div></aside>`;
-  if (!recovery) return "";
-  if (recovery.dismissed) return `<button type="button" class="game-button game-recovery-reopen" data-play="show-recovery">Replace fallen character</button>`;
-  const {fallen,choices,wiped,hubId,draftedReplacement,freeResurrection}=recovery;
+  if (!recovery || recovery.dismissed) return (returnButton || recovery) ? `<div class="game-recovery-reopen play-action-row">
+    ${returnButton}${recovery ? button("Replace fallen character",null,"show-recovery") : ""}
+  </div>` : "";
+  const {fallen,choices,wiped,draftedReplacement,freeResurrection}=recovery;
   return `<aside class="game-defeated" aria-labelledby="fallen-title"><div class="game-defeated-card">
     <h2 id="fallen-title">${escape(fallen.name)} died</h2>
     <p>${wiped ? "Your party can regroup at the tavern or rally at the adventure entrance." : "Your party can keep playing while you choose another character."}</p>
@@ -134,7 +142,7 @@ function characterRecoveryPanel(recovery, stranded, status, busy, hub) {
     <div class="game-defeated-actions">
       ${freeResurrection ? `<button type="button" class="game-button game-defeated-retry" data-play="recovery-resurrect" data-id="${escape(fallen.id)}" ${busy ? "disabled" : ""}>Resurrect free</button>` : ""}
       <button type="button" class="game-button" data-play="recovery-create" data-id="${escape(fallen.id)}" ${busy ? "disabled" : ""}>Create a character</button>
-      ${wiped && hubId ? `<button type="button" class="game-button" data-play="recovery-return" data-id="${escape(fallen.id)}" ${busy ? "disabled" : ""}>Return to the tavern</button>` : ""}
+      ${returnButton}
       <button type="button" class="game-button" data-play="continue-defeated">View the board</button>
     </div>
   </div></aside>`;
@@ -153,7 +161,7 @@ export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
-  defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, monsterSprites=null,
+  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, monsterSprites=null, dungeonView=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
   yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null,
 }) {
@@ -193,7 +201,7 @@ export function gameScreen({
   const toolsVisible = showTools && toolsOpen;
   const selectedOwner = selected && controllers ? controllers[selected.id] : undefined;
   const selectedMine = Boolean(selected && controller && selectedOwner === controller);
-  const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && !selected.summonOwnTurn && (!selectedOwner || selectedMine));
+  const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && !selected.summonOwnTurn && !isSpectralSummon(selected) && (!selectedOwner || selectedMine));
   const menuActions = [
     button(shared ? "Session" : "Multiplayer","users","game-table",`aria-pressed="${tableOpen}"${shared ?
       ` data-online="${online}" aria-label="Session" aria-description="${online} ${online === 1 ? "player" : "players"} online"` : ""}`),
@@ -202,6 +210,7 @@ export function gameScreen({
     button("Story","book","game-story",`aria-pressed="${storyOpen}"`),
     eventLogPlacement === "chat" ? "" : button("Activity log","book","game-log",`aria-pressed="${logOpen}"`),
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
+    dungeonView === null ? "" : button(dungeonView ? "Switch to 2D" : "Switch to 2.5D","map","dungeon-view"),
     // Only the tile board stands monsters up, so only there is there a choice to make.
     monsterSprites === null ? "" : button(monsterSprites ? "Monsters: sprites" : "Monsters: tokens","eye","monster-style",`aria-pressed="${monsterSprites}" title="How monsters look on your screen"`),
     shared ? button(turnAlerts ? "Turn alerts on" : "Turn alerts off","flag","turn-alerts",`aria-pressed="${turnAlerts}" title="Get a silent notification when it is your turn and this tab is in the background"`) : "",
@@ -375,7 +384,7 @@ export function gameScreen({
         </div>
       </div>
     </footer>
-    ${characterRecoveryPanel(recovery,stranded,status,busy,map.module==="YPHub")}
+    ${characterRecoveryPanel(recovery,stranded,withdraw,status,busy,map.module==="YPHub")}
     ${defeated ? `<div class="game-defeated" role="dialog" aria-modal="true" aria-labelledby="game-defeated-title">
       <div class="game-defeated-card">
         <h2 id="game-defeated-title">Defeated</h2>

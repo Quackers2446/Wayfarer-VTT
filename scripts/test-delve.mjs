@@ -1,14 +1,16 @@
 // The Driftwood Tavern and the delves that start there.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {makeActor,newBattle,speedOf} from '../dist/combat.mjs';
+import {exploreToken,makeActor,newBattle,speedOf} from '../dist/combat.mjs';
+import {adventureFeatures} from '../dist/adventure-props.mjs';
+import {adventurePointCell} from '../dist/adventure-projection.mjs';
 import {DIFFICULTIES,delveCheck,delveDeparture,delveMap,delvePlan,delveState,delveWaiting,delveWon,isDelve,seedDelve,setDelveReady,setDelveStep} from '../dist/delve.mjs';
 import {delveReceipt,delveResult,finishDelve,saveDelveResult} from '../dist/delve-result.mjs';
 import {driftwoodMap,DELVE_BOARD,DRIFTWOOD_DOOR} from '../dist/driftwood-tavern.mjs';
 import {creatureActor,isBuiltinModule} from '../dist/encounters.mjs';
-import {expeditionStateForParties,hubActions,hubPrompts,isYpHub,runHubAction,seedYpHubScene} from '../dist/hub-quests.mjs';
+import {expeditionStateForParties,hubActions,hubPrompts,isYpHub,PORTAL_DOOR,runHubAction,seedYpHubScene,tavernDoor,YP_FIRST,YP_SECOND,ypMapByKey} from '../dist/hub-quests.mjs';
 import {performTavernChoice,tavernConversation} from '../dist/tavern-life.mjs';
-import {openChest,resolveLootRolls,takeLoot} from '../dist/world-interactions.mjs';
+import {openChest,resolveLootRolls,searchRegion,takeLoot,useFeature} from '../dist/world-interactions.mjs';
 import {actorPartyId} from '../dist/parties.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
@@ -114,7 +116,7 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   await seedDelve(map,battle,monsters);
   const foes=battle.actors.filter(actor=>actor.side==='hostile');
   assert.equal(foes.length,map.pixel.foes.length);
-  for(const foe of foes)assert.ok(speedOf(foe)>0,foe.name+' can move');
+  for(const foe of foes.filter(foe=>!foe.sleeper))assert.ok(speedOf(foe)>0,foe.name+' can move');
   assert.ok(!delveWon(battle,map));
   for(const foe of foes)foe.hp=0;
   assert.ok(delveWon(battle,map));
@@ -126,6 +128,35 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.equal(speedOf(await made('Flying Sword')),50);
   assert.equal(speedOf(await made('Ghost')),40);
   assert.equal(speedOf(await made('Swarm of Quippers')),0);
+}
+
+// The strongroom plate is found by Search, or revealed by stepping on it once.
+{
+  const map=delveMap({plan:{id:'11111111-spikes',seed:1,step:1,theme:'keep'},levels:[3,3,3,3]});
+  const [trap]=map.pixel.traps,at=adventurePointCell(map,trap.placement.point);
+  const fresh=async()=>{
+    const battle=newBattle();
+    await seedDelve(map,battle,monsters);
+    const actor=hero('Aria',{x:at.x-1,y:at.y,passivePerception:10,sceneKey:map.key});
+    battle.actors=[actor];
+    return {battle,actor};
+  };
+  const unseen=await fresh();
+  assert.deepEqual(adventureFeatures(unseen.battle,map),[]);
+  exploreToken(unseen.battle,unseen.actor,at.x,at.y,map);
+  assert.equal(adventureFeatures(unseen.battle,map)[0]?.state,'triggered');
+  exploreToken(unseen.battle,unseen.actor,at.x-1,at.y,map);
+  exploreToken(unseen.battle,unseen.actor,at.x,at.y,map);
+  assert.equal(unseen.battle.log.filter(line=>line.includes('triggers Spike pressure plate')).length,1);
+
+  const {battle,actor}=await fresh();
+  assert.ok(searchRegion(battle,actor,map,()=>.95).found.some(feature=>feature.id==='adventure:'+trap.id));
+  const [revealed]=adventureFeatures(battle,map);
+  assert.equal(revealed.state,'revealed');
+  assert.equal(useFeature(battle,actor,revealed,map,()=>.95).success,true);
+  exploreToken(battle,actor,at.x,at.y,map);
+  assert.equal(adventureFeatures(battle,map)[0].state,'resolved');
+  assert.equal(actor.hp,actor.maxHp);
 }
 
 // A split party cannot start a floor. Changing the roster or level expires a ready check.
@@ -220,4 +251,22 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   seedYpHubScene(driftwoodMap,battle);
   Object.assign(aria,{x:DRIFTWOOD_DOOR.x,y:DRIFTWOOD_DOOR.y});
   assert.ok(runHubAction('walk-portal',battle,driftwoodMap,aria).travelActor);
+}
+
+// Each tavern marks its door to the other, and the marker works even if walls keep you from reaching it.
+{
+  const portal=ypMapByKey(YP_FIRST),battle=table(),[aria]=battle.actors;
+  assert.deepEqual(tavernDoor(driftwoodMap).square,DRIFTWOOD_DOOR);
+  assert.deepEqual(tavernDoor(portal).square,PORTAL_DOOR);
+  assert.equal(tavernDoor(ypMapByKey(YP_SECOND)),null);
+  Object.assign(aria,{x:30,y:3});
+  const over=runHubAction(tavernDoor(portal).action,battle,portal,aria);
+  assert.equal(over.together,true);
+  assert.equal(over.travelActor.key,driftwoodMap.key);
+  const back=runHubAction(tavernDoor(driftwoodMap).action,battle,driftwoodMap,aria);
+  assert.deepEqual(back.landing,PORTAL_DOOR);
+  // Only that floor's own door, and never for someone who is down.
+  assert.throws(()=>runHubAction('walk-portal',battle,portal,aria),/Move closer/);
+  aria.hp=0;
+  assert.throws(()=>runHubAction('walk-driftwood',battle,portal,aria),/Move closer/);
 }

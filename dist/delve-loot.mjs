@@ -86,8 +86,8 @@ const supplies=level=>[
   level<5?jewel('Moss Agate',10):level<11?jewel('Bloodstone',50):jewel('Amethyst',100),
   {weight:2,item:{name:'Familiar components',valueCp:gp(10),weight:1}},
   {weight:1,item:{name:"Thieves' Tools",reference:"phb|thieves' tools",weight:1}},
-  {weight:2,item:{name:'Diamond Dust',valueCp:gp(100)}},
-  ...(level<5?[]:[{weight:2,item:{name:'Diamond',valueCp:gp(300)}}]),
+  // Dear enough to sell that they wait for the levels whose spells burn them.
+  ...(level<5?[]:[{weight:2,item:{name:'Diamond Dust',valueCp:gp(100)}},{weight:2,item:{name:'Diamond',valueCp:gp(300)}}]),
 ];
 const TABLE={
   common:{once:[potion('Potion of Healing','2d4+2',5),scrolls(0,1),scrolls(1,4)]},
@@ -124,7 +124,8 @@ export function rollChest({level,grade='wooden',step=0,random=Math.random,party=
     let at=random()*list.reduce((sum,entry)=>sum+entry.weight,0);
     return list.find(entry=>(at-=entry.weight)<0)??list.at(-1);
   };
-  const items=[];
+  // `drawn` is what each roll gave, in order, before like finds are stacked: it is what the opening shows.
+  const items=[],drawn=[];
   for(let roll=0;roll<rolls;roll++){
     let at=random()*1000;
     const [rarity,label]=RARITIES.find(([id])=>(at-=odds.tiers[id])<0)??RARITIES[1];
@@ -132,10 +133,11 @@ export function rollChest({level,grade='wooden',step=0,random=Math.random,party=
     const keeper=table?.keep&&random()<odds.keep;
     const entry=weighted(rarity==='mundane'?supplies(depth):keeper?table.keep:table.once);
     const item={...(entry.item??entry.pick(pick,random,carried)),rarity:label};
+    drawn.push({name:item.name,rarity:label});
     const same=!keeper&&items.find(other=>other.name===item.name);
     if(same)same.quantity++;else items.push({...item,quantity:1});
   }
-  return {rolls,odds:{tiers:odds.tiers,permanent:odds.permanent},items};
+  return {level,rolls,odds:{tiers:odds.tiers,permanent:odds.permanent},items,drawn};
 }
 
 export const percent=tenths=>(tenths/10).toFixed(tenths%10?1:0)+'%';
@@ -149,6 +151,6 @@ export const chestChances=marker=>marker?.odds?[
 export const chestMarkers=(floor,party=[])=>floor.chests.map((chest,i)=>{
   const grade=chest.boss?'lord':chest.grade??'wooden';
   return {id:chest.id,type:'treasure',name:GRADES[grade].name,grade,x:chest.x,y:chest.z,...(chest.lock&&{lock:chest.lock}),
-    lootInitialized:true,sealed:true,lootCurrency:{gp:Math.round(chest.gp*GRADES[grade].coins/5)*5},
+    lootInitialized:true,sealed:true,lootCurrency:{gp:Math.round(chest.gp*GRADES[grade].coins)},
     ...rollChest({level:chest.level??1,grade,step:floor.step,random:seeded(floor.seed*31+i),party})};
 });

@@ -58,7 +58,7 @@ export function applyStrikeSpell(battle,caster,target,ranged,critical,map,random
       if (map) forcedMove(battle,target,caster,10,map,{mode:'away',random});
       if (!(target.conditionImmune ?? []).includes('prone')) target.prone=true;
     }
-    if (kind==='wrathful' && !strikeSave(battle,target,'wis',dc,map,random)?.saved &&
+    if (kind==='wrathful' && !strikeSave(battle,target,'wis',dc,map,random,{frighten:true})?.saved &&
       addCondition(battle,target,'Frightened',duration,{...ongoing,escape:{ability:'wis',dc}})) return;
     if (kind==='ensnaring' && !strikeSave(battle,target,'str',dc,map,random,{advantage:sizeRank(target)>=3})?.saved &&
       addCondition(battle,target,'Restrained',duration,{...ongoing,escape:{ability:'str',dc},strikeTick:{formula:slot+'d6',type:'piercing'}})) return;

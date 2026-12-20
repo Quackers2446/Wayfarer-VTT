@@ -100,8 +100,9 @@ for(let seed=1;seed<=400;seed++){
   assert.equal(floor.rooms[0].type,'entrance',label);
   assert(!floor.foes.some(foe=>foe.room===0),label+': nothing waits at the gate');
   assert.equal(floor.foes.filter(foe=>foe.leader).length<=1,true);
-  // Every room but the gate is shut behind exactly one door of its own.
-  assert.deepEqual(floor.doors.map(door=>door.room).sort((a,b)=>a-b),floor.rooms.slice(1).map(room=>room.index),label);
+  // Every room but the gate is shut behind a door of its own; a loop adds one, and only a loop is ever barred.
+  assert.deepEqual(floor.doors.filter(door=>!door.loop).map(door=>door.room).sort((a,b)=>a-b),floor.rooms.slice(1).map(room=>room.index),label);
+  assert(floor.doors.every(door=>!door.barred||door.loop),label+': only a shortcut is barred');
   assert(floor.chests.length>=2,label+': a treasure room and the boss\'s prize');
   for(let a=0;a<floor.rooms.length;a++)for(let b=a+1;b<floor.rooms.length;b++){
     const p=floor.rooms[a],q=floor.rooms[b];

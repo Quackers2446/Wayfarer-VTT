@@ -9,6 +9,9 @@ export const homebrewCreatureTypes = [
 ];
 export const homebrewItemKinds = ['gear', 'weapon', 'potion'];
 export const homebrewRests = ['short', 'long'];
+export const homebrewSpeciesEditions = ['both', '2014', '2024'];
+export const homebrewAbilities = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
+export const speciesLists = ['aliases', 'languages', 'skills', 'tools', 'weapons', 'resistances'];
 
 const object = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const range = (value, min, max) => Number.isFinite(value) && value >= min && value <= max;
@@ -151,6 +154,61 @@ export function blankFeature(name = 'Custom Feature') {
   };
 }
 
+export function blankSpecies(name = 'Custom Species') {
+  return {id: homebrewId(name), name, edition: 'both', size: 'M', creatureType: 'humanoid', speed: 30};
+}
+
+export const speciesVariantName = (species, variant) => variant.name.toLowerCase().includes(species.name.toLowerCase())
+  ? variant.name : variant.name + ' ' + species.name;
+
+function speciesDetailsProblems(entry, resolved = false) {
+  const problems = [];
+  if (!text(entry.name, resolved ? 161 : 80) || !ruleKey(entry.name)) problems.push('Enter a species or variant name up to 80 characters.');
+  for (const field of speciesLists) {
+    const values = entry[field];
+    if (values != null && (!Array.isArray(values) || values.length > (resolved ? 40 : 20) ||
+        values.some(value => !text(value, resolved ? 164 : 120) || (field === 'resistances' && !damageTypes.includes(value))))) {
+      problems.push('Use up to 20 valid entries for ' + field + '.');
+    }
+  }
+  const bonuses = entry.abilityBonuses;
+  if (bonuses != null && (!object(bonuses) ||
+      Object.entries(bonuses).some(([ability, value]) => !homebrewAbilities.includes(ability) || !int(value, 0, 3)))) {
+    problems.push('Species ability increases must be from 0 to 3.');
+  }
+  if (entry.traits != null && (!Array.isArray(entry.traits) || entry.traits.length > (resolved ? 24 : 12) ||
+      entry.traits.some(trait => !object(trait) || !text(trait.name, 80) || !text(trait.description, 1200)))) {
+    problems.push('Use up to 12 named traits, with descriptions up to 1,200 characters each.');
+  }
+  return problems;
+}
+
+export function speciesProblems(species, {resolved = false} = {}) {
+  if (!object(species)) return ['Choose a species.'];
+  const problems = speciesDetailsProblems(species, resolved);
+  if (species.id !== homebrewId(species.name)) problems.push('Species id must be hb| plus the normalized name.');
+  if (!homebrewSpeciesEditions.includes(species.edition)) problems.push('Choose a rules edition for the species.');
+  if (!homebrewSizes.includes(species.size)) problems.push('Choose a species size.');
+  if (!homebrewCreatureTypes.includes(species.creatureType ?? 'humanoid')) problems.push('Choose a creature type.');
+  if (!int(species.speed, 0, 120)) problems.push('Walking speed must be 0–120 ft.');
+  for (const [key, label] of [['flySpeed', 'Flying speed'], ['swimSpeed', 'Swimming speed'], ['darkvision', 'Darkvision']]) {
+    if (species[key] != null && !int(species[key], 0, 300)) problems.push(label + ' must be 0–300 ft.');
+  }
+  if (species.variants != null) {
+    if (!Array.isArray(species.variants) || species.variants.length > 8 || species.variants.some(variant => !object(variant))) {
+      problems.push('Use up to 8 species variants.');
+    } else {
+      for (const variant of species.variants) problems.push(...speciesDetailsProblems(variant));
+      const names = species.variants.map(variant => ruleKey(typeof variant.name === 'string' && typeof species.name === 'string'
+        ? speciesVariantName(species, variant) : variant.name));
+      if (new Set([ruleKey(species.name), ...names]).size !== species.variants.length + 1) {
+        problems.push('Give each variant a distinct name.');
+      }
+    }
+  }
+  return [...new Set(problems)];
+}
+
 export function monsterStatBlock(monster) {
   const problems = monsterProblems(monster);
   if (problems.length) throw Error(problems.join(' '));
@@ -248,6 +306,7 @@ export function packProblems(pack) {
     ['monsters', monsterProblems],
     ['items', itemProblems],
     ['features', featureProblems],
+    ['species', speciesProblems],
   ]) {
     const group = pack[kind];
     if (group == null) continue;
@@ -256,7 +315,7 @@ export function packProblems(pack) {
       continue;
     }
     for (const [id, entry] of Object.entries(group)) {
-      if (id !== entry?.id) problems.push(kind.slice(0, -1) + ' key must match its id.');
+      if (id !== entry?.id) problems.push((kind === 'species' ? kind : kind.slice(0, -1)) + ' key must match its id.');
       problems.push(...validate(entry));
     }
   }

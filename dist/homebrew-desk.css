@@ -25,6 +25,10 @@
 .homebrew-wide{grid-column:1/-1;margin-bottom:12px}
 .homebrew-form fieldset{border:1px solid #b4beaa;border-radius:12px;padding:16px;margin:16px 0;background:#ffffff55}
 .homebrew-form legend{padding:0 8px;font-weight:700}
+.homebrew-form [data-species-details] summary,.homebrew-form [data-species-variant] summary{cursor:pointer;font-weight:600;margin-bottom:8px}
+.homebrew-form [data-species-variant]{border-top:1px solid var(--border);padding:12px 0}
+.homebrew-form [data-species-trait]{border-bottom:1px solid var(--border);padding-bottom:12px;margin-bottom:12px}
+.homebrew-form [data-species-trait] .homebrew-wide{margin-bottom:0}
 .homebrew-attack{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:0 0 14px;padding-bottom:14px;border-bottom:1px solid #d7ddd0}
 .homebrew-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
 .homebrew-validation{margin:12px 0;padding:10px 12px;border-radius:8px;background:#f3ebe3;color:#6c4227;font-size:.88rem}

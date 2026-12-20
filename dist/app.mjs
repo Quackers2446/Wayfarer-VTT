@@ -16,8 +16,8 @@ import {attachSuggestions, registerSuggestions} from './search-suggestions.mjs';
 import {mountSpellRuleEditor} from './spell-rule-editor.mjs?v=spell-lib-layout';
 import {mountHomebrewDesk} from './homebrew-desk.mjs';
 import {mountMapStudio} from './map-studio.mjs?v=studio-stair-sync-1';
-import {getHomebrew,listHomebrew} from './homebrew-store.mjs';
-import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs';
+import {getHomebrew,listHomebrew} from './homebrew-store.mjs?v=species-library';
+import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs?v=species-library';
 import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
 import {syncActorEconomy} from "./character-sync.mjs";
@@ -43,17 +43,18 @@ import {
   openSubeditor,
   openDropEditor
 } from "./sheet-subeditors.mjs";
-import {enrichCharacter, loadCharacterRules, sheetSkills} from "./character-rules.mjs";
+import {characterSpeciesSnapshot, enrichCharacter, loadCharacterRules, sheetSkills} from "./character-rules.mjs";
 import {addCharacterSpell, storedSpellRows, updateCharacterSpell} from "./character-spells.mjs";
 import {readSheetEdits, validateSheetEdits} from "./sheet-editor.mjs";
 import {escape, plural, text} from "./format.mjs";
-import {readCharacters} from "./characters.mjs";
+import {readCharacters,savedCharacterRecords} from "./characters.mjs";
 import {icon} from "./icons.mjs";
 
 const app = document.querySelector("#app");
 const dialog = document.querySelector("#dialog");
 const notification = document.querySelector("#notification");
 const storageKey = "wayfarer-desk-v1";
+const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const navItems = [
   ["overview", "Overview", "home"],
   ["characters", "Character sheets", "users"],
@@ -105,16 +106,7 @@ try {
 } catch {
   state = {characters: [], active: null, preferredCharacter: null};
 }
-state.characters = Array.isArray(state.characters) ? state.characters : [];
-{
-  const preferred = state.preferredCharacter && state.characters.some((entry) => entry.id === state.preferredCharacter)
-    ? state.preferredCharacter : null;
-  state.characters = [...state.characters].sort((a, b) => {
-    if (a.id === preferred) return -1;
-    if (b.id === preferred) return 1;
-    return (Number(b?.updatedAt) || 0) - (Number(a?.updatedAt) || 0) || String(a.name || "").localeCompare(String(b.name || ""));
-  });
-}
+arrangeCharacters();
 let catalog = {adventures: [], books: [], version: null};
 let catalogStatus = "loading";
 let localSamples = [];
@@ -234,6 +226,7 @@ function touchCharacter(character) {
 }
 
 function arrangeCharacters() {
+  state.characters = savedCharacterRecords(state.characters);
   state.characters = orderedCharacters(state.characters);
 }
 
@@ -335,7 +328,7 @@ function overview() {
       <h1 id="hero-title">Your next adventure<br>starts here.</h1>
       <p>Step into the Driftwood Tavern, meet your party, and set out into delves and published 5e adventures.</p>
       <div class="hero-actions">
-        <a class="button gold" href="#hub">${icon("flag", 18)}Enter the Driftwood Tavern</a>
+        <a class="button gold" href="#hub">${icon("flag", 18)}Enter a tavern</a>
         <a class="button outline" href="#library">${icon("compass", 18)}Explore the library</a>
       </div>
     </div>
@@ -484,7 +477,7 @@ function render() {
     return;
   }
   const visibleNav = navItems.filter(([id]) => id !== "map-studio" || account.betaAdmin);
-  const pageLabel = hubEntry ? "Driftwood Tavern" : newRoom ? "New room" : page === "profile" ? "Profile" : (visibleNav.find(([id]) => id === page) ?? navItems.find(([id]) => id === page))[1];
+  const pageLabel = hubEntry ? "Taverns" : newRoom ? "New room" : page === "profile" ? "Profile" : (visibleNav.find(([id]) => id === page) ?? navItems.find(([id]) => id === page))[1];
   const crumbSep = icon("chevron", 13);
   const crumbPart = (label, target, { current = false } = {}) => current
     ? `<span class="crumb-current" aria-current="page">${escape(label)}</span>`
@@ -504,6 +497,7 @@ function render() {
       <nav aria-label="Workspace">${visibleNav.map(([id, label, art]) =>
         '<a class="nav-link' + (id === page ? ' nav-current" aria-current="page"' : '"') + ' href="#' + id + '">' +
         icon(art, 19) + '<span>' + label + '</span></a>').join("")}
+        ${local ? '<a class="nav-link" href="arena.html">'+icon("sword",19)+'<span>Arena</span></a>' : ''}
       </nav>
       <div class="sidebar-bottom">
         <button class="source-status" type="button" data-action="source">
@@ -925,15 +919,36 @@ function storeCharacters(characters, name, sourceKey) {
         existing.species.toLowerCase() === character.species.toLowerCase()));
     const previous=state.characters[index];
     const id = previous?.id ?? crypto.randomUUID();
+    const species = previous?.sheetEdits?.species ?? character.species;
+    const homebrewSpecies = characterSpeciesSnapshot(species, previous?.homebrewSpecies);
     const record = touchCharacter({...character, id, sourceName: name, sourceKey,tokenImage:previous?.tokenImage,
       pixelSprite:previous?.pixelSprite,pixelPalette:previous?.pixelPalette,pixelArt:previous?.pixelArt,
       currency:character.currency ? {...previous?.currency,...character.currency} : previous?.currency,
       rulesEditionOverride:previous?.rulesEditionOverride,sheetEdits:previous?.sheetEdits,
+      ...(homebrewSpecies && {homebrewSpecies}),
+      sheetUpdatedAt:previous?.sheetUpdatedAt,
       spellGrantEdits:previous?.spellGrantEdits,updatedAt:previous?.updatedAt});
+    if (homebrewSpecies !== (previous?.homebrewSpecies ?? null)) record.sheetUpdatedAt = Date.now();
     if (index < 0) state.characters.push(record);
     else state.characters[index] = record;
   }
 }
+
+document.addEventListener("wayfarer:homebrew-saved", () => {
+  void loadCharacterRules().then(() => {
+    const changed = state.characters.filter(character => {
+      if (character.homebrewSpecies) return false;
+      const species = characterSpeciesSnapshot(character.sheetEdits?.species ?? character.species);
+      if (!species) return false;
+      character.homebrewSpecies = species;
+      character.sheetUpdatedAt = Date.now();
+      return true;
+    });
+    if (!changed.length) return;
+    save();
+    for (const character of changed) document.dispatchEvent(new CustomEvent("wayfarer:character-sheet-updated", {detail:{characterId:character.id}}));
+  }).catch(()=>{});
+});
 
 function decodeWorkbook(blob) {
   const bytes = new Uint8Array(blob);
@@ -955,6 +970,7 @@ async function runImport(entries) {
   let count = 0;
   const errors = [];
   try {
+    await loadCharacterRules().catch(()=>{});
     for (const {name, load, sourceKey = name} of entries) {
       try {
         const characters = decodeWorkbook(await load());
@@ -1029,8 +1045,11 @@ document.addEventListener("submit", (event) => {
     if (!raw) return;
     try {
       const edits = readSheetEdits(new FormData(event.target),sheetSkills,character);
-      validateSheetEdits(enrichCharacter({...raw,sheetEdits:edits}));
+      const homebrewSpecies = characterSpeciesSnapshot(edits.species ?? raw.species,raw.homebrewSpecies);
+      validateSheetEdits(enrichCharacter({...raw,sheetEdits:edits,homebrewSpecies}));
       raw.sheetEdits = edits;
+      if (homebrewSpecies) raw.homebrewSpecies = homebrewSpecies;
+      else delete raw.homebrewSpecies;
       raw.sheetUpdatedAt = Date.now();
       touchCharacter(raw);
       arrangeCharacters();
@@ -1506,7 +1525,13 @@ document.addEventListener("click", async (event) => {
             char.name = details.name;
             char.sheetEdits.name = details.name;
             if (details.characterClass) { char.characterClass = details.characterClass; char.sheetEdits.characterClass = details.characterClass; }
-            if (details.species) { char.species = details.species; char.sheetEdits.species = details.species; }
+            if (details.species) {
+              const species = characterSpeciesSnapshot(details.species,char.homebrewSpecies);
+              char.species = details.species;
+              char.sheetEdits.species = details.species;
+              if (species) char.homebrewSpecies = species;
+              else delete char.homebrewSpecies;
+            }
             if (details.level != null && details.level !== active.character.level) char.sheetEdits.level = details.level;
             if (details.background) { char.background = details.background; char.sheetEdits.background = details.background; }
             if (details.alignment) { char.alignment = details.alignment; char.sheetEdits.alignment = details.alignment; }
@@ -1784,7 +1809,6 @@ const requests = [fetch("catalog.json").then((response) => {
   if (!response.ok) throw new Error("Catalog unavailable");
   return response.json();
 }), Promise.allSettled([loadRules(),loadCharacterRules()])];
-const local = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 if (local) {
   requests.push(fetch("local-sheets").then((response) => response.ok ? response.json() : []));
   requests.push(fetch("local-archive", {method:"HEAD"}).then((response) => response.ok ? response.headers.get("X-Archive-Name") : ""));
@@ -1828,7 +1852,7 @@ Promise.allSettled(requests).then(([index, , samples, archive]) => {
 registerSuggestions('#catalog-search',{options:()=>catalog[catalogKind].filter(entry=>!Number(startLevel)||catalogKind!=='adventures'||entry.level?.start<=Number(startLevel)&&Number(startLevel)<=(entry.level.end??20)).map(entry=>({label:entry.name,search:[entry.id,entry.author,entry.source].filter(Boolean).join(' '),detail:[entry.source??entry.id,entry.level?'Levels '+entry.level.start+'–'+(entry.level.end??20):'',entry.storyline].filter(Boolean).join(' · ')}))});
 registerSuggestions('#sheet-search',{options:()=>{const route=gameSheet??currentRoute(),character=route.character;if(!character)return [];const inventory=route.section==='inventory',prepared=document.querySelector('#prepared-only')?.checked;return (inventory?character.items:character.spells).filter(record=>inventory||!prepared||record.prepared).map(record=>({label:record.name.split(' (')[0],search:record.name,detail:inventory?'Inventory · '+(record.quantity??1)+' owned':(record.level?'Level '+record.level:'Cantrip')+(record.source?' · '+record.source:'')}));}});
 
-document.addEventListener('wayfarer:cloud-workspace',event=>{state={characters:[],active:null,preferredCharacter:null,...event.detail};arrangeCharacters();if(currentRoute().page==='game'){syncAccountCharacters(orderedCharacters());return;}if(!dialog.open&&!builderOpen&&!document.activeElement?.matches('input,textarea,select'))render();});
+document.addEventListener('wayfarer:cloud-workspace',event=>{state={characters:[],active:null,preferredCharacter:null,...event.detail};arrangeCharacters();if(currentRoute().page==='game'){syncAccountCharacters(orderedCharacters());return;}if(!dialog.open&&!builderOpen&&!document.querySelector('.homebrew-desk')&&!document.activeElement?.matches('input,textarea,select'))render();});
 document.addEventListener('wayfarer:prefer-character',event=>{
   const id = event.detail?.id;
   if (!id || !state.characters.some((entry) => entry.id === id) || state.preferredCharacter === id) return;
@@ -1859,4 +1883,4 @@ document.addEventListener('wayfarer:account-status',()=>{
  badge.outerHTML=markup;
  if(focused)parent.querySelector('.account-badge')?.focus({preventScroll:true});
 }});
-void startAccounts().then(()=>render());
+void startAccounts().then(()=>{if(!document.querySelector('.homebrew-desk'))render();});

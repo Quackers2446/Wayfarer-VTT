@@ -22,15 +22,19 @@ function overDrop(battle, target, want, map) {
 function goOver(battle, target, origin, want, map, random) {
   const source = origin.id && origin.id !== target.id ? origin : undefined;
   const from = {x: target.x, y: target.y};
-  const lost = target.side !== 'party' && !target.catchesLedges;
-  log(battle, target.name + (lost ? ' goes over the edge and is lost in the dark.' : ' goes over the edge and catches the ledge.'));
+  // In the forge the drop is full of lava, and whoever claws back out has been in it.
+  const lava = map.pixel?.theme === 'forge';
+  // What fire can't hurt climbs back out of it.
+  const lost = target.side !== 'party' && !target.catchesLedges && !(lava && target.immune?.includes('fire'));
+  log(battle, target.name + (lava ? (lost ? ' goes into the lava and is gone.' : ' goes into the lava and drags themself out.') :
+    lost ? ' goes over the edge and is lost in the dark.' : ' goes over the edge and catches the ledge.'));
   recordAction(battle, target, {kind: 'forced-move', action: 'Over the edge', from, pushTo: want, sceneKey: map.key});
   if (lost) {
     applyDamage(battle, target, 10000, 'bludgeoning', false, random, source);
     if (target.dead) target.x = target.y = null;
     return;
   }
-  applyDamage(battle, target, rollDice('4d6', {random, label: 'Fall'}).total, 'bludgeoning', false, random, source);
+  applyDamage(battle, target, rollDice('4d6', {random, label: lava ? 'Lava' : 'Fall'}).total, lava ? 'fire' : 'bludgeoning', false, random, source);
   target.prone = true;
 }
 

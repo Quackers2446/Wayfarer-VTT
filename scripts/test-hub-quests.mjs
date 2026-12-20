@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { canStand, makeActor, newBattle } from "../dist/combat.mjs";
 import { applySceneFogDefault, isBuiltinModule, mapFogDefault, moduleMapsOrBuiltin, ypHubMaps, cragmawHideoutMap } from "../dist/encounters.mjs";
 import { AMBUSH_ID, triboarAmbushMap } from "../dist/goblin-ambush.mjs";
-import { expeditionStateForParties, hubPartyQuest, hubActions, hubDepartureActions, runHubAction, seedYpHubScene, YP_FIRST, YP_SECOND } from "../dist/hub-quests.mjs";
+import { enterSavedTavern, expeditionStateForParties, hubPartyQuest, hubActions, hubDepartureActions, runHubAction, seedYpHubScene, tavernEntrance, YP_FIRST, YP_SECOND } from "../dist/hub-quests.mjs";
 import { commitRoomState, travelExpedition, travelRoom } from "../dist/room-state.mjs";
 
 assert.equal(isBuiltinModule("YPHub"), true);
@@ -18,6 +18,26 @@ assert.equal(first.cols, 35);
 assert.equal(first.rows, 28);
 assert.equal(first.size, 128);
 assert.ok(first.asset.startsWith("/assets/yawning-portal/"));
+
+{
+  const driftwood=tavernEntrance("driftwood"),portal=tavernEntrance("yawning-portal");
+  assert.equal(portal.map.key,YP_FIRST);
+  const saved=newBattle();
+  saved.actors=[makeActor({id:"party:ari",side:"party",hp:20,maxHp:20,x:8,y:12}),
+    makeActor({id:"party:companion",side:"party",hp:20,maxHp:20,x:7,y:12})];
+  saved.controllers={"party:ari":"first-player","party:companion":"second-player"};
+  seedYpHubScene(driftwood.map,saved);
+  const state=commitRoomState(null,driftwood.map,saved);
+  const arrival=enterSavedTavern(state,portal,"first-player","party:companion");
+  assert.equal(arrival.actorId,"party:ari","the selected entrance cannot move another player's character");
+  assert.equal(arrival.state.currentMap.key,driftwood.map.key);
+  const [ari,companion]=arrival.state.battle.actors;
+  assert.deepEqual({x:ari.x,y:ari.y,scene:ari.sceneKey},{...portal.landing,scene:portal.map.key});
+  assert.equal(companion.sceneKey,driftwood.map.key);
+  assert.equal(enterSavedTavern(arrival.state,portal,"first-player").state,arrival.state);
+  assert.equal(enterSavedTavern(arrival.state,driftwood,"first-player").state.battle.actors[0].sceneKey,driftwood.map.key);
+  assert.throws(()=>enterSavedTavern(state,portal,"unclaimed"),/Claim a character/);
+}
 
 const battle = newBattle();
 const hero = makeActor({

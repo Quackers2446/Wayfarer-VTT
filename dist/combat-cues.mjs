@@ -23,7 +23,10 @@ export function resolvePace(depth){
   if(n<=4) return {stagger:110,motionScale:0.1,cueScale:0.52,revealAfter:70,fxScale:0.68,maxInFlight:4};
   return {stagger:65,motionScale:0,cueScale:0.38,revealAfter:35,fxScale:0.55,maxInFlight:5};
 }
-const monsterPace={motionScale:1,cueScale:1,revealAfter:null,fxScale:1,maxInFlight:2,impactLead:180};
+// Monsters play one thing at a time, at about the pace of a player's own turn.
+const monsterPace={motionScale:1,cueScale:1,revealAfter:null,fxScale:1,maxInFlight:1,impactLead:180};
+// The breath after a monster's walk, between its own strikes, and before the next monster goes.
+const AFTER_WALK=250,BETWEEN_STRIKES=500,BETWEEN_MONSTERS=900;
 const visibleAt = (sight, event, fogEnabled=fogOfWarEnabled) => !fogEnabled || event.side === "party" || sight.has(keyAt(event.x,event.y));
 
 function visibleEvent(event,sight,fogEnabled) {
@@ -161,8 +164,25 @@ export function createCombatCues({skipDice = false} = {}) {
   const settled = () => !queue.length && !isRolling && !inFlight && !spellVisuals.active && !damageEffects.active && !impactAnimations.size;
   const pacedMonster = event => view?.paceMonsters && event?.side==='hostile' && event.visible && !event.reaction;
   const paceFor = event => pacedMonster(event) ? monsterPace : resolvePace(backlogDepth());
+  // A monster's walk is a turn of its own in the queue, so nothing of the next one starts over it.
+  const monsterStep = event => view?.paceMonsters && view.motion?.release && view.battle?.round && event.side==='hostile' &&
+    (event.kind==='move' || event.kind==='jump') && visibleAt(view.sight,event,view.fogEnabled);
   function notifySettled() {
-    if (settled()) view?.onSettled?.();
+    if (!settled()) return;
+    view?.motion?.releaseAll?.();
+    view?.onSettled?.();
+  }
+  function walk(step) {
+    pendingMonsters.add(step.id);
+    view.motion.release(step.actor);
+    const cycle=generation;
+    inFlight++;
+    setTimeout(() => {
+      if (cycle !== generation) return;
+      pendingMonsters.delete(step.id);
+      nextSlot=performance.now()+AFTER_WALK;
+      releaseFlight();
+    }, view.motion.remaining(step.actor) ?? 0);
   }
   function scheduleProcess(delay=0) {
     clearTimeout(wakeTimer);
@@ -375,6 +395,8 @@ export function createCombatCues({skipDice = false} = {}) {
       if (settled || cycle !== generation) return;
       settled = true;
       reveal(event, pace);
+      if (pacedMonster(event)) nextSlot=Math.max(nextSlot,performance.now()+
+        (queue[0]?.actor===event.actor ? BETWEEN_STRIKES : BETWEEN_MONSTERS));
       releaseFlight();
     };
     // Keep health and impact feedback behind its animation even in overlapping turns.
@@ -397,10 +419,8 @@ export function createCombatCues({skipDice = false} = {}) {
     }
     if (!batch.length) { processQueue(); return; }
     const pace = resolvePace(queue.length + inFlight + batch.length);
-    const last=batch.at(-1), next=queue[0];
-    const stagger=pacedMonster(last) && pacedMonster(next) ? (last.actor===next.actor ? 260 : 600) : pace.stagger;
-    nextSlot = performance.now() + stagger;
-    scheduleProcess(stagger);
+    nextSlot = performance.now() + pace.stagger;
+    scheduleProcess(pace.stagger);
     const cycle = generation;
     inFlight += batch.length;
     batch.forEach((event, index) => {
@@ -421,6 +441,14 @@ export function createCombatCues({skipDice = false} = {}) {
     }
 
     const next = queue[0];
+    if (next.step) {
+      // Let whatever is playing land first; releaseFlight comes back here.
+      if (inFlight) return;
+      const wait = nextSlot - performance.now();
+      if (wait > 12) scheduleProcess(wait);
+      else walk(queue.shift());
+      return;
+    }
     const pace = paceFor(next);
     if (inFlight >= pace.maxInFlight) return;
 
@@ -482,6 +510,7 @@ export function createCombatCues({skipDice = false} = {}) {
   }
 
   function reset() {
+    view?.motion?.releaseAll?.();
     generation++;
     clearTimeout(wakeTimer);
     wakeTimer = 0;
@@ -540,12 +569,16 @@ export function createCombatCues({skipDice = false} = {}) {
         for(const event of immediate) view.onReveal?.(event);
         const wasIdle = !queue.length && !inFlight && !isRolling;
         for(const event of grouped)if(pacedMonster(event))pendingMonsters.add(event.id);
-        queue.push(...grouped);
-        const dropped=queue.splice(0,Math.max(0,queue.length-16));
-        appendFeed(dropped.flatMap(event=>event.partyEvents ?? [event]));
+        const steps=fresh.filter(monsterStep).map(event=>({...event,step:true,visible:true}));
+        for(const step of steps)pendingMonsters.add(step.id);
+        queue.push(...[...grouped,...steps].sort((a,b)=>a.id-b.id));
+        // Walks do not count against the backlog: each is already in the log and only needs showing.
+        const dropped=queue.splice(0,Math.max(0,queue.length-16-queue.filter(event=>event.step).length));
+        appendFeed(dropped.filter(event=>!event.step).flatMap(event=>event.partyEvents ?? [event]));
         for(const event of dropped) {
           pendingMonsters.delete(event.id);
-          view.onReveal?.(event);
+          if(event.step)view.motion.release(event.actor);
+          else view.onReveal?.(event);
         }
         cursor = latest;
         // A new burst after the queue drains should not inherit the previous stagger slot.

@@ -131,6 +131,7 @@ dialog.dialog-token { width:min(880px,calc(100vw - 20px)) }
 .sheet-rule-groups h3 { margin-bottom:4px; font-size:1.05rem }
 .sheet-rule-groups p,.sheet-rule-groups li { font-size:.86rem; color:var(--muted) }
 .sheet-rule-groups ul { padding-left:19px }
+.sheet-species-traits p { white-space:pre-line }
 .sheet-editor { padding-bottom:12px }
 .sheet-editor fieldset { margin:10px 14px; padding:10px 12px 12px; border:1px solid var(--border); border-radius:8px; min-width:0 }
 .sheet-editor legend { padding:0 5px; font:600 1.07rem var(--display) }

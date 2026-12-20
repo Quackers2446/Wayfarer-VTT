@@ -46,7 +46,7 @@ export function normalizedMapPoint(map,x,y) {
 const verifiedDrafts=new WeakMap();
 export function adventurePropsFor(map,wallData) {
   if (!map) return noAuthoredProps;
-  const authored=adventureScene(map)?.props ?? noAuthoredProps;
+  const authored=adventureScene(map)?.props ?? (map.module==='Delve' ? map.pixel?.traps : null) ?? noAuthoredProps;
   const draft=wallData?.encounterDraft;
   if (draft?.module!==map.module || draft?.scene!==map.key) return authored;
   const cached=verifiedDrafts.get(draft);

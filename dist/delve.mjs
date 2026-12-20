@@ -7,6 +7,9 @@ import {darkvisionRange} from './equipment.mjs';
 import {DIFFICULTIES,floorTerrain,generateFloor} from './dungeon-generator.mjs';
 import {keep} from './dungeon-rooms-keep.mjs';
 import {underdark} from './dungeon-rooms-underdark.mjs';
+import {forge} from './dungeon-rooms-forge.mjs';
+import {putToSleep} from './sleepers.mjs';
+import {tell} from './delve-scenes.mjs';
 import {addEnvironmentZone} from './custom-spells.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
@@ -20,7 +23,7 @@ export const DELVE='Delve';
 export const isDelve=map=>map?.module===DELVE;
 export {DIFFICULTIES,delveLevel};
 /** Where the board can send you, in the order it offers them. */
-export const THEMES={keep,underdark};
+export const THEMES={keep,underdark,forge};
 const themeOf=id=>THEMES[id]??keep;
 export {delveWon} from './delve-result.mjs';
 
@@ -114,14 +117,15 @@ export async function seedDelve(map,battle,monsters){
   if(battle.sceneReady)return;
   const floor=map.pixel;
   monsters??=await monsterStats();
-  const foes=await Promise.all(floor.foes.map(async({id,name,nickname,room,x,z,leader,cr},i)=>{
+  const foes=await Promise.all(floor.foes.map(async({id,name,nickname,room,x,z,leader,cr,offGuard},i)=>{
     const actor=await creatureActor({name,source:'MM',nickname,side:'hostile',data:monsters[name.toLowerCase()+'|mm']});
     // Those who share a room wake together. Ids come from the floor, so every player names them alike.
-    return Object.assign(actor,{id:floor.id+':'+id,x,y:z,origin:floor.theme+'-room-'+room,sceneKey:map.key,...(leader&&{catchesLedges:true}),
+    return Object.assign(actor,{id:floor.id+':'+id,x,y:z,origin:floor.theme+'-room-'+room,sceneKey:map.key,...(leader&&{catchesLedges:true}),...(offGuard&&{offGuard:true}),
       // What it carried, and what can be cut from it once it is dead.
       loot:[...(actor.loot??[]),...monsterLoot(name,{cr,leader,random:seeded(floor.seed*101+i)})]});
   }));
   if(battle.sceneReady)return;
+  floor.foes.forEach((foe,i)=>{if(foe.asleep)putToSleep(battle,foes[i]);});
   battle.actors=[...battle.actors.filter(actor=>actor.side==='party'),...foes];
   battle.actors.filter(actor=>actor.side==='party'&&actorIsUp(actor)).forEach((actor,i)=>{
     const spot=floor.start[i];
@@ -132,8 +136,11 @@ export async function seedDelve(map,battle,monsters){
     markers:chestMarkers(floor,battle.actors.filter(actor=>actor.side==='party')),
     features:[],worldLootVersion:1,wallData:structuredClone(map.wallData),wallRevision:1,sceneReady:true,fogEnabled:true,fogDefaultApplied:true,
   });
-  puffballs(battle,map);
+  hazards(battle,map);
   darkness(battle,map);
+  // Who built the place, who has it now, and the thing to steer by.
+  const {history,landmark}=themeOf(floor.theme);
+  if(history)tell(battle,floor.title,history+(floor.landmark?' '+landmark.line:''));
   recordDelveStart(battle,map.key.replace(/^delve-/,''));
 }
 
@@ -159,16 +166,24 @@ function darkness(battle,map){
   }
 }
 
-/** Spore patches burst under whoever steps in them, friend or foe: one hazard for each room that has any. */
-function puffballs(battle,map){
-  const floor=map.pixel,rooms=new Map();
-  for(const {kind,x,z,room} of floor.props)if(kind==='spores')(rooms.get(room)??rooms.set(room,[]).get(room)).push(x+':'+z);
-  const dice=Math.max(1,...floor.chests.map(chest=>chest.level))>=5?'2d6':'1d6';
-  for(const [room,cells] of rooms){
-    const [x,y]=cells[0].split(':').map(Number);
-    const rule=environmentRule(floor.id+'-spores-'+room,'Spore puffballs',[
-      {kind:'damage',trigger:'enter',save:'con',onSave:'none',damage:[{formula:dice,type:'poison'}],condition:'Poisoned',conditionDuration:6}]);
-    const zone=addEnvironmentZone(battle,map,normalizedMapPoint(map,x+.5,y+.5),rule,12,{duration:31536000,tint:'#8fd06a55'},{cells});
-    zone.environment.fixedCells=true;
+/** What each theme's hazard squares do to whoever steps on them, friend or foe. */
+const HAZARDS={
+  spores:{name:'Spore puffballs',save:'con',type:'poison',condition:'Poisoned',tint:'#8fd06a55'},
+  vent:{name:'Fire vents',save:'dex',type:'fire',tint:'#ff7a2a55'},
+};
+
+/** One zone for each room that has any hazard squares. */
+function hazards(battle,map){
+  const floor=map.pixel,dice=Math.max(1,...floor.chests.map(chest=>chest.level))>=5?'2d6':'1d6';
+  for(const [kind,{name,save,type,condition,tint}] of Object.entries(HAZARDS)){
+    const rooms=new Map();
+    for(const prop of floor.props)if(prop.kind===kind)(rooms.get(prop.room)??rooms.set(prop.room,[]).get(prop.room)).push(prop.x+':'+prop.z);
+    for(const [room,cells] of rooms){
+      const [x,y]=cells[0].split(':').map(Number);
+      const rule=environmentRule(floor.id+'-'+kind+'-'+room,name,[
+        {kind:'damage',trigger:'enter',save,onSave:'none',damage:[{formula:dice,type}],...(condition&&{condition,conditionDuration:6})}]);
+      const zone=addEnvironmentZone(battle,map,normalizedMapPoint(map,x+.5,y+.5),rule,12,{duration:31536000,tint},{cells});
+      zone.environment.fixedCells=true;
+    }
   }
 }

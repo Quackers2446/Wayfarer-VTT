@@ -12,6 +12,8 @@ export const MARKS={
   T:{is:'trader',move:'solid'},L:{is:'lever',move:'solid'},W:{is:'fountain',move:'solid'},
   // A drop can be seen and leapt across but not walked; web only slows.
   '~':{is:'chasm',move:'solid'},w:{is:'web',move:'difficult'},
+  // Loose coins clatter underfoot; `z` is where something sleeps.
+  g:{is:'coins',move:'open'},z:{is:'sleeper',move:'open'},
   s:{is:'strong',move:'open'},m:{is:'minion',move:'open'},b:{is:'boss',move:'open'},
 };
 const SIDES=[[1,0],[-1,0],[0,1],[0,-1]];

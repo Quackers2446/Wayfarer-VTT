@@ -17,17 +17,25 @@
   "packs": [
     {
       "file": "assets/pixel/crawl.png",
-      "sha256": "c1803fadf049b7be54fa5afd1e57849ebc903942522300dfecc7f3dfbf0759c6",
-      "pack": "Dungeon Crawl 32x32 tiles (a selection, trimmed, drop shadows removed, packed)",
+      "sha256": "94c14d2fc7b23216c88937fee9eb76c6d35122c62ca76123ff86e3a4ce6d5709",
+      "pack": "Dungeon Crawl 32x32 tiles (a selection, trimmed, drop shadows removed, packed; some recoloured)",
       "author": "Dungeon Crawl Stone Soup artists",
       "license": "CC0-1.0",
-      "source": "https://github.com/crawl/tiles"
+      "source": "https://github.com/crawl/tiles/tree/a6ea1655db5c044829d9eea19a232fa6fcac87b0/releases/Nov-2015"
+    },
+    {
+      "file": "assets/pixel/fantasymonsters.png",
+      "sha256": "5d9e0223b5f44cd1381389ed53201f7d3834180134806abf34a7540cbbc5502c",
+      "pack": "Monsters Creatures Fantasy 2 (selected frames, resized and packed, with recolored ooze variants)",
+      "author": "LuizMelo",
+      "license": "CC0-1.0",
+      "source": "https://luizmelo.itch.io/monsters-creatures-fantasy-2"
     }
   ],
   "originalSprites": [
     {
       "file": "assets/pixel/partysprites.png",
-      "sha256": "0c2dc73e82cef050a78e6fc57d8a391f32387261d1ca53dbe647f827db274593",
+      "sha256": "be366420f4dfd857fd87cb885c72b80ba06db17854c10698b86ac8ab64318870",
       "credit": "Pebbly, Meelit, and Azuros’s duckling. Pixel sprites generated for Wayfarer from the players’ character drawings."
     }
   ]

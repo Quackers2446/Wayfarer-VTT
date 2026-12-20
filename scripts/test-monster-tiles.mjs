@@ -1,16 +1,37 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {COLUMNS, SHEET, TILE, monsterSprites, monsterTile, setMonsterSprites} from '../dist/pixel/monster-tiles.mjs';
+import {ANIMATED_COLUMNS, ANIMATED_SHEET, COLUMNS, HOVERING, SHEET, TILE, monsterSprites, monsterTile, setMonsterSprites} from '../dist/pixel/monster-tiles.mjs';
 
 // The sheet holds exactly the sprites the list names, in cells of one size.
 const png = readFileSync(new URL('../dist/assets/pixel/crawl.png', import.meta.url));
 assert.equal(png.readUInt32BE(16), COLUMNS * TILE);
 assert.equal(png.readUInt32BE(20), Math.ceil(SHEET.length / COLUMNS) * TILE);
+const animated = readFileSync(new URL('../dist/assets/pixel/fantasymonsters.png', import.meta.url));
+assert.equal(animated.readUInt32BE(16), ANIMATED_COLUMNS * TILE);
+assert.equal(animated.readUInt32BE(20), ANIMATED_SHEET.length * 2 * TILE);
+const stockTiles = readFileSync(new URL('../dist/assets/pixel/tiles.txt', import.meta.url), 'utf8');
+for (const [name, sprite] of [['Goblin','goblin'],['Skeleton','skelet'],['Orc','orc_warrior'],['Ogre','ogre']]) {
+  assert.equal(monsterTile({name,side:'hostile'}),sprite);
+  for (const action of ['idle','run']) for (let frame=0;frame<4;frame++) {
+    assert.ok(stockTiles.includes(`${sprite}_${action}_anim_f${frame} `));
+  }
+}
 
-// Tokens stay the default; each player turns sprites on for themselves.
-assert.equal(monsterSprites(), false);
-setMonsterSprites(true);
+// Sprites are the default. A player can still choose portrait tokens.
+const settings = new Map();
+globalThis.localStorage = {
+  getItem: key => settings.get(key) ?? null,
+  setItem: (key, value) => settings.set(key, value),
+};
 assert.equal(monsterSprites(), true);
+setMonsterSprites(false);
+assert.equal(monsterSprites(), false);
+const reloaded = await import('../dist/pixel/monster-tiles.mjs?reload');
+assert.equal(reloaded.monsterSprites(), false);
+reloaded.setMonsterSprites(true);
+assert.equal((await import('../dist/pixel/monster-tiles.mjs?opt-in')).monsterSprites(), true);
+globalThis.localStorage.getItem = () => { throw new Error('Storage unavailable'); };
+assert.equal((await import('../dist/pixel/monster-tiles.mjs?no-storage')).monsterSprites(), true);
 
 const drow = {name: 'Drow', statName: 'Drow', side: 'hostile'};
 assert.equal(monsterTile(drow), 'crawl_deep_elf_fighter');
@@ -22,3 +43,14 @@ for (const custom of [{tokenImage: 'abc'}, {pixelArt: {}}, {pixelSprite: 'custom
 }
 assert.equal(monsterTile({...drow, side: 'party'}), null, 'heroes keep their own');
 assert.equal(monsterTile({...drow, side: 'party', summoner: 'hero'}), 'crawl_deep_elf_fighter');
+for (const [statName,sprite] of [
+  ['Giant Rat','fantasy_rat'],['Giant Bat','fantasy_bat'],['Mimic','fantasy_mimic'],['Gray Ooze','fantasy_gray_ooze'],
+  ['Ochre Jelly','fantasy_ochre_jelly'],['Black Pudding','fantasy_black_pudding'],['Zombie','zombie'],['Ogre Zombie','big_zombie'],
+  ['Black Bear','crawl_black_bear'],['Fire Elemental','crawl_fire_elemental'],['Wyvern','crawl_wyvern'],['Wraith','crawl_shadow_wraith'],
+  ['Manticore','crawl_manticore'],['Flesh Golem','crawl_flesh_golem'],['Harpy','crawl_harpy'],['Hippogriff','crawl_hippogriff'],
+  ['Hill Giant','crawl_hill_giant'],['Stone Giant','crawl_stone_giant'],['Cyclops','crawl_cyclops'],
+]) {
+  assert.equal(monsterTile({name:'Renamed creature',statName,side:'hostile'}),sprite);
+}
+assert.ok(HOVERING.has('fantasy_bat'));
+assert.equal(monsterTile({name:'Gelatinous Cube',side:'hostile'}),null,'The ooze art has its own silhouette');

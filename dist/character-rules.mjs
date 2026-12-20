@@ -4,13 +4,15 @@ import {hestiaSpells} from './hestias-fury.mjs';
 import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
 import {hasWandOfFear,wandPool,wandSpells} from './wand-of-fear.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
-import {equipmentArmorClass,legacyEquipment} from "./equipment.mjs";
+import {equipmentArmorClass,grantedDarkvision,legacyEquipment} from "./equipment.mjs";
 import {gearBonus} from "./magic-inventory.mjs";
 import {applySpellGrantEdits, storedSpellRows,workbookSpell} from "./character-spells.mjs";
 import {applySpellChoices, arcanumUse, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
 import {loreholdSource,withLoreholdSubclasses} from './lorehold-rules.mjs';
 import {abilityModifiers, attackContext, proficiencyFor, scaleAttack} from "./attack-scaling.mjs";
 import {matchWeapon,ruleKey} from "./rules-library.mjs";
+import {withMousefolk} from "./mousefolk.mjs";
+import {resolveHomebrewSpecies, speciesRule} from "./homebrew-species.mjs?v=species-library";
 
 const skills = {
   acrobatics:"dex","animal handling":"wis",arcana:"int",athletics:"str",deception:"cha",history:"int",
@@ -47,7 +49,7 @@ export function loadCharacterRules() {
   return loading ??= fetch("character-rules.json").then((response) => {
     if (!response.ok) throw new Error("Character rules unavailable.");
     return response.json();
-  }).then(withLoreholdSubclasses).then((data) => {
+  }).then(withLoreholdSubclasses).then(withMousefolk).then((data) => {
     const {species,backgrounds,classes} = data;
     library = {species:index(species),backgrounds:index(backgrounds),classes:index(classes)};
     loadFeatureData(data);
@@ -59,6 +61,13 @@ function candidates(value, records) {
   if (exact) return exact;
   const tagged = String(value ?? "").match(/^(.*?)\s*[([]\s*([A-Z0-9]{2,8})\s*[)\]]$/);
   return tagged ? (records.get(normalize(tagged[1])) ?? []).filter(({source}) => source === tagged[2]) : [];
+}
+
+export function characterSpeciesSnapshot(value, snapshot) {
+  const saved = resolveHomebrewSpecies(value, snapshot, {savedOnly:true});
+  if (saved) return saved;
+  if (!/\s*(?:\(HB\)|\[HB\])\s*$/i.test(value ?? "") && candidates(value, library.species).length) return null;
+  return resolveHomebrewSpecies(value);
 }
 
 function pick(records, edition) {
@@ -214,12 +223,13 @@ export function enrichCharacter(record) {
   record = normalizeThundersmithCharacter(record);
   const raw = sheetOverrides(record);
   const character = {...raw, spells: storedSpellRows(raw.spells)};
-  const speciesOptions = candidates(raw.species,library.species);
+  const customSpecies = characterSpeciesSnapshot(raw.species,raw.homebrewSpecies);
+  const speciesOptions = customSpecies ? [customSpecies] : candidates(raw.species,library.species);
   const backgroundOptions = candidates(raw.background,library.backgrounds);
   const edition = editionOf(raw.rulesEditionOverride ?? raw.rulesEdition) ||
     ([speciesOptions,backgroundOptions].some((group) => group.length && group.every((record) => record.edition === "2024")) ? "2024" : "2014");
   character.spells=character.spells.map(spell=>workbookSpell(spell,edition));
-  const species = pick(speciesOptions,edition);
+  const species = customSpecies ? speciesRule(customSpecies) : pick(speciesOptions,edition);
   const background = pick(backgroundOptions,edition);
   const classes = parseClasses(raw,edition);
   const qualified = classes.filter(Boolean);
@@ -351,7 +361,8 @@ export function enrichCharacter(record) {
 
   const hitDice = {};
   if (verified) for (const {rules,level} of classes) hitDice[rules.hitDie] = (hitDice[rules.hitDie] ?? 0) + level;
-  const resistances = unique(raw.resistances?.length ? raw.resistances : (species?.resist ?? []).filter((entry) => typeof entry === "string"));
+  const speciesResistances = (species?.resist ?? []).filter((entry) => typeof entry === "string");
+  const resistances = unique(raw.resistances?.length && !customSpecies ? raw.resistances : [...(raw.resistances ?? []), ...speciesResistances]);
   character.resistances = resistances;
   const extraSpeeds = Object.entries(typeof species?.speed === "object" ? species.speed : {}).filter(([mode]) => mode !== "walk")
     .map(([mode,value]) => `${title(mode)} ${value === true ? "equal to walking speed" : Number.isFinite(value) ? value+" ft" :
@@ -393,10 +404,12 @@ export function enrichCharacter(record) {
   const sourceNames = unique([species,background,...qualified.map(({rules}) => rules)].filter(Boolean).map(({name,source}) => `${name} (${source})`));
   const classTools = (starting?.rules.tools ?? []).filter((value) => typeof value === "string");
   const toolChoice = (value) => /\b(choice|choose)\b/i.test(value);
+  const sizeCode = customSpecies?.size ?? raw.creation?.size ?? (species?.size?.length === 1 ? species.size[0] : undefined);
   character.rulesDetails = {
     edition,derived:[...derived],sources:sourceNames,wornAC,fixedMaximum,slotCapacity:spellLevels,
-    size:raw.creation?.size ? sizeNames[raw.creation.size] : species?.size?.map((size) => sizeNames[size]).filter(Boolean).join(" or ") || "",
-    darkvision:species?.darkvision,extraSpeeds,hitDice,
+    size:sizeCode ? sizeNames[sizeCode] : species?.size?.map((size) => sizeNames[size]).filter(Boolean).join(" or ") || "",
+    sizeCode, speciesNotes:customSpecies?.traits, creatureType:species?.creatureType,
+    darkvision:Math.max(species?.darkvision ?? 0,grantedDarkvision(character.name)) || undefined,extraSpeeds,hitDice,speciesTraits,
     baseAC:Number.isFinite(mod.dex) ? 10+mod.dex : null,
     basePerception:character.passivePerception == null && Number.isFinite(mod.wis) ? 10+mod.wis : null,
     resistances,skillTraining:skillTraining.map(title),feats,pact:Boolean(pact),
@@ -411,7 +424,7 @@ export function enrichCharacter(record) {
       describeChoice(background,"languageProficiencies","Background languages"),describeChoice(starting?.rules,"skills","Class skills"),
       ...classTools.filter(toolChoice).map((value) => "Class tools · " + value)]),
     features:[
-      {name:species?.name,entries:speciesTraits}, {name:background?.name,entries:background?.traits ?? []},
+      {name:species?.name,entries:customSpecies ? [] : speciesTraits}, {name:background?.name,entries:background?.traits ?? []},
       ...qualified.flatMap(({rules,subclass,level}) => [rules,subclass].filter(Boolean).map((record) => ({
         name:record.name,entries:level == null ? [] : unique(record.features.filter(([required]) => required <= level).map(([,name]) => name)),
       }))),

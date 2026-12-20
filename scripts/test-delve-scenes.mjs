@@ -1,0 +1,119 @@
+// The living floor: ways round, a barred shortcut, monsters caught at something, a prisoner, and columns to push over.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {makeActor,newBattle} from '../dist/combat.mjs';
+import {creatureActor} from '../dist/encounters.mjs';
+import {engageEnemy} from '../dist/exploration.mjs';
+import {barredAgainst,doorInteractPrompt,toggleDoor} from '../dist/map-walls.mjs';
+import {generateFloor} from '../dist/dungeon-generator.mjs';
+import {delveMap,seedDelve,THEMES} from '../dist/delve.mjs';
+import {BREAKABLE,fixtureCard,smash,useFixture} from '../dist/delve-objects.mjs';
+import {passivePerception} from '../dist/surprise.mjs';
+
+const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url)));
+const hero=name=>makeActor({id:name,name,side:'party',level:3,hp:60,maxHp:60,ac:15,x:1,y:1});
+const near=(a,b)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.z-b.z));
+
+for(const [key,theme] of Object.entries(THEMES)){
+  let captives=0,columns=0,dozers=0;
+  for(let seed=1;seed<=120;seed++){
+    const floor=generateFloor({theme,seed,levels:[3,3,3,3]}),label=key+' '+seed;
+    const loops=floor.doors.filter(door=>door.loop);
+    assert.ok(loops.length>=1&&loops.length<=2,label+': there is a way round');
+    assert.ok(loops.filter(door=>door.barred).length<=1&&!loops[0].barred,label+': the first way round stands open');
+    assert.ok(floor.landmark&&floor.grid[floor.landmark.z][floor.landmark.x]==='#',label+': the landmark stands in rock');
+    for(const [room,line] of Object.entries(floor.scenes)){
+      assert.ok(line&&['fight','elite'].includes(floor.rooms[room].type),label);
+      assert.ok(floor.foes.filter(foe=>foe.room===+room).every(foe=>foe.offGuard||foe.dozing),label+': they are busy');
+    }
+    const held=floor.fixtures.filter(fixture=>fixture.kind==='captive');
+    assert.ok(held.length<=1,label);captives+=held.length;
+    for(const fixture of held)assert.ok(floor.props.some(prop=>['cage','cocoon'].includes(prop.kind)&&prop.x===fixture.x&&prop.z===fixture.z),label);
+    for(const column of floor.props.filter(prop=>BREAKABLE[prop.kind]?.topple)){
+      columns++;
+      assert.ok(floor.foes.some(foe=>foe.room===column.room&&near(foe,column)<=3),label+': somebody is under it');
+    }
+    dozers+=floor.foes.filter(foe=>foe.dozing).length;
+    for(const foe of floor.foes)assert.ok(floor.foes.every(other=>other===foe||other.x!==foe.x||other.z!==foe.z),label);
+  }
+  assert.ok(captives&&columns&&dozers,key+' has prisoners, columns and dozers: '+[captives,columns,dozers]);
+}
+
+/** The first seed whose floor will do, opened as a game holds it. */
+async function opened(theme,wants){
+  let seed=1;
+  while(!wants(generateFloor({theme:THEMES[theme],seed,levels:[3,3,3,3]})))seed++;
+  const map=delveMap({plan:{id:'00000000-scene',seed,step:0,theme},levels:[3,3,3,3]});
+  const battle=newBattle();
+  battle.actors.push(hero('Aria'),hero('Brom'));
+  await seedDelve(map,battle,monsters);
+  return {map,battle,aria:battle.actors[0],floor:map.pixel};
+}
+const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile'&&actor.origin===floor.theme+'-room-'+room&&!actor.sleeper);
+
+// Caught at it: less watchful and slower off the mark, and the party is told what it walked in on.
+{
+  const {map,battle,aria,floor}=await opened('keep',floor=>Object.keys(floor.scenes).length>0);
+  assert.equal(battle.delveNews.length,1,'who built the place, and what to steer by');
+  const room=+Object.keys(floor.scenes)[0],foe=foeIn(battle,floor,room);
+  assert.equal(passivePerception(foe),passivePerception({...foe,offGuard:false})-5);
+  Object.assign(aria,{x:foe.x-1,y:foe.y});
+  assert.ok(engageEnemy(battle,map,aria,foe,false,()=>.5));
+  assert.ok(!foe.offGuard,'the fight wakes them up');
+  assert.equal(battle.delveNews.at(-1).text,floor.scenes[room]);
+}
+
+// A barred shortcut lifts only from its own side; the lever works draw it too.
+{
+  const {battle}=await opened('forge',floor=>floor.doors.some(door=>door.barred));
+  const door=battle.wallData.doors.find(door=>door.bar),[dx,dy]={north:[0,1],south:[0,-1],west:[1,0],east:[-1,0]}[door.bar];
+  const inside={x:door.x1+(dx<0?-1:0),y:door.y1+(dy<0?-1:0)},outside={x:inside.x-dx,y:inside.y-dy};
+  assert.equal(door.state,'locked');
+  assert.ok(barredAgainst(door,outside),'barred from the passage');
+  assert.ok(!barredAgainst(door,inside),'lifted from the room');
+  assert.match(doorInteractPrompt(door),/Unbar/);
+  assert.equal(toggleDoor(battle.wallData,door.id).state,'open');
+  assert.ok(!barredAgainst(door,outside));
+}
+{
+  const {map,battle,aria,floor}=await opened('keep',floor=>floor.doors.some(door=>door.barred)&&floor.puzzles.length);
+  const {room,solution}=floor.puzzles[0];
+  for(const symbol of solution){
+    const lever=floor.fixtures.find(fixture=>fixture.room===room&&fixture.symbol===symbol);
+    Object.assign(aria,{x:lever.x,y:lever.z});
+    useFixture(battle,map,aria,lever.id,'pull');
+  }
+  assert.ok(battle.wallData.doors.every(door=>!door.bar),'the bar has dropped');
+}
+
+// A prisoner: cut loose once.
+{
+  const {map,battle,aria,floor}=await opened('underdark',floor=>floor.fixtures.some(fixture=>fixture.kind==='captive'));
+  const captive=floor.fixtures.find(fixture=>fixture.kind==='captive');
+  Object.assign(aria,{x:captive.x,y:captive.z});
+  assert.equal(fixtureCard(battle,map,aria).actions[0].label,'Cut them loose');
+  useFixture(battle,map,aria,captive.id,'free');
+  assert.ok(aria.items.some(item=>item.name==='Potion of Healing'));
+  assert.equal(fixtureCard(battle,map,aria).actions.length,0);
+  assert.throws(()=>useFixture(battle,map,aria,captive.id,'free'),/already free/);
+}
+
+// Push a column over, away from yourself, onto whoever is beyond it.
+{
+  const clear=(floor,x,z)=>floor.grid[z]?.[x]==='.';
+  let push=null;
+  const {map,battle,aria,floor}=await opened('keep',floor=>{
+    for(const column of floor.props.filter(prop=>prop.kind==='column'))for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])
+      if(clear(floor,column.x-dx,column.z-dz)&&clear(floor,column.x+dx,column.z+dz)&&!floor.foes.some(foe=>foe.x===column.x-dx&&foe.z===column.z-dz)){push={column,dx,dz};return true;}
+    return false;
+  });
+  const {column,dx,dz}=push,foe=battle.actors.find(actor=>actor.side==='hostile');
+  Object.assign(foe,{x:column.x+dx,y:column.z+dz,hp:40,maxHp:40});
+  Object.assign(aria,{x:column.x-dx,y:column.z-dz});
+  const result=smash(battle,map,aria,{x:column.x,y:column.z},null,()=>0);
+  assert.ok(result.hurt.includes(foe.id)&&!result.hurt.includes(aria.id));
+  assert.ok(foe.hp<40&&foe.prone,'crushed and knocked flat');
+  assert.deepEqual(battle.broken[column.x+':'+column.z].fall,[dx,dz]);
+  assert.equal(battle.terrain[(column.x+dx)+':'+(column.z+dz)],'difficult','rubble where it fell');
+}
+console.log('test-delve-scenes: ok');

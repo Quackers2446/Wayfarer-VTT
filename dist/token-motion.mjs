@@ -1,4 +1,8 @@
 const same=(a,b)=>a && b && a.x===b.x && a.y===b.y;
+// Milliseconds a square takes at a walk, and the least any move takes.
+const STRIDE={hostile:250,party:200,other:220},SHORTEST=220,LONGEST=6000;
+// A held walk that nobody ever calls for sets off on its own.
+const HELD_FOR=60000;
 export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>matchMedia('(prefers-reduced-motion: reduce)').matches) {
   const positions=new Map(),labels=new Map(),tracks=new Map(),last=new Map();
   let scope,cursor=0,frame,labelTimer;
@@ -16,9 +20,17 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
     if(track.height) point.lift=4*track.height*progress*(1-progress);
     return {point,index};
   }
+  function release(id,time=now()) {
+    const track=tracks.get(id);
+    if(!track || track.started!==Infinity) return;
+    track.started=time;
+    if(track.text) labels.set(id,{text:track.text,until:time+Math.max(900,track.duration+500)});
+    armLabels();
+  }
   function tick(time) {
     frame=undefined;
     for(const [id,track] of tracks) {
+      if(track.started===Infinity && time>=track.heldUntil) release(id,time);
       positions.set(id,sample(track,time).point);
       if(time>=track.started+track.duration) tracks.delete(id);
     }
@@ -47,7 +59,10 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
   return {
     positions,labels,reset,
     moving: id => tracks.has(id),
-    remaining(id) {const t=tracks.get(id);return t ? Math.max(0,t.started+t.duration-now()) : 0;},
+    remaining(id) {const t=tracks.get(id);return t && t.started!==Infinity ? Math.max(0,t.started+t.duration-now()) : 0;},
+    /** A monster's walk waits where it began until the fight's playback reaches it (see combat-cues). */
+    release,
+    releaseAll() {for(const id of tracks.keys()) release(id);},
     sync(nextScope,battle) {
       const events=battle.actionEvents ?? [],latest=events.at(-1)?.id ?? 0,time=now(),initial=scope!==nextScope || latest<cursor;
       if(initial) {reset();scope=nextScope;}
@@ -74,18 +89,23 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
             for (let i=1;i<route.length;i++) {
               lengths.push(lengths[i-1]+Math.hypot(route[i].x-route[i-1].x,route[i].y-route[i-1].y));
             }
-            const length=lengths.at(-1),stride=actor.side==='hostile' ? 172 : actor.side==='party' ? 126 : 145;
-            const base=Math.min(4200,Math.max(155,length*stride/(1+length/145)));
+            const length=lengths.at(-1),stride=STRIDE[actor.side] ?? STRIDE.other;
+            const base=Math.min(LONGEST,Math.max(SHORTEST,length*stride/(1+length/145)));
             const leaping=moves.at(-1)?.kind==='jump';
             const duration=Math.round(leaping ? 380+Math.min(12,length)*45 : base);
-            const started=time+(old ? 0 : delay.get(actor.id)??0);
+            const held=Boolean(battle.round) && actor.side==='hostile' && moves.length>0;
+            const started=held ? Infinity : time+(old ? 0 : delay.get(actor.id)??0);
             tracks.set(actor.id,{points:route,started,duration,lengths,length,easing:leaping ? 0 : old?.duration ? .18 : .48,
+              ...(held ? {heldUntil:time+HELD_FOR} : {}),
               ...(leaping ? {height:Math.min(1.8,.5+length*.2)} : {})});
             positions.set(actor.id,route[0]);
           } else {tracks.delete(actor.id);positions.set(actor.id,destination);}
           if(moves.length) {
             const distance=moves.reduce((n,e)=>n+(e.distance ?? (Number(/Moved (\d+)/.exec(e.action)?.[1]) || 0)),0);
-            labels.set(actor.id,{text:distance+' ft',until:time+Math.max(900,this.remaining(actor.id)+500)});
+            const track=tracks.get(actor.id);
+            // A held walk says how far only once it sets off.
+            if(track?.started===Infinity) {track.text=distance+' ft';labels.delete(actor.id);}
+            else labels.set(actor.id,{text:distance+' ft',until:time+Math.max(900,this.remaining(actor.id)+500)});
           }
         } else if(!positions.has(actor.id)) positions.set(actor.id,destination);
         last.set(actor.id,destination);

@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
-import {readCharacters} from '../dist/characters.mjs';
+import {readCharacters,savedCharacterRecords} from '../dist/characters.mjs';
 import {copperBalance} from '../dist/coin-purse.mjs';
 
 const xlsx=createRequire(import.meta.url)('../dist/assets/xlsx.full.min.js');
+const recoverable={id:'saved',name:'A valid character'};
+assert.deepEqual(savedCharacterRecords([null,{},recoverable,{id:' '}]),[recoverable]);
+assert.deepEqual(savedCharacterRecords({characters:[recoverable]}),[]);
 function imported(sheet) {
   const workbook=xlsx.utils.book_new();
   xlsx.utils.book_append_sheet(workbook,sheet,'Character');

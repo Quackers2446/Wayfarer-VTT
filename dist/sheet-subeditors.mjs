@@ -1,5 +1,5 @@
-import {getHomebrew,homebrewId} from "./homebrew-store.mjs";
-import {itemToAttack,itemToSheetEntry} from "./homebrew-schema.mjs";
+import {getHomebrew,homebrewId} from "./homebrew-store.mjs?v=species-library";
+import {itemToAttack,itemToSheetEntry} from "./homebrew-schema.mjs?v=species-library";
 import {attackContext} from "./attack-scaling.mjs";
 import {dismissOnBackdrop} from './modal-dismiss.mjs';
 import {initSheetSuggestions} from './sheet-suggestions.mjs';
@@ -514,7 +514,7 @@ export function openDetailsEditor({character, onSave}) {
       </label>
       <label>
         Species / Lineage
-        <input type="text" name="species" data-suggest="species" value="${escape(character.species || "")}" placeholder="e.g. Human, Elf" maxlength="120">
+        <input type="text" name="species" data-suggest="species" value="${escape(character.species || "")}" placeholder="Search species or homebrew" maxlength="170">
       </label>
       <label>
         Level

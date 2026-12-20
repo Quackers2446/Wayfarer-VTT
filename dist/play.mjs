@@ -26,8 +26,8 @@ import {warmDiceRenderer} from "./dice-theatre.mjs";
 import {createInspirationReplay} from "./inspiration-roll.mjs";
 import {reactionManeuvers,weaponManeuvers} from "./class-core.mjs";
 import {metamagicChoices,transmutableTypes} from "./metamagic.mjs";
-import { fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "./party-recovery.mjs";
-import {applyEconomy,applyRoomInventory,applyRoomVitals,healingItems} from './character-sync.mjs';
+import { canWithdrawDefeatedParty, fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "./party-recovery.mjs";
+import {applyEconomy,applyReturnedTavernHealth,applyRoomInventory,applyRoomVitals,healingItems,recordTavernReturnHealth} from './character-sync.mjs';
 import {addGold} from './coin-purse.mjs';
 import {COIN_UNITS, TRADE_REACH_FT, cancelTrade, dropItems, itemKey, normalizeBundle, pruneTrades, setTradeAccepted, setTradeOffer, startTrade, tradeBlocker, tradeFor, tradePartner} from './item-exchange.mjs';
 import {upgradeOpenedRoom, upgradeRoomState, upgradeUndermountainOpening} from './room-upgrades.mjs';
@@ -60,7 +60,7 @@ import {prepareUndermountainSentries} from "./undermountain-opening.mjs";
 import { blackjackActive, blackjackHands, prepareTavernGame, tavernGameState } from "./tavern-games.mjs";
 import { ROULETTE_DURATION } from "./tavern-games-view.mjs";
 import { applyReturnedTavernSupplies, hasTavernConversation, performTavernChoice, tavernContact, tavernConversation, tavernJournal, tavernSupplyFingerprint, tavernWallet } from "./tavern-life.mjs";
-import { collectWellAscent, ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubDepartureActions, hubPartyQuest, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
+import { collectWellAscent, enterSavedTavern, ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubDepartureActions, hubPartyQuest, tavernDoor, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, tavernEntrance, TAVERN_ENTRANCES, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
 import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
 import {
   canProvokeKennel, followKennelAllies, pullAlertedDen, pullBefriendedPack, resolveKennelAttack,
@@ -87,7 +87,7 @@ import { createMovingFog, fogSettings, visionActors, visionSettings, viewerVisio
 // Temporarily disable Gemini wall forecast — wipe any remembered browser key.
 try { clearApiKey(); } catch { /* ignore */ }
 import { knownRooms, forgetRoom, rememberRoom, rememberRooms, roomList, roomActivityLabel } from './adventure-rooms.mjs';
-import { declineTruce, needsDeathSave, attacksLeft, turnView, canTakeTurn, sharedTurnGroup, turnBudgetStamp, handsOccupied, escapeOf } from './combat.mjs';
+import { declineTruce, needsDeathSave, attacksLeft, turnView, canTakeTurn, sharedTurnGroup, turnBudgetStamp, handsOccupied, escapeOf, isSpectralSummon } from './combat.mjs';
 import { creatureSize, tokenSize, sizeRank, actorCells, containsCell, touchesArea } from './actor-space.mjs';
 import { drawMonsterArtwork, monsterArtwork } from "./monster-art.mjs";
 import { characterTokenArtwork, localTokenBlob, paintCharacterPortraits, sharedTokenBlob, tokenPortrait, uploadSessionToken } from "./character-token.mjs";
@@ -111,7 +111,7 @@ import { createSpeechBubbles } from "./speech-bubbles.mjs";
 import { createTokenHover, renderConditionIcons } from "./token-hover.mjs";
 import { activeConditionNames } from "./conditions.mjs";
 import { createTokenMotion } from './token-motion.mjs';
-import { followParty } from './party-follow.mjs';
+import { followParty, partyFollowers } from './party-follow.mjs';
 import { createGameChat } from "./game-chat.mjs";
 import { createSpatialVoice } from "./spatial-voice.mjs";
 import { recordAction,withActionEvent } from "./action-events.mjs";
@@ -125,20 +125,20 @@ import { companionInitiativeOwner, followHomunculi } from "./class-companions.mj
 import {followLoreholdCompanions} from './lorehold-play.mjs';
 import { enemyTurnPending } from "./enemy-turn.mjs";
 import { DOMINATE_ORDERS, issueDominateCommand, seizeDominateControl } from "./dominate.mjs";
-import { enemyInSight, engageEnemy, noticesEnemy, partyDefeated, partyEscaped, partyVision, rememberVision } from "./exploration.mjs";
+import { enemyInSight, engageEnemy, inSight, noticesEnemy, partyDefeated, partyEscaped, partyVision, rememberVision } from "./exploration.mjs";
 import {
   DEFAULT_PARTY_ID, MAX_PARTY_SIZE, actorPartyId, assignParty, canCreateParty, createParty, ensureParties,
   isAttackablePc, isCombatFoe, isPlayerCharacter, isPvpCombat, pvpParticipants, partyFull, partyLabel, partyMembers, partyRosterLimit, sameParty
 } from "./parties.mjs";
 import { exploredCells, hasExplored, saveExplored, forgetExploration } from "./fog-memory.mjs";
-import { addDoor, addWall, doorAt, doorInVision, doorWithinReach, getWallData, interactableDoorAt, mapFloor, mapWalls, pointToSegmentDistance, removeDoor, removeWall, segKey, toggleDoor } from "./map-walls.mjs";
+import { addDoor, addWall, barredAgainst, doorAt, doorInVision, doorWithinReach, getWallData, interactableDoorAt, mapFloor, mapWalls, pointToSegmentDistance, removeDoor, removeWall, segKey, toggleDoor } from "./map-walls.mjs";
 import { escape, plural, signed, text } from "./format.mjs";
 import { icon, iconCursor } from "./icons.mjs";
 import { attachArchive, archiveName, formatEntries, hasArchive, hostedMapImage, loadRules, mapImage, monsterRecord } from "./rules-library.mjs";
 import { applySceneFogDefault, cellCenter, creatureActor, isBuiltinModule, moduleMaps, moduleMapsOrBuiltin, partyActor, regionAt, regionCells, resolveExpeditionMap, roomNotes, roomRoster, startingRegion, trainingActors, trainingMap } from "./encounters.mjs";
 import { cellsNearSpawn, createSpawnMarker, defaultSpawn, findSpawn, removeSpawnMarker, resolveSpawn, spawnMarkers } from "./spawn-points.mjs";
-import { listHomebrew } from "./homebrew-store.mjs";
-import { monsterStatBlock } from "./homebrew-schema.mjs";
+import { listHomebrew } from "./homebrew-store.mjs?v=species-library";
+import { monsterStatBlock } from "./homebrew-schema.mjs?v=species-library";
 import { summonForms, pocketFamiliar, recallFamiliar } from "./summons.mjs";
 import { heatMetalEquipment, spellSustainActions } from "./spell-sustain.mjs";
 import { curableConditions, resurrectionTarget } from "./spell-recovery.mjs";
@@ -146,15 +146,17 @@ import { boardMarkerPaintKey, defeatedCreature, drawGrid, gridPosition, nearestG
 import { createCamera, mapControls, mapHint, mapViewport } from "./map-camera.mjs";
 import { boardViewFor, openingBoardView } from "./board-views.mjs";
 import { monsterSprites, setMonsterSprites } from "./pixel/monster-tiles.mjs";
-import { createPixelCamera, warmPixelBoard } from "./pixel/view.mjs";
+import { createAuthoredPixelCamera, createPaintedPixelCamera, createPixelCamera, hasPaintedPlan, warmPixelBoard } from "./pixel/view.mjs";
 import { cleanPixelPalette, validPixelSprite } from "./character-sprites.mjs";
 import { cleanPixelArt } from "./pixel-art-schema.mjs";
 import { drawnTokenArtwork } from "./pixel-art-token.mjs";
 import { arriving, doorMarkup, dropArrival, openArrival, showArrival } from "./arrival.mjs";
 import { delveCheck, delveDeparture, delvePlan, isDelve, seedDelve } from "./delve.mjs";
+import { besideSleeper, creep, slumbers } from "./sleepers.mjs";
 import { BREAKABLE, breakableAt, fixtureCard, gather, smash, useFixture } from "./delve-objects.mjs";
 import { delveLootBlock, delveReceipt, delveResult, delveWon, finishDelve, saveDelveResult } from "./delve-result.mjs";
 import { chestChances } from "./delve-loot.mjs";
+import { createChestReveals } from "./chest-reveal.mjs";
 import { driftwoodMap, hubName, isDriftwood } from "./driftwood-tavern.mjs";
 import { playLute } from "./lute.mjs";
 import {
@@ -207,6 +209,21 @@ let roofArt = null;
 /** When true, roof is punched by current vision on the live overlay. */
 let roofCutaway = false;
 let sceneViewSignature = "";
+// 2.5D wherever a map can be drawn that way, unless this browser has asked for the flat board.
+const dungeonViewKey = "wayfarer-2.5d";
+let dungeonView = true;
+try { dungeonView = localStorage.getItem(dungeonViewKey) !== "0"; } catch {}
+const hasDungeonView = entry => Boolean(isDungeonOpening(entry) && entry.floorRows || hasPaintedPlan(entry));
+// Which map each loaded picture belongs to, so a plan is never laid over another map's art.
+const artKeys = new WeakMap();
+let paintedCameraKey = "";
+/** The picture to stand a planned map up with: its own address, or the art the game has loaded for it. */
+const paintingOf = entry => entry.asset?.startsWith("/assets/") ? undefined : art && artKeys.get(art) === entry.key ? art : null;
+const canPaint = entry => hasPaintedPlan(entry) && paintingOf(entry) !== null;
+function setDungeonView(on) {
+  dungeonView = on;
+  try { localStorage.setItem(dungeonViewKey, on ? "1" : "0"); } catch {}
+}
 /** Decoded hub map images keyed by asset URL — avoid re-fetch/re-decode on floor swaps. */
 const hubArtCache = new Map();
 let cursor;
@@ -320,6 +337,7 @@ const shopQuantities = new Map();
 let scheduledEnemyBattle;
 let enemyResolution;
 const combatCues = createCombatCues();
+const chestReveals = createChestReveals();
 const speechBubbles = createSpeechBubbles();
 const talkMarkers = createTalkMarkers(pickTalkMark);
 const storyToasts = createStoryToasts(talkMarkers.place);
@@ -561,8 +579,8 @@ function adventureBriefing(selected) {
   if (id === "YPHub" || context?.hubEntry) {
     return `<aside class="adventure-brief" aria-label="Adventure details">
       <div class="adventure-brief-main">
-        <strong>Driftwood Tavern</strong>
-        <p>Central hub — socialize, delve, or walk on to the Yawning Portal. Delves and adventures run in separate rooms.</p>
+        <strong>Choose a tavern</strong>
+        <p>Plan a delve at Driftwood, or visit the well to Undermountain at the Yawning Portal.</p>
       </div>
       <ul class="adventure-brief-facts">
         <li><span>Recommended</span><b>Any level</b></li>
@@ -687,6 +705,18 @@ async function createAdventureRoom() {
 
 /** null | "fresh" (extra real tavern) | "test" (admin throwaway). */
 let hubCreateMode = null;
+let requestedTavernEntry = null;
+function openTavern(id, destination) {
+  if (!sessionCode(id)) return;
+  requestedTavernEntry = {id, destination};
+  location.hash = sessionHash(id);
+}
+
+function tavernEntryButtons({resumeId, disabled = false} = {}) {
+  return TAVERN_ENTRANCES.map(({id,name}, index) => `<button type="${resumeId ? "button" : "submit"}"
+    class="button ${index ? "outline" : "primary"}" ${resumeId ? `data-play="enter-saved-tavern" data-room="${escape(resumeId)}" data-id="${id}"` : `name="tavern" value="${id}"`}
+    ${disabled ? "disabled" : ""}>Enter ${id === "yawning-portal" ? "the " : ""}${name}</button>`).join("");
+}
 function hubPartyLine(entry) {
   return Array.isArray(entry?.party) && entry.party.length ? entry.party.join(" · ") : "No characters yet";
 }
@@ -699,12 +729,13 @@ function hubEntryPage() {
   const others = savedHubs.filter(entry => entry.id !== resumeId);
   const admin = accountState().betaAdmin;
   if (resumeId && !hubCreateMode) return `<section class="room-setup hub-entry">
-    <header class="play-header"><div><h1>Driftwood Tavern</h1><p>Meet your party at the tavern and pick up where you left off.</p></div></header>
+    <header class="play-header"><div><h1>Taverns</h1><p>Choose where to meet your party.</p></div></header>
     <div class="hub-resume">
       <p class="hub-resume-party">${escape(resume ? hubPartyLine(resume) : "Your tavern")}</p>
       <p class="hub-resume-meta">${resume ? `Last visited ${escape(roomActivityLabel(resume))}` : "Continue your saved session"}</p>
       <div class="play-action-row hub-resume-actions">
-        <a class="button primary" href="${sessionHash(resumeId)}">Re-enter the tavern</a>
+        ${tavernEntryButtons({resumeId})}
+        <a class="button outline" href="${sessionHash(resumeId)}">Resume where you left off</a>
         <a class="button outline" href="#play">Adventure rooms</a>
         ${admin ? '<button class="button outline" data-play="hub-fresh-setup">New tavern</button>' : ""}
         ${admin ? '<button class="button outline" data-play="hub-test-setup">Create a test tavern</button>' : ""}
@@ -722,12 +753,12 @@ function hubEntryPage() {
     <p class="room-list-status" role="status">${escape(roomsError || (roomsLoading ? "Checking saved taverns…" : ""))}</p>
   </section>`;
   return `<section id="hub-entry" class="room-setup hub-entry">
-    <header class="play-header"><div><h1>Driftwood Tavern</h1>
+    <header class="play-header"><div><h1>Taverns</h1>
       <p>${hubCreateMode === "fresh"
         ? "Start another tavern session with a fresh party. Your home tavern stays available to re-enter."
         : hubCreateMode === "test"
           ? "Spin up a throwaway test tavern. Your home tavern stays available to re-enter."
-          : "Your home between adventures: meet friends, ready up for a delve, or walk on to the Yawning Portal."}</p></div>
+          : "Bring your party to Driftwood Tavern or the Yawning Portal."}</p></div>
       ${hubCreateMode ? '<button type="button" class="text-link" data-play="hub-cancel-setup">Back to resume</button>' : '<a class="text-link" href="#play">Adventure rooms</a>'}</header>
     <form id="enter-hub-form" class="room-create-form">
       ${adventureBriefing(selected)}
@@ -752,7 +783,7 @@ function hubEntryPage() {
         }).join("")}</div>
       </fieldset>` : '<p class="play-hint">Import or create a character before entering the tavern.</p>'}
       <div class="play-action-row">
-        <button type="submit" class="button primary small" ${pending || roomsLoading || roomsError || !context.characters.length ? "disabled" : ""}>${pending ? "Opening…" : hubCreateMode === "test" ? "Create test tavern" : hubCreateMode === "fresh" ? "Create tavern" : "Enter the tavern"}</button>
+        ${tavernEntryButtons({disabled:pending || roomsLoading || Boolean(roomsError) || !context.characters.length})}
         ${resumeId ? `<button type="button" class="button outline small" data-play="hub-cancel-setup">Back</button>` : ""}
         ${resumeId && !hubCreateMode ? `<a class="button outline small" href="${sessionHash(resumeId)}">Resume last hub</a>` : ""}
       </div>
@@ -761,13 +792,15 @@ function hubEntryPage() {
   </section>`;
 }
 
-async function enterHubSession() {
+async function enterHubSession(destination) {
   if (pending || table || roomsLoading || roomsError || !context?.hubEntry) return;
+  const entry=tavernEntrance(destination);
+  if (!entry) return;
   if (!hubCreateMode) {
     const remembered = rememberedHubSession();
     const existing = rooms.find(entry => entry.id === remembered && entry.kind === "hub") ??
       rooms.find(entry=>entry.kind==="hub" || entry.adventure==="YPHub");
-    if (existing || remembered) { location.hash = sessionHash(existing?.id ?? remembered); return; }
+    if (existing || remembered) { openTavern(existing?.id ?? remembered,destination); return; }
   }
   const username = (roomDraft.username || rememberedUsername()).normalize("NFKC").trim();
   if (!username || username.length > 24) { status = "Enter a username."; redraw(); return; }
@@ -775,9 +808,7 @@ async function enterHubSession() {
   if (!characters.length) { status = "Choose at least one character."; redraw(); return; }
   if (characters.length > MAX_PARTY_SIZE) { status = `Choose up to ${MAX_PARTY_SIZE} characters.`; redraw(); return; }
   const previous = { battle, selectedId, room, tool, category, previewState, map }, route = location.hash;
-  // The Driftwood is the centre of things; the Yawning Portal is a walk from its door.
-  const hubMap = structuredClone(driftwoodMap);
-  map = hubMap;
+  map = entry.map;
   moduleId = "YPHub";
   const fresh = newBattle();
   fresh.authoredLighting=true;
@@ -789,7 +820,7 @@ async function enterHubSession() {
   status = "";
   redraw();
   try {
-    await launchGame({ roomName: "Driftwood Tavern", username, roomKind: "hub" }, characters);
+    await launchGame({ roomName: entry.name, username, roomKind: "hub", tavern: entry }, characters);
   } catch (error) {
     if (location.hash === route) {
       const timedOut = error?.name === "TimeoutError" || /signal timed out|aborted|timeout/i.test(error?.message || "");
@@ -818,12 +849,12 @@ async function copyRoomToken(fromRoom,toRoom,actor,sheet) {
 }
 
 /** Copy party vitals/loot and hub quest flags from the campaign session into the hub session. */
-async function syncHubFromCampaign(hubId, campaignId, campaignState) {
+async function syncHubFromCampaign(hubId, campaignId, campaignState, campaignRevision) {
   if (!hubId || !campaignState?.battle) return;
   const campaignHub = campaignState.battle.story?.hub;
   const campaignParty = (campaignState.battle.actors ?? []).filter((actor) => actor.side === "party");
   for (let attempt = 0; attempt < 2; attempt++) {
-    const snapshot = await readSession(hubId);
+    const snapshot = await retryRoomRequest(()=>readSession(hubId));
     const hubState = structuredClone(snapshot.state);
     hubState.battle ??= { actors: [] };
     hubState.battle.story ??= {};
@@ -877,6 +908,10 @@ async function syncHubFromCampaign(hubId, campaignId, campaignState) {
             campaignState.battle.controllers?.[member.id] !== controller || hubState.battle.controllers?.[member.id] !== controller) continue;
         resurrectFallenCharacter(hubState.battle,hubMap,hubMember.id,{controller});
       }
+      if (campaignState.room?.hubSession === hubId || campaignState.battle.controllers?.[member.id] === controller &&
+          hubState.battle.controllers?.[member.id] === controller) {
+        recordTavernReturnHealth(hubMember,member,campaignId,campaignRevision);
+      }
       // Keep purchases made by players already back at the tavern when others return later.
       if (hubMember.tavernCheckpoint?.campaignId === campaignId &&
           hubMember.tavernUpdate !== hubMember.tavernCheckpoint.update &&
@@ -886,9 +921,7 @@ async function syncHubFromCampaign(hubId, campaignId, campaignState) {
       };
       if (member.tavernUpdate) hubMember.tavernUpdate = member.tavernUpdate;
       else delete hubMember.tavernUpdate;
-      // HP, slots, resources, conditions and rests are room-local and stay in the expedition. Only the
-      // character's fate always follows them; items, gold and XP travel through the character record
-      // (character-sync.mjs), so only rooms that predate that sync need the direct copy.
+      // Items, gold and XP travel through the character record. Older rooms still need a direct copy.
       const synced = member.economyBase && hubMember.economyBase;
       for (const key of [...(synced ? [] : ["items", "potions", "currency", "xp", "earnedXp"]), "dead", "defeatedAt", "resurrectedAt"]) {
         if (member[key] !== undefined) hubMember[key] = structuredClone(member[key]);
@@ -903,7 +936,7 @@ async function syncHubFromCampaign(hubId, campaignId, campaignState) {
       }
     }
     hubState.room = { ...(hubState.room ?? {}), updatedAt: Date.now() };
-    const result = await writeSession(hubId, snapshot.revision, hubState, controller);
+    const result = await retryRoomRequest(()=>writeSession(hubId,snapshot.revision,hubState,controller));
     if (!result.state) return;
   }
   throw new Error("The tavern changed while saving. Try returning again.");
@@ -939,6 +972,7 @@ async function replenishExpedition(snapshot, hubBattle, hubId, campaignId) {
         if (state.battle.round) throw new Error("Finish the current encounter before bringing supplies from the tavern.");
         changed = true;
       }
+      if (!state.battle.round && hubActor && applyReturnedTavernHealth(actor,hubActor,campaignId)) changed = true;
       if (state.room?.adventure === "WDMM" && hubActor && actor.undermountainAscent) {
         delete actor.undermountainAscent;
         changed = true;
@@ -977,7 +1011,7 @@ async function openCampaignFromHub({destinationMap, plan}) {
   if (table!==hub) return false;
   if (existing) {
     if (destinationMap.module==="Delve" && delveResult(existing.state.battle)) {
-      await syncHubFromCampaign(hubId,plan.id,existing.state);
+      await syncHubFromCampaign(hubId,plan.id,existing.state,existing.revision);
       status=delveReceipt(delveResult(existing.state.battle)).title;
       return true;
     }
@@ -1604,6 +1638,7 @@ function collectArtwork(visible) {
   const result = new Map();
   for (const actor of battle.actors) {
     if (visible && !visible.has(actor.id)) continue;
+    if (isSpectralSummon(actor)) continue;
     const personalArt = !actor.wildShape && characterTokenArtwork(partyTokenImage(actor), table?.id, repaintCreatureArt);
     const art = personalArt || drawnTokenArtwork(actor) || monsterArtwork(actor, map, repaintCreatureArt);
     if (art) result.set(actor.id, art);
@@ -2090,7 +2125,9 @@ function paintBoard(fog = sampleBoardFog()) {
   animatedBoard = { camera, drawingMap, state: paintState, options };
   if (context.game) combatCues.zoneView(sight, visible);
   camera.scene?.(drawingMap, paintState, options);
-  camera.paint((canvas, view) => drawGrid(canvas, view, drawingMap, paintState, options));
+  camera.paint((canvas, view) => drawGrid(canvas, view, drawingMap, paintState, view.decal && hasDungeonView(drawingMap)
+    ? {...options,art:null,roofArt:null,roofCutaway:false}
+    : options));
   syncMapLoadingOverlay();
   const frame = element.querySelector('.board-frame')?.parentElement;
   if (frame) {
@@ -2319,7 +2356,7 @@ function syncMapLoadingOverlay() {
   // Drop any loader stuck inside the scrollable board from an older mount.
   root()?.querySelector(".board-frame > .map-loading")?.remove();
   let overlay = host.querySelector(":scope > .map-loading");
-  if (!artworkLoading) {
+  if (!artworkLoading || host.querySelector(".iso-pixel")) {
     overlay?.remove();
     return;
   }
@@ -2337,6 +2374,11 @@ function updateArtwork() {
   const picker = root()?.querySelector('[data-play="art"]');
   if (note) note.textContent = artworkNote;
   if (picker) picker.textContent = art ? "Change map image" : "Choose map image";
+  // A planned map waits flat for its picture, then stands up.
+  if (context?.game && dungeonView && camera && paintedCameraKey !== map.key && canPaint(map) && paintingOf(map)) {
+    screenNeedsFullRedraw = true;
+    redraw();
+  }
   syncMapLoadingOverlay();
   paintBoard();
   syncArrival();
@@ -2349,7 +2391,7 @@ async function loadArtwork(entry, file, sharedURL) {
   // fetch (join, map switch, room-maps) would finish later and wipe the roof on the next paint.
   if (!file && !sharedURL && isYpHub(entry ?? map)) {
     const viewer = viewerSceneActor();
-    if (occupies(viewer) && ypViewerViewMode(battle, entry ?? map, viewer).mode === "roofCutaway") {
+    if (viewer && occupies(viewer) && ypViewerViewMode(battle, entry ?? map, viewer).mode === "roofCutaway") {
       void syncViewerArtwork();
       return;
     }
@@ -2438,6 +2480,7 @@ async function loadArtwork(entry, file, sharedURL) {
     if (image) {
       if (!wdmmPreview && !studioArtwork && !file && !sharedURL) alignUndermountainFallback(entry,image,archiveAsset);
       art = image;
+      artKeys.set(image, entry.key);
       customArtwork = file;
       if (!table) alignImage(image);
       artworkNote = sharedURL ? "Shared map artwork." : file ? "Using your map image." : (entry.playerAsset && !useDm) ? "Player map artwork (hidden DM notes)" + (entry.artist ? " by " + entry.artist : "") + "." : (entry.playerAsset && useDm) ? "DM map artwork with annotations" + (entry.artist ? " by " + entry.artist : "") + "." : entry.artist ? "Map artwork by " + entry.artist + "." : displayAsset?.startsWith?.("/assets/") ? "Hub map artwork loaded." : "Map artwork loaded from 5etools.";
@@ -3880,8 +3923,8 @@ function playPage() {
     ["clear", "Clear terrain"]
   ];
   return `<section id="room-setup" class="room-setup">
-    <header class="play-header"><div><h1>New adventure room</h1><p>Start a campaign or practice table. Meet at the Driftwood Tavern first if you want a shared hub.</p></div>
-      <div class="play-header-actions"><a class="button outline small" href="#hub">Driftwood Tavern</a><a class="text-link" href="#play">Back to rooms</a></div></header>
+    <header class="play-header"><div><h1>New adventure room</h1><p>Start a campaign or practice table. Your party can also meet at a tavern.</p></div>
+      <div class="play-header-actions"><a class="button outline small" href="#hub">Taverns</a><a class="text-link" href="#play">Back to rooms</a></div></header>
     ${roomCreationForm(moduleOptions,ready)}
     ${ready?`<details class="room-advanced"><summary>Advanced encounter setup</summary>
     <div class="room-advanced-body">
@@ -4149,6 +4192,7 @@ if (typeof window !== "undefined") {
 function redraw({ soft = false } = {}) {
   if(battle&&map)syncLightFlicker(battle,map);
   boardEffects.sync(context?.game?String(table?.id??'local')+':'+map.key:null,battle?.combatId);
+  chestReveals.sync(context?.game?String(table?.id??'local')+':'+map.key:null,battle?.markers);
   if (softRedrawFrame) {
     cancelAnimationFrame(softRedrawFrame);
     softRedrawFrame = 0;
@@ -4159,6 +4203,7 @@ function redraw({ soft = false } = {}) {
   }
   const element = root();
   if (!element || !context) return;
+  if (context.game && battle && map && isDelve(map)) tellScenes();
   if (context.game && document.querySelector('.game-sheet-dialog[open]')) {
     document.dispatchEvent(new Event('wayfarer:room-sheet-state'));
   }
@@ -4205,6 +4250,11 @@ function redraw({ soft = false } = {}) {
   perfCount(softRender ? "softRedraw" : "redraw");
   const endRedraw = perfBegin(softRender ? "softRedraw" : "redraw");
   let cameraState = camera?.state();
+  const canUseDungeonView = Boolean(context.game && hasDungeonView(map));
+  const useDungeonView = canUseDungeonView && dungeonView;
+  if (cameraState?.iso && canUseDungeonView && !useDungeonView) {
+    cameraState = {zoom:cameraState.flatZoom, center:cameraState.center};
+  }
   if (!context.game) focusedGameMap = null;
   if (!softRender) camera?.destroy();
   const advancedOpen = element.querySelector(".room-advanced")?.open;
@@ -4266,13 +4316,15 @@ function redraw({ soft = false } = {}) {
   const recovery = fallen ? {
     fallen, draftedReplacement, choices: context.characters.filter(record=>!battle.actors.some(actor=>actor.id==="party:"+record.id)),
     wiped: !partyHasRecoveryTurn(presentedPartyState,actorPartyId(fallen)),
-    hubId:table?.state?.room?.hubSession,
     dismissed: defeatedDismissed, freeResurrection,
   } : null;
   const stranded = context.game && map.module !== "training" && !battle.round && !recovery
     ? presentedParty.find(actor => canControl(actor) &&
       (!table || battle.controllers?.[actor.id] === controller) && !actor.dead && actor.resolveDeath && actor.hp===0 &&
       !partyHasRecoveryTurn(presentedPartyState,actorPartyId(actor))) : null;
+  const withdraw = context.game && map.module !== "training" && !isYpHub(map)
+    ? [presentedParty.find(actor=>actor.id===selectedId),...presentedParty]
+      .find(actor=>canWithdrawDefeatedParty(presentedPartyState,actor,controller,Boolean(table))) : null;
   const hudActor = selectedActor();
   const pvpLeave = Boolean(context.game && isPvpCombat(battle) && hudActor && canControl(hudActor) && battle.order.includes(hudActor.id) && !hudActor.dead);
   const compact = compactPlayUi();
@@ -4301,7 +4353,8 @@ function redraw({ soft = false } = {}) {
   const flyoutOpen = Boolean(partyOpen || storyOpen || restOpen || toolsOpen || tableOpen || shopOpen);
   // Markers would sit on top of panels and dialogs, so they step aside for those.
   talkMarks = !context.game || flyoutOpen || tavernConversation || partyWiped || recovery ? [] :
-    storyPrompts(battle, map, parleyViewParty).map(mark => ({...mark, key: map.key + '|' + mark.action}));
+    [...storyPrompts(battle, map, parleyViewParty), ...(battle.round || !parleyViewParty ? [] : [tavernDoor(map)].filter(Boolean))]
+      .map(mark => ({...mark, key: map.key + '|' + mark.action}));
   const nearbyPromptCount = nearbyStoryActions.length + (rescueNow ? 1 : 0);
   nearbyActionCount = tavernConversation ? 0 : nearbyPromptCount;
   const nearbyPromptsOpen = nearbyPromptCount > 0 && !hubActionsHiddenSignature && !flyoutOpen && !tavernConversation;
@@ -4331,14 +4384,15 @@ function redraw({ soft = false } = {}) {
     shared: Boolean(table), players: table?.players, busy: Boolean(table?.writing || table?.openingExpedition),
     endingTurn: table?.queuedEndTurn?.id ?? (table?.pendingCommand?.intent.action === 'end-turn' ? table.pendingCommand.intent.actor : null),
     adventureName: context.adventures.find(({ id }) => id === map.module)?.name,
-    defeated: map.module === "training" && partyWiped && !defeatedDismissed, recovery, stranded,
+    defeated: map.module === "training" && partyWiped && !defeatedDismissed, recovery, stranded, withdraw,
     pvpLeave, truceVoted: Boolean(hudActor && battle.truceVotes?.[hudActor.id]),
     truce: context.game && battle.round ? truceOffer() : null, turnAlerts: turnNudge.on,
     lootRolls: context.game ? lootRollCards() : [],
     darkness: context.game ? darknessCard() : null,
     stuck: context.game ? stuckCard() : null,
     fixture: context.game && map.pixel ? delveCard() : null,
-    monsterSprites: context.game && map.pixel ? monsterSprites() : null,
+    monsterSprites: context.game && (map.pixel || useDungeonView) ? monsterSprites() : null,
+    dungeonView: canUseDungeonView ? useDungeonView : null,
     compact, actionsSheetOpen: showActionsSheet, aiming, aimMessage,
   }) : playPage();
   if (softRender) {
@@ -4476,7 +4530,16 @@ function redraw({ soft = false } = {}) {
   restoreEventLogScroll();
   if (!softRender) {
     if (frame) perfCount("camera");
-    camera = frame ? (boardViewFor(map.key)?.createCamera ?? (map.pixel ? createPixelCamera : createCamera))(frame, element.querySelector(".map-controls"), map, cameraState, () => { combatCues.place(); speechBubbles.place(); talkMarkers.place(); tokenHover.refresh(); }, undefined, () => {
+    if (frame && useDungeonView) frame.addEventListener("wayfarer:pixel-view-failed", () => {
+      // Only for this visit: one bad start should not turn 2.5D off for good.
+      dungeonView = false;
+      status = "The 2.5D renderer couldn’t start. Switched to 2D.";
+      redraw();
+    }, {once:true});
+    const painted = useDungeonView && canPaint(map);
+    paintedCameraKey = painted ? map.key : "";
+    const makeCamera = boardViewFor(map.key)?.createCamera ?? (map.pixel ? createPixelCamera : painted ? createPaintedPixelCamera : useDungeonView && map.floorRows ? createAuthoredPixelCamera : createCamera);
+    camera = frame ? makeCamera(frame, element.querySelector(".map-controls"), painted ? {...map, artworkFit: battle.artworkFit, picture: paintingOf(map)} : map, cameraState, () => { combatCues.place(); speechBubbles.place(); talkMarkers.place(); tokenHover.refresh(); }, undefined, () => {
       if (!table) return;
       if (!flushPendingTableState(table)) renderDeferredChrome(table);
     }) : null;
@@ -4511,11 +4574,11 @@ function syncArrival() {
   if (table?.openingExpedition) return;
   const waiting = camera?.waiting?.();
   if (waiting) {
-    if (!arriving()) showArrival(map.title, "Lighting the lamps…");
+    if (!arriving() && !(isDungeonOpening(map) && dungeonView)) showArrival(map.title, "Lighting the lamps…");
     void waiting.then(syncArrival);
     return;
   }
-  if (!artworkLoading) openArrival();
+  if (!artworkLoading || root()?.querySelector(".iso-pixel")) openArrival();
 }
 
 function toolsSection(id, title, body, open = false) {
@@ -4665,7 +4728,7 @@ function partyManagement() {
    const owner = table ? battle.controllers?.[a.id] : null;
    const mine = owner === controller;
    const allyNpc = Boolean(a.kennelAlly);
-   const claimable = table && !allyNpc && (!owner || mine);
+   const claimable = table && !allyNpc && !isSpectralSummon(a) && (!owner || mine);
    const destination = switchableHubParty(a);
    const claimNote = !table || allyNpc ? '' : owner ? (mine ? ' · Your character' : ' · Claimed') : ' · Available to claim';
    return `<li><div class="party-member-row"><strong>${escape(a.name)}</strong>${claimable ? `<button type="button" class="game-button party-claim-btn" data-play="claim-party" data-id="${escape(a.id)}" aria-label="${mine ? 'Release' : 'Claim'} ${escape(a.name)}">${mine ? 'Release' : 'Claim'}</button>` : ''}${destination ? `<button type="button" class="game-button party-claim-btn" data-play="switch-hub-party" data-id="${escape(a.id)}">Move to ${escape(destination.name)}</button>` : ''}</div><span>${a.hp} / ${a.maxHp} HP${claimNote}</span></li>`;
@@ -4815,7 +4878,14 @@ function beginCombat(actor, enemy, noticed) {
   tool = "move";
   status = reason;
   log(battle, reason);
+  if (isDelve(map)) tellScenes();
   return true;
+}
+
+/** A delve's story beats, across the top of the screen: each shows once. */
+function tellScenes() {
+  for (const [i, news] of (battle.delveNews ?? []).entries())
+    storyToasts.show({ key: "scene:" + map.key + ":" + i, label: "Delve", name: news.name, entries: [news.text] }, { duration: 10000 });
 }
 
 function adventureObserver(actor) {
@@ -4824,6 +4894,8 @@ function adventureObserver(actor) {
 }
 
 function detectNearby(actor,{moved=false}={}) {
+  // Creeping up on a sleeper is a check before it is a sighting.
+  if (isDelve(map)) { creep(battle,map,actor); if (tellOfSleepers()) return true; }
   if (usesAdventureStealth(map)) {
     const watcher=moved && adventureObserver(actor);
     return watcher ? beginCombat(actor,watcher,true) : false;
@@ -5037,8 +5109,12 @@ function checkGameCell(x, y, region, token) {
   room = regionAt(map, ...cellCenter(map, actor)) ?? null;
 }
 
-/** Characters that are this player's to move as a group: claimed by them, or any hero in a solo game. */
-const ownsForTravel = actor => canControl(actor) && (!table || battle.controllers?.[actor.id] === controller);
+/**
+ * Characters that are this player's to move as a group: the ones they claimed, the unclaimed ones they brought
+ * from their own roster (a room only claims one for you), or any hero in a solo game.
+ */
+const ownsForTravel = actor => canControl(actor) &&
+  (!table || (battle.controllers?.[actor.id] ? battle.controllers[actor.id] === controller : Boolean(importedCharacter(actor))));
 
 const stayKey = () => 'wayfarer-stay-v1:' + (table?.id ?? 'local');
 let stayingCache;
@@ -5067,7 +5143,7 @@ function bringParty(leader, from, trail, explorationStop) {
   const burning = new Set((battle.spellZones ?? []).filter(zone => zone.rule?.effects?.some(block => block.damage?.length)).flatMap(zone => zone.cells ?? []));
   followParty(battle, map, leader, {
     from, trail, owns: ownsForTravel, staying: actor => stayingHeroes().has(actor.id),
-    unsafe: cell => traps.has(cell.x + ':' + cell.y) || burning.has(cell.x + ':' + cell.y),
+    unsafe: cell => traps.has(cell.x + ':' + cell.y) || burning.has(cell.x + ':' + cell.y) || besideSleeper(battle, leader, cell),
     walk: (follower, spot) => {
       let stopped = false;
       exploreToken(battle, follower, spot.x, spot.y, map, (moving, previousSquare) => (stopped = explorationStop(moving, previousSquare)));
@@ -5090,7 +5166,7 @@ async function launchGame(hostOptions = null, characters = context.characters) {
   if (entry) room = entry;
   if (!battle.round && !battle.actors.some((actor) => actor.side === "party")) {
     for (const character of characters.slice(0, MAX_PARTY_SIZE)) {
-      try { add(partyActor(character), entry); } catch (error) { log(battle, error.message); }
+      try { add(partyActor(character), entry, DEFAULT_PARTY_ID, null, hostOptions?.tavern?.landing); } catch (error) { log(battle, error.message); }
     }
   }
   if (!battle.actors.some((actor) => actor.side === "party")) {
@@ -5159,7 +5235,8 @@ function refreshPartyToken(actor, character, sheet = partyActor(character)) {
   actor.feats = sheet.feats ?? [];
   actor.powerfulBuild = sheet.powerfulBuild;
   actor.hitDice = sheet.hitDice;
-  for (const key of ["name", "ac", "speed", "darkvision", "initiative", "dex", "strength", "ability", "saves", "resist", "level", "attacks", "spells", "spellDC", "spellAttack", "spellAbility", "sheetUpdatedAt", "equipmentRules", "pixelSprite", "pixelPalette", "pixelArt"]) {
+  if (actor.customSpecies || sheet.customSpecies || actor.creatureSize == null && sheet.creatureSize) actor.creatureSize = sheet.creatureSize;
+  for (const key of ["name", "ac", "speed", "darkvision", "initiative", "dex", "strength", "ability", "saves", "resist", "level", "attacks", "spells", "spellDC", "spellAttack", "spellAbility", "sheetUpdatedAt", "equipmentRules", "speciesTraits", "customSpecies", "creatureType", "sleepImmune", "proficientSkills", "skillBonuses", "pixelSprite", "pixelPalette", "pixelArt"]) {
     actor[key] = sheet[key];
   }
   if (actor.thundersmith) applyThundersmith(actor,actor.thundersmith);
@@ -5233,7 +5310,7 @@ function freeCell(region, actor, spawn = null) {
   throw new Error("The grid has no free squares.");
 }
 
-function add(actor, area = room, partyId = DEFAULT_PARTY_ID, spawnId = null) {
+function add(actor, area = room, partyId = DEFAULT_PARTY_ID, spawnId = null, landing = null) {
   if(battle.actors.some(existing=>existing.id===actor.id))throw new Error("This character is already in the room.");
   if (actor.side === "party") {
     ensureParties(battle);
@@ -5242,8 +5319,8 @@ function add(actor, area = room, partyId = DEFAULT_PARTY_ID, spawnId = null) {
     if (partyFull(battle, id, table?.state?.room)) throw new Error(`${battle.parties.find(party => party.id === id)?.name || "This party"} already has ${partyRosterLimit(table?.state?.room)} characters.`);
     assignParty(actor, id);
   }
-  const spawn = resolveSpawn(battle, spawnId);
-  const { x, y } = freeCell(area, actor, spawn);
+  const spawn = landing ? null : resolveSpawn(battle, spawnId);
+  const { x, y } = freeCell(area, actor, landing ?? spawn);
   placeToken(battle, actor, x, y, map);
   actor.origin = areaKey(area);
   actor.sceneKey = map.key;
@@ -5393,7 +5470,7 @@ function tableState() {
   return upgradeRoomState(next,next.currentMap);
 }
 
-async function completeYpFloorTravel(climber, {travelActor: nextMap, landing, status: message}, { walking = false } = {}) {
+async function completeYpFloorTravel(climber, {travelActor: nextMap, landing, together, status: message}, { walking = false } = {}) {
   if (walking) {
     saveExplored(battle, map);
     tokenMotion.sync(table?.id ?? map.key, battle);
@@ -5405,7 +5482,13 @@ async function completeYpFloorTravel(climber, {travelActor: nextMap, landing, st
     ensureYpFloorScenery(previous, nextMap),
     finishWalk ? new Promise(resolve => setTimeout(resolve, finishWalk)) : undefined,
   ]);
-  const moved = travelActorFloor(previous, climber, nextMap, landing);
+  // Crossing between taverns, the characters you have following come too.
+  const followers = together ? partyFollowers(battle, map, climber,
+    { owns: ownsForTravel, staying: actor => stayingHeroes().has(actor.id) }) : [];
+  let moved = travelActorFloor(previous, climber, nextMap, landing);
+  for (const follower of followers) {
+    try { moved = travelActorFloor(moved, follower, nextMap, landing); } catch { /* no room by the door */ }
+  }
   const arrived = moved.battle.actors.find(actor => actor.id === climber.id);
   const destination = viewerFloorMap(moved, arrived);
   const active = clientFloorBattle(moved, destination);
@@ -5422,7 +5505,7 @@ function headerName() {
   return isYpHub(map) && ["Driftwood Tavern", "Yawning Portal"].includes(name) ? hubName(map) : name;
 }
 
-async function hostTable({ roomName, username, roomKind, hubSession } = {}) {
+async function hostTable({ roomName, username, roomKind, hubSession, tavern } = {}) {
   const route = location.hash;
   pending = true;
   setTableMessage("Starting shared session…");
@@ -5475,7 +5558,8 @@ async function hostTable({ roomName, username, roomKind, hubSession } = {}) {
     }
     if (location.hash !== route) return;
     showInvitation = roomName ? null : result.id;
-    location.hash = sessionHash(result.id);
+    if (tavern) openTavern(result.id,tavern.id);
+    else location.hash = sessionHash(result.id);
     // Background: warm Map Studio template cache so stair climbs don't wait on the network.
     if (kind === "hub") {
       void Promise.all(
@@ -6036,26 +6120,44 @@ async function connectTable(connection, username) {
       () => table === connection,
       entry => loadMapTemplateEntry(entry.module,entry.key,{refresh:true,publishedOnly:true}));
     if (table !== connection) return;
+    let tavernActor = "", tavernStatus = "";
     if (isYpHub(snapshot.state.currentMap ?? snapshot.map)) {
+      const entrance=tavernEntrance(connection.tavern);
       for (let attempt=0;attempt<2;attempt++) {
-        const draft = structuredClone(normalizeRoomState(snapshot.state,snapshot.map));
-        const owned = draft.battle.actors.find(actor=>draft.battle.controllers?.[actor.id]===controller)
+        let draft = structuredClone(normalizeRoomState(snapshot.state,snapshot.map));
+        if (entrance) {
+          tavernActor = tavernStatus = "";
+          try {
+            await ensureYpFloorScenery(draft,entrance.map);
+            const arrived=enterSavedTavern(draft,entrance,controller,"party:"+preferredCharacterId());
+            draft=arrived.state;tavernActor=arrived.actorId;
+          } catch (error) { tavernStatus=error.message; }
+        }
+        const owned = draft.battle.actors.find(actor=>actor.id===tavernActor)
+          ?? draft.battle.actors.find(actor=>draft.battle.controllers?.[actor.id]===controller)
           ?? draft.battle.actors.find(actor=>actor.side==="party");
         const floor = viewerFloorMap(draft,owned,moduleMapsOrBuiltin("YPHub"));
-        await ensureYpFloorScenery(draft,floor);
+        if (floor.key!==entrance?.map.key) await ensureYpFloorScenery(draft,floor);
         if (table !== connection || JSON.stringify(draft)===JSON.stringify(snapshot.state)) break;
-        const result = await writeSession(connection.id,snapshot.revision,draft);
+        const result = await retryRoomRequest(()=>writeSession(connection.id,snapshot.revision,draft,controller));
         if (!result.state) { snapshot={...snapshot,state:draft,revision:result.revision}; break; }
         snapshot={...snapshot,...result};
       }
+      if (tavernActor && !tavernStatus) {
+        const arrived=snapshot.state.battle.actors.find(actor=>actor.id===tavernActor);
+        if ((arrived?.sceneKey??snapshot.state.currentMap?.key)!==entrance.map.key) {
+          tavernStatus="The tavern changed while you were joining. Choose the entrance again from Taverns.";
+        }
+      }
     }
+    connection.tavern=null;
     if (table !== connection) return;
     map=snapshot.state.currentMap ?? snapshot.map;maps=[map];if(snapshot.hasArtwork && !snapshot.state.artworkMapKey)snapshot.state.artworkMapKey=map.key;
     detectedGrid = map.detectedGrid;
     art = null; artworkNote = ""; customArtwork = null; gridDraft = null;
     storyOpen = false;
     connection.chronicleAt=chroniclePending(original.state,Date.now(),Number(localStorage.getItem('wayfarer-chronicle:'+controller+':'+connection.id))) ? original.state.room.updatedAt : null;
-    selectedId = ""; tool = "move"; category = "move"; status = ""; room = null; cursor = null;
+    selectedId = tavernActor; tool = "move"; category = "move"; status = tavernStatus; room = null; cursor = null;
     resetActionSelection();
     applyTableState(connection, snapshot);
     connection.chat ??= createGameChat(connection.id, controller);
@@ -6159,7 +6261,9 @@ export function showPlay(data) {
     artworkRequest?.abort();
     camera?.destroy();
     camera = null;
-    table = { id, solo: { map, battle,maps,moduleId, art, artworkNote, customArtwork, detectedGrid, room, selectedId, tool } };
+    const tavern=requestedTavernEntry?.id===id ? requestedTavernEntry.destination : null;
+    requestedTavernEntry=null;
+    table = { id, tavern, solo: { map, battle,maps,moduleId, art, artworkNote, customArtwork, detectedGrid, room, selectedId, tool } };
     if (id) connectTable(table);
     else { tableMessage = "Check the session link and try again."; redraw(); }
     return;
@@ -6292,6 +6396,12 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
           syncItemSpells(actor);syncStormArmory(actor);
         }
         pruneTrades(battle, map);
+      }
+      // Sleepers hear whoever has just moved, in a fight or out of one.
+      if (!cosmetic && context?.game && isDelve(map)) {
+        for (const actor of battle.actors)
+          if (ownsForTravel(actor) || actor === selectedActor() && canControl(actor)) creep(battle, map, actor);
+        tellOfSleepers();
       }
       // Whoever walks up to loose loot on a delve picks it up.
       if (!cosmetic && context?.game && isDelve(map) && !battle.round) {
@@ -6442,16 +6552,20 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
     }
   } else if (pendingHubReturn) {
     pendingHubReturn = false;
-    const hubId = table?.state?.room?.hubSession || rememberedHubSession();
+    const linkedHubId = table?.state?.room?.hubSession;
+    let hubId = linkedHubId || rememberedHubSession();
     const campaignState = table ? tableState() : null;
     showArrival("Heading home", "Back to the fire…");
     try {
-      if (hubId && campaignState) await syncHubFromCampaign(hubId, table.id, campaignState);
+      if (hubId && campaignState) await syncHubFromCampaign(hubId,table.id,campaignState,table.revision);
     } catch (error) {
-      dropArrival();
-      status = error.message || "The expedition could not be saved to the tavern. Try returning again.";
-      if (context) redraw();
-      return false;
+      if (!linkedHubId && error.status === 404) { rememberedHubSession(null); hubId = null; }
+      else {
+        dropArrival();
+        status = error.message || "The expedition could not be saved to the tavern. Try returning again.";
+        if (context) redraw();
+        return false;
+      }
     }
     leaveTable();
     location.hash = hubId ? sessionHash(hubId) : "#hub";
@@ -6877,6 +6991,10 @@ document.addEventListener("click", async (event) => {
   }
   const button = event.target.closest("[data-play]");
   if (button?.dataset.play === 'new-room') { location.hash = '#play/new'; return; }
+  if (button?.dataset.play === "enter-saved-tavern" && context?.hubEntry) {
+    openTavern(button.dataset.room,button.dataset.id);
+    return;
+  }
   if (button?.dataset.play === "hub-fresh-setup" && accountState().betaAdmin) { hubCreateMode = "fresh"; status = ""; redraw(); return; }
   if (button?.dataset.play === "hub-test-setup" && accountState().betaAdmin) { hubCreateMode = "test"; status = ""; redraw(); return; }
   if (button?.dataset.play === "hub-cancel-setup") { hubCreateMode = null; status = ""; redraw(); return; }
@@ -6917,13 +7035,20 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (button?.dataset.play === "recovery-return") {
-    const actor=fallenSeats(battle,controller,Boolean(table)).find(entry=>entry.id===button.dataset.id);
-    if (!actor || !table?.state?.room?.hubSession || partyHasRecoveryTurn(battle,actorPartyId(actor))) return;
+    const connection=table, sceneKey=map.key, actorId=button.dataset.id;
+    const canWithdraw=()=>table===connection && map.key===sceneKey && !isYpHub(map) &&
+      canWithdrawDefeatedParty(battle,battle.actors.find(entry=>entry.id===actorId),controller,Boolean(table));
+    if (!canWithdraw()) return;
     void interact(() => {
+      if (!canWithdraw()) throw new Error("Your party can still continue.");
+      if (battle.round && !battle.actors.some(actor=>isPlayerCharacter(actor) && actorIsUp(actor) && battle.order.includes(actor.id))) {
+        battle.movement=null;
+        battle.classReaction=null;
+        endInitiative(battle);
+      }
       if (isDelve(map)) finishDelve(battle,map,"defeated");
       pendingHubReturn = true;
-    }, {cosmetic:true,retryMove:()=>Boolean(isDelve(map)&&table?.state?.room?.hubSession&&
-      !partyHasRecoveryTurn(battle,actorPartyId(actor)))});
+    }, {cosmetic:true,retryMove:canWithdraw});
     return;
   }
   if (button?.dataset.play === "recover-stranded") {
@@ -7398,6 +7523,7 @@ document.addEventListener("click", async (event) => {
     });
   }
   if (play === "monster-style") { setMonsterSprites(!monsterSprites()); redraw(); return; }
+  if (play === "dungeon-view" && hasDungeonView(map)) { setDungeonView(!dungeonView); redraw(); return; }
   if (play === "turn-alerts") {
     void turnNudge.toggle().then(state => {
       status = state === 'on' ? "You'll get a silent notification when it's your turn in a background tab." :
@@ -7901,20 +8027,34 @@ document.addEventListener("click", async (event) => {
   }, {cosmetic:delveReturn || wellTravel && Boolean(table),retryMove: retryHubAction, remaining: play==="reset" ? 0 : 6, command: departureCommand});
 });
 
-let lastMovementKeyAt = 0;
-function moveWithKey(event) {
-  const direction = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0], ArrowUp: [0, -1], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowRight: [1, 0] }[event.key.length === 1 ? event.key.toLowerCase() : event.key];
-  if (!direction || !context?.game || !root() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-    event.target.closest?.('input,select,textarea,[contenteditable]:not([contenteditable="false"]),.game-chat,.game-flyout,.game-event-slot,.dice-theatre,.game-top-menu,.game-voice-channel,[role="menu"]') ||
-    document.querySelector('dialog[open]') || ['wall', 'door', 'erase-wall'].includes(tool)) return false;
+// A held key walks at an even pace of its own: the keyboard's repeat waits half a second, then stutters.
+// The pace is just under a token's stride (token-motion), so one square runs into the next.
+const WALK_KEYS = { w: [0, -1], a: [-1, 0], s: [0, 1], d: [1, 0], ArrowUp: [0, -1], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowRight: [1, 0] };
+const WALK_AFTER = 230, WALK_EVERY = 205;
+let walkKey = '', walkTimer;
+const walkName = event => event.key.length === 1 ? event.key.toLowerCase() : event.key;
+const walkShut = target => Boolean(!context?.game || !root() || ['wall', 'door', 'erase-wall'].includes(tool) || document.querySelector('dialog[open]') ||
+  target?.closest?.('input,select,textarea,[contenteditable]:not([contenteditable="false"]),.game-chat,.game-flyout,.game-event-slot,.dice-theatre,.game-top-menu,.game-voice-channel,[role="menu"]'));
+
+/** While the keys are steering, a preview under a resting pointer only flashes "Can't move here". */
+function dropHoverPreview() {
+  clearTimeout(explorationPreview);
+  tacticalPoint = null;
+  if (!cursor?.movement) return;
+  cursor = null;
+  pathPreview = tacticalMove = null;
+  previewMessage = '';
+  updateMovementPreviewMessage();
+  paintBoardPreview();
+}
+
+/** One square for the chosen character. False when they are in no state to walk at all. */
+function walkStep([dx, dy]) {
   const actor = battle.actors.find(actor => actor.id === selectedId) ?? selectedActor();
   if (!actor || !canControl(actor) || !actorIsUp(actor) || !occupies(actor) || incapacitated(actor) || battle.movement || battle.classReaction ||
     !canMoveThisTurn(battle,actor)) return false;
-  event.preventDefault();
-  const now = performance.now();
-  if (event.repeat && now - lastMovementKeyAt < 140) return true;
-  lastMovementKeyAt = now;
-  const [dx, dy] = direction, x = actor.x + dx, y = actor.y + dy;
+  dropHoverPreview();
+  const x = actor.x + dx, y = actor.y + dy;
   if (previewMovement(battle, actor, x, y, map)?.path.length !== 1) return true;
   selectedId = actor.id;
   if (category !== 'interact') { resetActionSelection(); category = 'move'; }
@@ -7923,6 +8063,38 @@ function moveWithKey(event) {
   interactCell(x, y, regionAt(map, ...cellCenter(map, { x, y })), { step: true });
   return true;
 }
+
+function moveWithKey(event) {
+  const key = walkName(event), direction = WALK_KEYS[key];
+  if (!direction || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || walkShut(event.target)) return false;
+  // Already walking on this key: the keyboard's repeats add nothing.
+  if (event.repeat && key === walkKey) { event.preventDefault(); return true; }
+  const round = battle.round;
+  if (!walkStep(direction)) return false;
+  event.preventDefault();
+  clearTimeout(walkTimer);
+  walkKey = key;
+  const walker = selectedId;
+  const again = () => {
+    // A fight breaking out stops the walk, so a held key never spends combat movement.
+    if (walkKey !== key || battle.round !== round || selectedId !== walker || walkShut(document.activeElement) || !walkStep(direction)) return;
+    if (queuedMove?.step) queuedMove.held = true;
+    walkTimer = setTimeout(again, WALK_EVERY);
+  };
+  walkTimer = setTimeout(again, WALK_AFTER);
+  return true;
+}
+
+function stopKeyWalk() {
+  clearTimeout(walkTimer);
+  walkKey = '';
+  // Let go and you stop: a step the walk had queued behind a save is dropped.
+  if (queuedMove?.held) queuedMove = null;
+}
+document.addEventListener('keyup', event => { if (walkName(event) === walkKey) stopKeyWalk(); });
+addEventListener('blur', stopKeyWalk);
+// The pixel board's own keys pan its camera, which would slide a stale preview about with it.
+document.addEventListener('board-pan', dropHoverPreview);
 
 document.addEventListener("keydown", (event) => {
   const portrait=event.target.closest?.('[data-play="party-portrait"]');
@@ -7986,10 +8158,12 @@ function refreshMovementPreview(request,sight) {
   request.tacticalSight=sight;
   const jumping=category==='jump';
   const known=canUseMapSquare(x,y);
-  request.known=known;
+  // The square they stand on is not somewhere they "can't move": mark nothing there.
+  request.known=known && !containsCell(actor,x,y);
   const mode=Boolean(battle.round),verb=jumping?'Jump':'Move';
   // Beside a pot the click breaks it, so say that instead of offering a walk.
-  const smashable=!jumping && smashClick(x,y) ? BREAKABLE[breakableAt(battle,map,x,y).kind].name.toLowerCase() : '';
+  const breaking=!jumping && smashClick(x,y) ? BREAKABLE[breakableAt(battle,map,x,y).kind] : null;
+  const smashable=breaking ? breaking.name.toLowerCase() : '', smashVerb=breaking?.topple ? 'Topple' : 'Break';
   const route=!smashable && canControl(actor) && known && (actor.x!==x || actor.y!==y)
     ? moveCache.read([battle,map,sight],JSON.stringify([actor.id,x,y,jumping]),()=>{
       const end=perfBegin('tacticalMove');
@@ -8001,13 +8175,13 @@ function refreshMovementPreview(request,sight) {
   tacticalMove=route;
   const talk=route || jumping || smashable ? null : talkableAt(x,y);
   request.blocked=!route && !talk && !smashable;
-  request.label=route ? route.cost+' ft' : talk ? 'Talk' : smashable ? 'Break' : '';
+  request.label=route ? route.cost+' ft' : talk ? 'Talk' : smashable ? smashVerb : '';
   request.warning=route?.oaThreats.length ? 'Opportunity attack' : '';
   pathPreview=route?.path.length ? [actor,...route.path.map(cell=>({...cell,creatureSize:request.creatureSize}))] : null;
   const threats=route?.oaThreats.map(({enemyId})=>battle.actors.find(enemy=>enemy.id===enemyId)?.name).filter(Boolean);
   previewMessage=route ? verb+' '+actor.name+' · '+route.cost+' ft'+(mode && route.remaining!=null ? ' · '+route.remaining+' ft movement left' : '')+
     (route.difficult.length ? ' · Difficult terrain' : '')+(threats.length ? ' · Opportunity attack: '+threats.join(', ') : '') :
-    talk ? 'Talk to '+talk.name : smashable ? 'Break the '+smashable :
+    talk ? 'Talk to '+talk.name : smashable ? smashVerb+' the '+smashable :
     !known ? 'Choose a seen square for '+actor.name+'.' : actor.x===x && actor.y===y ? 'Choose a destination for '+actor.name+'.' :
     "Can't "+verb.toLowerCase()+" "+actor.name+" here · "+(jumping?jumpReason(battle,actor)||'out of range, behind a wall, or occupied':mode?'blocked or beyond remaining movement':'blocked or unreachable');
   updateMovementPreviewMessage();
@@ -8445,7 +8619,9 @@ function executeCombatSelection(form) {
   if (!battle.round && !canProvokeKennel(actor,target) && (choice.mode === "weapon" || choice.mode === "custom" ||
     (choice.mode === "spell" && !effect?.exploration && target && isCombatFoe(actor, target)))) {
     const enemy = target && isCombatFoe(actor, target) ? target : (effect?.area || effect?.cone) && spellSquare
-      ? battle.actors.find((entry) => entry.side === "hostile" && actorIsUp(entry) && noticesEnemy(battle, map, actor, entry)) : null;
+      ? battle.actors.find((entry) => entry.side === "hostile" && actorIsUp(entry) && (noticesEnemy(battle, map, actor, entry) ||
+        // Loosing a spell over a sleeper is a way to start on it.
+        slumbers(entry) && inSight(battle, map, actor, entry))) : null;
     if (!beginCombat(actor, enemy, false)) throw new Error("Choose an enemy or player character to start combat.");
     return;
   }
@@ -8631,6 +8807,21 @@ function stuckCard() {
 }
 
 /** Say on screen what a delve's furniture or floor just did, not only in the log. */
+/** Shows what a sleeper just heard, and starts the fight if that woke it. True when a fight began. */
+function tellOfSleepers() {
+  let began = false;
+  for (const sleeper of battle.actors) {
+    const heard = sleeper.sleeper;
+    if (!heard?.news) continue;
+    storyToasts.show({ key: "sleeper:" + crypto.randomUUID(), label: "Delve", name: "Quietly now", entries: [heard.news] }, { force: true, duration: 8000 });
+    delete heard.news;
+    const waker = battle.actors.find(actor => actor.id === heard.wokenBy);
+    delete heard.wokenBy;
+    if (waker && !battle.round) began = beginCombat(waker, sleeper, true) || began;
+  }
+  return began;
+}
+
 function delveNotice(name, before) {
   const lines = battle.log.slice(battle.log.lastIndexOf(before) + 1);
   if (lines.length) storyToasts.show({ key: "delve:" + crypto.randomUUID(), label: "Delve", name, entries: lines }, { duration: 7000 });
@@ -8680,8 +8871,29 @@ function pressPlay(play, id) {
   button.remove();
 }
 
+/** Walk to a tavern's door if there is a way there, then go through to the other one. */
+async function useDoor(mark) {
+  let actor = selectedActor();
+  if (!canControl(actor) || !occupies(actor)) { status = "Select your character first."; redraw(); return; }
+  const inReach = other => distanceFt(other,mark.square) <= 10;
+  const spot = !inReach(actor) && approachSpot(battle,actor,map,inReach);
+  if (spot) {
+    const floor = map.key, connection = table, id = actor.id;
+    resetActionSelection();
+    category = "move";
+    await interactCell(spot.x,spot.y,regionAt(map,...cellCenter(map,spot)) ?? null);
+    actor = selectedActor();
+    // A trap or a closed door can cut the walk short.
+    if (map.key !== floor || table !== connection || actor?.id !== id || !inReach(actor)) return;
+    await new Promise(resolve => setTimeout(resolve, tokenMotion.remaining(id)));
+    if (map.key !== floor || table !== connection) return;
+  }
+  pressPlay('hub-action',mark.action);
+}
+
 /** Clicking a marker walks over to whoever (or whatever) it flags and starts there. */
 function pickTalkMark(mark) {
+  if (mark.door) { void useDoor(mark); return; }
   const talk = mark.actor ? conversationWith(mark.actor) : {
     name: mark.name,
     inReach: actor => distanceFt(actor,mark.square) <= 30 && hubActions(battle,map,actor,{hubSessionId:table?.id,parties:hubPartyIds()}).some(entry => entry.id === mark.action),
@@ -8712,6 +8924,7 @@ function applyDoorToggle(doorId, actor, previousState) {
   const target = wallData?.doors?.find((door) => door.id === doorId);
   if (!target || target.state === "window") throw new Error("That door is gone.");
   if (actor && !doorWithinReach(actor,target,5)) throw new Error("Move within reach of the door.");
+  if (barredAgainst(target,actor)) throw new Error("It is barred from the other side.");
   if (fogActive()) {
     const sight = displayVision();
     if (!doorInVision(target, sight, true)) throw new Error("You can’t see that door.");
@@ -9026,7 +9239,7 @@ document.addEventListener("submit", (event) => {
   event.preventDefault();
   const value = (id) => event.target.querySelector("#" + id)?.value;
   if (event.target.id === 'create-room-form') { createAdventureRoom(); return; }
-  if (event.target.id === "enter-hub-form") { void enterHubSession(); return; }
+  if (event.target.id === "enter-hub-form") { void enterHubSession(event.submitter?.value || TAVERN_ENTRANCES[0].id); return; }
   if (event.target.id === "session-join-form") {
     const id = sessionCode(value("session-invite"));
     if (id) location.hash = sessionHash(id);
@@ -9290,7 +9503,7 @@ function featureExplorationPanel(actor, mode) {
   if (selected && selected.id !== featureTargetId) featureTargetId = selected.id;
   const card = featureCardModel(selected);
   const doorButtons = doors.map((door) => {
-    const verb = door.state === "open" ? "Close" : "Open";
+    const verb = door.state === "open" ? "Close" : door.state === "locked" && door.bar ? "Unbar" : "Open";
     const free = battle.round ? " · free" : "";
     return `<button type="button" class="game-button" data-play="door-toggle" data-id="${escape(door.id)}">${escape(door.label || "Door")} · ${verb}${free}</button>`;
   }).join("");

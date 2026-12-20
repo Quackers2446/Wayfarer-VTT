@@ -1,6 +1,8 @@
 import {enrichCharacter,loadCharacterRules} from './character-rules.mjs';
 import {loadRules,matchSpell,matchWeapon} from './rules-library.mjs';
 import {sourceProficiencies,sourceAllowed,skillAbilities} from './class-choice-rules.mjs';
+import {mousefolkSpecies} from './mousefolk.mjs';
+import {builderHomebrewSpecies} from './homebrew-species.mjs?v=species-library';
 import {additionalSpellChoices} from './class-spell-choices.mjs';
 import {applyEquipmentChange,equipmentItem,planEquipmentChange} from './equipment.mjs';
 export const abilities=['str','dex','con','int','wis','cha'];
@@ -8,9 +10,13 @@ export const builderId=r=>(r.name+'|'+r.source).toLowerCase();
 export const title=s=>String(s).replace(/(^|[\s(-])([a-z])/g,(_,p,c)=>p+c.toUpperCase());
 export const plain=s=>String(s??'').replace(/\{@\w+ ([^}]+)\}/g,(_,v)=>v.split('|').at(-1)||v.split('|')[0]);
 let loading;
-export const loadBuilderData=()=>loading??=Promise.all([fetch('character-builder-data.json').then(r=>{if(!r.ok)throw Error('Character builder data could not be loaded.');return r.json();}),fetch('character-rules.json').then(r=>r.json()),loadCharacterRules(),loadRules()]).then(([creation,features])=>({...creation,features}));
+export async function loadBuilderData() {
+ const core=await (loading??=Promise.all([fetch('character-builder-data.json').then(r=>{if(!r.ok)throw Error('Character builder data could not be loaded.');return r.json();}),fetch('character-rules.json').then(r=>r.json()),loadCharacterRules(),loadRules()]).then(([creation,features])=>({...creation,features})));
+ const species=new Map([...core.species,mousefolkSpecies,...builderHomebrewSpecies()].map(entry=>[builderId(entry),entry]));
+ return {...core,species:[...species.values()]};
+}
 export function newBuilderDraft(){return {id:crypto.randomUUID(),step:0,name:'',player:'',edition:'2014',level:1,classId:'fighter|phb',speciesId:'human|phb',subraceId:'standard',backgroundId:'soldier|phb',subclass:'',method:'point',baseScores:{str:10,dex:10,con:10,int:10,wis:10,cha:10},visitedSteps:[0],allocations:{},featureChoices:{},notes:{},equipment:{},gearChoices:{},abilityOptions:{},armor:'',shield:false};}
-export function availableOrigins(db,kind,edition){return db[kind].filter(r=>r.edition===edition && !['UA','PS','WoW','AU'].some(p=>r.source.startsWith(p))).sort((a,b)=>Number(!['PHB','XPHB'].includes(a.source))-Number(!['PHB','XPHB'].includes(b.source))||a.name.localeCompare(b.name)||a.source.localeCompare(b.source));}
+export function availableOrigins(db,kind,edition){return db[kind].filter(r=>(r.edition===edition || r.edition==='both') && !['UA','PS','WoW','AU'].some(p=>r.source.startsWith(p))).sort((a,b)=>Number(!['PHB','XPHB'].includes(a.source))-Number(!['PHB','XPHB'].includes(b.source))||a.name.localeCompare(b.name)||a.source.localeCompare(b.source));}
 function abilityGroups(source,id,draft){const alternatives=source?.ability??[];if(!alternatives.length)return {fixed:{},groups:[]};const option=Math.min(alternatives.length-1,Number(draft.abilityOptions[id])||0),record=alternatives[option],fixed=Object.fromEntries(abilities.filter(a=>record[a]).map(a=>[a,record[a]])),choose=record.choose,groups=[];
  if(choose?.weighted)for(const [i,amount] of choose.weighted.weights.entries())groups.push({id:id+':'+i,from:choose.weighted.from,amount,distinct:id,max:choose.max??record.max??20,label:source.name+' +'+amount});
  else if(choose)for(let i=0;i<(choose.count??1);i++)groups.push({id:id+':'+i,from:choose.from??abilities,amount:choose.amount??1,distinct:id,max:choose.max??record.max??20,label:source.name+' +'+(choose.amount??1)});
@@ -62,15 +68,20 @@ export function buildCharacter(draft,db){
   if(sub){
    if(draft.subraceId!==sub.id)draft.subraceId=sub.id;
    const mergedAbility=sub.overwrite?.ability?sub.ability:(species.ability&&sub.ability?species.ability.flatMap(a=>sub.ability.map(b=>({...a,...b,...Object.fromEntries(abilities.filter(k=>k in a||k in b).map(k=>[k,(a[k]||0)+(b[k]||0)]))}))):(sub.ability||species.ability));
-   const mergedName=sub.id==='standard'||sub.name==='Standard'?species.name:(sub.name.toLowerCase().includes(species.name.toLowerCase())?sub.name:sub.name+' '+species.name);
+   const mergedName=sub.homebrewDefinition?.name??(sub.id==='standard'||sub.name==='Standard'?species.name:(sub.name.toLowerCase().includes(species.name.toLowerCase())?sub.name:sub.name+' '+species.name));
    species={...species,...sub,name:mergedName,baseSpeciesName:species.name,subraceName:sub.name,subraceId:sub.id,subraces:species.subraces,ability:mergedAbility,speed:sub.speed??species.speed,darkvision:Math.max(sub.darkvision??0,species.darkvision??0)||undefined,resist:[...new Set([...(species.resist??[]),...(sub.resist??[])])],skillProficiencies:sub.overwrite?.skillProficiencies?(sub.skillProficiencies??[]):[...(species.skillProficiencies??[]),...(sub.skillProficiencies??[])],languageProficiencies:sub.overwrite?.languageProficiencies?(sub.languageProficiencies??[]):[...(species.languageProficiencies??[]),...(sub.languageProficiencies??[])],toolProficiencies:sub.overwrite?.toolProficiencies?(sub.toolProficiencies??[]):[...(species.toolProficiencies??[]),...(sub.toolProficiencies??[])],weaponProficiencies:sub.overwrite?.weaponProficiencies?(sub.weaponProficiencies??[]):[...(species.weaponProficiencies??[]),...(sub.weaponProficiencies??[])],armorProficiencies:sub.overwrite?.armorProficiencies?(sub.armorProficiencies??[]):[...(species.armorProficiencies??[]),...(sub.armorProficiencies??[])],feats:[...(species.feats??[]),...(sub.feats??[])],additionalSpells:sub.overwrite?.additionalSpells?(sub.additionalSpells??[]):[...(species.additionalSpells??[]),...(sub.additionalSpells??[])],entries:[...(species.entries??[]),...(sub.entries??[])],traits:[...new Set([...(species.traits??[]),...(sub.traits??[])])]};
   }
  }
+ if(species.homebrewDefinition)species={...species,edition:draft.edition,ability:draft.edition==='2024'?undefined:species.ability};
  const choices=structuredClone(draft.featureChoices??{}),abilitySources=[['species',species],['background',background]],abilityInfo=[],scoreBonuses=Object.fromEntries(abilities.map(a=>[a,0]));
  for(const [id,source]of abilitySources){const info=abilityGroups(source,id,draft);abilityInfo.push({id,source,...info});for(const a of abilities)scoreBonuses[a]+=info.fixed[a]??0;for(const g of info.groups){const a=draft.allocations[g.id];if(g.from.includes(a))scoreBonuses[a]+=g.amount;}}
  const proficiencyDatabase={...db.features,languages:db.features.languages.filter(l=>l.source===(draft.edition==='2024'?'XPHB':'PHB'))};
  const originChoices=[],originFixed={skills:[],tools:[],languages:[],weapons:[],armor:[]};
  let raw={id:draft.id,name:draft.name.trim(),player:draft.player??'',sheetName:'Character builder',sourceName:'Character builder',rulesEditionOverride:draft.edition,characterClass:cls.name+' ('+cls.source+')',level:draft.level,species:species.name+' ('+species.source+')',background:background.name+' ('+background.source+')',abilities:[],skills:[],spells:[],items:[],attacks:[],spellSlots:{},languages:[],tools:[],feats:[],skillProficiencies:[],creation:{version:1,size:draft.size??species.size?.[0]??'M',traitChoices:[],classId:draft.classId,speciesId:draft.speciesId,subraceId:draft.subraceId??'',backgroundId:draft.backgroundId,draft:structuredClone(draft),fixedFeats:[],featVariants:{},spellSources:[]},sheetEdits:{subclasses:{[builderId(cls)]:draft.subclass??''},featureChoices:choices,featureNotes:structuredClone(draft.notes??{}),armor:'unarmored',shield:false,fixedHp:true}};
+ if(species.homebrewDefinition){
+  raw.homebrewSpecies=structuredClone(species.homebrewDefinition);
+  raw.creation.size=species.homebrewDefinition.size;
+ }
  // Apply advancement choices to starting scores exactly once; imported sheets keep their existing behavior.
  const unlocked=(cls.featureDetails??[]).filter(f=>f.level<=draft.level&&f.name==='Ability Score Improvement');
  for(const feature of unlocked)if(choices[feature.id]?.includes('asi')){const id='asi:'+feature.id;const info={id,source:{name:'Level '+feature.level+' ability increase'},fixed:{},groups:[0,1].map(i=>({id:id+':'+i,from:abilities,amount:1,label:'Level '+feature.level+' +1'}))};abilityInfo.push(info);for(const g of info.groups){const a=draft.allocations[g.id];if(abilities.includes(a))scoreBonuses[a]++;}}

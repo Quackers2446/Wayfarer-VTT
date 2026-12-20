@@ -4,6 +4,7 @@ import {carriedLights} from "./weapon-effects.mjs";
 import {movingLightBoard,sceneLighting} from './adventure-lighting.mjs';
 import {itemLightPolygon,lightMasks} from "./dynamic-fog.mjs";
 import {drawTokenHealth} from './token-health.mjs';
+import {slumbers} from './sleepers.mjs';
 import {elevationLabel} from './elevation.mjs';
 import {drawMonsterArtwork} from "./monster-art.mjs";
 import {isSpectralSummon, keyAt, occupies} from "./combat.mjs";
@@ -11,7 +12,7 @@ import {regionAt} from "./encounters.mjs";
 import {hasExplored} from "./fog-memory.mjs";
 import {boardProjection} from './board-views.mjs';
 import {artworkDestination, cellAt, cellBounds, cellCenter, firstLine} from "./map-grid.mjs";
-import {actorCells,tokenSize,tokenRadius,containsCell} from './actor-space.mjs';
+import {actorCells,tokenSize,tokenRadius,figureScale,containsCell} from './actor-space.mjs';
 import {getWallData,visibleDoorSpans} from "./map-walls.mjs";
 import {perfCount} from "./perf.mjs";
 import {pingNames} from "./tactical-overlays.mjs";
@@ -40,7 +41,8 @@ export function tokenAtPoint(map,battle,x,y,visible=null) {
     const [cx,cy]=cellCenter(map,actor);
     const radius=tokenRadius(map,actor);
     if(tokenSize(actor)>1 && containsCell(actor,(x-map.offsetX)/(map.cellWidth ?? map.size),(y-map.offsetY)/(map.cellHeight ?? map.size))) return actor;
-    if(Math.hypot(x-cx,y-cy)<=radius || actor.dead && Math.hypot(x-cx-radius*.72,y-cy-radius*.72)<=map.size*.20) return actor;
+    // A small token is still picked up anywhere a Medium one would be.
+    if(Math.hypot(x-cx,y-cy)<=radius/figureScale(actor) || actor.dead && Math.hypot(x-cx-radius*.72,y-cy-radius*.72)<=map.size*.20) return actor;
   }
   return null;
 }
@@ -434,7 +436,7 @@ function drawToken(c,map,actor,portrait,highlight,scale,hasSummonAnimation) {
     }
     drawMonsterArtwork(c,portrait,x,y,2*radius,{contain:true});
   } else {
-    c.font = "700 " + map.size*.42*tokenSize(actor) + "px system-ui";
+    c.font = "700 " + map.size*.42*tokenSize(actor)*figureScale(actor) + "px system-ui";
     c.fillStyle = actor.dead ? "#c4c9c4" : "#fff9e8";
     c.shadowColor = "#142019";
     c.shadowBlur = 4;
@@ -801,11 +803,12 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.fillText(label,x,y);
   }
 
-  for (const [pair, value] of Object.entries(decal ? {} : battle.terrain)) {
+  // A drawn map's 2.5D floor marks its own ground effects; a generated floor builds them in 3D.
+  for (const [pair, value] of Object.entries(decal && !view.terrain ? {} : battle.terrain)) {
     const [x,y] = pair.split(":").map(Number);
     c.fillStyle = value === "wall" ? "#111713dd"
       : value === "water" ? "#2a6f9ecc"
-      : value === "chasm" ? "#05070bee"
+      : value === "chasm" ? (map.pixel?.theme === "forge" ? "#c2410cee" : "#05070bee")
       : "#be874a8d";
     c.fillRect(...cellBounds(map,{x,y}));
   }
@@ -827,7 +830,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
 
   for (const marker of markers) {
     // Kennel hitch is rope-only — never draw the old rock/crate pip or PNG.
-    if (isKennelTetherMarker(marker)) continue;
+    if (isKennelTetherMarker(marker) || view.sceneryMarkers?.has(marker.id)) continue;
     drawWorldFeature(c, map, marker);
   }
 
@@ -884,7 +887,12 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     if(authored){
       c.save();
       clipLightSight(c,map,fog);
-      for(const light of lightMasks(movingLightBoard(battle,map,tokenPositions),map))drawCarriedLight(c,map,battle,light,{...light,radius:light.dim},fog,light);
+      for(const light of lightMasks(movingLightBoard(battle,map,tokenPositions),map)){
+        // A floor full of torches only pays for the ones on screen.
+        const [x,y]=cellCenter(map,light),reach=light.dim/5*map.size;
+        if(x+reach<left||x-reach>left+width||y+reach<top||y-reach>top+height)continue;
+        drawCarriedLight(c,map,battle,light,{...light,radius:light.dim},fog,light);
+      }
       c.restore();
     }else for (const actor of tokens.filter(occupies)) for (const light of carriedLights(actor)) drawCarriedLight(c,map,battle,actor,light,fog);
   }
@@ -929,9 +937,9 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     drawMovement(c, map, cursor, path, scale, fog, !hoveringFeature);
   }
   if (!hoveredDoor) drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog,scale);
-  if (showDoorHints && !decal && !wallEditor && !showWalls) {
+  if (showDoorHints && !wallEditor && !showWalls) {
     drawVisibleDoorHints(c,map,battle,fog,scale,{left,top,right:left+width,bottom:top+height},
-      {artwork:Boolean(art),picking:doorPicking,hoveredDoor});
+      {artwork:Boolean(art)||decal,picking:doorPicking,hoveredDoor});
   }
   const highlight=actor=>actor.id===selected?'#ffe7a6':actor.id===target?'#ffb6a6':actor.id===hovered?'#fff7dc':'';
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.
@@ -942,8 +950,8 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     const shown=offset?{...actor,x:actor.x+offset.x,y:actor.y+offset.y}:actor;
     drawToken(c,map,shown,tokenImages?.get(actor.id),highlight(actor),scale,hasSummonAnimation);
   }
-  for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
-  for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
+  for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:slumbers(actor)?'Zzz… asleep':elevationLabel(battle,actor)});
+  for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:slumbers(actor)?'Zzz… asleep':elevationLabel(battle,actor)});
   }
   for(const actor of tokens) {
     const label=movementLabels?.get(actor.id);if(!label) continue;

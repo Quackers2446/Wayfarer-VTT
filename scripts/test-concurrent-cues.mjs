@@ -326,6 +326,28 @@ assert.ok(pacedStarts[1]-pacedStarts[0]>=570,'Different monsters get time betwee
 assert.ok(pacedImpacts[0]-pacedStarts[0]>=150,'The first monster winds up before damage appears');
 assert.equal(combatCues.monsterActionsPending,false);
 
+// Each monster walks and then strikes, and the next does not set off until that has played out.
+combatCues.reset();
+const order=[];
+const arrives=new Map(),steps={releaseAll(){},
+  release:id=>{order.push('walk '+id);arrives.set(id,performance.now()+200);},
+  remaining:id=>Math.max(0,(arrives.get(id)??0)-performance.now())};
+const walkView={...viewport,paceMonsters:true,motion:steps,battle:{round:1,actors:[]},layer:new MockElement('div'),feed:new MockElement('div'),
+  onStart:event=>order.push('strike '+event.actor)};
+combatCues.sync('walking-monsters',[],walkView);
+const walked=new Promise(resolve=>{walkView.onSettled=resolve;});
+const strikes=backlog.slice(0,2);
+const turns=strikes.flatMap((strike,index)=>[
+  {id:index*2+1,actor:strike.actor,name:strike.name,side:'hostile',kind:'move',action:'Moved 30 ft',x:strike.x,y:strike.y},
+  {...strike,id:index*2+2}]);
+const begun=performance.now();
+combatCues.sync('walking-monsters',turns,walkView);
+assert.ok(combatCues.monsterActionsPending);
+await walked;
+assert.deepEqual(order,strikes.flatMap(strike=>['walk '+strike.actor,'strike '+strike.actor]));
+assert.ok(performance.now()-begun>=1500,'Walks, strikes and the breath between them take turns');
+assert.equal(combatCues.monsterActionsPending,false);
+
 combatCues.reset();
 const crowdedRolls=backlog.slice(0,4).map(event=>({
   ...event,rolls:[{label:'Attack',total:17,kept:13,breakdown:'13 + 4',dice:[{faces:20,value:13}]}],

@@ -8,6 +8,8 @@ import {activeHandLight} from "./carried-light.mjs";
 import {carriedLights} from "./weapon-effects.mjs";
 import {actorPartyId, isAttackablePc, isCombatFoe, sameParty} from "./parties.mjs";
 import { resolveEncounterSurprise } from "./surprise.mjs";
+import { slumbers } from "./sleepers.mjs";
+import { caughtAt } from "./delve-scenes.mjs";
 import {parleyPassage} from "./adventure-parley-data.mjs";
 
 const roomGrids = new WeakMap();
@@ -61,7 +63,7 @@ function spottedInDark(battle,map,hero,enemy) {
 }
 
 export function noticesEnemy(battle,map,partyMember,enemy) {
-  return hostile(enemy) && !parleyPassage(battle,map,actorPartyId(partyMember),enemy) &&
+  return hostile(enemy) && !slumbers(enemy) && !parleyPassage(battle,map,actorPartyId(partyMember),enemy) &&
     (inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30) ||
       spottedInDark(battle,map,partyMember,enemy));
 }
@@ -125,6 +127,7 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
     });
   }
   startInitiative(battle,random,participants,map);
+  if (map.module === "Delve") caughtAt(battle,map,participants);
   const base = noticed
     ? enemy.name + " spotted " + actor.name + ". Initiative rolled."
     : actor.name + (pvp ? " attacked " : " engaged ") + enemy.name + ". Initiative rolled.";

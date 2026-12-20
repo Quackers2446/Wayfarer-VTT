@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="wayfarer-module-root" content="./">
+  <title>Wayfarer · Live arena (test)</title>
+  <link rel="icon" href="assets/wayfarer.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="game.css">
+  <link rel="stylesheet" href="pixel/pixel.css">
+  <link rel="stylesheet" href="arena.css">
+</head>
+<body class="arena-page">
+  <main id="arena">
+    <p class="arena-loading" role="status">Opening the arena…</p>
+    <section class="arena-startup-error" hidden>
+      <h1>Arena couldn’t open</h1>
+      <p role="alert"></p>
+      <div class="arena-row"><a href="./arena.html">Try again</a><a href="./">Back to Wayfarer</a></div>
+    </section>
+  </main>
+  <script type="module">
+    const loading = document.querySelector('.arena-loading');
+    const recovery = document.querySelector('.arena-startup-error');
+    function showProblem(message) {
+      loading.hidden = true;
+      recovery.hidden = false;
+      recovery.querySelector('[role=alert]').textContent = message;
+    }
+    const watchdog = setTimeout(() => showProblem('The Arena is taking longer than expected to load.'), 8000);
+    const moduleRoot = new URL(document.querySelector('meta[name=wayfarer-module-root]').content, location.href);
+    import(new URL('arena.mjs?v=arena-startup', moduleRoot).href)
+      .then(({openArena}) => openArena())
+      .catch(error => {
+        console.error('Arena startup failed', error);
+        showProblem(error && error.message || 'The Arena files could not be loaded.');
+      })
+      .finally(() => clearTimeout(watchdog));
+  </script>
+</body>
+</html>

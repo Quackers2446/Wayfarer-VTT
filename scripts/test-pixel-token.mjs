@@ -69,11 +69,23 @@ test('weapons come from the hands, or from the attacks of a sheet without a load
   assert.equal(gearFor({side:'party',wildShape:{},attacks:[{name:'Longbow'}]}),null);
 });
 
+test('a held weapon leans, and goes with the body as it bobs',()=>{
+  const body={w:28,h:28,hand:[20,23],belt:[9,22]},[held]=gearLayers({main:'sword'},body,{inHand:true});
+  // The blade is further forward at its tip than at its grip.
+  assert.ok(held.rows[0].indexOf('k')>held.rows.at(-1).indexOf('k'));
+  for(const inHand of [true,false]){
+    const at=bob=>gearLayers({main:'sword'},body,{inHand,bob})[0].y;
+    assert.equal(at(2)-at(0),2);
+    assert.equal(at(-1)-at(0),-1);
+  }
+});
+
 test('long weapons ride on the back and short ones at the belt until a fight',()=>{
   const body={w:32,h:32,hand:[22,23],belt:[11,24]};
   assert.equal(gearLayers({main:'staff'},body)[0].behind,true);
   assert.equal(gearLayers({main:'sword'},body)[0].behind,false);
-  const [held]=gearLayers({main:'staff'},body,{inHand:true});
+  // Stood upright, so the grip dot can be found where the drawing says it is.
+  const [held]=gearLayers({main:'staff'},{...body,rake:0},{inHand:true});
   assert.equal(held.behind,false);
   assert.ok(Math.abs(held.x+GEAR.staff.grip[0]-body.hand[0])<=1);
   for(const shape of Object.keys(GEAR))for(const inHand of [false,true])

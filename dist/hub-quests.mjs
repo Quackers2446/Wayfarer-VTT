@@ -31,6 +31,8 @@ export const YP_THIRD = "/assets/yawning-portal/3rd-floor.webp";
 export const YP_ROOF = YP_ROOF_KEY;
 /** The pavement outside the Portal's front door, where the walk to the Driftwood starts. */
 const PORTAL_STREET = {x: 4, y: 23};
+/** Just inside the Portal's front door, where someone walking over from the Driftwood comes in. */
+export const PORTAL_DOOR = {x: 11, y: 21};
 const TAVERN_REVISION = 1;
 
 /** Keep the roof in the stack so characters saved there can descend. */
@@ -352,6 +354,29 @@ export function ypDefaultMap() {
   return structuredClone(ypHubMaps.find((entry) => entry.key === YP_FIRST) ?? ypHubMaps[0]);
 }
 
+export const TAVERN_ENTRANCES = [
+  {id:"driftwood",name:"Driftwood Tavern",landing:{x:8,y:12}},
+  {id:"yawning-portal",name:"Yawning Portal",landing:{x:8,y:19}},
+];
+
+export function tavernEntrance(id) {
+  const entrance=TAVERN_ENTRANCES.find(entry=>entry.id===id);
+  if (!entrance) return null;
+  const map=id==="driftwood" ? structuredClone(driftwoodMap) : ypDefaultMap();
+  return {...entrance,map};
+}
+
+/** Enter a tavern in the saved hub with a character controlled by this player. */
+export function enterSavedTavern(state, entrance, controller, preferredId) {
+  const {battle,currentMap}=state;
+  const owned=battle.actors.filter(actor=>isPlayerCharacter(actor) && actorIsUp(actor) && occupies(actor) &&
+    battle.controllers?.[actor.id]===controller);
+  const actor=owned.find(entry=>entry.id===preferredId) ?? owned[0];
+  if (!actor) throw new Error("Claim a character in this tavern before choosing an entrance.");
+  if ((actor.sceneKey??currentMap.key)===entrance.map.key) return {state,actorId:actor.id};
+  return {state:travelActorFloor(state,actor,entrance.map,entrance.landing),actorId:actor.id};
+}
+
 export function ypMapByKey(key) {
   const found = ypHubMaps.find((entry) => entry.key === key);
   return found ? structuredClone(found) : null;
@@ -485,9 +510,8 @@ export function expeditionStateForParties(state, plan, adventure = "LMoP") {
     payTavern(payer,plan.fare.copper,"The party’s payer needs enough coin for the winch.");
   }
   next.battle.actors = actors;
-  // An expedition is its own room: HP, slots, resources and rests start fresh instead of
-  // inheriting the tavern's. Items, gold and XP carry over (and stay synced via the character record).
-  for (const actor of actors) freshRoomVitals(actor);
+  // Linked expeditions bring the party's injuries along. Other room-local resources start fresh.
+  for (const actor of actors) freshRoomVitals(actor,{preserveHealth:true});
   delete next.battle.rest;
   for (const field of ["controllers", "sheets"]) {
     next.battle[field] = Object.fromEntries(Object.entries(next.battle[field] ?? {}).filter(([id]) => ids.has(id)));
@@ -949,7 +973,8 @@ export function hubActions(battle, map, actor, { hubSessionId, parties, roster =
       if (nearHubFeature(battle, actor, "delve-board", DELVE_BOARD.x, DELVE_BOARD.y)) actions.push({id: "delve-board", label: "Look at the delve board"});
       if (nearCell(actor, DRIFTWOOD_DOOR.x, DRIFTWOOD_DOOR.y)) actions.push({id: "walk-portal", label: "Walk to the Yawning Portal"});
     }
-    if (actorFloor === YP_FIRST && nearCell(actor, PORTAL_STREET.x, PORTAL_STREET.y, 15)) {
+    if (actorFloor === YP_FIRST && (nearCell(actor, PORTAL_DOOR.x, PORTAL_DOOR.y, 15) ||
+        nearCell(actor, PORTAL_STREET.x, PORTAL_STREET.y, 15))) {
       actions.push({id: "walk-driftwood", label: "Walk to the Driftwood Tavern"});
     }
     for (const table of HUB_TABLES.filter(table => table.floor === actorFloor)) {
@@ -1020,13 +1045,22 @@ function addDiscovery(battle, map, key, name, entries) {
   return entry;
 }
 
+/** The door on this floor that leads to the other tavern, for a marker on the board. */
+export function tavernDoor(map) {
+  if (!isYpHub(map)) return null;
+  if (isDriftwood(map)) return {action:"walk-portal", name:"the door", square:{...DRIFTWOOD_DOOR}, label:"To the Yawning Portal", door:true};
+  if (map.key === YP_FIRST) return {action:"walk-driftwood", name:"the front door", square:{...PORTAL_DOOR}, label:"To the Driftwood Tavern", door:true};
+  return null;
+}
+
 /**
  * Run a hub action. May return { travel: map } or { travelExpedition: map } for the play layer to apply.
  */
 export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPanel=false,parties,roster=battle.actors,online} = {}) {
   const actions = partyPanel ? hubDepartureActions(battle,map,actor,{hubSessionId,partyPanel,parties}) :
     hubActions(battle,map,actor,{hubSessionId,parties,roster,online});
-  if (!actions.some(entry=>entry.id===actionId)) {
+  const crossing = !partyPanel && tavernDoor(map)?.action === actionId && occupies(actor) && actorIsUp(actor);
+  if (!crossing && !actions.some(entry=>entry.id===actionId)) {
     throw new Error(partyPanel ? "Choose a living character in your party before departing." : "Move closer to use that.");
   }
   if (actionId === "descend-undermountain") {
@@ -1058,10 +1092,10 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
     return {status:"Waiting for "+[...waiting.values()].join(", ")+" to confirm the return to Driftwood."};
   }
   if (actionId === "walk-portal") {
-    return {travelActor: ypDefaultMap(), landing: {...PORTAL_STREET}, status: "You walk across the city to the Yawning Portal."};
+    return {travelActor: ypDefaultMap(), landing: {...PORTAL_DOOR}, together: true, status: "You walk across the city to the Yawning Portal."};
   }
   if (actionId === "walk-driftwood") {
-    return {travelActor: structuredClone(driftwoodMap), landing: {...DRIFTWOOD_DOOR}, status: "You walk back to the Driftwood Tavern."};
+    return {travelActor: structuredClone(driftwoodMap), landing: {...DRIFTWOOD_DOOR}, together: true, status: "You walk back to the Driftwood Tavern."};
   }
   // The board opens as a conversation in the play layer.
   if (actionId === "delve-board") return {status: "You look over the delve board."};

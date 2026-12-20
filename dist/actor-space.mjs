@@ -1,8 +1,11 @@
 import {monsterSizes} from './monster-sizes.mjs';
 const codes={tiny:'T',small:'S',medium:'M',large:'L',huge:'H',gargantuan:'G'};
 const widths={L:2,H:3,G:4};
+// Pebbly and Meelit are mousefolk, so Small, including where they joined a room before the game knew that.
+const SMALL_FOLK=/\b(?:pebbly|meelit)\b/i;
 export function creatureSize(actor) {
   let value=actor?.creatureSize ?? actor?.size;
+  if (value==null && actor?.side==='party' && !actor.summoner && SMALL_FOLK.test(actor.name??'')) return 'S';
   if (value==null) {
     const name=actor?.statName ?? (actor?.side!=='party' ? actor?.name?.replace(/\s\d+$/,'') : '');
     value=monsterSizes[String(name).toLowerCase()+'|'+String(actor?.source ?? 'MM').toLowerCase()] ?? 'M';
@@ -14,6 +17,8 @@ export function creatureSize(actor) {
 }
 export const tokenSize=actor=>widths[creatureSize(actor)] ?? 1;
 export const sizeRank=actor=>'TSMLHG'.indexOf(creatureSize(actor));
+/** How big a creature is drawn beside a Medium one; Large and up grow with the squares they fill instead. */
+export const figureScale=actor=>({T:.35,S:.5})[creatureSize(actor)] ?? 1;
 export function actorCells(actor) {
   const cells=[],n=tokenSize(actor);
   for(let dy=0;dy<n;dy++) for(let dx=0;dx<n;dx++) cells.push({x:actor.x+dx,y:actor.y+dy});
@@ -31,4 +36,4 @@ export function spaceDistance(a,b){
   return Math.max(planar,Math.abs(az-bz));
 }
 export const touchesArea=(actor,area)=>actorCells(actor).some(({x,y})=>area.has(x+':'+y));
-export const tokenRadius=(map,actor)=>map.size*(creatureSize(actor)==='T' ? .21 : tokenSize(actor)/2-.08);
+export const tokenRadius=(map,actor)=>map.size*(tokenSize(actor)/2-.08)*figureScale(actor);

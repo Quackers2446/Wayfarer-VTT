@@ -116,7 +116,8 @@ export function createTalkMarkers(onPick) {
         entry.mark = mark;
         entry.el.setAttribute('aria-label', mark.label);
         const markup = `<span class="talk-marker-label">${escape(mark.label)}</span>` +
-          '<span class="talk-marker-bang" aria-hidden="true">!</span><span class="talk-marker-arrow" aria-hidden="true"></span>';
+          `<span class="talk-marker-bang" aria-hidden="true">${mark.door ? '⇄' : '!'}</span><span class="talk-marker-arrow" aria-hidden="true"></span>`;
+        entry.el.classList.toggle('is-door', Boolean(mark.door));
         if (entry.markup !== markup) entry.el.innerHTML = entry.markup = markup;
       }
       place();

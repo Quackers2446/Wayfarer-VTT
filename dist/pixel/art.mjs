@@ -3,12 +3,12 @@ import {classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {TOKEN_POSES,composePixelArt,pixelArtKey} from '../pixel-art.mjs';
 import {PARTY_DRAWINGS} from '../pixel-party.mjs';
-import {SHEET as MONSTERS,COLUMNS,TILE,spriteName} from './monster-tiles.mjs';
+import {SHEET as MONSTERS,ANIMATED_SHEET,ANIMATED_COLUMNS,COLUMNS,TILE,animatedMonsterName,spriteName} from './monster-tiles.mjs';
 
 export const ART=16;
 // Sprites from the party sheet, with where each holds and hangs things.
 // They are drawn side-on, so a held weapon is raked forward to keep it off the face.
-const SHEET={pebbly:{hand:[20,23],belt:[9,22],rake:.8,shield:'spiral'},meelit:{hand:[20,23],belt:[9,22],rake:.8}};
+const SHEET={pebbly:{hand:[20,23],belt:[9,22],rake:.8,shield:'spiral',breath:2.5},meelit:{hand:[20,23],belt:[9,22],rake:.8}};
 const tiles=new Map();
 const picture=url=>new Promise((resolve,reject)=>{
   const next=new Image();
@@ -21,13 +21,19 @@ let loading;
 export const load=()=>loading??=loadTiles().catch(error=>{loading=null;throw error;});
 async function loadTiles(){
   const root=new URL('../assets/pixel/',import.meta.url);
-  const [list,image,party,monsters]=await Promise.all([
+  const [list,image,party,monsters,animated]=await Promise.all([
     fetch(new URL('tiles.txt',root)).then(response=>{if(!response.ok)throw Error('The tileset is missing');return response.text();}),
     picture(new URL('dungeon.png',root)),
     picture(new URL('partysprites.png',root)).catch(()=>null),
     picture(new URL('crawl.png',root)).catch(()=>null),
+    picture(new URL('fantasymonsters.png',root)).catch(()=>null),
   ]);
   if(monsters)MONSTERS.forEach((tile,i)=>tiles.set(spriteName(tile)+'_idle_anim_f0',[i%COLUMNS*TILE,Math.floor(i/COLUMNS)*TILE,TILE,TILE,monsters]));
+  if(animated)ANIMATED_SHEET.forEach((name,index)=>{
+    for(const [row,action] of ['idle','run'].entries())for(let frame=0;frame<ANIMATED_COLUMNS;frame++){
+      tiles.set(animatedMonsterName(name)+'_'+action+'_anim_f'+frame,[frame*TILE,(index*2+row)*TILE,TILE,TILE,animated]);
+    }
+  });
   for(const line of list.split('\n')){
     const [name,...box]=line.trim().split(/\s+/);
     if(box.length===4)tiles.set(name,[...box.map(Number),image]);
@@ -64,6 +70,8 @@ export function registerDrawing(drawing,name){
 export const hasFrame=name=>tiles.has(name);
 /** Whether this sprite was drawn dot by dot, and so has a swing of its own. */
 export const isDrawing=base=>drawnAnchors.has(base+'_hit_anim_f0');
+/** Whether this sprite has more dots to a square than the board does, and needs the finer render. */
+export const isFine=base=>isDrawing(base)||Object.hasOwn(SHEET,base);
 // Where a sprite holds and hangs things; the tileset's own are all shaped alike.
 export function anchorsFor(base,name){
   if(drawnAnchors.has(name))return drawnAnchors.get(name);
@@ -72,7 +80,27 @@ export function anchorsFor(base,name){
   return {hand:[Math.round(w*.78),h-6],belt:[Math.round(w*.25),h-6]};
 }
 export const size=name=>{const [,,w,h]=tiles.get(name);return {w,h};};
-export const availableSprite=base=>tiles.has(base+'_idle_anim_f0');
+// The height of a frame's middle: the mean row of its dots.
+const middles=new Map();
+function middle(name){
+  if(!middles.has(name)){
+    const {w,h}=size(name),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+    const c=canvas.getContext('2d',{willReadFrequently:true});tile(c,name,0,0);
+    const data=c.getImageData(0,0,w,h).data;
+    let sum=0,dots=0;
+    for(let i=3;i<data.length;i+=4)if(data[i]){sum+=Math.floor(i/4/w);dots++;}
+    middles.set(name,dots?sum/dots:0);
+  }
+  return middles.get(name);
+}
+/** How many dots this frame's body has dipped from standing, so what it carries goes with it. */
+export function bob(base,name){
+  const still=base+'_idle_anim_f0';
+  // A player's drawing says where its hand is in every frame already.
+  if(drawnAnchors.has(name)||!tiles.has(still))return 0;
+  return Math.max(-3,Math.min(3,Math.round(middle(name)-middle(still))));
+}
+export const availableSprite=base=>tiles.has(base+'_idle_anim_f0')||tiles.has(frame(base,false,0));
 export function tile(c,name,x,y,{flip=false,crop=null}={}){
   const found=tiles.get(name);if(!found)return;
   let [sx,sy,w,h,sheet]=found;
@@ -84,7 +112,8 @@ export function tile(c,name,x,y,{flip=false,crop=null}={}){
 export function frame(base,running,time){
   for(const stem of [running?base+'_run_anim_f':'',base+'_idle_anim_f',base+'_anim_f'].filter(Boolean)){
     const found=[0,1,2,3,10].map(i=>stem+i).filter(name=>tiles.has(name));
-    if(found.length)return found[Math.floor(time*(running?10:5))%found.length];
+    // An idle that is only a breath is played slower than one with more going on.
+    if(found.length)return found[Math.floor(time*(running?7:SHEET[base]?.breath??5))%found.length];
   }
   return base;
 }

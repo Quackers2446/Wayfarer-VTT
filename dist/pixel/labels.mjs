@@ -7,6 +7,7 @@
 import {tokenHealth} from '../token-health.mjs';
 import {elevationLabel} from '../elevation.mjs';
 import {isSpectralSummon} from '../combat.mjs';
+import {slumbers} from '../sleepers.mjs';
 
 const CELL=64;
 const move=(element,x,y)=>{const next=`translate(${Math.round(x)}px,${Math.round(y)}px)`;if(element.style.transform!==next)element.style.transform=next;};
@@ -17,8 +18,8 @@ export function createLabels(surface,stage){
   const plates=new Map();let chips=[],battle=null;
 
   function plate(id,actor){
-    const health=tokenHealth(actor),up=battle?elevationLabel(battle,actor):'';
-    const stamp=[actor.name,health.label,actor.side,actor.dead,up].join('|');
+    const health=tokenHealth(actor),up=battle?elevationLabel(battle,actor):'',asleep=Boolean(battle&&slumbers(actor));
+    const stamp=[actor.name,health.label,actor.side,actor.dead,up,asleep].join('|');
     let entry=plates.get(id);
     if(!entry){entry={element:add(layer,'div','crypt-plate'),stamp:''};plates.set(id,entry);}
     if(entry.stamp!==stamp){
@@ -32,6 +33,7 @@ export function createLabels(surface,stage){
         bar.style.setProperty('--tone',actor.side==='party'?(health.fraction<=.25?'#a74334':'#43825c'):'#a6373f');
       }
       if(up)add(entry.element,'i','',up);
+      if(asleep)add(entry.element,'i','asleep','Zzz… asleep');
       entry.width=entry.element.offsetWidth;
     }
     return entry;

@@ -2,16 +2,21 @@
 // The 3D code is fetched the first time one opens; if it cannot run, the flat board takes over.
 import {createCamera} from '../map-camera.mjs';
 import {delveResult,delveWon} from '../delve-result.mjs';
+import {authoredFloor,paintedFloor} from './authored-floor.mjs';
+import {tavernPlans} from './tavern-plans.mjs';
+import {mapPlans} from './map-plans.mjs';
 
 let onShow=null,made=null,queue=Promise.resolve();
+const sceneIdentity=(map,floor)=>floor.authored?floor:map.key;
 /** Fetch the renderer and put up this map's floor, one build at a time. */
-function load(map){
+function load(map,floor){
   const task=queue.then(async()=>{
     const [{build},{createBoard},{clearFigures}]=await Promise.all([import('./scene.mjs'),import('./board.mjs'),import('./figures.mjs')]);
-    if(onShow!==map.key){
+    const identity=sceneIdentity(map,floor);
+    if(onShow!==identity){
       onShow=null;clearFigures();
-      await build(map.pixel);
-      onShow=map.key;
+      await build(floor,{delveExit:map.module==='Delve'});
+      onShow=identity;
     }
     return made=createBoard;
   });
@@ -55,18 +60,33 @@ export function warmPixelBoard(){
 }
 
 export function createPixelCamera(frame,controls,map,...rest){
+  return pixelCamera(map.pixel,frame,controls,map,...rest);
+}
+
+export function createAuthoredPixelCamera(frame,controls,map,...rest){
+  return pixelCamera(authoredFloor(map),frame,controls,map,...rest);
+}
+
+/** Whether a map's painting has a plan to stand it up with. */
+const planFor=map=>tavernPlans[map?.key]??mapPlans[map?.key];
+export const hasPaintedPlan=map=>Boolean(planFor(map));
+export function createPaintedPixelCamera(frame,controls,map,...rest){
+  return pixelCamera(paintedFloor(map,planFor(map)),frame,controls,map,...rest);
+}
+
+function pixelCamera(floor,frame,controls,map,...rest){
   const [saved]=rest;
   let real=null,gone=false,shown=null,painter=null;
   const surface=frame.querySelector('#play-grid'),grid=surface.firstElementChild;
   grid.hidden=true;
   frame.classList.add('iso-board','iso-pixel');
   const plain=()=>{frame.classList.remove('iso-board','iso-pixel');grid.hidden=false;};
-  const open=createBoard=>createBoard(map.pixel,map.module==='Delve'?wonBanner(map):undefined)(frame,controls,map,...rest);
+  const open=createBoard=>createBoard(floor,map.module==='Delve'?wonBanner(map):undefined)(frame,controls,map,...rest);
   // Until the floor has been drawn once, this says when it will be.
   let drawn=null;
   // The game rebuilds its screen often; once the floor is up, the board must be back before the next frame.
-  if(made&&onShow===map.key)real=open(made);
-  else drawn=load(map).then(createBoard=>{
+  if(made&&onShow===sceneIdentity(map,floor))real=open(made);
+  else drawn=load(map,floor).then(createBoard=>{
     if(gone)return;
     real=open(createBoard);
   }).catch(error=>{
@@ -74,8 +94,9 @@ export function createPixelCamera(frame,controls,map,...rest){
     if(gone)return;
     plain();
     real=createCamera(frame,controls,map,...rest);
+    if(floor.authored)frame.dispatchEvent(new CustomEvent('wayfarer:pixel-view-failed',{bubbles:true}));
   }).then(()=>{
-    if(!real)return;
+    if(gone||!real)return;
     if(shown)real.scene(...shown);
     if(painter)real.paint(painter);
     // Two frames on, what was just set up is on the screen.

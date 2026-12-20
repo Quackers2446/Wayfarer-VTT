@@ -6,9 +6,9 @@ const room=(id,type,size,text,grid,props)=>({id:'keep-'+id,theme:'keep',type,siz
 export const keepRooms=[
   room('gatehouse','entrance','small','Two torches gutter beside an iron-bound door. The air smells of old wax.',[
     '###D###',
-    '#.....#',
     '#f...f#',
     '#.....#',
+    'D.....D',
     '#.....#',
     '#.....#',
     '###D###',
@@ -32,14 +32,16 @@ export const keepRooms=[
     '#..p...p..#',
     '#####D#####',
   ]),
-  room('guardroom','fight','small','Dice and cold stew on a table. The guards never finished either.',[
-    '###D###',
-    '#m....#',
-    '#..cc.#',
-    'D.....D',
-    '#.cc..#',
-    '#....s#',
-    '###D###',
+  room('guardroom','fight','medium','Dice and cold stew on a table. The guards never finished either.',[
+    '#####D#####',
+    '#m.......m#',
+    '#..cc.....#',
+    '#.........#',
+    'D....s....D',
+    '#.........#',
+    '#.....cc..#',
+    '#m.......s#',
+    '#####D#####',
   ],{c:'table'}),
   room('barracks','fight','medium','Rows of rotting cots. Not everyone in them is asleep.',[
     '#####D#####',
@@ -51,7 +53,7 @@ export const keepRooms=[
     '#.cc.m.cc.#',
     '#.........#',
     '#####D#####',
-  ],{c:'table'}),
+  ],{c:'bunk'}),
   room('cellar','fight','medium','Casks line the dark. Something has been drinking, and not wine.',[
     '####D####',
     '#cc...cc#',
@@ -113,22 +115,22 @@ export const keepRooms=[
   ]),
   room('peddler','merchant','small','A lantern, a rug, and a pack taller than its owner. “Buying or selling?”',[
     '###D###',
-    '#c...c#',
+    '#.....#',
     '#.....#',
     'D..T..D',
     '#.....#',
-    '#c...c#',
+    '#.....#',
     '###D###',
-  ],{c:'barrel'}),
+  ]),
   room('vault','puzzle','medium','Three levers stand before a chest wound shut with iron.',[
     '#####D#####',
     '#.........#',
     '#..L.L.L..#',
     'D.........D',
     '#....C....#',
-    '#c.......c#',
+    '#.........#',
     '#####D#####',
-  ],{c:'barrel'}),
+  ]),
   room('well','fountain','small','Water wells up in a cracked basin, very clear and very quiet.',[
     '###D###',
     '#f...f#',
@@ -161,10 +163,24 @@ export const keepRooms=[
  * Kept to creatures the game already carries.
  */
 export const keepMonsters=[
-  {name:'Skeleton',cr:.25,boss:'The Old Steward'},{name:'Zombie',cr:.25},{name:'Flying Sword',cr:.25},{name:'Shadow',cr:.5},
+  {name:'Skeleton',cr:.25,boss:'The Old Steward',ranged:true},{name:'Zombie',cr:.25},{name:'Flying Sword',cr:.25},{name:'Shadow',cr:.5},
   {name:'Ghoul',cr:1,boss:'The Glutton'},{name:'Animated Armor',cr:1,boss:'The Empty Knight'},
   {name:'Wight',cr:3,boss:'The Warden'},{name:'Mummy',cr:3,boss:'The Chamberlain'},{name:'Vampire Spawn',cr:5,boss:'The Pale Heir'},
 ];
 export const keep={id:'keep',name:"The Count's Keep",rooms:keepRooms,monsters:keepMonsters,
-  // Loose things to smash, scattered along the walls.
-  scatter:['pot','pot','pot','crate','crate','keg']};
+  // What stands against the walls, and in which rooms: each set is there for a reason.
+  sets:{stores:['crate','crate','keg'],larder:['crate','pot','pot'],arms:['rack','rack','crate'],
+    vigil:['candles','pot','candles'],jars:['pot','pot']},
+  dress:{'keep-gatehouse':['arms'],'keep-chapel':['vigil'],'keep-guardroom':['arms','larder'],'keep-barracks':['arms'],
+    'keep-cellar':['stores'],'keep-hall':['larder','stores'],'keep-reliquary':['vigil'],'keep-peddler':['stores'],
+    'keep-vault':['vigil'],'keep-well':['jars']},
+  history:'The keep was raised to hold what its builders dared not destroy. They are gone, and what they buried has moved back into the barracks.',
+  landmark:{kind:'statue',line:'Far off, a blue lantern burns above the stonework: the founder’s statue. Whatever rules here now sits under it.'},
+  // What a band is doing when the party walks in on it, by who is in it.
+  scenes:[
+    {for:['Skeleton','Zombie'],pieces:['stool','dicetable','stool'],line:'The dead sit round a table, still dealing from a deck that rotted long ago.'},
+    {for:['Ghoul','Zombie'],pieces:['bones','bones'],line:'Something is crouched over a meal. It was somebody, once.'},
+    {for:['Animated Armor','Flying Sword','Skeleton'],pieces:['rack','rack'],line:'They are still running the garrison’s drill, long after the garrison.'},
+    {for:['Wight','Mummy','Vampire Spawn','Shadow'],pieces:['candles','coffin','candles'],line:'They are holding vigil over one of their own.'},
+    {for:['Wight','Vampire Spawn','Ghoul','Skeleton'],pieces:['cage','candles'],captive:true,line:'There is someone alive in a cage, and the dead are taking turns at the bars.'},
+  ]};

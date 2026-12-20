@@ -51,6 +51,7 @@ function spellStyle(data,source,effect) {
   const matchesEdition=!rule || !data.edition || data.edition===rule.edition;
   if (rule && !rule.nativeKey && matchesEdition) return ruleSpellStyle(rule);
   const native=matchesEdition && effect;
+  if (native?.objectLight) return spellStyles.utility;
   if (native?.heal || source?.miscTags?.includes("HL") || /^(lesser|greater) restoration$/i.test(data.name)) return spellStyles.healing;
   if (native?.area || native?.cone || catalogAreaRanges.has(source?.range?.type) ||
       source?.areaTags?.some(tag=>catalogAreaTags.has(tag))) return spellStyles.area;
@@ -329,7 +330,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   entries.push({id:'common:investigate',actionId:'investigate',name:'Investigate',mode:'common',tab:'common',timing:'action',instant:false,symbol:'search',description:'Choose a hinted or suspicious feature for a closer look. May require a skill check.'});
   entries.push({id:'common:use-feature',actionId:'use-feature',name:'Use',mode:'common',tab:'common',timing:'action',instant:false,symbol:'hand',description:'Use a revealed mechanism, lever, keyhole, or interactive object. Some uses need a matching item.'});
   for(const zone of battle.spellZones??[])if(zone.custom&&zone.caster===actor.id&&['sphere','movable'].includes(zone.rule.shape)){
-    const spell=entries.find(entry=>entry.mode==='spell'&&entry.data.reference===zone.rule.reference);
+    const spell=entries.find(entry=>entry.mode==='spell'&&supportedSpell(entry.data.reference||entry.data.key,battle.spellRules)?.definition?.reference===zone.rule.reference);
     if(spell){spell.controlZone=zone.id;spell.stats=[...(spell.stats??[]),'Active sphere · control with a bonus action'];}
     else entries.push({id:'zone:'+zone.id,actionId:'control-spell-zone',zoneId:zone.id,name:zone.name+' · Control',mode:'common',tab:'spell',timing:'bonus',instant:false,...ruleSpellStyle(zone.rule),description:'Move up to '+zone.rule.move+' ft or ram a creature. Uses a bonus action, without another spell slot.'});
   }

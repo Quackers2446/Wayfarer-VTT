@@ -1,4 +1,4 @@
-// Items, gold and XP follow a character into every room; HP, slots, resources and rests stay per room.
+// Items, gold and XP follow the account; linked taverns and expeditions also transfer injuries.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {partyActor} from '../dist/encounters.mjs';
@@ -9,7 +9,7 @@ import {expeditionStateForParties} from '../dist/hub-quests.mjs';
 import {applyReturnedTavernSupplies, tavernSupplyFingerprint} from '../dist/tavern-life.mjs';
 import {addGold} from '../dist/coin-purse.mjs';
 import {
-  applyEconomy, applyRoomVitals, economyOf, freshRoomVitals, mergeEconomy, reconcileEconomy, recordEconomy, syncActorEconomy,
+  applyEconomy, applyReturnedTavernHealth, applyRoomVitals, economyOf, freshRoomVitals, mergeEconomy, reconcileEconomy, recordEconomy, recordTavernReturnHealth, syncActorEconomy,
 } from '../dist/character-sync.mjs';
 
 globalThis.fetch = async (path) => new Response(await readFile(new URL('../dist/' + path, import.meta.url)));
@@ -153,7 +153,7 @@ const departure = expeditionStateForParties({battle: tavern, currentMap: {key: '
 const expeditionHero = departure.battle.actors[0];
 assert.equal(departure.battle.rest, undefined, 'the expedition has its own short-rest count');
 assert.equal(tavern.rest.shortUsed, 1, 'the tavern keeps its count');
-assert.equal(expeditionHero.hp, expeditionHero.maxHp, 'an expedition starts at full HP');
+assert.equal(expeditionHero.hp, tavernHero.hp, 'departing carries current HP into the expedition');
 assert.equal(expeditionHero.slots[1].current, expeditionHero.slots[1].maximum);
 assert.equal(tavernHero.slots[1].current, 0, 'departing did not refill the tavern hero');
 assert.deepEqual(expeditionHero.economyBase, tavernHero.economyBase, 'items and gold go with the character');
@@ -172,13 +172,33 @@ assert.equal(tavernHero.hp, tavernHp);
 assert.equal(tavernHero.slots[1].current, 0);
 assert.equal(tavern.rest.shortUsed, 1, 'the tavern still has its own count');
 
+// Return injured, take a long rest, and carry that recovery back into the same adventure.
+expeditionHero.hp = 7;
+const campaignId = plan.id;
+assert.equal(recordTavernReturnHealth(tavernHero, expeditionHero, campaignId, 5), true);
+assert.equal(tavernHero.hp, 7);
+restParty(tavern, true, {advance: false});
+assert.equal(tavernHero.hp, tavernHero.maxHp);
+assert.equal(recordTavernReturnHealth(tavernHero, expeditionHero, campaignId, 6), false);
+assert.equal(recordTavernReturnHealth(tavernHero, {...expeditionHero,hp:3}, campaignId, 5), false);
+assert.equal(tavernHero.hp, tavernHero.maxHp, 'a repeated or stale return does not undo a long rest');
+assert.equal(applyReturnedTavernHealth(expeditionHero, tavernHero, campaignId), true);
+assert.equal(expeditionHero.hp, expeditionHero.maxHp);
+expeditionHero.hp = 7;
+assert.equal(recordTavernReturnHealth(tavernHero, expeditionHero, campaignId, 8), true,
+  'a new expedition visit can end at the same HP as a previous one');
+
+Object.assign(expeditionHero,{hp:0,stable:false,successes:1,failures:2});
+assert.equal(recordTavernReturnHealth(tavernHero, expeditionHero, campaignId, 9), true);
+assert.deepEqual([tavernHero.hp,tavernHero.stable,tavernHero.successes,tavernHero.failures], [0,false,1,2]);
+
 // freshRoomVitals clears temporary effects too.
 const buffed = Object.assign(partyActor(sheet()), {aid: 5, maxHp: 35, hp: 12, conditions: [{name: 'Poisoned'}], failures: 1});
 freshRoomVitals(buffed);
 assert.deepEqual([buffed.maxHp, buffed.hp, buffed.conditions.length, buffed.failures, buffed.aid], [30, 30, 0, 0, undefined]);
 
 // ── tavern supplies ──
-// Items and gold arrive through the record; a tavern treatment never heals a hero in another room.
+// Items and gold arrive through the record. Supplies and returning HP sync independently.
 const hubHero = makeActor({id: 'a', name: 'A', side: 'party', hp: 5, maxHp: 20, items: [{name: 'Torch', quantity: 2}], economyBase: {}});
 const campaignHero = makeActor({id: 'a', name: 'A', side: 'party', hp: 5, maxHp: 20, items: [{name: 'Torch', quantity: 1}], economyBase: {}});
 hubHero.tavernUpdate = 'u1';
@@ -192,4 +212,4 @@ assert.equal(await applyReturnedTavernSupplies(oldCampaign, oldHub, 'c1'), true,
 assert.equal(qty(oldCampaign.items, 'Torch'), 2);
 assert.equal(oldCampaign.hp, 3, 'tavern supplies no longer carry HP into the expedition');
 
-console.log('Character sync: items, gold and XP merge across rooms; HP, slots, resources and rests stay per room.');
+console.log('Character sync: items, gold and XP merge across rooms. Linked tavern trips preserve wounds and long-rest recovery.');

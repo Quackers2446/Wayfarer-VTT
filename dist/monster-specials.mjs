@@ -16,6 +16,11 @@ const clearOf = (actor, targets, feet) => !targets.some(target => distanceFt(act
 function hurtAndClear(battle, actor, targets) {return !actor.concentration && actor.hp < actor.maxHp / 2 && clearOf(actor, targets, 15);}
 
 const MONSTERS = {
+  'azer|mm': {heated: '1d10'},
+  'fire snake|mm': {heated: '1d6'},
+  'magma mephit|mm': {deathBurst: {range: 5, dc: 11, dice: '2d6'}},
+  'magmin|mm': {deathBurst: {range: 10, dc: 11, dice: '2d6'}},
+  'salamander|mm': {heated: '2d6'},
   'darkmantle|mm': {hits: {Crush: {attach: 13}}, actions: [{name: 'Darkness Aura', uses: 1, self: true, aura: 15,
     // Its own eyes are no loss to it; it keeps the dark off its friends.
     when: (battle, actor, targets) => !actor.concentration && !clingingTo(battle, actor) && targets.some(target => distanceFt(actor, target) <= 30) &&
@@ -143,6 +148,30 @@ function sapStrength(battle, target, amount) {
   Object.assign(entry, {sap, penalty, mods: {saveBonus: {str: -penalty}}});
 }
 
+// ── Fire that answers back ──
+/** Laying a blade or a fist on something this hot burns whoever does it. */
+export function heatedBody(battle, attacker, target, weapon, {map, random}) {
+  const dice = known(target)?.heated;
+  if (!dice || weapon.normalRange || distanceFt(attacker, target) > 5) return;
+  const roll = rollDice(dice, {random, label: target.name + ' · heated body'});
+  log(battle, attacker.name + ' is burned by the heat of ' + target.name + '.');
+  recordDamage(battle, attacker, roll.total, 'fire', roll.breakdown, false, random, target, {map});
+}
+
+/** Some things go up in flames when they die, and take whoever is beside them with them. */
+export function deathBurst(battle, actor, {map, random}) {
+  const burst = known(actor)?.deathBurst;
+  if (!burst || actor.x == null) return;
+  log(battle, actor.name + ' bursts into a spray of fire!');
+  for (const other of battle.actors.filter(other => other !== actor && !other.dead && occupies(other) && other.sceneKey === actor.sceneKey &&
+    distanceFt(actor, other) <= burst.range)) {
+    const roll = rollDice(burst.dice, {random, label: actor.name + ' · death burst'});
+    const save = savingThrow(other, 'dex', {battle, dc: burst.dc, map, random});
+    log(battle, other.name + ' DEX save ' + save.total + ' vs DC ' + burst.dc + (save.saved ? ', succeeds.' : ', fails.'));
+    recordDamage(battle, other, save.saved ? Math.floor(roll.total / 2) : roll.total, 'fire', roll.breakdown, false, random, actor, {map});
+  }
+}
+
 // ── On a hit ──
 export function monsterHit(battle, attacker, target, weapon, {critical, dealt, advantage, map, random}) {
   const hit = weapon.onHit;
@@ -175,7 +204,7 @@ export function monsterHit(battle, attacker, target, weapon, {critical, dealt, a
       attacker.name + ' clings to ' + target.name + (engulfs ? '’s head, blinding them' : '') + '. Break free (Strength DC ' + hit.attach + ').');
   }
   if (!hit.save || hit.spares?.(target)) return;
-  const save = savingThrow(target, hit.save, {battle, dc: hit.dc, map, random});
+  const save = savingThrow(target, hit.save, {battle, dc: hit.dc, map, random, frighten: hit.condition === 'Frightened'});
   log(battle, target.name + ' ' + hit.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + hit.dc + (save.saved ? ', succeeds.' : ', fails.'));
   if (save.saved) return;
   if (hit.drain) lifeDrain(battle, target, dealt);
@@ -231,7 +260,7 @@ export function monsterAuras(battle, actor, map, random) {
       if (aura.name === 'Gibbering' && condition(actor, 'Deafened')) continue;
       if (aura.grounded && actor.flySpeed) continue;
       if ((actor.inured?.[aura.name] ?? -1) > (battle.elapsed ?? 0)) continue;
-      const save = savingThrow(actor, aura.save, {battle, dc: aura.dc, map, random});
+      const save = savingThrow(actor, aura.save, {battle, dc: aura.dc, map, random, frighten: aura.condition === 'Frightened'});
       log(battle, source.name + '’s ' + aura.name + ': ' + actor.name + ' ' + aura.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + aura.dc +
         (save.saved ? ', succeeds.' : ', fails.'));
       if (save.saved) {
@@ -414,7 +443,7 @@ function resolveAction(battle, actor, target, action, map, random) {
     if (hit) addCondition(battle, target, action.condition, 3600, {source: actor.id, escape: action.escape});
     return;
   }
-  const save = savingThrow(target, action.save, {battle, dc: action.dc, map, random});
+  const save = savingThrow(target, action.save, {battle, dc: action.dc, map, random, frighten: action.condition === 'Frightened' || Boolean(action.glare)});
   log(battle, target.name + ' ' + action.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + action.dc + (save.saved ? ', succeeds.' : ', fails.'));
   if (action.glare) {
     if (save.saved) {(target.inured ??= {})[action.name] = (battle.elapsed ?? 0) + 86400; return;}
