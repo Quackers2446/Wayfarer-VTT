@@ -313,6 +313,20 @@ const afterBacklog = backlogLayer.children.filter(c => c.className.includes('com
 assert.ok(afterBacklog.length >= 2, 'Backlog starts revealing overlapping cues without waiting for each FX to finish');
 
 combatCues.reset();
+const pacedStarts=[],pacedImpacts=[];
+const pacedView={...viewport,paceMonsters:true,layer:new MockElement('div'),feed:new MockElement('div'),
+  onStart:()=>pacedStarts.push(performance.now()),onReveal:()=>pacedImpacts.push(performance.now())};
+combatCues.sync('paced-monsters',[],pacedView);
+const pacedSettled=new Promise(resolve=>{pacedView.onSettled=resolve;});
+combatCues.sync('paced-monsters',backlog.slice(0,2),pacedView);
+assert.ok(combatCues.monsterActionsPending);
+await pacedSettled;
+assert.equal(pacedStarts.length,2);
+assert.ok(pacedStarts[1]-pacedStarts[0]>=570,'Different monsters get time between actions');
+assert.ok(pacedImpacts[0]-pacedStarts[0]>=150,'The first monster winds up before damage appears');
+assert.equal(combatCues.monsterActionsPending,false);
+
+combatCues.reset();
 const crowdedRolls=backlog.slice(0,4).map(event=>({
   ...event,rolls:[{label:'Attack',total:17,kept:13,breakdown:'13 + 4',dice:[{faces:20,value:13}]}],
 }));

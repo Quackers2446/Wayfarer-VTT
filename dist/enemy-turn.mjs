@@ -1,14 +1,19 @@
+import {castBestSpell} from './monster-actions.mjs';
+import {regeneratingDown} from './monster-traits.mjs';
 import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {isKennelWolf} from './kennel-wolves.mjs';
 import {useClassAction} from "./class-actions.mjs";
 import {
   actorIsUp, approachPath, canStand, charmedBy, currentActor, diceTerms, distanceFt, endInitiative, endTurn, incapacitated, isSpectralSummon, lineClear,
-  log, moveLeft, moveToken, needsDeathSave, occupies, opportunity, resolveOpportunity, rollStrike, sharedTurnGroup, speedOf, turnAction,
+  log, moveLeft, moveToken, needsDeathSave, occupies, opportunity, resolveOpportunity, rollStrike, sharedTurnGroup, speedOf, swingsOf, turnAction,
 } from "./combat.mjs";
+import {modsOf} from './conditions.mjs';
 import {companionInitiativeOwner,ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
 import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
 import {overlaps} from './actor-space.mjs';
+import {canStrike,clingingTo,monsterAction} from './monster-specials.mjs';
+import {crowding,freeWalk,noteTarget,noticed,rankTargets,roundStamp,tryLeap,tryShove} from './enemy-tactics.mjs';
 import {
   AI_ROLES, checkMorale, chooseEnemyTile, classifyEnemyRole, fleeTowardExit, offerEnemyHelp,
   pendingHazardTelegraphs, resolveHazardTelegraphs, rollEnemyRecharges, useRechargeAbility,
@@ -50,12 +55,17 @@ export function enemyTurnPending(battle) {
   return actor?.side === "hostile" || autoSkipPartyTurn(battle,actor);
 }
 
+const healthOf = token => (token.hp ?? 0) + (token.tempHp ?? 0);
+// A Multiattack strike names its weapon, or the few it may be made with.
+const allows = (entry, weapon) => (entry.names ?? [entry.name]).includes(weapon.name.replace(/ \(thrown\)$/i,""));
+
 function attackTarget(battle, map, actor, targets, weapons, normalRangeOnly = false) {
   for (const target of targets) {
     const distance = distanceFt(actor,target);
     const weapon = weapons.find(weapon => {
       const range = normalRangeOnly ? weaponRange(weapon) : attackRange(weapon);
-      return distance <= range;
+      // Approach checks pass a square rather than the creature itself; holds only matter once standing there.
+      return distance <= range && canStrike(battle,battle.actors.find(entry => entry.id === actor.id) ?? actor,target,weapon);
     });
     if (weapon && lineClear(battle,actor,target,map)) return {target,weapon};
   }
@@ -141,28 +151,19 @@ function enemyTurn(battle, map, actor, heroes, random) {
   const rangedOnly = actor.ambushRole === "ranged" || role === AI_ROLES.artillery
     ? weapons.filter((weapon) => weapon.normalRange)
     : weapons;
-  const available=heroes.filter(target=>canAct(target) && !target.untargetable && !isSpectralSummon(target) && !charmedBy(actor,target));
+  const available=heroes.filter(target=>canAct(target) && !target.untargetable && !isSpectralSummon(target) && !charmedBy(actor,target) && !modsOf(target).banished && noticed(target));
   const provoker=isKennelWolf(actor) && actor.side==="hostile" && available.find(target=>target.id===battle.kennelAggro);
-  const stamp = (battle.combatId ?? '') + ':' + battle.round;
-  const focus = actor.enemyTarget?.stamp === stamp ? actor.enemyTarget.id : null;
-  const pressure = new Map();
-  // Count each attacker once, even when it made several swings.
-  for (const ally of battle.actors) {
-    if (ally !== actor && ally.side === actor.side && ally.enemyTarget?.stamp === stamp) {
-      const id = ally.enemyTarget.id;
-      pressure.set(id,(pressure.get(id) ?? 0) + 1);
-    }
+  const focus = actor.enemyTarget?.stamp === roundStamp(battle) ? actor.enemyTarget.id : null;
+  const attackerCount = crowding(battle,actor);
+  // Something clinging to a creature goes nowhere and attacks nothing else.
+  const clung=clingingTo(battle,actor);
+  const targets=clung && actorIsUp(clung) ? [clung] : provoker ? [provoker] : rankTargets(battle,actor,available,{focus,attackerCount});
+  if (!battle.action && actor.conditions?.some(effect=>effect.phantasm || effect.extinguish || effect.strikeTick && effect.escape || effect.escape?.urgent)) {
+    turnAction(battle,actor,"escape",random);
+    return;
   }
-  const attackerCount = target => pressure.get(target.id) ?? 0;
-  const threat = target => {
-    const ratio = target.hp / Math.max(1, target.maxHp ?? target.hp);
-    return (1 - ratio) * 8 + (target.concentration ? 5 : 0) - distanceFt(actor,target) * 0.05;
-  };
-  const targets=provoker ? [provoker] : available.sort((a,b)=>{
-    return Number(b.id === focus) - Number(a.id === focus) || attackerCount(a) - attackerCount(b) ||
-      threat(b) - threat(a) || distanceFt(actor,a) - distanceFt(actor,b);
-  });
-  if (!battle.action && actor.conditions?.some(effect=>effect.phantasm || effect.extinguish || effect.strikeTick && effect.escape)) {
+  // A grappled creature that can't reach anyone spends its action breaking free.
+  if (!battle.action && actor.conditions?.some(effect=>effect.grappler) && !attackTarget(battle,map,actor,targets,weapons)) {
     turnAction(battle,actor,"escape",random);
     return;
   }
@@ -176,7 +177,15 @@ function enemyTurn(battle, map, actor, heroes, random) {
     if (offerEnemyHelp(battle, actor, allies)) return;
   }
 
+  if (monsterAction(battle, map, actor, targets, random)) return;
   if (useRechargeAbility(battle, map, actor, targets, random)) return;
+  if (!battle.action && actor.side === 'hostile' && castBestSpell(battle, map, actor, random)) return;
+  // A caster with nothing in reach closes to spell range rather than charging in.
+  if (!battle.action && actor.spells?.length && actor.side === 'hostile' && !attackTarget(battle,map,actor,targets,weapons)) {
+    roleApproach(battle,map,actor,targets,[{name:'spell',normalRange:60,longRange:60,bonus:0,damage:'1d4'}],role);
+    if (battle.movement) return;
+    if (!battle.action && castBestSpell(battle, map, actor, random)) return;
+  }
 
   if (role === AI_ROLES.artillery && actor.concentration && actor.hp < (actor.maxHp ?? actor.hp) * 0.5 &&
       !attackTarget(battle, map, actor, targets, rangedOnly.length ? rangedOnly : weapons, true)) {
@@ -196,34 +205,70 @@ function enemyTurn(battle, map, actor, heroes, random) {
 
   const strikeWeapons = (actor.ambushRole === "ranged" || role === AI_ROLES.artillery) && rangedOnly.length
     ? rangedOnly : weapons;
-  if (!battle.action && !attackTarget(battle, map, actor, targets, strikeWeapons, true)) {
-    const fewestAttackers = Math.min(...targets.map(attackerCount));
-    const preferred = targets.filter(target => attackerCount(target) === fewestAttackers);
-    const preferredTargets = preferred.length < targets.length ? new Set(preferred) : undefined;
-    if (actor.ambushRole || actor.aiLegacyApproach) approach(battle, map, actor, targets, strikeWeapons, preferredTargets);
-    else roleApproach(battle, map, actor, targets, strikeWeapons, role, {preferredTargets});
+  const fewestAttackers = Math.min(...targets.map(attackerCount));
+  const preferred = targets.filter(target => attackerCount(target) === fewestAttackers);
+  const preferredTargets = preferred.length < targets.length ? new Set(preferred) : undefined;
+  // Everyone in reach is already taken: walk over to someone who is not, if nothing gets a free swing for it.
+  if (preferredTargets && !battle.action && !battle.attacksMade && focus == null &&
+      !attackTarget(battle, map, actor, preferred, strikeWeapons, true)) {
+    const step = freeWalk(battle,map,actor,cell => Boolean(attackTarget(battle,map,cell,preferred,strikeWeapons,true)));
+    if (step) {
+      moveToken(battle,actor,step.x,step.y,map);
+      if (battle.movement) return;
+    }
+  }
+  // Vanishing or swelling up spends the action but not the walk.
+  if ((!battle.action || battle.action === 'special') && !attackTarget(battle, map, actor, targets, strikeWeapons, true)) {
+    const canAttackFrom = cell => Boolean(attackTarget(battle,map,cell,targets,strikeWeapons,true));
+    const walkCanAttack = () => Boolean(approachPath(battle,actor,map,canAttackFrom,{budget:moveLeft(battle,actor)}));
+    if (!tryLeap(battle,map,actor,canAttackFrom,walkCanAttack)) {
+      // With nothing to swing this turn, close in properly rather than holding a long shot.
+      if (actor.ambushRole || actor.aiLegacyApproach || battle.action === 'special') approach(battle, map, actor, targets, strikeWeapons, preferredTargets);
+      else roleApproach(battle, map, actor, targets, strikeWeapons, role, {preferredTargets});
+    }
     if (battle.movement) return;
   }
 
-  while (canAct(actor) && (!battle.action || battle.action === "attack") && battle.attacksMade < actor.swings) {
+  while (canAct(actor) && (!battle.action || battle.action === "attack") && battle.attacksMade < swingsOf(actor)) {
     // Imported multiattack can restrict the weapons used for each strike.
     const routine = actor.multiattack?.[battle.attacksMade];
     const standingTargets = targets.filter(canAct);
-    const findAttack = weapons => attackTarget(battle,map,actor,standingTargets,weapons,true) ??
-      attackTarget(battle,map,actor,standingTargets,weapons);
-    const attack = findAttack(routine ? strikeWeapons.filter(({name}) => name === routine.name) : strikeWeapons) ??
-      (!battle.action && routine ? findAttack(strikeWeapons) : null);
+    if (tryShove(battle,map,actor,standingTargets,random)) continue;
+    let pool = standingTargets;
+    if (routine?.ifHit) {
+      // A follow-up only goes at the creature the last strike actually hurt.
+      const mark = actor.followUp;
+      pool = standingTargets.filter(target => mark?.round === battle.round && mark.target === target.id && healthOf(target) < mark.health);
+      if (!pool.length) break;
+    }
+    const findAttack = weapons => attackTarget(battle,map,actor,pool,weapons,true) ??
+      attackTarget(battle,map,actor,pool,weapons);
+    const weaponsFor = entry => strikeWeapons.filter(weapon => allows(entry,weapon));
+    // Someone in your face makes shooting awkward: draw the blade instead.
+    const mine = routine ? weapons.filter(weapon => allows(routine,weapon)) : weapons;
+    const inReach = attackTarget(battle,map,actor,pool.filter(target=>distanceFt(actor,target)<=5),
+      mine.filter(weapon=>!weapon.normalRange));
+    let attack = inReach || findAttack(routine ? weaponsFor(routine) : strikeWeapons) || (routine ? findAttack(mine) : null);
+    if (!attack && routine) {
+      // A bite that cannot reach is forfeited; the tentacles after it still swing.
+      if (actor.multiattack.slice(battle.attacksMade+1).some(entry => !entry.ifHit && findAttack(weaponsFor(entry)))) {
+        battle.attacksMade++;
+        continue;
+      }
+      if (!battle.action) attack = findAttack(strikeWeapons);
+    }
     if (!attack) break;
     const {weapon,target} = attack;
-    rollStrike(battle,actor,target,weapon,{map,mode:routine?.name === weapon.name && routine.disadvantage ? "disadvantage" : ""},random);
-    actor.enemyTarget = {stamp,id:target.id};
+    if (actor.multiattack?.[battle.attacksMade+1]?.ifHit) actor.followUp = {target:target.id, health:healthOf(target), round:battle.round};
+    rollStrike(battle,actor,target,weapon,{map,mode:routine?.disadvantage && allows(routine,weapon) ? "disadvantage" : ""},random);
+    noteTarget(battle,actor,target);
     // Keep multiattack focused while the current target stays in reach.
     if (target !== targets[0]) {
       targets.splice(targets.indexOf(target),1);
       targets.unshift(target);
     }
     if(battle.classReaction) return;
-    if (routine && routine.name !== weapon.name) break;
+    if (routine && !allows(routine,weapon)) break;
   }
 
   // Skirmishers with Nimble Escape peel back behind cover after striking.
@@ -276,7 +321,7 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       continue;
     }
     if (!battle.actors.some((actor) => actor.side === "hostile" && !actor.escaped && !actor.surrendered &&
-        battle.order.includes(actor.id) && canAct(actor))) break;
+        battle.order.includes(actor.id) && (canAct(actor) || regeneratingDown(actor)))) break;
     if (companionInitiativeOwner(actor)) {
       if (actor.loreholdOwner) runLoreholdCompanionTurn(battle,map,actor,random);
       else runHomunculusTurn(battle,map,actor,random);

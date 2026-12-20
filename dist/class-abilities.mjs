@@ -20,6 +20,8 @@ import {activeInfusions,applyInfusion,brewElixir,chooseRestElixir,drinkElixir,en
 import {efaElixirs,efaLevel,elixirs,hasArtificerFeature,infusionLimit,infusionResistanceTypes,knownInfusions,suppliesHeld} from './artificer-rules.mjs';
 import {efaActions,efaActionVisible,efaFields,efaReason,useEfaAction} from './efa-artificer.mjs';
 import {inventoryKey,itemIdentity} from './magic-inventory.mjs';
+import {abjureExtraplanar,callWildCompanion,divineSense,momentaryStasis,ownedSpirit,placeSpirit,spiritChoices,watchersWill} from './subclass-play.mjs';
+import {summonForms} from './summons.mjs';
 import {applyWildShape,eligibleWildShapes} from "./wild-shape.mjs";
 import {bindLoreholdCompanion,hasLoreholdStrike,historyBenefits,loreholdCompanion,loreholdSpirits,
   orderLoreholdCompanion,restoreLoreholdCompanion,useHistoryWhims} from './lorehold-play.mjs';
@@ -38,6 +40,7 @@ export const abilityDefinitions = [
   {id:"elemental-wild-shape",name:"Elemental Wild Shape",feature:"Elemental Wild Shape",timing:"bonus",resource:"wildShape",cost:2,fields:"wild-shape",outOfCombat:true},
   {id:"beast-multiattack",name:"Multiattack",feature:"Wild Shape",timing:"action"},
   {id:"end-wild-shape",name:"Revert to normal form",feature:"Wild Shape",timing:"bonus",outOfCombat:true},
+  {id:'wild-companion',name:'Wild Companion',feature:'Wild Companion',timing:'action',resource:'wildShape',cost:1,fields:'familiar-form',point:true,outOfCombat:true},
   {id:"wild-shape-heal",name:"Heal Wild Shape",feature:"Combat Wild Shape",timing:"bonus",fields:"slot-rank",outOfCombat:true},
   {id:"homunculus-create",name:"Infuse Homunculus Servant",feature:"Homunculus Servant",timing:"free",fields:"homunculus-gem",outOfCombat:true},
   {id:"homunculus-order",name:"Command Homunculus",feature:"Homunculus Servant",timing:"bonus",target:"enemy",fields:"homunculus-order"},
@@ -61,7 +64,14 @@ export const abilityDefinitions = [
   {id:"lorehold-strike",name:"Lessons of the Past · Weapon strike",feature:"Lessons of the Past",timing:"free",target:"enemy",fields:"lorehold-weapon"},
   {id:"lorehold-history",name:"History’s Whims",feature:"History’s Whims",timing:"bonus",fields:"lorehold-history"},
   {id:"lorehold-history-renew",name:"History’s Whims · Choose next benefit",feature:"History’s Whims",timing:"free",fields:"lorehold-history"},
+  {id:'divine-sense',name:'Divine Sense',feature:'Divine Sense',timing:'action',resource:'divineSense',cost:1,outOfCombat:true},
   {id:"turn-undead",name:"Channel Divinity · Turn Undead",feature:"Channel Divinity: Turn Undead",timing:"action",resource:"channelDivinity",cost:1},
+  {id:'watchers-will',name:"Watcher's Will",feature:"Watcher's Will",timing:'action',resource:'channelDivinity',cost:1,area:30,outOfCombat:true},
+  {id:'abjure-extraplanar',name:'Abjure the Extraplanar',feature:'Abjure the Extraplanar',timing:'action',resource:'channelDivinity',cost:1},
+  {id:'chronal-shift',name:'Arm Chronal Shift',feature:'Chronal Shift',timing:'free',outOfCombat:true},
+  {id:'momentary-stasis',name:'Momentary Stasis',feature:'Momentary Stasis',timing:'action',resource:'momentaryStasis',cost:1,target:'creature'},
+  {id:'spirit-totem',name:'Spirit Totem',feature:'Spirit Totem',timing:'bonus',resource:'spiritTotem',cost:1,point:true,fields:'spirit-totem',outOfCombat:true},
+  {id:'move-spirit-totem',name:'Move Spirit Totem',feature:'Spirit Totem',timing:'bonus',point:true,outOfCombat:true},
   ...efaActions,
 ];
 export const abilityIds = new Set(abilityDefinitions.map(({id}) => id));
@@ -134,6 +144,8 @@ function undeadNearby(battle,actor,map) {
 export function abilityReason(actor,battle,definition,map) {
   if (definition.fields==='efa') return efaReason(battle,actor,definition.id,map);
   switch (definition.id) {
+    case 'chronal-shift': return actor.chronalShiftArmed || pool(actor,'chronalShift')?.current ? '' : 'No uses remain until a long rest.';
+    case 'move-spirit-totem': return ownedSpirit(battle,actor) ? '' : 'Summon a Spirit Totem first.';
     case 'artificer-infuse':
     case 'artificer-uninfuse': {
       if (battle.round || !actor.artificerWorkshop) return 'Finish a long rest before changing infusions.';
@@ -232,6 +244,8 @@ function infusionChoices(battle,actor) {
 
 export function abilityFields(actor,battle,definition,map) {
   switch (definition.fields) {
+    case 'spirit-totem': return [selectAbility('ability-spirit','Spirit',namedOptions(spiritChoices))];
+    case 'familiar-form': return [selectAbility('ability-form','Familiar form',namedOptions(summonForms('familiar')))];
     case 'efa': return efaFields(battle,actor,definition.id,map);
     case 'efa-rest-elixir': return [selectAbility('ability-item','Elixir',namedOptions(efaElixirs))];
     case 'infusion': return [selectAbility('ability-item','Infusion and item',infusionChoices(battle,actor)),
@@ -294,6 +308,8 @@ export function abilityFields(actor,battle,definition,map) {
 /** Read the submitted values of `abilityFields` back into the options `useClassAction` expects. */
 export function readAbilityOptions(definition,read) {
   switch (definition?.fields) {
+    case 'spirit-totem': return {spirit:read('ability-spirit')};
+    case 'familiar-form': return {form:read('ability-form')};
     case 'efa': return {item:read('efa-item'),plan:read('efa-plan'),rank:read('efa-rank'),square:read('efa-square'),attune:read('efa-attune')};
     case 'efa-rest-elixir': return {elixir:read('ability-item')};
     case 'infusion': return {infusion:read('ability-item'),element:read('ability-element')};
@@ -380,7 +396,7 @@ function divineSmite(battle,actor,options,random) {
   const dice = smiteDice(choice.rank,target);
   const roll = rollDice(dice+"d8",{doubleDice:window.critical,random,label:"Divine Smite"});
   delete actor.smiteWindow;
-  recordDamage(battle,target,roll.total,"radiant","Divine Smite "+roll.breakdown,window.critical,random,actor,{magical:true,spell:true});
+  recordDamage(battle,target,roll.total,"radiant","Divine Smite "+roll.breakdown,window.critical,random,actor,{magical:true,spell:true,sameHit:true});
   log(battle,actor.name+" smites "+target.name+" with a level "+choice.rank+" slot"+(window.critical ? " on a critical hit" : "")+".");
 }
 
@@ -493,6 +509,21 @@ export function resolveAbility(battle,actor,definition,options,random) {
     return true;
   }
   switch (definition.id) {
+    case 'divine-sense': divineSense(battle,actor,options.map); spend(pool(actor,'divineSense'),1); consume(); break;
+    case 'watchers-will': watchersWill(battle,actor,options.targets,options.map); spend(pool(actor,'channelDivinity'),1); consume(); break;
+    case 'abjure-extraplanar': abjureExtraplanar(battle,actor,options.map,random); spend(pool(actor,'channelDivinity'),1); consume(); break;
+    case 'chronal-shift':
+      actor.chronalShiftArmed=!actor.chronalShiftArmed;
+      log(battle,actor.name+(actor.chronalShiftArmed ? ' readies Chronal Shift for a failed ally roll or a successful enemy roll.' : ' disarms Chronal Shift.'));
+      break;
+    case 'momentary-stasis':
+      momentaryStasis(battle,actor,options.target,options.map,random); spend(pool(actor,'momentaryStasis'),1); consume();
+      break;
+    case 'spirit-totem':
+      placeSpirit(battle,actor,options.spirit,options.square,options.map); spend(pool(actor,'spiritTotem'),1); consume();
+      break;
+    case 'wild-companion': callWildCompanion(battle,actor,options,random); spend(pool(actor,'wildShape'),1); consume(); break;
+    case 'move-spirit-totem': placeSpirit(battle,actor,null,options.square,options.map,true); consume(); break;
     case 'artificer-infuse': {
       const [name,key]=JSON.parse(options.infusion || '[]');
       applyInfusion(battle,actor,name,key,options.element);

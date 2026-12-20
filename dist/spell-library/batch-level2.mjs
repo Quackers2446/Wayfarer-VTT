@@ -1,8 +1,16 @@
 // Level 2 combat spells (PHB + TCE). Scorching Ray, Moonbeam, Spike Growth, Spiritual Weapon, Web are exemplars.
 // Misty Step, Aid, Darkness, Mirror Image, Dragon's Breath live in batch-gaps.mjs.
-import {spell, summon, dmg, damage, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
+import {spell, summon, dmg, damage, healing, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('See Invisibility',2,{shape:'self',range:0,duration:3600,effects:[status({name:'See Invisibility',seeInvisible:true})]}),
+  spell('Prayer of Healing',2,{range:30,sight:true,castSeconds:600,targets:{base:6,side:'ally'},
+    effects:[healing(dmg('2d8','radiant',{upcast:'1d8',addAbility:true}),{excludeTypes:['undead','construct']})]}),
+  spell('Gust of Wind',2,{range:0,shape:'line',length:60,width:10,concentration:true,duration:60,persistent:true,zoneName:'Gust of Wind',
+    notes:'Creatures that start their turn in the line are pushed. Recast or adjudicate to turn it.',
+    effects:[{kind:'effect',trigger:'start',area:'footprint',save:'str',onSave:'none',push:{mode:'away',distance:15}}]}),
+  spell('Vortex Warp',2,{source:'SCC',shape:'point',range:90,sight:true,
+    effects:[{kind:'teleport',trigger:'cast',area:'footprint',save:'con',teleport:{who:'target',sight:true}}]}),
   spell('Summon Beast',2,{source:'TCE',shape:'point',range:90,sight:true,concentration:true,duration:3600,effects:[summon(
     {name:'Bestial Spirit',hp:30,hpPerSlot:5,ac:13,speed:30,size:'S',creatureType:'beast',profile:'bestial-spirit',
       attacks:[{name:'Maul',bonus:'spell',damage:'1d8+6',upcast:'1',type:'piercing'}]})]}),

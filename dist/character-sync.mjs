@@ -17,7 +17,7 @@ import {cleanLoadout,equipmentSlots} from "./loadout-state.mjs";
 /** Fields every room actor keeps in lockstep with the character record. */
 export const economyFields = Object.freeze(["items", "currency", "xp", "loadout"]);
 /** Fields that stay with the room, however the character is edited elsewhere. */
-export const roomVitalFields = Object.freeze(["hp", "tempHp", "slots", "resources", "conditions", "successes", "failures", "stable"]);
+export const roomVitalFields = Object.freeze(["hp", "tempHp", "slots", "resources", "conditions", "successes", "failures", "stable", "hitDiceSpent"]);
 
 const number = value => Number.isFinite(Number(value)) ? Number(value) : 0;
 const itemKey = inventoryKey;

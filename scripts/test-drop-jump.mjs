@@ -49,7 +49,7 @@ const battle = {
   actors: [{
     id: "hero", name: "Hero", side: "party", x: 2, y: 3,
     hp: 40, maxHp: 40, tempHp: 0, speed: 30, size: "M",
-    ability: { str: 14, dex: 12, con: 12, int: 10, wis: 10, cha: 10 },
+    ability: { str: 2, dex: 1, con: 12, int: 10, wis: 10, cha: 10 },
     attacks: [], conditions: [], resist: [], immune: [], vulnerable: [],
     altitudeFt: 0,
     absoluteAltitudeFt: 25,
@@ -77,7 +77,7 @@ assert.ok(!crossesMapWall(map, { x: 2, y: 3 }, { x: 3, y: 3 }, battle, { jump: t
 assert.equal(dropEdgesBetween(battle.wallData, { x: 2, y: 3 }, { x: 3, y: 3 }).length, 1);
 assert.equal(jumpFallHeight(map, { x: 2, y: 3 }, [{ x: 3, y: 3 }], battle), 30);
 assert.equal(jumpLandAltitude(map, { x: 2, y: 3 }, [{ x: 3, y: 3 }], battle), 0);
-assert.equal(jumpReachFt(actor), 10);
+assert.equal(jumpReachFt(actor), 25);
 
 const route = previewMovement(battle, actor, 4, 3, map, { jump: true });
 assert.ok(route, "jump path reaches past the ledge");

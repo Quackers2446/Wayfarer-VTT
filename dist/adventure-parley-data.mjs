@@ -20,6 +20,7 @@ export const parleyGraphs={
     module:'WDMM',mapId:'wdmm-dungeon-level',npc:'Uktarl Krannoc',first:'demand',
     guardOrigins:['049','04c','04f','05d','wdmm-north-passage'],
     breachFlag:'wdmm_undertakers_toll_broken',
+    foughtFlag:'wdmm_undertakers_fought',
     nodes:{
       demand:{line:'The pale man holds out a velvet pouch. “Ten gold apiece. Pay me, and my people will let you through.”',choices:[
         {id:'pay',label:'Pay the toll',feePerCharacter:1000,next:'admitted'},

@@ -2,10 +2,10 @@ import {escape} from './format.mjs';
 import {subscribeActionEvents} from './action-events.mjs';
 
 const storageKey='wayfarer-audio-v1';
-const defaults={master:.7,sfx:.65,ambience:.32,voice:1,muted:false};
-const allowed=new Set(['dice','swing','hit','parry','critical','arcane','flame','frost','thunder','door','lock','coins','turn','tavern','dungeon','combat']);
-const channels=['master','sfx','ambience','voice'];
-const titles={master:'Master',sfx:'SFX',ambience:'Ambience',voice:'Voice'};
+const defaults={master:.7,sfx:.45,voice:1,muted:false};
+const allowed=new Set(['dice-a','dice-b','dice-c','swing','hit','parry','critical','arcane','flame','frost','thunder','door','lock','coins','turn']);
+const channels=['master','sfx','voice'];
+const titles={master:'Master',sfx:'SFX',voice:'Voice'};
 const clamp=value=>Math.max(0,Math.min(1,value));
 let settings={...defaults};
 try {
@@ -16,15 +16,15 @@ try {
 const listeners=new Set();
 export const voiceVolume=()=>settings.muted?0:settings.master*settings.voice;
 export function subscribeVolume(callback){listeners.add(callback);return ()=>listeners.delete(callback);}
-let context,master,sfx,ambience,loop,desiredTrack,loopRequest=0;
+let context,master,sfx;
 const buffers=new Map();
-let voices=0,lastClatter=0;
+let voices=0,lastClatter=0,clatters=0,lastDie=0;
+const lastPlayed=new Map();
 
 function updateGains(){
   if(!context)return;
   master.gain.setTargetAtTime(settings.muted?0:settings.master,context.currentTime,.025);
   sfx.gain.setTargetAtTime(settings.sfx,context.currentTime,.025);
-  ambience.gain.setTargetAtTime(settings.ambience,context.currentTime,.065);
 }
 export function setAudioVolume(channel,value){
   if(channel==='muted')settings.muted=Boolean(value);
@@ -33,7 +33,6 @@ export function setAudioVolume(channel,value){
   try{localStorage.setItem(storageKey,JSON.stringify(settings));}catch{}
   updateGains();
   for(const listener of listeners)listener();
-  if(channel==='ambience'||channel==='muted'||channel==='master')void changeAmbience(desiredTrack);
 }
 
 export function audioControls(){
@@ -52,17 +51,22 @@ async function unlock(){
     const Audio=globalThis.AudioContext??globalThis.webkitAudioContext;
     if(!Audio)return;
     context=new Audio();
-    master=context.createGain();sfx=context.createGain();ambience=context.createGain();
-    master.connect(context.destination);sfx.connect(master);ambience.connect(master);
+    master=context.createGain();sfx=context.createGain();
+    master.connect(context.destination);sfx.connect(master);
     updateGains();
+    // Decode up front so the first cue of each kind lands on its action, not after a download.
+    for(const name of allowed)void buffer(name);
   }
   try{
     if(context.state!=='running')await context.resume();
-    void changeAmbience(desiredTrack);
   }catch{}
 }
 export async function playSound(name,{volume=1,rate=1}={}){
-  if(!context||context.state!=='running'||settings.muted||!settings.master||!settings.sfx||voices>=10||!allowed.has(name))return;
+  if(!context||context.state!=='running'||settings.muted||!settings.master||!settings.sfx||voices>=6||!allowed.has(name))return;
+  // Several creatures resolving at once get one cue, not a stack of the same one.
+  const now=performance.now();
+  if(!name.startsWith('dice-')&&now-(lastPlayed.get(name)??-Infinity)<220)return;
+  lastPlayed.set(name,now);
   voices++;
   try{
     const clip=await buffer(name);
@@ -75,45 +79,33 @@ export async function playSound(name,{volume=1,rate=1}={}){
   }finally{voices--;}
 }
 
-export function playDiceClatter({faces,speed}){
-  const now=performance.now();
-  if(speed<1.1||now-lastClatter<34)return;
-  lastClatter=now;
-  void playSound('dice',{rate:1.34-faces*.023+(Math.random()-.5)*.12,volume:Math.min(.85,speed/8)});
-}
-
-async function changeAmbience(track){
-  desiredTrack=track;
-  const ticket=++loopRequest;
-  if(!context||context.state!=='running')return;
-  const next=settings.muted||!settings.master||!settings.ambience?null:track;
-  if(next===loop?.name)return;
-  const clip=next?await buffer(next):null;
-  if(ticket!==loopRequest)return;
-  const time=context.currentTime;
-  if(loop){
-    const {source,gain}=loop;
-    if(gain.gain.cancelAndHoldAtTime)gain.gain.cancelAndHoldAtTime(time);
-    else gain.gain.cancelScheduledValues(time);
-    gain.gain.linearRampToValueAtTime(0,time+.7);
-    source.onended=()=>{source.disconnect();gain.disconnect();};
-    source.stop(time+.75);
-    loop=null;
-  }
-  if(!clip)return;
+let tune=null;
+/** Play something made on the spot (`render` returns an AudioBuffer). One at a time; obeys mute. */
+export async function playTune(render,{volume=1}={}){
+  await unlock();
+  if(!context||context.state!=='running'||settings.muted||!settings.master||!settings.sfx)return;
+  tune?.stop();
   const source=context.createBufferSource(),gain=context.createGain();
-  source.buffer=clip;source.loop=true;
-  source.connect(gain).connect(ambience);
-  gain.gain.setValueAtTime(0,time);
-  gain.gain.linearRampToValueAtTime(.68,time+.7);
-  source.start();
-  loop={name:next,source,gain};
+  source.buffer=render(context);gain.gain.value=volume;
+  source.connect(gain).connect(sfx);
+  source.onended=()=>{source.disconnect();gain.disconnect();if(tune===source)tune=null;};
+  tune=source;source.start();
+}
+export const stopTune=()=>tune?.stop();
+
+// One distinct click per bounce, loud on the throw and softer as the dice settle.
+// Simultaneous hits merge into one so a handful of dice never turns into a rattle.
+export function playDiceClatter({faces,speed}){
+  const now=performance.now(),quiet=now-lastClatter;
+  if(speed<1.2||quiet<45)return;
+  if(quiet>600)clatters=0;
+  if(clatters>=10)return;
+  clatters++;
+  lastClatter=now;
+  lastDie=(lastDie+1+Math.floor(Math.random()*2))%3;
+  void playSound('dice-'+'abc'[lastDie],{rate:1.1-faces*.007+(Math.random()-.5)*.08,volume:Math.min(1,.15+speed/11)});
 }
 
-export function syncAmbience(map,inCombat){
-  const track=map?(inCombat?'combat':map.ambience??(map.module==='YPHub'?'tavern':'dungeon')):null;
-  if(track!==desiredTrack)void changeAmbience(track);
-}
 export function actionSounds(event,phase){
   if(phase==='start'&&event.kind==='attack')return ['swing'];
   if(phase!=='reveal')return [];

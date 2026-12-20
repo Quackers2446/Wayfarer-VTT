@@ -1,3 +1,9 @@
+import {monsterTraitFields,lairOptions} from './monster-traits.mjs';
+import {withSpecials} from './monster-specials.mjs';
+import {driftwoodMap} from "./driftwood-tavern.mjs";
+import {delveMap} from "./delve.mjs";
+import {cleanPixelPalette} from "./character-sprites.mjs";
+import {cleanPixelArt} from "./pixel-art-schema.mjs";
 import {darkvisionFromSenses} from './adventure-lighting.mjs';
 import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
@@ -9,7 +15,7 @@ import {diceTerms, makeActor, modifier} from "./combat.mjs";
 import {enrichCharacter} from "./character-rules.mjs";
 import {legacyEquipment} from "./equipment.mjs";
 import {economyOf, healingItems} from "./character-sync.mjs";
-import {bestiaryTokenPath, matchSpell, matchWeapon, monsterRecord, readArchive, ruleKey, spellByKey, spellKey} from "./rules-library.mjs";
+import {monsterLegendaryGroup,bestiaryTokenPath, matchSpell, matchWeapon, monsterRecord, readArchive, ruleKey, spellByKey, spellKey} from "./rules-library.mjs";
 import {undermountainMap,WDMM_REFERENCE_MAP} from "./adventure-library/wdmm/dungeon-level.mjs";
 
 const types = {S:"slashing", P:"piercing", B:"bludgeoning"};
@@ -274,7 +280,7 @@ export function partyActor(record) {
       if (!resources[key]) resources[key] = structuredClone(feature.resource);
     }
   }
-  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy,reference,timing,stormPower,artificerSpell}) => {
+  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy,reference,timing,stormPower,artificerSpell,importedWorkbook,castSeconds}) => {
     const bare = name.split(" (")[0];
     const sourceCode = source == null ? "" : String(source);
     const homebrewSource = /^HB$/i.test(sourceCode) || /^hb\|/i.test(sourceCode);
@@ -285,6 +291,8 @@ export function partyActor(record) {
     const keyed = sourceCode && spellByKey((homebrewSource ? homebrewRef : sourceCode.toLowerCase()+"|"+ruleKey(bare)));
     const spell = keyed || (homebrewSource ? null : matchSpell(name));
     const ruleReference = spell ? spellKey(spell) : homebrewRef;
+    const time=spell?.time?.[0];
+    const duration=castSeconds ?? ({minute:60,hour:3600}[time?.unit] ?? 0)*(time?.number ?? 1);
     const resourceSpellKey = ruleReference || ruleKey(bare);
     const note = spell && ruleKey(name) !== ruleKey(spell.name) ? name : "";
     const customUse = (!spell && !homebrewRef && !reference) || Boolean(!castUsage && /without rolling|no spell slot|charges|unlimited|on snakes|infinite cast/i.test(note));
@@ -295,7 +303,8 @@ export function partyActor(record) {
       maximum:castUsage.maximum,current:castUsage.maximum,rest:castUsage.rest};
     return {name:spell?.name ?? bare, key:ruleKey(spell?.name ?? bare),
       edition:spell?.edition ?? "2014", level:spell?.level ?? level, note, customUse:customUse || Boolean(castUsage?.ritual), prepared,
-      reference:reference ?? ruleReference, timing:timing ?? spell?.time?.[0]?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
+      reference:reference ?? ruleReference, timing:timing ?? time?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
+      ...(importedWorkbook ? {importedWorkbook,castSeconds:duration || undefined} : {}),
       castingAbility,grantedBy,stormPower,artificerSpell,components:spell?.components,school:spell?.school};
   });
   const scores = Object.fromEntries(character.abilities.map(({abbr, score, modifier:mod}) => [abbr.toLowerCase(),mod ?? modifier(score)]));
@@ -318,9 +327,12 @@ export function partyActor(record) {
   // `economyBase` is the last items/gold/XP this room and the account record agreed on (see character-sync.mjs).
   return applyThundersmith(applyVernalbloom(applyHestiasFury(makeActor({
     economyBase:economyOf(character),sheetUpdatedAt:record.sheetUpdatedAt ?? 0,thundersmith:character.thundersmith,stormforgeStocked:character.stormforgeStocked,
+    ...([...(character.items ?? []).map(item=>item.name),...(character.importedFeatures ?? [])].some(text=>/adamantine (armor|chain|plate|splint|scale|breastplate|half)/i.test(text)) ? {adamantineArmor:true} : {}),
     strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp:character.xp ?? 0,
     id:"party:" + character.id, creatureSize:character.creation?.size, side:"party", resolveDeath:true, name:character.name,
     ac:character.equipmentBaseAC ?? character.ac, tokenImage:character.tokenImage,
+    pixelSprite:character.pixelSprite,pixelPalette:cleanPixelPalette(character.pixelPalette),
+    pixelArt:cleanPixelArt(character.pixelArt),
     loadout:character.loadout ? structuredClone(character.loadout) : undefined,
     equipmentRules:{...legacyEquipment(character),ignoreArmorSpeed:character.classRules?.edition==='2014' && /\bdwarf\b/i.test(character.species ?? '')},
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
@@ -330,6 +342,9 @@ export function partyActor(record) {
     ...(Number.isFinite(character.flySpeed) && character.flySpeed > 0 ? {flySpeed: character.flySpeed} : {}),
     darkvision:character.rulesDetails.darkvision, attacks, potions:healingItems(character.items),resist:character.resistances,
     classRules:character.classRules,resources,swings:character.classRules?.swings ?? 1,
+    feats:[...(character.rulesDetails?.feats ?? [])],
+    hitDice:structuredClone(character.rulesDetails?.hitDice ?? {}),
+    powerfulBuild:/\b(?:goliath|firbolg|bugbear|loxodon|centaur|(?<!half-)orc)\b/i.test(character.species ?? ''),
     proficiency:character.proficiency,
     skillBonuses:Object.fromEntries(character.skills.map((skill) => [ruleKey(skill.name),skill.bonus ?? skill.base])),
     proficientSkills:character.rulesDetails.skillTraining.map(ruleKey),
@@ -351,10 +366,19 @@ export function monsterAttack(action) {
   const reach = Number(body.match(/reach (\d+) ft/i)?.[1]) || 5;
   const range = body.match(/range (\d+)(?:\/(\d+))? ft/i);
   const actionType = body.match(/\{@atk ([^}]+)/)?.[1] ?? "";
-  const proneDC = action.name === "Bite" && /knocked (?:prone|\{@condition prone\})/i.test(body)
+  const proneDC = /^Bites?$/.test(action.name) && /knocked (?:prone|\{@condition prone\})/i.test(body)
     ? Number(body.match(/\{@dc (\d+)\} Strength saving throw/i)?.[1]) || null : null;
   const [first, alternate] = damages;
-  const base = {name:action.name, bonus:Number(bonus), damage:first[1], type:first[2], reach, proneDC,spellAttack:actionType.includes("s")};
+  // "plus 9 ({@damage 2d8}) poison damage" rides on every hit; anything behind a saving throw or an "if" does not.
+  const clean = body.split(/saving throw/i)[0];
+  const damageRiders = [...clean.matchAll(new RegExp("plus \\d+ \\(\\{@damage ([^}]+)\\}\\) (" + damageTypes + ") damage(?!\\s+(?:if|when|while)\\b)", "gi"))]
+    .filter(match => match[1] !== first[1] || match[2] !== first[2]).map(match => ({formula:match[1], type:match[2].toLowerCase()}));
+  const venom = body.match(/\{@dc (\d+)\} Constitution saving throw, taking \d+ \(\{@damage ([^}]+)\}\) poison damage on a failed save, or half/i);
+  const numbing = body.match(/\{@dc (\d+)\} Constitution saving throw or be \{@condition poisoned\} for 1 minute\.[^.]{0,40}(?:target|creature) is (?:also )?\{@condition paralyzed\}/i);
+  const base = {name:action.name, bonus:Number(bonus), damage:first[1], type:first[2], reach, proneDC,spellAttack:actionType.includes("s"),
+    ...(damageRiders.length ? {damageRiders} : {}),
+    ...(venom ? {poisonSave:{dc:Number(venom[1]), damage:venom[2]}} : {}),
+    ...(numbing ? {poisonParalysisDC:Number(numbing[1])} : {})};
   const ranged = range ? {normalRange:Number(range[1]), longRange:Number(range[2] || range[1])} : null;
   if (ranged && actionType.includes("m") && actionType.includes("r")) {
     return [base, {...base, ...ranged, name:action.name + " (thrown)", damage:alternate?.[1] ?? first[1]}];
@@ -404,17 +428,91 @@ export function monsterRechargeActions(actions = []) {
   });
 }
 
-export function repeatedAttacks(actions, attacks) {
+const COUNTS = {one:1,two:2,three:3,four:4,five:5,six:6};
+const NUMBER = "(one|two|three|four|five|six)";
+/** A stat block's Multiattack sentence as the swings it grants, or null when it is a single attack or can't be read. */
+export function repeatedAttacks(actions, attacks = []) {
   const entry = actions?.find(({name}) => name === "Multiattack")?.entries?.[0];
   if (typeof entry !== "string") return null;
-  const match = entry.match(/^[^.]+? makes (two|three) attacks with its ([\w ]+)\.(?: The second attack has disadvantage\.)?$/i);
-  if (!match) return null;
-  const weapon = attacks.find(({name}) => name.toLowerCase() === match[2].toLowerCase());
-  if (!weapon) return null;
-  return Array.from({length:match[1].toLowerCase() === "two" ? 2 : 3},(_,index) => ({
-    name:weapon.name, disadvantage:index === 1 && /second attack has disadvantage/i.test(entry),
+  const text = entry.replace(/\{@\w+ ([^}|]+)[^}]*\}/g, "$1").replace(/\+\d+ /g, "");
+  const base = name => name.replace(/ \(thrown\)$/i, "");
+  const names = [...new Set(attacks.map(attack => base(attack.name)))];
+  if (!names.length) return null;
+  const kind = ranged => names.filter(name => attacks.some(attack => base(attack.name) === name && Boolean(attack.normalRange) === ranged));
+  // "claws" names Claw, "tentacle" names Tentacles, "hooves" names Hoof.
+  const named = phrase => names.filter(name => {
+    const stem = name.toLowerCase().replace(/\s*\(.*?\)/g, "").replace(/(\w)s$/, "$1").replace(/[^a-z' -]/g, "").trim();
+    return new RegExp("\\b" + stem.replace(/hoof$/, "(?:hoof|hoove)") + "(s|es)?\\b", "i").test(phrase);
+  });
+  const meant = (adjective, weapon) => {
+    const phrase = weapon || adjective;
+    if (/^(melee|melee weapon)$/i.test(phrase)) return kind(false);
+    if (/^(ranged|ranged weapon)$/i.test(phrase)) return kind(true);
+    if (!phrase || /^(weapon|other)$/i.test(phrase)) return names;
+    return named(phrase);
+  };
+
+  const sentences = text.split(/(?<=\.)\s+/);
+  const main = sentences.find(sentence => /\b(makes|can make)\b|\battacks (twice|three times)\b|\buses\b[^.]*\btwice\b/i.test(sentence));
+  // A count that depends on the creature's heads or a spell's level is not a fixed routine.
+  if (!main || /\b(as many|a number of)\b/i.test(main)) return null;
+  let swings = [];
+  const add = (count, choices) => { if (choices.length) for (let i = 0; i < count; i++) swings.push(choices); };
+  const twice = main.match(/\buses (?:its |his |her )?([\w' -]+?) twice\b/i);
+  // "only one of which can be a bite attack": the first swing may be it, the others may not.
+  const limited = main.match(/\bonly one of which can be (?:a |an |its |with its )?([\w' -]+?)(?: attack)?[.,]/i);
+  if (twice && !/\bmakes\b/i.test(main)) add(2, named(twice[1]));
+  else if (limited) {
+    const count = COUNTS[main.match(new RegExp("\\b" + NUMBER + "\\b", "i"))?.[1]?.toLowerCase()] ?? 0;
+    const once = named(limited[1]), rest = names.filter(name => !once.includes(name));
+    add(Math.min(1, count), [...rest, ...once]);
+    add(count - 1, rest);
+  } else if (/\battacks three times\b/i.test(main) && !/\bmakes\b/i.test(main)) {
+    const choices = named(main.split(/\bor twice\b/i)[0]);
+    add(3, choices.length ? choices : /\bmelee\b/i.test(main) ? kind(false) : names);
+  } else if (/\battacks twice\b/i.test(main)) {
+    for (const [, weapon] of main.matchAll(/\bonce with (?:its|his|her|their) ([\w' -]+?)(?=[.,;]| and\b|$)/gi)) add(1, named(weapon));
+    if (!swings.length) add(2, names);
+  } else {
+    const body = main.slice(main.match(/\bmakes?\b/i).index).replace(/^makes?/i, "");
+    const first = body.match(new RegExp("\\b" + NUMBER + "\\b", "i"));
+    if (!first) return null;
+    if (/\bany combination\b|\beither\b|\busing\b[^.]*\bor\b/i.test(body)) {
+      const choices = named(body.replace(/\breplace\b.*$/i, ""));
+      add(COUNTS[first[1].toLowerCase()], choices.length ? choices : names);
+    } else {
+      const read = part => {
+        const colon = part.indexOf(":");
+        const clauses = colon < 0 ? part : part.slice(colon + 1);
+        const found = [];
+        const clause = new RegExp("\\b" + NUMBER + "\\b(?:\\s+([\\w' -]*?)\\s*\\b(attacks?|strikes?)\\b)?(?:\\s*with\\s+(?:its|his|her|their)\\s+([\\w' -]+?))?(?=[.,;:)]|\\s+and\\b|\\s+or\\b|\\s*$)", "gi");
+        for (const [, count, adjective = "", noun, weapon] of clauses.matchAll(clause)) {
+          if (!noun && !weapon) continue;
+          const phrase = !weapon && /strike/i.test(noun) ? (adjective + " " + noun).trim() : adjective;
+          found.push([COUNTS[count.toLowerCase()], meant(phrase, weapon)]);
+        }
+        return found;
+      };
+      // "two longsword attacks or two longbow attacks" is either weapon; otherwise the first routine offered.
+      const options = body.split(new RegExp(",?\\s+or\\s+(?:it makes\\s+)?(?=" + NUMBER.replace("(", "(?:") + "\\b)", "i")).map(read).filter(list => list.length);
+      const [chosen = [], other] = options;
+      if (other && chosen.length === 1 && other.length === 1 && chosen[0][0] === other[0][0])
+        add(chosen[0][0], [...new Set([...chosen[0][1], ...other[0][1]])]);
+      else for (const [count, choices] of chosen) add(count, choices);
+    }
+  }
+  const routine = swings.slice(0, 7).map((choices, index) => ({
+    name:choices[0], disadvantage:index === 1 && /second attack has disadvantage/i.test(text),
+    ...(choices.length > 1 ? {names:choices} : {}),
   }));
+  // A grick's beak only follows tentacles that landed.
+  const follow = sentences.map(sentence => sentence.match(/^If that attack hits, .*?\bmake one ([\w' -]+?) attack/i)).find(Boolean);
+  const then = follow && named(follow[1])[0];
+  if (then && routine.length) routine.push({name:then, disadvantage:false, ifHit:true});
+  return routine.length > 1 ? routine : null;
 }
+
+const blindsightFromSenses = senses => Number(/\bblindsight\b[^\d]*(\d+)\s*(?:ft|feet)/i.exec([senses ?? ""].flat().join(", "))?.[1]) || 0;
 
 export async function creatureActor({name, source, nickname, hp, side, currentHp, disarmed, named,data:providedData}) {
   const data = providedData ?? await monsterRecord(name, source);
@@ -436,16 +534,20 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
   const flySpeed = modeSpeed("fly");
   const tokenArt = data.tokenHref?.type === "internal" ? data.tokenHref.path :
     data.hasToken || data.token ? bestiaryTokenPath(data.token ?? data) : null;
-  const attacks = disarmed ? [] : data.attacks ?? data.action?.flatMap(monsterAttack) ?? [];
-  const multiattack = disarmed ? null : data.multiattack ?? repeatedAttacks(data.action,attacks);
+  const plain = disarmed ? [] : data.attacks ?? data.action?.flatMap(monsterAttack) ?? [];
+  const {attacks, multiattack, special} = disarmed ? {attacks:plain, multiattack:null} :
+    withSpecials(data, plain, data.multiattack ?? repeatedAttacks(data.action,plain));
   const rechargeActions = disarmed ? [] : data.rechargeActions ?? monsterRechargeActions(data.action);
+  const lair = data.legendaryGroup && !disarmed ? lairOptions(await monsterLegendaryGroup(data.legendaryGroup)) : [];
+  const abilityTraits = disarmed ? {} : monsterTraitFields(data,{parseAttack:monsterAttack,lair});
   return makeActor({
     name:nickname || data.name, ac:typeof baseAC === "number" ? baseAC : baseAC.ac,
     hp:currentHp ?? maxHp, maxHp,
     side:side ?? (named && data.isNpc ? "neutral" : "hostile"),
     cr:data.cr,rewardXp:Math.floor(xpForCR(data.cr)*(data.restXpMultiplier??1)),loot:disarmed ? [] : (data.attachedItems ?? []).filter(item=>typeof item==='string').map(itemFromReference),lootInitialized:true,rewardsPrepared:true,
     statName:data.name, source:data.source, tokenArt,creatureSize:data.size?.[0],
-    darkvision:darkvisionFromSenses(data.senses),passivePerception:Number.isFinite(data.passive) ? data.passive : undefined,
+    darkvision:darkvisionFromSenses(data.senses),
+    ...(blindsightFromSenses(data.senses) ? {blindsight:blindsightFromSenses(data.senses)} : {}),passivePerception:Number.isFinite(data.passive) ? data.passive : undefined,
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
     ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),
     ...(Number.isFinite(flySpeed) && flySpeed > 0 ? {flySpeed} : {}),
@@ -459,10 +561,11 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     trait:data.trait, traits:data.trait,
     ...(data.aiRole ? {aiRole:data.aiRole} : {}),
     ...(data.spellcasting ? {spellcasting:true} : {}),
-    attacks, multiattack, swings:multiattack?.length ?? 1,
+    attacks, multiattack, swings:multiattack?.length ?? 1, ...(special ? {special} : {}),
     rechargeActions, ...(rechargeActions.some((action) => action.ready) ?
       {rechargeReady:rechargeActions.filter((action) => action.ready).map((action) => action.name)} : {}),
     resist:data.resist, immune:data.immune, vulnerable:data.vulnerable, conditionImmune:data.conditionImmune,
+    ...abilityTraits,
   });
 }
 
@@ -478,7 +581,7 @@ export const trainingMap = {
 
 /** Built-in modules that do not require a 5etools adventure ZIP. */
 export function isBuiltinModule(id) {
-  return id === "training" || id === "YPHub";
+  return id === "training" || id === "YPHub" || id === "Delve";
 }
 
 const YP_W = 4480, YP_H = 3584, YP_SIZE = 128;
@@ -632,6 +735,9 @@ export const ypHubMaps = [
   }),
 ];
 
+// Drawn as pixel isometric from its own floor plan, not from artwork.
+ypHubMaps.push(driftwoodMap);
+
 /** Hardcoded Cragmaw Hideout stub for hub depart when the archive is not attached yet. */
 const cragmawSource = { width: 165, height: 165, x: -7, y: -13, divisions: 1 };
 export const cragmawHideoutMap = {
@@ -690,6 +796,8 @@ export function applySceneFogDefault(map, scene) {
  */
 export async function resolveExpeditionMap(destination) {
   const stub = destination ?? cragmawHideoutMap;
+  // A delve's floor is grown from its plan at the moment the room is made.
+  if (stub.module === "Delve" && !stub.pixel) return delveMap(stub);
   // Ambush (and other non-hideout LMoP stubs) keep their authored geometry.
   if (stub.module !== "LMoP" || stub.id !== "1ab") return structuredClone(stub);
   try {
@@ -709,6 +817,7 @@ export async function resolveExpeditionMap(destination) {
 export function moduleMapsOrBuiltin(id) {
   if (id === "training") return [trainingMap];
   if (id === "YPHub") return ypHubMaps.map((entry) => structuredClone(entry));
+  if (id === "Delve") return [];
   return null;
 }
 

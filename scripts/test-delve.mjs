@@ -1,0 +1,223 @@
+// The Driftwood Tavern and the delves that start there.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {makeActor,newBattle,speedOf} from '../dist/combat.mjs';
+import {DIFFICULTIES,delveCheck,delveDeparture,delveMap,delvePlan,delveState,delveWaiting,delveWon,isDelve,seedDelve,setDelveReady,setDelveStep} from '../dist/delve.mjs';
+import {delveReceipt,delveResult,finishDelve,saveDelveResult} from '../dist/delve-result.mjs';
+import {driftwoodMap,DELVE_BOARD,DRIFTWOOD_DOOR} from '../dist/driftwood-tavern.mjs';
+import {creatureActor,isBuiltinModule} from '../dist/encounters.mjs';
+import {expeditionStateForParties,hubActions,hubPrompts,isYpHub,runHubAction,seedYpHubScene} from '../dist/hub-quests.mjs';
+import {performTavernChoice,tavernConversation} from '../dist/tavern-life.mjs';
+import {openChest,resolveLootRolls,takeLoot} from '../dist/world-interactions.mjs';
+import {actorPartyId} from '../dist/parties.mjs';
+
+const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
+const hero=(name,extra={})=>makeActor({id:name,name,side:'party',level:3,hp:24,maxHp:24,ac:15,x:9,y:12,...extra});
+const table=()=>{
+  const battle=newBattle();
+  battle.actors.push(hero('Aria'),hero('Brom'),hero('Cyn'),hero('Spare'));
+  // Ana holds two characters, Ben one; nobody has claimed the fourth.
+  battle.controllers={Aria:'ana',Brom:'ana',Cyn:'ben'};
+  return battle;
+};
+
+// The tavern is a hub of its own, with its people in it.
+{
+  const battle=table();
+  assert.ok(isYpHub(driftwoodMap));
+  seedYpHubScene(driftwoodMap,battle);
+  assert.equal(hubPrompts(battle,driftwoodMap,'party-1')[0].label,'Plan a delve');
+  for(const id of ['roseanne','henry','aneirin','gundren','eldeth','sarith'])
+    assert.ok(battle.actors.some(actor=>actor.hubId===id&&actor.side==='neutral'),id+' is in the tavern');
+}
+
+// However it is furnished, everyone in it can be walked to from the front door.
+{
+  const {grid,start,props}=driftwoodMap.pixel,open=(x,z)=>['.','c'].includes(grid[z]?.[x]);
+  const reached=new Set([start[0].join()]),queue=[start[0]];
+  for(const [x,z] of queue)for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+    const next=[x+dx,z+dz];
+    if(open(...next)&&!reached.has(next.join())){reached.add(next.join());queue.push(next);}
+  }
+  const battle=table();
+  seedYpHubScene(driftwoodMap,battle);
+  for(const actor of battle.actors.filter(actor=>actor.hubPatron))assert.ok(reached.has(actor.x+','+actor.y),actor.name+' can be reached');
+  for(const [x,z] of start)assert.ok(reached.has(x+','+z),'start square '+x+','+z+' is clear');
+  assert.ok(reached.has(DRIFTWOOD_DOOR.x+','+DRIFTWOOD_DOOR.y));
+  assert.ok(reached.has(DELVE_BOARD.x+','+(DELVE_BOARD.y+1)),'the delve board can be stood at');
+  assert.ok(props.filter(prop=>['couch','armchair'].includes(prop.kind)).length>=6);
+}
+
+// Both patrons recognize Meelit even after another character has asked the usual questions.
+{
+  const battle=table(),[aria,meelit]=battle.actors;
+  meelit.name='Lady mEeLiT of Phandalin';
+  seedYpHubScene(driftwoodMap,battle);
+  for (const place of ['roseanne','henry']) {
+    const patron=battle.actors.find(actor=>actor.hubId===place);
+    for (const actor of [aria,meelit]) Object.assign(actor,{x:patron.x+1,y:patron.y});
+    const regularTopic=place==='roseanne'?'henry':'roseanne';
+    performTavernChoice(battle,driftwoodMap,aria,place,'ask:'+regularTopic,'Ask about the patron');
+    const before=tavernConversation(battle,driftwoodMap,aria,place);
+    const personal=tavernConversation(battle,driftwoodMap,meelit,place);
+    assert.match(personal.text,/Meelit, it’s so nice to see you!/);
+    const topics=place==='roseanne'?[['supper',/mushroom pie/],['wine',/elven vineyard/]]:[
+      ['cave',/the sea/],['phandelver',/Phandalin/],['roseanne',/I’m very fond of that woman/],
+    ];
+    const logLength=battle.log.length;
+    for (const [topic,line] of topics) {
+      assert.ok(personal.choices.some(choice=>choice.id==='ask:'+topic));
+      assert.match(performTavernChoice(battle,driftwoodMap,meelit,place,'ask:'+topic,'Catch up'),line);
+    }
+    assert.equal(battle.log.length,logLength);
+    assert.deepEqual(tavernConversation(battle,driftwoodMap,aria,place),before);
+    assert.throws(()=>performTavernChoice(battle,driftwoodMap,aria,place,'ask:'+topics[0][0],'Catch up'),/option is unavailable/);
+  }
+}
+
+// The floor opens only when every player has said yes.
+{
+  const battle=table(),[aria,,cyn]=battle.actors;
+  assert.equal(setDelveReady(battle,aria,true),null);
+  assert.deepEqual(delveWaiting(battle,aria).map(actor=>actor.name),['Cyn'],'one press readies all of a player’s characters');
+  assert.equal(setDelveReady(battle,aria,false),null);
+  assert.equal(delveState(battle,actorPartyId(aria)).ready.length,0);
+  setDelveReady(battle,aria,true);
+  // Changing the difficulty asks everyone again.
+  setDelveStep(battle,cyn,1);
+  assert.equal(delveState(battle,actorPartyId(aria)).ready.length,0);
+  assert.throws(()=>setDelveStep(battle,cyn,7));
+  setDelveReady(battle,aria,true);
+  const plan=setDelveReady(battle,cyn,true,()=>.25);
+  assert.equal(plan.step,1);
+  assert.equal(delvePlan(battle,plan.partyIds[0]),plan);
+  assert.equal(delveState(battle,actorPartyId(aria)).ready.length,0);
+  const departure=delveDeparture(battle,aria,plan);
+  assert.equal(departure.module,'Delve');
+  assert.deepEqual(departure.levels,[3,3,3,3]);
+}
+
+// The board says who it waits for once, and offers difficulties in plain words.
+{
+  const battle=table(),[aria]=battle.actors;
+  seedYpHubScene(driftwoodMap,battle);
+  Object.assign(aria,{x:12,y:2});
+  assert.equal(performTavernChoice(battle,driftwoodMap,aria,'delve-board','delve-ready','Ready to delve'),'');
+}
+
+// Every difficulty grows a floor whose monsters all have stat blocks and can move.
+assert.ok(isBuiltinModule('Delve'));
+for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
+  const map=delveMap({plan:{id:'00000000-test',seed,step},levels:[3,3,3,3]});
+  assert.ok(isDelve(map));
+  const battle=table();
+  await seedDelve(map,battle,monsters);
+  const foes=battle.actors.filter(actor=>actor.side==='hostile');
+  assert.equal(foes.length,map.pixel.foes.length);
+  for(const foe of foes)assert.ok(speedOf(foe)>0,foe.name+' can move');
+  assert.ok(!delveWon(battle,map));
+  for(const foe of foes)foe.hp=0;
+  assert.ok(delveWon(battle,map));
+}
+
+// A hovering thing flies where others walk; things that only swim stay put.
+{
+  const made=name=>creatureActor({name,source:'MM',side:'hostile',data:monsters[name.toLowerCase()+'|mm']});
+  assert.equal(speedOf(await made('Flying Sword')),50);
+  assert.equal(speedOf(await made('Ghost')),40);
+  assert.equal(speedOf(await made('Swarm of Quippers')),0);
+}
+
+// A split party cannot start a floor. Changing the roster or level expires a ready check.
+{
+  const battle=table(),[aria,,cyn,spare]=battle.actors;
+  seedYpHubScene(driftwoodMap,battle);
+  Object.assign(aria,{x:DELVE_BOARD.x,y:DELVE_BOARD.y+1});
+  const scope={actors:[...battle.actors],shared:true};
+  cyn.sceneKey='elsewhere';
+  const board=tavernConversation(battle,driftwoodMap,aria,'delve-board',scope);
+  assert.match(board.text,/Return to Driftwood before departing: Cyn/);
+  assert.ok(!board.choices.some(({id})=>id==='delve-ready'));
+  assert.throws(()=>setDelveReady(battle,aria,true,Math.random,scope),/Gather the whole party/);
+  cyn.sceneKey=driftwoodMap.key;
+  setDelveReady(battle,aria,true,Math.random,scope);
+  spare.level=7;
+  assert.deepEqual(delveCheck(battle,cyn,scope).ready,[]);
+  assert.equal(setDelveReady(battle,cyn,true,Math.random,scope),null);
+  const plan=setDelveReady(battle,aria,true,Math.random,scope);
+  assert.deepEqual(delveDeparture(battle,aria,plan).levels,[3,3,3,7]);
+  assert.throws(()=>setDelveReady(battle,aria,true),/open delve/);
+  assert.equal(tavernConversation(battle,driftwoodMap,aria,'delve-board',scope).choices[0].id,'delve-rejoin');
+  assert.equal(expeditionStateForParties({battle,currentMap:driftwoodMap},plan,'Delve').battle.actors.length,4);
+  cyn.sceneKey='elsewhere';
+  assert.throws(()=>expeditionStateForParties({battle,currentMap:driftwoodMap},plan,'Delve'),/Reset the ready check/);
+  assert.equal(tavernConversation(battle,driftwoodMap,aria,'delve-board',scope).choices[0].id,'delve-reset');
+}
+
+// From the entrance one online player can withdraw when the other player is away.
+{
+  const map=delveMap({plan:{id:'11111111-test',seed:4,step:0},levels:[3]}),battle=table();
+  await seedDelve(map,battle,monsters);
+  const aria=battle.actors[0];
+  assert.ok(hubActions(battle,map,aria).some(action=>action.id==='delve-return'));
+  assert.equal(runHubAction('delve-return',battle,map,aria,{online:new Set(['ana'])}).travelExpedition.key,driftwoodMap.key);
+  assert.equal(delveResult(battle).status,'withdrawn');
+}
+
+// Win, claim the unlocked chest, and save a single outcome for the run.
+{
+  const hub=table(),[leader,,partner]=hub.actors;
+  setDelveReady(hub,leader,true);
+  const plan=setDelveReady(hub,partner,true,()=>.27);
+  const map=delveMap(delveDeparture(hub,leader,plan)),battle=structuredClone(hub);
+  await seedDelve(map,battle,monsters);
+  const [aria,,cyn]=battle.actors;
+  const chest=battle.markers.find(marker=>marker.name==="The lord's chest");
+  Object.assign(aria,{x:chest.x,y:chest.y});
+  const gold=chest.lootCurrency.gp;
+  assert.throws(()=>takeLoot(battle,aria,chest,map),/Defeat the lord/);
+  assert.equal(chest.lootCurrency.gp,gold);
+  for (const foe of battle.actors.filter(actor=>actor.side==='hostile')) foe.hp=0;
+  assert.throws(()=>takeLoot(battle,aria,chest,map),/Open the chest first/);
+  openChest(battle,aria,chest,map);
+  const found=chest.items.map(item=>item.name);
+  assert.ok(found.length,'the lord’s chest holds more than coins');
+  takeLoot(battle,aria,chest,map);
+  assert.ok(aria.currency.gp>0);
+  assert.ok(battle.lootRolls.length);
+  assert.throws(()=>runHubAction('delve-return',battle,map,aria),/Finish the pending loot/);
+  resolveLootRolls(battle,battle.lootRolls.map(roll=>roll.id),()=>.5);
+  assert.match(runHubAction('delve-return',battle,map,aria).status,/Waiting for Cyn/);
+  assert.equal(delveResult(battle),undefined);
+  assert.equal(runHubAction('delve-return',battle,map,cyn).travelExpedition.key,driftwoodMap.key);
+  const result=delveResult(battle);
+  assert.equal(result.status,'cleared');
+  assert.equal(result.members[0].copper,aria.currency.gp*100+(aria.currency.sp??0)*10+(aria.currency.cp??0));
+  const hauled=result.members.flatMap(member=>(member.items??[]).map(([name])=>name));
+  assert.ok(found.every(name=>hauled.includes(name)||hauled.includes('Unidentified magic item')),hauled.join(', '));
+  assert.equal(finishDelve(battle,map,'withdrawn'),result);
+  assert.throws(()=>takeLoot(battle,aria,chest,map),/delve has ended/);
+  assert.equal(saveDelveResult(hub,'party-1',plan.id,result),true);
+  assert.equal(saveDelveResult(hub,'party-1',plan.id,result),false);
+  assert.equal(delvePlan(hub,'party-1'),null);
+  assert.match(delveReceipt(delveState(hub,'party-1').lastResult).rows[0].summary,/^\+/);
+  setDelveReady(hub,leader,true);
+  assert.notEqual(setDelveReady(hub,partner,true).id,plan.id);
+  assert.equal(saveDelveResult(hub,'party-1',plan.id,result),false);
+}
+
+// Old saves can close, but only newly seeded floors have a starting haul snapshot.
+{
+  const map=delveMap({plan:{id:'22222222-test',seed:4,step:0},levels:[3]}),battle=table();
+  await seedDelve(map,battle,monsters);
+  delete battle.story.delveRun;
+  assert.equal(delveReceipt(finishDelve(battle,map,'defeated')).rows[0].summary,'Haul unavailable');
+}
+
+// And walk between the two taverns.
+{
+  const battle=table(),[aria]=battle.actors;
+  seedYpHubScene(driftwoodMap,battle);
+  Object.assign(aria,{x:DRIFTWOOD_DOOR.x,y:DRIFTWOOD_DOOR.y});
+  assert.ok(runHubAction('walk-portal',battle,driftwoodMap,aria).travelActor);
+}

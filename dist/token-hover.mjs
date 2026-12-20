@@ -1,5 +1,6 @@
 import {tokenAtPoint, featureAtPoint} from './grid-view.mjs';
 import {cellCenter} from './map-grid.mjs';
+import {boardProjection} from './board-views.mjs';
 import {tokenRadius} from './actor-space.mjs';
 import {doorInteractPrompt, doorWithinReach, interactableDoorAt} from './map-walls.mjs';
 import {escape} from './format.mjs';
@@ -56,8 +57,7 @@ export function createTokenHover(onHover) {
     const bounds=surface.getBoundingClientRect();
     const frame=surface.closest('.board-frame')?.getBoundingClientRect() ?? bounds;
     const width=tip.offsetWidth,height=tip.offsetHeight;
-    const screenX=bounds.left+cx/map.width*bounds.width;
-    const screenY=bounds.top+cy/map.height*bounds.height;
+    const {x:screenX,y:screenY}=boardProjection(surface,map,bounds).point(cx,cy);
     const left=Math.max(8,frame.left+4),right=Math.min(innerWidth-8,frame.right-4),top=Math.max(8,frame.top+4),bottom=Math.min(innerHeight-8,frame.bottom-4);
     if (side) {
       const before=screenX-radiusPx-width-7,after=screenX+radiusPx+7;
@@ -86,7 +86,8 @@ export function createTokenHover(onHover) {
     if (onConditionCard(underPointer) || onConditionCard(document.activeElement)) {holdingCard=true;return;}
     if (underPointer!==view.surface) {hide();return;}
     const {map,battle,surface,visible,markers,wallData,fog,revealSecret,combat,sight,listener}=view,bounds=surface.getBoundingClientRect();
-    const x=(point.x-bounds.left)*map.width/bounds.width,y=(point.y-bounds.top)*map.height/bounds.height;
+    const projection=boardProjection(surface,map,bounds);
+    const {x,y}=projection.unproject(point.x,point.y);
     const actor=tokenAtPoint(map,battle,x,y,visible);
     clearTargets(surface);
     if(actor) {
@@ -107,7 +108,7 @@ export function createTokenHover(onHover) {
       else tip.removeAttribute('aria-label');
       tip.dataset.actor=actor.id;delete tip.dataset.feature;delete tip.dataset.door;
       const [cx,cy]=cellCenter(map,actor);
-      const radius=tokenRadius(map,actor)/map.height*bounds.height;
+      const radius=tokenRadius(map,actor)*projection.scaleY;
       placeTooltip(map,surface,cx,cy,radius);
       return;
     }
@@ -142,7 +143,7 @@ export function createTokenHover(onHover) {
       const detail=(feature.surfaceText || feature.detail || '').trim();
       plainTooltip('feature',feature.id,detail && detail !== feature.name ? `${feature.name} — ${detail}` : (feature.name || 'Feature'));
       const [cx,cy]=cellCenter(map,feature);
-      placeTooltip(map,surface,cx,cy,map.size*0.35/map.height*bounds.height);
+      placeTooltip(map,surface,cx,cy,map.size*0.35*projection.scaleY);
       return;
     }
     hide();

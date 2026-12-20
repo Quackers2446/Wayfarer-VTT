@@ -12,9 +12,10 @@ const ACTOR_FIELDS = [
   "conditions", "resources", "concentration", "altitude", "absoluteAltitude", "altitudeFt", "absoluteAltitudeFt", "onDeck", "dragging",
   "carrying", "initiativeRoll", "defeatedAt", "defeatedElapsed", "resurrectedAt", "pocketed", "replacedBy", "replacementFor",
   "kennelAlly", "awareness", "handLight", "spellLights", "partyId", "tokenImage", "marker", "sceneKey", "smiteWindow", "arcaneRecoveryReady", "relentlessUses", "maneuverReactions",
-  "enemyTarget", "slots", "agathys", "tempExpires", "mocked", "dodging", "disengaged", "reactionUsed", "steadyAim",
+  "enemyTarget", "huntedAt", "slots", "agathys", "tempExpires", "mocked", "dodging", "disengaged", "reactionUsed", "steadyAim",
   "rechargeActions", "rechargeRolledAt", "rechargeReady",
   "artificerWorkshop", "efaWorkshop", "efaDrainedRank", "efaElixirChoices", "windingPath", "flashOfGeniusArmed", "homunculusInfusionReady",
+  "chronalShiftArmed", "hitDiceSpent", "hitDiceReady", "items", "currency", "combatFumble", "xp",
 ];
 
 const BATTLE_FIELDS = [
@@ -22,7 +23,7 @@ const BATTLE_FIELDS = [
   "sharedEnded", "sharedTurns", "controllers", "log", "truceVotes", "fogEnabled",
   "elapsed", "action", "attacksMade", "cast", "dash", "bonusUsed", "martialAttack", "kiAction", "flurry",
   "actionSurged", "deathRolled", "beastMultiattack", "astralOnly",
-  "showDmArtwork", "authoredLighting", "rest", "story", "flags", "parley", "kennelAggro", "sceneProps", "wallRevision", "parties", "spellRules", "spellZones", "fogMemory", "fogMemoryByActor", "explored",
+  "showDmArtwork", "authoredLighting", "rest", "story", "flags", "parley", "kennelAggro", "sceneProps", "wallRevision", "parties", "markers", "lootRolls", "spellRules", "spellZones", "fogMemory", "fogMemoryByActor", "explored",
 ];
 
 const ROOM_FIELDS = ["updatedAt"];

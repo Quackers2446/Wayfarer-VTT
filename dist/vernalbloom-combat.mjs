@@ -80,7 +80,7 @@ export function vernalbloomHit(battle, attacker, target, weapon, {critical = fal
       cue(battle, attacker, target, 'Spring’s Momentum', 'springs momentum', () => {
         const roll = rollDice('1d6', {doubleDice: critical, random, label: 'Spring’s Momentum'});
         log(battle, attacker.name + ' arrives with Spring’s Momentum.');
-        recordDamage(battle, target, roll.total, 'radiant', 'Spring’s Momentum ' + roll.breakdown, critical, random, attacker, {magical: true, spell: true});
+        recordDamage(battle, target, roll.total, 'radiant', 'Spring’s Momentum ' + roll.breakdown, critical, random, attacker, {magical: true, spell: true, sameHit: true});
       });
     }
   }

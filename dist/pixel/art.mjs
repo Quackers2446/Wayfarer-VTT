@@ -1,0 +1,200 @@
+// The pixel art: 0x72's tileset (CC0), plus the few crypt fittings it lacks, painted here to match.
+import {classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
+import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
+import {TOKEN_POSES,composePixelArt,pixelArtKey} from '../pixel-art.mjs';
+import {PARTY_DRAWINGS} from '../pixel-party.mjs';
+import {SHEET as MONSTERS,COLUMNS,TILE,spriteName} from './monster-tiles.mjs';
+
+export const ART=16;
+// Sprites from the party sheet, with where each holds and hangs things.
+// They are drawn side-on, so a held weapon is raked forward to keep it off the face.
+const SHEET={pebbly:{hand:[20,23],belt:[9,22],rake:.8,shield:'spiral'},meelit:{hand:[20,23],belt:[9,22],rake:.8}};
+const tiles=new Map();
+const picture=url=>new Promise((resolve,reject)=>{
+  const next=new Image();
+  next.onload=()=>resolve(next);
+  next.onerror=()=>reject(Error('The tileset is missing'));
+  next.src=url;
+});
+
+let loading;
+export const load=()=>loading??=loadTiles().catch(error=>{loading=null;throw error;});
+async function loadTiles(){
+  const root=new URL('../assets/pixel/',import.meta.url);
+  const [list,image,party,monsters]=await Promise.all([
+    fetch(new URL('tiles.txt',root)).then(response=>{if(!response.ok)throw Error('The tileset is missing');return response.text();}),
+    picture(new URL('dungeon.png',root)),
+    picture(new URL('partysprites.png',root)).catch(()=>null),
+    picture(new URL('crawl.png',root)).catch(()=>null),
+  ]);
+  if(monsters)MONSTERS.forEach((tile,i)=>tiles.set(spriteName(tile)+'_idle_anim_f0',[i%COLUMNS*TILE,Math.floor(i/COLUMNS)*TILE,TILE,TILE,monsters]));
+  for(const line of list.split('\n')){
+    const [name,...box]=line.trim().split(/\s+/);
+    if(box.length===4)tiles.set(name,[...box.map(Number),image]);
+  }
+  // The party sheet has a pair of rows each, idle above run; Pebbly's come first, then Meelit's.
+  if(party)Object.keys(SHEET).forEach((name,index)=>{
+    for(const [row,action] of ['idle','run'].entries())for(let frame=0;frame<4;frame++){
+      tiles.set(name+'_'+action+'_anim_f'+frame,[frame*28,(index*2+row)*28,28,28,party]);
+    }
+  });
+  for(const [name,{drawing}] of Object.entries(PARTY_DRAWINGS))registerDrawing(drawing,name);
+}
+// ---------- drawn by players ----------
+const drawnKeys=new WeakMap(),drawnAnchors=new Map();
+/** A frame of a player's own drawing, as a little canvas. */
+export function paintDrawing(canvas,cells){
+  canvas.width=canvas.height=PIXEL_ART_SIZE;
+  const c=canvas.getContext('2d',{willReadFrequently:true});
+  cells.forEach((color,i)=>{if(!color)return;c.fillStyle=color;c.fillRect(i%PIXEL_ART_SIZE,Math.floor(i/PIXEL_ART_SIZE),1,1);});
+  return canvas;
+}
+/** Make a player's drawing usable like any other sprite; returns its name. */
+export function registerDrawing(drawing,name){
+  let key=name??drawnKeys.get(drawing);
+  if(!key)drawnKeys.set(drawing,key=pixelArtKey(drawing));
+  if(tiles.has(key+'_idle_anim_f0'))return key;
+  for(const [action,pose] of [['idle','idle'],['run','walk'],['hit','attack']])for(let i=0;i<TOKEN_POSES[pose];i++){
+    const {cells,hand,belt}=composePixelArt(drawing,pose,i),name=key+'_'+action+'_anim_f'+i;
+    tiles.set(name,[0,0,PIXEL_ART_SIZE,PIXEL_ART_SIZE,paintDrawing(document.createElement('canvas'),cells)]);
+    drawnAnchors.set(name,{hand,belt});
+  }
+  return key;
+}
+export const hasFrame=name=>tiles.has(name);
+/** Whether this sprite was drawn dot by dot, and so has a swing of its own. */
+export const isDrawing=base=>drawnAnchors.has(base+'_hit_anim_f0');
+// Where a sprite holds and hangs things; the tileset's own are all shaped alike.
+export function anchorsFor(base,name){
+  if(drawnAnchors.has(name))return drawnAnchors.get(name);
+  if(SHEET[base])return SHEET[base];
+  const {w,h}=size(name);
+  return {hand:[Math.round(w*.78),h-6],belt:[Math.round(w*.25),h-6]};
+}
+export const size=name=>{const [,,w,h]=tiles.get(name);return {w,h};};
+export const availableSprite=base=>tiles.has(base+'_idle_anim_f0');
+export function tile(c,name,x,y,{flip=false,crop=null}={}){
+  const found=tiles.get(name);if(!found)return;
+  let [sx,sy,w,h,sheet]=found;
+  if(crop){sx+=crop[0];sy+=crop[1];w=crop[2];h=crop[3];}
+  if(!flip){c.drawImage(sheet,sx,sy,w,h,Math.round(x),Math.round(y),w,h);return;}
+  c.save();c.translate(Math.round(x)+w,Math.round(y));c.scale(-1,1);c.drawImage(sheet,sx,sy,w,h,0,0,w,h);c.restore();
+}
+/** The sprite's frame for now: running if asked and drawn, else standing. */
+export function frame(base,running,time){
+  for(const stem of [running?base+'_run_anim_f':'',base+'_idle_anim_f',base+'_anim_f'].filter(Boolean)){
+    const found=[0,1,2,3,10].map(i=>stem+i).filter(name=>tiles.has(name));
+    if(found.length)return found[Math.floor(time*(running?10:5))%found.length];
+  }
+  return base;
+}
+
+// ---------- hand-painted fittings ----------
+const box=(c,color,x,y,w,h)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
+const INK='#222034',STONE='#6f6673',STONE_LIGHT='#9a919c',STONE_DARK='#4a434f',WOOD='#8a4f2d',WOOD_DARK='#5b3120',GOLD='#d9a441';
+const outlined=(c,color,x,y,w,h)=>{box(c,INK,x-1,y-1,w+2,h+2);box(c,color,x,y,w,h);};
+
+export function flame(c,x,y,time,big=1){
+  const f=Math.floor(time*9+x*3+y)%3,lean=f-1;
+  box(c,'#d9462b',x-2*big,y-3*big,5*big,3*big);
+  box(c,'#f08a24',x-1*big+lean,y-5*big,3*big,4*big);
+  box(c,'#ffd75e',x+lean,y-4*big+f%2,big,3*big);
+  box(c,'#f08a24',x+lean,y-7*big+(f===1?big:0),big,big);
+}
+// Each takes the top-left of its square.
+export const fittings={
+  brazier(c,x,y,time){
+    box(c,INK,x+4,y+8,1,7);box(c,INK,x+11,y+8,1,7);box(c,INK,x+7,y+9,2,6);
+    outlined(c,STONE_DARK,x+4,y+5,8,4);box(c,STONE_LIGHT,x+4,y+5,8,1);
+    flame(c,x+8,y+6,time);flame(c,x+6,y+6,time+.4);flame(c,x+10,y+6,time+.7);
+  },
+  torch(c,x,y,time){
+    box(c,INK,x+6,y+13,5,2);box(c,STONE_DARK,x+7,y-2,2,15);outlined(c,WOOD,x+6,y-4,4,3);
+    flame(c,x+8,y-4,time);
+  },
+  sarcophagus(c,x,y){
+    // Lies along two squares; y is the top of the far one.
+    outlined(c,STONE_DARK,x+2,y+4,12,26);box(c,STONE,x+2,y+2,12,23);box(c,INK,x+1,y+1,14,1);box(c,INK,x+1,y+2,1,23);box(c,INK,x+14,y+2,1,23);
+    box(c,STONE_LIGHT,x+3,y+3,10,1);
+    outlined(c,STONE_LIGHT,x+6,y+5,4,4);box(c,STONE_DARK,x+7,y+6,1,1);box(c,STONE_DARK,x+9,y+6,1,1);
+    box(c,STONE_LIGHT,x+5,y+10,6,9);box(c,STONE_DARK,x+7,y+12,2,5);box(c,STONE_DARK,x+5,y+13,6,1);box(c,STONE_LIGHT,x+6,y+19,4,4);
+  },
+  barrel(c,x,y){
+    outlined(c,WOOD,x+3,y+1,10,13);box(c,WOOD_DARK,x+5,y+1,1,13);box(c,WOOD_DARK,x+10,y+1,1,13);
+    box(c,STONE_DARK,x+3,y+3,10,2);box(c,STONE_DARK,x+3,y+10,10,2);outlined(c,'#b0673a',x+4,y,8,1);
+  },
+  bookshelf(c,x,y){
+    outlined(c,WOOD_DARK,x+1,y-7,14,21);
+    const spines=['#a63a3a','#3a6ea6','#4f8a4a',GOLD,'#7a4a8a','#b8b0a0'];
+    for(let shelf=0;shelf<3;shelf++){
+      box(c,WOOD,x+1,y-1+shelf*7,14,1);
+      for(let i=0;i<6;i++)box(c,spines[(i*2+shelf*5+x)%spines.length],x+2+i*2,y-5+shelf*7+(i+shelf)%3%2,2,4-(i+shelf)%3%2);
+    }
+  },
+  table(c,x,y,time){
+    box(c,INK,x+2,y+9,3,6);box(c,INK,x+11,y+9,3,6);outlined(c,WOOD,x+1,y+4,14,6);box(c,'#b0673a',x+1,y+4,14,1);
+    box(c,GOLD,x+4,y+4,2,2);box(c,'#e8dfc0',x+10,y+2,2,4);flame(c,x+11,y+2,time);
+  },
+  plinth(c,x,y){outlined(c,STONE,x+3,y+7,10,7);box(c,STONE_LIGHT,x+3,y+7,10,2);},
+  rug(c,x,y,w,h){
+    box(c,'#4f1620',x,y,w,h);box(c,GOLD,x+1,y+1,w-2,1);box(c,GOLD,x+1,y+h-2,w-2,1);box(c,GOLD,x+1,y+1,1,h-2);box(c,GOLD,x+w-2,y+1,1,h-2);
+    for(let i=6;i<h-6;i+=8){box(c,'#8c5a34',x+w/2-2,y+i+1,4,2);box(c,'#8c5a34',x+w/2-1,y+i,2,4);}
+  },
+  candles(c,x,y,time){
+    for(const [dx,dy,h] of [[3,10,4],[7,8,6],[11,11,3],[9,13,2]]){box(c,INK,x+dx-1,y+dy-1,3,h+2);box(c,'#e8dfc0',x+dx,y+dy,1,h);box(c,(Math.floor(time*8+dx)%3)?'#ffd75e':'#f08a24',x+dx,y+dy-2,1,2);}
+  },
+  bones(c,x,y){
+    for(const [dx,dy,w,h] of [[2,11,6,1],[9,13,5,1],[11,5,1,4],[4,6,3,1]]){box(c,'#d8cfb8',x+dx,y+dy,w,h);box(c,'#f1ead6',x+dx,y+dy,1,1);box(c,'#f1ead6',x+dx+w-1,y+dy+h-1,1,1);}
+  },
+  rubble(c,x,y){for(const [dx,dy,w] of [[2,12,3],[6,13,2],[10,11,4],[12,14,2],[4,9,2]]){box(c,INK,x+dx,y+dy,w+1,3);box(c,STONE,x+dx,y+dy,w,2);box(c,STONE_LIGHT,x+dx,y+dy,w,1);}},
+  cobweb(c,x,y,side){
+    c.fillStyle='#d8d4e04d';
+    const at=(dx,dy)=>c.fillRect(side<0?x+15-dx:x+dx,y+dy,1,1);
+    for(let i=0;i<12;i++){at(i,0);at(0,i);at(i,i);at(i,Math.floor(i/2));at(Math.floor(i/2),i);}
+    for(const r of [5,9])for(let i=0;i<=r;i++)at(i,r-i);
+  },
+};
+
+// ---------- people we know by sight ----------
+// A stock sprite in their own colours (tileset hex → theirs); `human` trims the elf ears, `lute` hands them one.
+const PEOPLE={
+  roseanne:{base:'elf_f',swap:{ee8e2e:'5a3019',facb3e:'8b552d','3d734f':'5e1f36','4ba747':'9c3b57'}},
+  henry:{base:'elf_m',human:true,swap:{ee8e2e:'3a2b26',facb3e:'6d5a50','314152':'1f2a52','4ba747':'31488c','3d734f':'d9a441'}},
+  aneirin:{base:'elf_m',lute:true,swap:{ee8e2e:'d99a2b',facb3e:'ffe488','314152':'3b2a57','4ba747':'2f9c95','3d734f':'226d70'}},
+  gundren:{base:'dwarf_m',swap:{da4e38:'6b3a1f',e46e33:'93582c','7b8994':'8a6a45','775c55':'4e3a2c'}},
+  eldeth:{base:'dwarf_f',swap:{dc4a7b:'7d8aa0','9f294e':'4a5468',facb3e:'e8a24a',ee8e2e:'b8692a'}},
+  sarith:{base:'elf_m',swap:{ee8e2e:'aab2c6',facb3e:'eef1fa',fccba3:'6a5a80',e2b694:'51446a','314152':'1d1a26','4ba747':'3a3448','3d734f':'2a2536','5698cc':'e0607a'}},
+};
+export const person=actor=>PEOPLE[actor.hubId];
+const hex=(r,g,b)=>((r<<16)|(g<<8)|b).toString(16).padStart(6,'0');
+/** Repaint a just-drawn frame as this person. */
+export function dress(c,look,w,h){
+  const image=c.getImageData(0,0,w,h),data=image.data;
+  for(let i=0;i<data.length;i+=4){
+    if(!data[i+3])continue;
+    const from=hex(data[i],data[i+1],data[i+2]),to=look.swap[from];
+    // Elf ears stick out past the face on the left.
+    if(look.human&&from==='fccba3'&&(i/4)%w<3&&(i/4)/w<h-10){data[i+3]=0;continue;}
+    if(to)for(let k=0;k<3;k++)data[i+k]=parseInt(to.slice(k*2,k*2+2),16);
+  }
+  c.putImageData(image,0,0);
+  if(!look.lute)return;
+  const x=w-9,y=h-9;
+  box(c,INK,x,y,7,7);box(c,'#b0673a',x+1,y+1,5,5);box(c,'#d99155',x+1,y+1,2,2);box(c,INK,x+3,y+3,2,2);
+  for(let i=0;i<5;i++){box(c,INK,x+5+i,y-i,2,2);box(c,WOOD_DARK,x+5+i,y-i,1,1);}
+}
+
+// ---------- who looks like what ----------
+export function spriteFor(actor){
+  if(person(actor))return person(actor).base;
+  if(actor.side==='party'){
+    const custom=partyPixelSprite(actor);
+    if(custom==='custom')return registerDrawing(actor.pixelArt);
+    return custom&&availableSprite(custom)?custom:classPixelSprite(actor);
+  }
+  if(actor.hubPatron||actor.hubId)return actor.creatureType==='humanoid'?'dwarf_m':'knight_m';
+  const name=String(actor.statName??actor.name).toLowerCase(),type=String(actor.creatureType??'');
+  const byName=[[/skeleton|shadow/,'skelet'],[/flying sword/,'weapon_knight_sword'],[/animated armor/,'knight_m'],[/mummy/,'big_zombie'],[/vampire/,'wogol'],[/wight|wraith|lich|mage|necro|cult/,'necromancer'],[/mimic/,'chest_mimic_open'],[/goblin/,'goblin'],[/ogre|giant|troll/,'ogre'],
+    [/shaman/,'orc_shaman'],[/orc|hobgoblin|bugbear/,'orc_warrior'],[/zombie|ghoul|ghast/,'zombie'],[/ooze|pudding|jelly|cube/,'muddy'],[/imp|quasit/,'imp']].find(([pattern])=>pattern.test(name));
+  return byName?.[1]??({undead:'skelet',fiend:'chort',ooze:'swampy',beast:'slug'}[type]??'masked_orc');
+}

@@ -1,13 +1,38 @@
 // Forced movement (push / pull).  Moves the creature square by square along a straight line, stopping at walls,
 // creatures and edges, and fires zone triggers for every square entered.
 import {recordAction} from './action-events.mjs';
-import {actorIsUp, canStand, log} from './combat.mjs';
-import {crossesMapWall} from './map-walls.mjs';
-import {tokenSize, creatureSize} from './actor-space.mjs';
+import {actorIsUp, applyDamage, canStand, log, rollDice} from './combat.mjs';
+import {crossesMapWall, mapFloor} from './map-walls.mjs';
+import {canFly} from './elevation.mjs';
+import {actorCells, tokenSize, creatureSize} from './actor-space.mjs';
 import {customZoneTriggers, refreshFollowZones} from './custom-spells.mjs';
 import {sizeAtMost} from './conditions.mjs';
 
 const centre = actor => ({x: actor.x + (tokenSize(actor) - 1) / 2, y: actor.y + (tokenSize(actor) - 1) / 2});
+
+/** Whether a shove onto this square would leave the creature with nothing under most of it. */
+function overDrop(battle, target, want, map) {
+  if (canFly(target)) return false;
+  const cells = actorCells({...target, ...want});
+  if (!cells.every(cell => mapFloor(map, cell.x, cell.y, battle) && battle.terrain[cell.x + ':' + cell.y] !== 'wall')) return false;
+  return cells.filter(cell => battle.terrain[cell.x + ':' + cell.y] === 'chasm').length * 2 >= cells.length;
+}
+
+/** Heroes and a delve's lords catch the ledge and are hurt; anything else is gone. */
+function goOver(battle, target, origin, want, map, random) {
+  const source = origin.id && origin.id !== target.id ? origin : undefined;
+  const from = {x: target.x, y: target.y};
+  const lost = target.side !== 'party' && !target.catchesLedges;
+  log(battle, target.name + (lost ? ' goes over the edge and is lost in the dark.' : ' goes over the edge and catches the ledge.'));
+  recordAction(battle, target, {kind: 'forced-move', action: 'Over the edge', from, pushTo: want, sceneKey: map.key});
+  if (lost) {
+    applyDamage(battle, target, 10000, 'bludgeoning', false, random, source);
+    if (target.dead) target.x = target.y = null;
+    return;
+  }
+  applyDamage(battle, target, rollDice('4d6', {random, label: 'Fall'}).total, 'bludgeoning', false, random, source);
+  target.prone = true;
+}
 
 // Returns the number of feet actually moved.
 export function forcedMove(battle, target, origin, feet, map, {mode = 'away', maxSize, random = Math.random} = {}) {
@@ -26,7 +51,13 @@ export function forcedMove(battle, target, origin, feet, map, {mode = 'away', ma
     const here = {x: target.x, y: target.y};
     if (want.x === here.x && want.y === here.y) continue;
     if (Math.max(Math.abs(want.x - here.x), Math.abs(want.y - here.y)) > 1) break;
-    if (!canStand(battle, target, want.x, want.y, map) || crossesMapWall(map, here, want, battle)) break;
+    if (!canStand(battle, target, want.x, want.y, map) || crossesMapWall(map, here, want, battle)) {
+      if (!crossesMapWall(map, here, want, battle) && overDrop(battle, target, want, map)) {
+        goOver(battle, target, origin, want, map, random);
+        return moved + 5;
+      }
+      break;
+    }
     target.x = want.x; target.y = want.y;
     const carried = target.carrying && battle.actors.find(other => other.id === target.carrying);
     if (carried) {carried.x = target.x; carried.y = target.y;}

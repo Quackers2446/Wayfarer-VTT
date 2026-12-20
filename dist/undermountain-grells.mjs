@@ -20,9 +20,9 @@ function makeGrell(id,sceneKey) {
     speed:30,flySpeed:30,blindsight:60,initiative:2,ability:{str:2,dex:2,con:1,int:1,wis:0,cha:-1},
     passivePerception:14,skillBonuses:{perception:4,stealth:6},aiMorale:false,
     immune:["lightning"],conditionImmune:["blinded","prone"],loot:[],lootInitialized:true,
-    swings:2,multiattack:[{name:"Tentacles"},{name:"Beak"}],
+    swings:2,multiattack:[{name:"Tentacles"},{name:"Beak"}],special:"grell|mm",
     attacks:[
-      {name:"Tentacles",bonus:4,damage:"1d10+2",type:"piercing",reach:10,poisonParalysisDC:11},
+      {name:"Tentacles",bonus:4,damage:"1d10+2",type:"piercing",reach:10,poisonParalysisDC:11,onHit:{hold:15,reach:10,restrain:true}},
       {name:"Beak",bonus:4,damage:"2d4+2",type:"piercing",reach:5},
     ],
   });

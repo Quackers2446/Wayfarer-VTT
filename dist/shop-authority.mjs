@@ -38,7 +38,7 @@ export function tradeEconomy(economy, {kind,offerId,key,quantity}, receiptId) {
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) throw Error('Choose a quantity from 1 to 99.');
   if (kind === 'buy') {
     const offer = offerById.get(offerId);
-    if (!offer) throw Error('That offer is not in stock.');
+    if (!offer?.buy) throw Error('That offer is not in stock.');
     const cost = offer.buy * quantity;
     economy.currency = spendCopper(economy.currency,cost);
     if (offer.item.attunement) {

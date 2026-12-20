@@ -1,0 +1,39 @@
+/* The pixel isometric board (dist/pixel/). */
+.board-frame.iso-board{overflow:hidden;background:#07080a;touch-action:none}
+.board-frame.iso-board .board-content{width:100%!important;height:100%!important}
+.board-frame.iso-board #play-grid{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important}
+.board-frame.iso-board #play-grid canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.board-frame.iso-board::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 80% 75% at 50% 48%,transparent 60%,#000000b0 100%)}
+.crypt-labels{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;font-family:inherit}
+.crypt-labels>div{position:absolute;left:0;top:0;white-space:nowrap;line-height:1.25}
+.crypt-plate{display:grid;justify-items:center;gap:1px;font-size:12px;font-weight:700;color:#fff5dd;text-shadow:0 1px 2px #000,0 0 3px #000}
+.crypt-plate b{position:relative;min-width:46px;padding:0 5px;border:1px solid #bca677;border-radius:7px;background:#100f12ee;font-size:10px;text-align:center;overflow:hidden;isolation:isolate}
+.crypt-plate b::before{content:'';position:absolute;inset:0 auto 0 0;width:var(--full);background:var(--tone);z-index:-1}
+.crypt-plate i{font-style:normal;font-size:10px;color:#d7f3ff}
+.crypt-chip{padding:3px 9px;border:1px solid #d3e4ce55;border-radius:999px;background:#14221ef2;font-size:13px;font-weight:600;box-shadow:0 2px 8px #000a}
+.crypt-labels>.crypt-chip{z-index:1}
+.crypt-labels.far .crypt-plate span,.crypt-labels.far .crypt-plate i{display:none}
+.crypt-labels.far .crypt-plate b{min-width:26px;height:5px;padding:0;border-radius:3px;font-size:0}
+.board-frame.iso-pixel #play-grid canvas{image-rendering:pixelated}
+/* People to talk to: a name, always. */
+.crypt-labels .crypt-plate.friend span,.crypt-labels.far .crypt-plate.friend span{display:block;color:#ffe2a0;font-size:11px}
+/* Said across the top of the board, so it cannot be missed. */
+.pixel-banner{position:absolute;left:50%;top:64px;transform:translateX(-50%);z-index:3;display:grid;justify-items:center;gap:8px;width:max-content;max-width:min(420px,90%);padding:14px 22px;border:1px solid #ffd75e88;border-radius:12px;background:#17131cf2;color:#fff5dd;text-align:center;box-shadow:0 6px 24px #000c}
+.pixel-banner b{color:#ffd75e;font-size:19px}
+.pixel-banner[hidden]{display:none}
+/* What a shut chest can give, on the chest itself and in its panel. */
+.chest-odds{display:flex;flex-wrap:wrap;gap:4px 10px;margin:6px 0 0;font-size:13px;font-weight:600}
+.chest-odds>small{flex-basis:100%;font-size:11px;opacity:.75}
+.chest-odds>div{display:flex;gap:4px;--rarity:#d8d2c2}
+.chest-odds dt,.chest-odds dd{margin:0;color:var(--rarity)}
+.chest-odds [data-rarity=mundane]{--rarity:#b9b2a3}
+.chest-odds [data-rarity=common]{--rarity:#f1ede2}
+.chest-odds [data-rarity=uncommon]{--rarity:#7fd88a}
+.chest-odds [data-rarity=rare]{--rarity:#79b8ff}
+.chest-odds [data-rarity=veryRare]{--rarity:#c99bff}
+.chest-odds [data-rarity=legendary]{--rarity:#ffb257}
+.chest-odds [data-rarity=permanent]{--rarity:#ffd75e}
+.crypt-chip:has(.chest-odds){border-radius:12px;text-align:center;padding:6px 10px}
+.crypt-chip .chest-odds{flex-direction:column;align-items:stretch;gap:0;min-width:150px;font-size:12px}
+.crypt-chip .chest-odds>div{justify-content:space-between}
+dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background:#14221ef2}

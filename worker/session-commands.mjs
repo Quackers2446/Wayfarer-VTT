@@ -111,7 +111,7 @@ export function createAttackCommand(actorId, { target, weapon, mode, cover, stun
 }
 
 export function createSpellCommand(actorId, {
-  spell, slot, slotPool, target, targets, x, y, endX, endY, form, damageType, secondaryTarget,chaosType,cureCondition,equipment,illusion,summonForm,summonType,keepTemp, focusedAim, weapon, metamagic, transmuteType, carefulTargets, heightenedTarget, empoweredExtra, seekingExtra,
+  spell, slot, slotPool, target, targets, x, y, endX, endY, points, form, damageType, secondaryTarget,chaosType,cureCondition,equipment,illusion,beast,wish,summonForm,summonType,keepTemp, focusedAim, weapon, metamagic, transmuteType, carefulTargets, heightenedTarget, empoweredExtra, seekingExtra,
 } = {}, createdAt = Date.now()) {
   const targetIds = [...new Set([target, ...(targets || [])].filter(Boolean).map(String))].sort();
   return createActionCommand("spell", actorId, {
@@ -123,8 +123,9 @@ export function createSpellCommand(actorId, {
     y: normalizeGrid(y),
     endX: normalizeGrid(endX),
     endY: normalizeGrid(endY),
+    points: points?.length ? points.map(point => normalizeGrid(point.x) + ':' + normalizeGrid(point.y)) : undefined,
     form,
-    damageType,secondaryTarget,chaosType,cureCondition,equipment,illusion,summonForm,summonType,
+    damageType,secondaryTarget,chaosType,cureCondition,equipment,illusion,beast,wish,summonForm,summonType,
     metamagic,
     empoweredExtra:empoweredExtra ? true : undefined,
     seekingExtra:seekingExtra ? true : undefined,

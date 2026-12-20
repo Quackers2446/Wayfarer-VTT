@@ -1,6 +1,7 @@
 import {escape} from "./format.mjs";
 import {cellCenter} from "./map-grid.mjs";
 import {tokenRadius} from "./actor-space.mjs";
+import {boardProjection} from './board-views.mjs';
 
 const CHAR_MS = 28;
 const HOLD_MS = 2800;
@@ -73,9 +74,9 @@ export function createSpeechBubbles() {
     const frame = surface.closest(".board-frame")?.getBoundingClientRect();
     if (!frame || bounds.width < 1 || bounds.height < 1) return;
     const [cx, cy] = cellCenter(map, actor);
-    const screenX = bounds.left + cx / map.width * bounds.width;
-    const screenY = bounds.top + cy / map.height * bounds.height;
-    const radius = tokenRadius(map, actor) / map.height * bounds.height;
+    const projection = boardProjection(surface, map, bounds);
+    const {x: screenX, y: screenY} = projection.point(cx, cy);
+    const radius = tokenRadius(map, actor) * projection.scaleY;
     const bubble = entry.el;
     const width = bubble.offsetWidth;
     const height = bubble.offsetHeight;

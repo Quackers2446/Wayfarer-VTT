@@ -33,3 +33,15 @@ export const shopOffers = [
   {id:'familiar components',category:'Supplies',buy:1000,item:{name:'Familiar components',weight:1,valueCp:1000}},
   {id:'scrap meat',category:'Supplies',buy:20,item:{name:'Scrap meat',weight:1}},
 ].map(offer => ({...offer,sell:Math.floor(offer.buy/2)}));
+
+// What can be cut from a monster or picked out of the wreckage, and what it fetches, in copper.
+// Nobody stocks these, so they can only be sold.
+export const monsterParts = [
+  ['Spider eye',30],['Spider silk',200],['Old bone',10],['Ghoul claw',200],['Shadow residue',300],['Enchanted steel',200],
+  ['Grave wrappings',150],['Wight signet',1000],['Vampire fang',2500],['Troglodyte gland',100],['Kuo-toa scale',60],
+  ['Drow house badge',300],['Myconid spores',150],['Darkmantle hide',400],['Quaggoth pelt',500],['Duergar steel',500],
+  ['Grick beak',1000],['Mouther eye',200],['Grell beak',1500],['Hook horror claw',1200],['Umber hulk mandible',3000],
+  ['Drider venom sac',5000],['Glowcap',20],['Underdark crystal',150],
+].map(([name,sell]) => ({id:name.toLowerCase()+'|wayfarer',category:'Monster parts',buy:0,sell,
+  item:{name,reference:name.toLowerCase()+'|wayfarer',weight:.5,valueCp:sell,part:true}}));
+shopOffers.push(...monsterParts);

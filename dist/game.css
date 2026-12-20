@@ -15,7 +15,8 @@ body:has(.game-main) {
 .story-toast-hud,
 .combat-victory-hud,
 .combat-turn-hud,
-.speech-bubble-layer {
+.speech-bubble-layer,
+.talk-marker-layer {
   --game-ground: var(--theme-ground, #19271f);
   --game-panel: var(--theme-panel, #24352a);
   --game-line: var(--theme-line, #4b5b48);
@@ -1572,6 +1573,11 @@ body:has(.game-main) {
 
 .story-toast-hud[hidden] {
   display: none !important
+}
+
+/* Cards that need an answer keep the top slot; story text reads underneath them. */
+body:has(.game-notices) .story-toast-hud {
+  top: calc(max(12px, env(safe-area-inset-top, 0px)) + 128px);
 }
 
 .story-toast-card {
@@ -3963,6 +3969,14 @@ body:has(.game-main) {
   padding: 7px 10px
 }
 
+/* Outcomes and replies are read, not glanced at: show all of them rather than two lines. */
+.game-board-meta #game-map-status:not(:empty) {
+  display: block;
+  max-height: min(11em, 32vh);
+  overflow-y: auto;
+  pointer-events: auto
+}
+
 .game-activity-home {
   display: contents
 }
@@ -5758,6 +5772,11 @@ body:has(.game-main) {
 .tavern-conversation header p { margin: 0 0 3px; color: var(--game-muted); }
 .tavern-conversation h2 { margin: 0; font: 600 1.45rem/1.15 var(--display); color: var(--game-gold); }
 .tavern-dialogue { margin: 12px 0; line-height: 1.45; }
+.tavern-delve-receipt { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--game-line); border-radius: 8px; }
+.tavern-delve-receipt strong { color: var(--game-gold); }
+.tavern-delve-receipt p { margin: 6px 0; color: var(--game-muted); }
+.tavern-delve-receipt dl { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.tavern-delve-receipt dd { margin: 0; overflow-wrap: anywhere; }
 .tavern-reply { padding: 8px 10px; border-inline-start: 2px solid var(--game-gold); }
 .tavern-conversation ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .tavern-conversation li button {
@@ -6135,3 +6154,121 @@ body:has(.shop-flyout) .story-toast-hud { visibility: hidden; }
 .session-chronicle p, .session-chronicle li { font-size:.9rem; }
 .attunement-tracker { margin:0 0 12px; padding:10px 12px; border:1px solid var(--sheet-border, var(--game-line)); }
 .attunement-tracker h3 { margin:.1rem 0 .3rem; font-family:Spectral, serif; }
+
+/* Things the whole table should notice: loot up for grabs, and a truce offer. */
+.game-notices {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  z-index: 44;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+}
+.game-loot-roll {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 9px 14px 12px;
+  border: 1px solid var(--theme-accent, #edcf90);
+  border-radius: 10px;
+  background: var(--theme-panel, #24352a);
+  color: var(--theme-text, #f4efdf);
+  box-shadow: 0 10px 26px #000a;
+}
+.game-loot-roll p {
+  display: grid;
+  margin: 0;
+}
+.game-loot-roll small {
+  color: var(--theme-muted, #b9c8b6);
+}
+.game-loot-timer {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 4px;
+  background: #ffcc3d;
+  transform-origin: left;
+  animation: game-loot-drain linear forwards;
+}
+@keyframes game-loot-drain {
+  to { transform: scaleX(0); }
+}
+.game-truce {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 12px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 12px 16px;
+  border: 2px solid #ffcc3d;
+  border-radius: 12px;
+  background: var(--theme-panel, #24352a);
+  color: var(--theme-text, #f4efdf);
+  box-shadow: 0 14px 36px #000b;
+  animation: game-truce-call 1.6s ease-in-out 3;
+}
+.game-truce p {
+  display: grid;
+  margin: 0;
+}
+.game-truce small {
+  color: var(--theme-muted, #b9c8b6);
+}
+.game-truce-flag {
+  font-size: 1.7rem;
+  line-height: 1;
+}
+.game-truce .game-truce-accept {
+  border-color: #ffcc3d;
+  background: #ffcc3d;
+  color: #2b1d05;
+}
+@keyframes game-truce-call {
+  50% { box-shadow: 0 0 0 9px #ffcc3d33, 0 14px 36px #000b; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-truce { animation: none; }
+}
+
+.game-darkness {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  width: max-content;
+  max-width: calc(100vw - 24px);
+  padding: 9px 12px;
+  border: 1px solid #ffaf59;
+  border-radius: 10px;
+  background: var(--theme-panel, #24352a);
+  color: var(--theme-text, #f4efdf);
+  box-shadow: 0 10px 26px #000a;
+}
+.game-darkness p {
+  display: grid;
+  margin: 0;
+}
+.game-darkness small {
+  color: var(--theme-muted, #b9c8b6);
+}
+.game-darkness .game-darkness-light {
+  border-color: #ffaf59;
+  background: #ffaf59;
+  color: #2b1605;
+}
+.game-darkness .game-darkness-light:disabled {
+  opacity: 0.55;
+}
+.game-fixture { width: min(560px, calc(100vw - 24px)); }
+.game-fixture p { flex: 1 1 100%; text-align: center; }

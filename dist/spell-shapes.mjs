@@ -96,11 +96,34 @@ export const originatesAtCaster = rule => ['cone', 'line', 'aura'].includes(rule
 // Shapes where the player clicks a square only to choose a direction (so range is not checked against the square).
 export const directional = rule => ['cone', 'line'].includes(rule.shape) || rule.shape === 'cube' && rule.origin === 'caster';
 // Shapes where two clicks (start, end) are needed.
-export const needsEndpoint = rule => rule.shape === 'wall';
+export const needsEndpoint = rule => rule.shape === 'wall' || Boolean(rule.effects?.some(block => block.teleport?.who === 'target'));
+// Several separately placed areas: the player picks up to rule.points.count squares.
+export const pointCount = rule => rule.points?.count ?? 0;
+// Fire Storm's cubes must each share part of a face with another, so together they form one connected storm.
+export function pointsConnected(rule, points) {
+  if (!rule.points?.adjacent) return true;
+  const size = Math.ceil(rule.side / 5), joined = new Set([0]);
+  for (let grew = true; grew;) {
+    grew = false;
+    points.forEach((point, index) => {
+      if (joined.has(index) || ![...joined].some(other => {
+        const dx = Math.abs(point.x - points[other].x), dy = Math.abs(point.y - points[other].y);
+        return Math.max(dx, dy) <= size && Math.min(dx, dy) < size;
+      })) return;
+      joined.add(index);grew = true;
+    });
+  }
+  return joined.size === points.length;
+}
 export const isAimed = rule => !['creature', 'self'].includes(rule.shape);
 
-export function shapeCells(rule, caster, square, map, {end, hotSide = 'left', area = 'footprint'} = {}) {
+export function shapeCells(rule, caster, square, map, {end, hotSide = 'left', area = 'footprint', points} = {}) {
   const cells = new Set();
+  // Meteor Swarm / Fire Storm: the area is the union of one shape per chosen point.
+  if (rule.points && points?.length) {
+    for (const point of points) for (const cell of shapeCells(rule, caster, point, map, {end, hotSide, area})) cells.add(cell);
+    return cells;
+  }
   if (!square || !map) return cells;
   if (rule.shape === 'point') {
     if (square.x >= 0 && square.y >= 0 && square.x < map.cols && square.y < map.rows) cells.add(key(square.x, square.y));
@@ -123,7 +146,8 @@ export function shapeCells(rule, caster, square, map, {end, hotSide = 'left', ar
         const projection = (dx * vx + dy * vy) / (length * length), signed = (vx * dy - vy * dx) / length;
         inside = area === 'hotSide' ? onWall || projection >= 0 && projection <= 1 && Math.abs(signed) <= 2 && (hotSide === 'right' ? signed < 0 : signed > 0) : onWall;
       } else if (rule.shape === 'ring') {
-        const onWall = Math.abs(dist - rule.radius) <= 2.5;
+        // A squared ring (Forcecage) is the border of a box, with no diagonal gaps to slip through.
+        const onWall = rule.squared ? Math.max(Math.abs(dx), Math.abs(dy)) * 5 === rule.radius : Math.abs(dist - rule.radius) <= 2.5;
         inside = area === 'hotSide' ? onWall || (hotSide === 'inside' ? dist < rule.radius && dist >= rule.radius - 10 : dist > rule.radius && dist <= rule.radius + 10) : onWall;
       } else if (rule.shape === 'cone' || rule.shape === 'line' || rule.shape === 'cube' && rule.origin === 'caster') {
         if (!aimLength) continue;

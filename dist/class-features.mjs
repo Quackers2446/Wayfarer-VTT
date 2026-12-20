@@ -158,9 +158,10 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     for (const feature of [...unlocked,...subFeatures]) {
       const optionalId = "enable|"+feature.id;
       if (feature.optional) {
+        const inferred=feature.name==='Wild Companion' && character.importedFeatures?.some(note=>/\bwild companion\b/i.test(note)) ? [feature.id] : [];
         choices.push({id:optionalId,label:feature.name,level:feature.level,count:1,optional:true,kind:"optional",
-          options:[{id:feature.id,name:feature.name+" ("+feature.source+")",entries:feature.entries}]});
-        if (!character.sheetEdits?.featureChoices?.[optionalId]?.includes(feature.id)) continue;
+          options:[{id:feature.id,name:feature.name+" ("+feature.source+")",entries:feature.entries}],inferred});
+        if (!(character.sheetEdits?.featureChoices?.[optionalId] ?? inferred).includes(feature.id)) continue;
       }
       features.push({...feature,className:rules.name});
       traitNames.add(feature.name);
@@ -226,7 +227,11 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
         const id=key+"|"+progress.name;
         const previous=choices.find(choice=>choice.id===id);
         if(previous) {previous.count+=count;previous.aliases=unique([...previous.aliases,...aliases]);previous.options=[...new Map([...previous.options,...options].map(option=>[option.id,option])).values()];}
-        else choices.push({id,aliases,label:progress.name,level,count,kind:"optional-features",options});
+        else {
+          const styles=character.importedFeatures?.flatMap(note=>note.match(/^(?:fighting|combat) style\s*\(([^)]+)\)/i)?.[1] ?? []) ?? [];
+          const inferred=progress.name==='Fighting Style' ? styles.flatMap(style=>options.find(option=>ruleKey(option.name)===ruleKey(style))?.id ?? []) : [];
+          choices.push({id,aliases,label:progress.name,level,count,kind:"optional-features",options,inferred});
+        }
       }
     }
     const spellList = subclass?.casterProgression && !rules.casterProgression ? "Wizard" : rules.name;
@@ -267,6 +272,13 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
         .flatMap((spell) => options.find((option) => sameSpell(spell,option))?.id ?? []);
       choices.push({id:key+"|"+type,label:rules.name+" "+type+" known",level,count,kind:"spells",options,inferred:unique(imported),
         castingAbility:subclass?.spellcastingAbility ?? rules.spellcastingAbility});
+    }
+    // Mystic Arcanum: one spell of 6th, 7th, 8th and 9th level, each cast once per long rest without a slot.
+    if (rules.casterProgression==="pact") for (const [rank,needed] of mysticArcanum) if (level>=needed) {
+      const options=catalog.filter(spell=>spell.level===rank).map(spell=>({id:idOf(spell),...spell}));
+      choices.push({id:key+"|arcanum-"+rank,label:"Mystic Arcanum · level "+rank,level:needed,count:1,kind:"spells",options,
+        inferred:unique(character.spells.filter(spell=>spell.level===rank).flatMap(spell=>options.find(option=>sameSpell(spell,option))?.id ?? [])).slice(0,1),
+        castingAbility:rules.spellcastingAbility});
     }
     const bookMinimum=rules.spellsKnownProgressionFixed?.slice(0,level).reduce((sum,count)=>sum+count,0);
     let book;
@@ -360,6 +372,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   const pactRow=classes.find(({rules})=>rules.casterProgression==="pact");
   const pact=pactRow?.rules.slots[pactRow.level-1]?.pact;
   if(pact) pools.pactMagic={name:"Pact Magic · level "+pact[0],maximum:pact[1],rest:"short",slotLevel:pact[0]};
+  if(pact) for (const [rank,needed] of mysticArcanum) if(pactRow.level>=needed) pools["arcanum:"+rank]={name:"Mystic Arcanum · level "+rank,maximum:1,rest:"long"};
   if (traitNames.has("Bardic Inspiration")) pools.inspiration = {name:"Bardic Inspiration",maximum:Math.max(1,mod.cha ?? 0),
     rest:traitNames.has("Font of Inspiration") ? "short" : "long"};
   if (traitNames.has("Second Wind")) pools.secondWind = {name:"Second Wind",maximum:1,rest:"short"};
@@ -373,6 +386,9 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   if ((edition==='2014' || artificer) && traitNames.has('Flash of Genius')) {
     pools.flashOfGenius={name:'Flash of Genius',maximum:Math.max(1,mod.int ?? 0),rest:'long'};
   }
+  if (edition==='2014' && traitNames.has('Chronal Shift')) pools.chronalShift={name:'Chronal Shift',maximum:2,rest:'long'};
+  if (edition==='2014' && traitNames.has('Momentary Stasis')) pools.momentaryStasis={name:'Momentary Stasis',maximum:Math.max(1,mod.int ?? 0),rest:'long'};
+  if (edition==='2014' && traitNames.has('Spirit Totem')) pools.spiritTotem={name:'Spirit Totem',maximum:1,rest:'short'};
   if (traitNames.has("History’s Whims")) pools.historyWhims={name:"History’s Whims",maximum:1,rest:"long"};
   // The source gives Rage counts as strings ("2", "Unlimited"); unlimited keeps a large counter so saves and sheet edits stay numeric.
   const rageText = String(tables["Rages"] ?? "").trim();
@@ -380,6 +396,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   if (traitNames.has("Rage") && Number.isFinite(rages) && rageText !== "") {
     pools.rage = {name:"Rage",maximum:rages,rest:"long",...(rages === UNLIMITED_USES ? {unlimited:true} : {})};
   }
+  if (edition==='2014' && traitNames.has('Divine Sense') && levels.Paladin) pools.divineSense={name:'Divine Sense',maximum:Math.max(1,1+(mod.cha ?? 0)),rest:'long'};
   if (traitNames.has("Lay on Hands") && levels.Paladin) pools.layOnHands = {name:"Lay on Hands",maximum:5*levels.Paladin,rest:"long"};
   if (traitNames.has("Arcane Recovery") && levels.Wizard) pools.arcaneRecovery = {name:"Arcane Recovery",maximum:1,rest:"long"};
   Object.assign(pools,druidFeaturePools({levels,edition,traits:[...traitNames]}));
@@ -416,10 +433,14 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
       rageDamage:tables["Rage Damage"],resources:pools,pact:classes.some(({rules}) => rules.casterProgression === "pact")}};
 }
 
+const mysticArcanum=[[6,11],[7,13],[8,15],[9,17]];
+export const arcanumUse=rank=>({maximum:1,rest:'long',resource:'arcanum:'+rank});
+
 export function classChosenSpells(details) {
   const result = details.choices.filter((choice) => ["spells","prepared","spellbook"].includes(choice.kind) && !choice.over)
     .flatMap((choice) => choice.options.filter((option) => choice.selected.includes(option.id)).map(spell=>({name:spell.name,level:spell.level,
       prepared:choice.kind!=="spellbook",source:spell.source,grantedByClass:true,castingAbility:choice.castingAbility,
+      ...(choice.id.includes('|arcanum-') ? {castUsage:arcanumUse(spell.level),grantedBy:'Mystic Arcanum'} : {}),
       artificerSpell:choice.id.startsWith('artificer|') || undefined})));
   for (const name of details.grantedSpells) {
     const spell = database.spells.find((record) => record.name.toLowerCase() === name.toLowerCase() && record.edition === "2014");

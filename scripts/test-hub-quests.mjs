@@ -10,7 +10,8 @@ assert.equal(isBuiltinModule("training"), true);
 assert.equal(isBuiltinModule("LMoP"), false);
 
 const maps = moduleMapsOrBuiltin("YPHub");
-assert.equal(maps.length, 5);
+// Five painted Yawning Portal floors, and the Driftwood.
+assert.equal(maps.length, 6);
 const first = maps.find((entry) => entry.key === YP_FIRST);
 assert.ok(first);
 assert.equal(first.cols, 35);
@@ -135,7 +136,7 @@ const upstairs = travelActorFloor(commitRoomState({ battle }, first, battle), he
 assert.equal(upstairs.battle.actors.find((actor) => actor.id === hero.id).sceneKey, YP_SECOND);
 assert.equal(upstairs.currentMap.key, YP_FIRST, "stairs keep room focus; scene UI is per player");
 
-assert.equal(ypHubMaps.length, 5);
+assert.equal(ypHubMaps.length, 6);
 
 // Map Studio template is the source of truth: apply first, then seed fills gaps only.
 {

@@ -121,8 +121,8 @@ for (const aiLegacyApproach of [false, true]) {
   endTurn(battle, () => 0.5, front);
   endTurn(battle, () => 0.5, hidden);
   runEnemyTurns(battle, map, () => 0.5);
-  assert.deepEqual(targets(), [front.id, front.id, front.id, hidden.id],
-    'Previous round targeting does not change the archer’s first choice in the new round');
+  assert.deepEqual(targets(), [front.id, front.id, hidden.id, front.id],
+    'A new round starts with the hero the enemies have left alone, and they still split up');
 }
 
 // --- Skirmisher cover-seeking ---

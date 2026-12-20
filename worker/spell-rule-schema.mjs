@@ -27,6 +27,7 @@ function legacyRuleProblems(rule){
  if(typeof rule.name!=='string'||!rule.name.trim()||rule.name.length>120)problems.push('Enter a spell name up to 120 characters.');
  if(typeof rule.reference!=='string'||rule.reference.length>180||!rule.reference.includes('|'))problems.push('Choose a source spell.');
  if(!['2014','2024'].includes(rule.edition))problems.push('Choose a rules edition.');
+ if(rule.castSeconds!=null&&!ruleInt(rule.castSeconds,1,86400))problems.push('Casting time must be 1–86400 seconds.');
  if(!Number.isInteger(rule.level)||!range(rule.level,0,9))problems.push('Spell level must be 0–9.');
  if(typeof rule.enabled!=='boolean')problems.push('Invalid enabled setting.');
  if(rule.nativeKey!=null){
@@ -78,7 +79,8 @@ function legacyRuleProblems(rule){
 // Everything below is data validation only (no code execution).  See SPELL_ENGINE.md for the full reference.
 export const spellShapes=['creature','self','point','circle','cube','cone','line','wall','ring','aura','movable'];
 export const reactionTriggers=['hit','damage','damaged','falling','spellCast','magicMissile','attackSuccess','save','checkSuccess'];
-export const blockKinds=['damage','healing','effect','teleport','summon','dispel','sleep','revive'];
+export const blockKinds=['damage','healing','effect','teleport','summon','dispel','sleep','revive','special'];
+export const specialNames=['polymorph','wish','time-stop','antimagic'];
 export const blockTriggers=['cast','enter','start','end','ram','step','beam'];
 export const blockTargets=['targets','self','source'];
 export const blockAffects=['all','enemies','allies','others'];
@@ -92,16 +94,16 @@ const ruleObject=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(
 const ruleKeysOnly=(value,allowed)=>Object.keys(value).every(key=>allowed.includes(key));
 const ruleInt=(value,min,max)=>Number.isInteger(value)&&value>=min&&value<=max;
 const ruleModes=['adv','dis'];
-const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','ignoresCover','sustain','spellBarrier','blocksSpellPath','effects','visual','importNotes','nativeKey','notes','revision','updatedAt'];
-const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','autoSucceedCondition','always','damage','cure','condition','conditionDuration','repeatSave','repeatDamage','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated','splash','chaos','cureChoice','cureDustCp','revive','disintegrate','sightPool','disadvantagedTypes'];
+const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','ignoresCover','sustain','spellBarrier','blocksSpellPath','effects','visual','importNotes','nativeKey','notes','revision','updatedAt','castSeconds','points','squared'];
+const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','autoSucceedCondition','always','damage','cure','condition','conditionDuration','repeatSave','repeatDamage','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated','splash','chaos','cureChoice','cureDustCp','revive','disintegrate','sightPool','disadvantagedTypes','targetHp','targetHpAbove','slay','noInitialSave','tally','banishOnFail','minHp','drainMaxHp','fullHeal','healPool','prismatic','special'];
 const ruleStrikeTypes=['searing','thunderous','wrathful','ensnaring','hail'];
-const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone','moveDamage','strike','tableCondition'];
+const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','jumpMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone','moveDamage','strike','tableCondition','goading','seeInvisible','regen','noSpells','minSwings','banished','conditionImmune','maxHpBonusRoll','escape'];
 
 function ruleDamageProblems(rule,list,label){
  const problems=[];
  if(!Array.isArray(list)||list.length>4){problems.push(label+': use up to four damage components.');return problems;}
  for(const component of list){
-  if(!ruleObject(component)||!ruleKeysOnly(component,['formula','type','upcast','upcastStep','scaleWithCaster','addAbility'])||!formulaValid(component.formula)||!damageTypes.includes(component.type)||component.upcast!=null&&component.upcast!==''&&!formulaValid(component.upcast)){problems.push(label+': every damage component needs valid dice and a damage type.');continue;}
+  if(!ruleObject(component)||!ruleKeysOnly(component,['formula','type','upcast','upcastStep','scaleWithCaster','addAbility','fullHpDie'])||!formulaValid(component.formula)||!damageTypes.includes(component.type)||component.upcast!=null&&component.upcast!==''&&!formulaValid(component.upcast)){problems.push(label+': every damage component needs valid dice and a damage type.');continue;}
   if(component.addAbility!=null&&typeof component.addAbility!=='boolean'||component.scaleWithCaster!=null&&typeof component.scaleWithCaster!=='boolean'||component.upcastStep!=null&&!ruleInt(component.upcastStep,1,4))problems.push(label+': invalid addAbility, scaleWithCaster or upcastStep.');
   if(component.scaleWithCaster&&rule.level!==0)problems.push(label+': caster-tier scaling is for cantrips. Leveled spells use higher slots.');
   if(component.scaleWithCaster&&!component.upcast)problems.push(label+': enter the extra dice for each cantrip tier.');
@@ -113,6 +115,8 @@ function ruleRiderProblems(list,label){
  if(!Array.isArray(list)||list.length>3)return [label+': use up to three damage riders.'];
  return list.every(rider=>ruleObject(rider)&&ruleKeysOnly(rider,['formula','type','upcast','upcastStep','when','consume'])&&formulaValid(rider.formula)&&(damageTypes.includes(rider.type)||['weapon','triggering'].includes(rider.type))&&(rider.upcast==null||rider.upcast===''||formulaValid(rider.upcast))&&(rider.upcastStep==null||ruleInt(rider.upcastStep,1,4))&&(rider.when==null||riderWhen.includes(rider.when))&&(rider.consume==null||typeof rider.consume==='boolean'))?[]:[label+': invalid damage rider.'];
 }
+const ruleEscapeValid=escape=>ruleObject(escape)&&ruleKeysOnly(escape,['ability','dc','save','urgent'])&&abilityKeys.includes(escape.ability)&&
+ (escape.dc==null||ruleInt(escape.dc,5,30))&&['save','urgent'].every(key=>escape[key]==null||typeof escape[key]==='boolean');
 function ruleStatusProblems(status,label){
  if(!ruleObject(status)||!ruleKeysOnly(status,ruleStatusKeys))return [label+': invalid status.'];
  const problems=[];
@@ -121,6 +125,7 @@ function ruleStatusProblems(status,label){
  if(status.acBase!=null&&(!ruleObject(status.acBase)||!ruleKeysOnly(status.acBase,['base','dex'])||!ruleInt(status.acBase.base,5,30)||status.acBase.dex!=null&&typeof status.acBase.dex!=='boolean'))problems.push(label+': AC base needs a number 5–30 and optional dex flag.');
  if(status.speedBonus!=null&&!ruleInt(status.speedBonus,-60,60))problems.push(label+': speed bonus must be -60 to 60 ft.');
  if(status.speedMultiplier!=null&&!(Number.isFinite(status.speedMultiplier)&&status.speedMultiplier>=0&&status.speedMultiplier<=3))problems.push(label+': speed multiplier must be 0–3.');
+ if(status.jumpMultiplier!=null&&!ruleInt(status.jumpMultiplier,1,3))problems.push(label+': jump multiplier must be 1–3.');
  if(status.flySpeed!=null&&!ruleInt(status.flySpeed,0,120))problems.push(label+': fly speed must be 0–120 ft.');
  for(const key of ['attack','attackedBy','attackedNear','attackedFar','check'])if(status[key]!=null&&!ruleModes.includes(status[key]))problems.push(label+': '+key+' must be adv or dis.');
  if(status.save!=null&&(!ruleObject(status.save)||Object.entries(status.save).some(([key,mode])=>!([...abilityKeys,'all'].includes(key))||!ruleModes.includes(mode))))problems.push(label+': save modes use an ability (or all) with adv or dis.');
@@ -130,6 +135,12 @@ function ruleStatusProblems(status,label){
  for(const key of ['resistAll','noReactions','noOpportunityAttacks','incapacitated','speedZero','negateFall','extraAction','blockMagicMissile','zone'])if(status[key]!=null&&typeof status[key]!=='boolean')problems.push(label+': '+key+' is a checkbox.');
  if(status.autoFail!=null&&(!Array.isArray(status.autoFail)||status.autoFail.some(key=>!abilityKeys.includes(key))))problems.push(label+': autoFail lists abilities.');
  if(status.tableCondition!=null&&(status.tableCondition!==true||!status.name||!conditionsV2.includes(status.name)))problems.push(label+': tableCondition needs a named condition.');
+ if(status.regen!=null&&!ruleInt(status.regen,1,20))problems.push(label+': regeneration is 1–20 HP per turn.');
+ if(status.minSwings!=null&&!ruleInt(status.minSwings,2,4))problems.push(label+': attacks per action is 2–4.');
+ for(const key of ['noSpells','banished'])if(status[key]!=null&&typeof status[key]!=='boolean')problems.push(label+': '+key+' is a checkbox.');
+ if(status.conditionImmune!=null&&(!Array.isArray(status.conditionImmune)||status.conditionImmune.some(name=>!conditionsV2.some(entry=>entry&&entry.toLowerCase()===name))))problems.push(label+': conditionImmune lists lowercase condition names.');
+ if(status.maxHpBonusRoll!=null&&!formulaValid(status.maxHpBonusRoll))problems.push(label+': invalid maximum hit point dice.');
+ if(status.escape!=null&&!ruleEscapeValid(status.escape))problems.push(label+': escape needs an ability, and may set dc, save or urgent.');
  if(status.strike!=null&&!ruleStrikeTypes.includes(status.strike))problems.push(label+': invalid weapon strike effect.');
  if(status.moveDamage!=null)problems.push(...ruleDamageProblems({level:0},[status.moveDamage],label+' movement damage'));
  if(status.maxHpBonus!=null&&!ruleInt(status.maxHpBonus,0,200))problems.push(label+': max HP bonus must be 0–200.');
@@ -151,7 +162,7 @@ function ruleSummonProblems(summon,label){
  if(!ruleInt(summon.hp,1,1000)||summon.hpPerSlot!=null&&!ruleInt(summon.hpPerSlot,0,100)||!ruleInt(summon.ac,1,40)||!ruleInt(summon.speed,0,120))problems.push(label+': summon needs hp, ac and speed.');
  if(summon.size!=null&&!sizeCodes.includes(summon.size))problems.push(label+': size is T, S, M, L, H or G.');
  if(summon.creatureType!=null&&!creatureTypeNames.includes(summon.creatureType))problems.push(label+': unknown creature type.');
- if(summon.profile!=null&&!['familiar','bestial-spirit'].includes(summon.profile))problems.push(label+': unknown summon profile.');
+ if(summon.profile!=null&&!['familiar','bestial-spirit','conjured-animals'].includes(summon.profile))problems.push(label+': unknown summon profile.');
  if(summon.swings!=null&&!ruleInt(summon.swings,1,4))problems.push(label+': attacks per action is 1–4.');
  if(!Array.isArray(summon.attacks)||summon.attacks.length>3||summon.attacks.some(attack=>!ruleObject(attack)||!ruleKeysOnly(attack,['name','bonus','damage','type','addAbility','upcast','upcastStep','reach','normalRange','longRange'])||typeof attack.name!=='string'||!attack.name.trim()||attack.name.length>60||!(attack.bonus==='spell'||ruleInt(attack.bonus,-5,30))||!formulaValid(attack.damage)||!damageTypes.includes(attack.type)||attack.addAbility!=null&&typeof attack.addAbility!=='boolean'||attack.upcast!=null&&attack.upcast!==''&&!formulaValid(attack.upcast)||attack.upcastStep!=null&&!ruleInt(attack.upcastStep,1,4)||attack.reach!=null&&!ruleInt(attack.reach,5,30)||attack.normalRange!=null&&!ruleInt(attack.normalRange,5,300)||attack.longRange!=null&&!ruleInt(attack.longRange,5,600)))problems.push(label+': summon attacks need a name, bonus (or "spell"), damage and type.');
  return problems;
@@ -183,7 +194,13 @@ function ruleBlockProblems(rule,block,label){
  if(block.endsOnDamage!=null&&typeof block.endsOnDamage!=='boolean')problems.push(label+': endsOnDamage is a checkbox.');
  if(block.dominated!=null&&typeof block.dominated!=='boolean')problems.push(label+': dominated is a checkbox.');
  if(block.dominated&&block.condition!=='Charmed')problems.push(label+': dominated marks a Charmed condition for Dominate spells.');
- if(block.escape!=null&&(!ruleObject(block.escape)||!ruleKeysOnly(block.escape,['ability'])||!abilityKeys.includes(block.escape.ability)||!block.condition))problems.push(label+': escape needs an ability and a condition.');
+ if(block.escape!=null&&(!ruleEscapeValid(block.escape)||!block.condition))problems.push(label+': escape needs an ability and a condition.');
+ for(const key of ['targetHp','targetHpAbove','minHp'])if(block[key]!=null&&!ruleInt(block[key],1,9999))problems.push(label+': '+key+' is a hit point number.');
+ for(const key of ['slay','noInitialSave','banishOnFail','drainMaxHp','fullHeal','healPool','prismatic'])if(block[key]!=null&&block[key]!==true)problems.push(label+': '+key+' is a checkbox.');
+ if(block.noInitialSave&&!block.repeatSave)problems.push(label+': skipping the first save needs a repeated save.');
+ if(block.banishOnFail&&!block.repeatSave)problems.push(label+': banishment follows a repeated save.');
+ if(block.tally!=null&&(!ruleObject(block.tally)||!ruleKeysOnly(block.tally,['successes','failures','becomes'])||!ruleInt(block.tally.successes,1,5)||!ruleInt(block.tally.failures,1,5)||!conditionsV2.includes(block.tally.becomes)||!block.tally.becomes||!block.repeatSave))problems.push(label+': a save tally needs a repeated save, two counts and a final condition.');
+ if(block.healPool&&kind!=='healing')problems.push(label+': a healing pool belongs to a healing block.');
  if(block.status!=null)problems.push(...ruleStatusProblems(block.status,label));
  if(block.push!=null&&(!ruleObject(block.push)||!ruleKeysOnly(block.push,['mode','distance','maxSize'])||!['away','toward'].includes(block.push.mode)||!ruleInt(block.push.distance,5,60)||block.push.maxSize!=null&&!sizeCodes.includes(block.push.maxSize)))problems.push(label+': forced movement needs away/toward and 5–60 ft.');
  if(block.excludeTypes!=null&&(!Array.isArray(block.excludeTypes)||block.excludeTypes.length>14||block.excludeTypes.some(type=>!creatureTypeNames.includes(type))))problems.push(label+': excludeTypes lists creature types.');
@@ -209,8 +226,10 @@ function ruleBlockProblems(rule,block,label){
  if(block.cureChoice!=null&&(!Array.isArray(block.cureChoice)||!block.cureChoice.length||block.cureChoice.length>16||
   block.cureChoice.some(name=>!conditionsV2.includes(name)&&!['Disease','Exhaustion','Curse','Ability reduction','HP maximum reduction'].includes(name))||rule.shape!=='creature'))
   problems.push(label+': choose the eligible conditions to cure.');
- if(kind==='revive'&&(!ruleObject(block.revive)||!ruleKeysOnly(block.revive,['within','materialCp'])||
-  !ruleInt(block.revive.within,1,86400)||!ruleInt(block.revive.materialCp,1,5000000)||rule.shape!=='creature'))
+ if((kind==='special')!==(block.special!=null)||block.special!=null&&!specialNames.includes(block.special))problems.push(label+': choose a supported special effect.');
+ if(kind==='revive'&&(!ruleObject(block.revive)||!ruleKeysOnly(block.revive,['within','materialCp','fullHp','penalty'])||
+  block.revive.penalty!=null&&!ruleInt(block.revive.penalty,1,10)||
+  !ruleInt(block.revive.within,1,7000000000)||!ruleInt(block.revive.materialCp,1,5000000)||rule.shape!=='creature'))
   problems.push(label+': revival needs a time limit and a diamond cost in copper.');
  if(block.chaos!=null&&(block.chaos!==true||rule.attack!=='ranged'||kind!=='damage'||block.damage?.length!==1||!/^2d8(?:[+-]|$)/i.test(block.damage[0]?.formula)))
   problems.push(label+': chaos damage needs one ranged spell attack component.');
@@ -222,9 +241,9 @@ function ruleBlockProblems(rule,block,label){
   if(kind==='healing'&&(block.save||block.condition||has('status')||has('push')||rule.attack))problems.push(label+': healing blocks cannot also use a save, condition, status, push or attack roll.');
  }else{
   if(block.damage!=null&&!(Array.isArray(block.damage)&&!block.damage.length))problems.push(label+': only damage and healing blocks have damage components.');
-  if(kind==='effect'&&!(has('condition')||has('status')||has('push')||has('tempHp')||has('images')||has('cure')||has('cureChoice')))problems.push(label+': an effect block needs a condition, status, push, temporary hit points, images or a cure.');
+  if(kind==='effect'&&!(has('condition')||has('status')||has('push')||has('tempHp')||has('images')||has('cure')||has('cureChoice')||block.slay||block.fullHeal||block.prismatic))problems.push(label+': an effect block needs a condition, status, push, temporary hit points, images or a cure.');
   if(kind==='sleep'&&!(has('sleepPool')&&formulaValid(block.sleepPool)))problems.push(label+': sleep needs a hit-point pool formula.');
-  if(kind==='teleport'&&(!ruleObject(block.teleport)||!ruleKeysOnly(block.teleport,['who','sight','leap'])||!['self'].includes(block.teleport.who)||block.teleport.sight!=null&&typeof block.teleport.sight!=='boolean'||block.teleport.leap!=null&&typeof block.teleport.leap!=='boolean'||block.teleport.who==='self'&&rule.shape!=='point'))problems.push(label+': teleporting needs a point-targeted spell with who set to self.');
+  if(kind==='teleport'&&(!ruleObject(block.teleport)||!ruleKeysOnly(block.teleport,['who','sight','leap'])||!['self','target'].includes(block.teleport.who)||block.teleport.sight!=null&&typeof block.teleport.sight!=='boolean'||block.teleport.leap!=null&&typeof block.teleport.leap!=='boolean'||rule.shape!=='point'))problems.push(label+': teleporting needs a point-targeted spell with who set to self.');
   if(kind==='summon'){problems.push(...ruleSummonProblems(block.summon,label));if(rule.shape!=='point')problems.push(label+': summons are placed on a point.');}
   if(kind==='dispel'&&(!ruleObject(block.dispel)||!ruleKeysOnly(block.dispel,['level'])||!ruleInt(block.dispel.level,0,9)))problems.push(label+': dispel needs the highest spell level ended automatically.');
  }
@@ -269,6 +288,8 @@ function ruleV2Problems(rule){
  if(rule.shape==='cube')need('side','A cube needs a side length.');
  if(['cone','line','wall'].includes(rule.shape))need('length','A '+rule.shape+' needs a length.');
  if(rule.origin!=null&&(!['point','caster'].includes(rule.origin)||rule.shape!=='cube'))problems.push('origin applies to cubes only (point or caster).');
+ if(rule.points!=null&&(!ruleObject(rule.points)||!ruleKeysOnly(rule.points,['count','adjacent'])||!ruleInt(rule.points.count,2,10)||rule.points.adjacent!=null&&typeof rule.points.adjacent!=='boolean'||!['circle','cube'].includes(rule.shape)||rule.origin==='caster'||rule.persistent))problems.push('Several points need an instant circle or cube and a count of 2–10.');
+ if(rule.squared!=null&&(rule.squared!==true||rule.shape!=='ring'))problems.push('Only a ring can be squared.');
  if(rule.scale!=null&&(!ruleObject(rule.scale)||!ruleKeysOnly(rule.scale,['radius','side','length','duration'])||Object.values(rule.scale).some(value=>!ruleInt(value,0,86400))))problems.push('scale lists extra radius/side/length feet or duration seconds per slot.');
  if(rule.targets!=null){
   const spec=rule.targets;

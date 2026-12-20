@@ -233,7 +233,10 @@ function step(battle,map,{actor,random=scopedRollRandom()}) {
 
 function combatStart(battle,map,{random}) {
   const participants=battle.actors.filter(actor=>onFloor(actor,map) && battle.order.includes(actor.id));
+  const tollFought=participants.some(guard=>guard.side==='hostile' &&
+    (parleyGraphs.undertakers.guardOrigins.includes(guard.origin) || guard.name==='Harria Valashtar'));
   for (const partyId of new Set(participants.map(actorPartyId).filter(Boolean))) {
+    if (tollFought) writeSceneFlag(battle,map,parleyGraphs.undertakers.foughtFlag,true,{partyId});
     if (participants.some(guard=>(parleyGraphs.undertakers.guardOrigins.includes(guard.origin) || guard.name==='Harria Valashtar') &&
       parleyPassage(battle,map,partyId,guard))) {
       writeSceneFlag(battle,map,parleyGraphs.undertakers.breachFlag,true,{partyId});

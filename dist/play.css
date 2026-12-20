@@ -49,61 +49,45 @@
   /* Cover the whole play stage (board + chrome) while art loads — not the scrolled map surface. */
   border-radius: 0;
 }
-.map-loading-stage {
-  position: relative;
-  width: min(168px, 42vw);
-  aspect-ratio: 1;
-}
-.map-loading-grid {
+.arrival-door { position: relative; width: min(150px, 40vw); aspect-ratio: 28 / 40 }
+.arrival-door svg { display: block }
+.arrival-glow {
   position: absolute;
-  inset: 8%;
-  border: 1px solid color-mix(in srgb, var(--theme-accent, #edcf90) 35%, transparent);
-  border-radius: 4px;
-  background:
-    linear-gradient(to right, color-mix(in srgb, var(--theme-line, #4b5b48) 55%, transparent) 1px, transparent 1px) 0 0 / 20% 100%,
-    linear-gradient(to bottom, color-mix(in srgb, var(--theme-line, #4b5b48) 55%, transparent) 1px, transparent 1px) 0 0 / 100% 20%;
-  opacity: .55;
-  mask-image: linear-gradient(115deg, transparent 0%, #000 28%, #000 72%, transparent 100%);
-  animation: map-loading-chart 2.4s ease-in-out infinite;
+  inset: -30% -75% -25%;
+  background: radial-gradient(closest-side, #ffab4a4d, #ffab4a1f 55%, transparent);
+  animation: arrival-breathe 2.4s ease-in-out infinite alternate;
 }
-.map-loading-path {
+.arrival-arch { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; z-index: 2 }
+/* The doorway, placed over the gap the stones leave. */
+.arrival-way { position: absolute; left: 10.72%; top: 10%; width: 78.57%; height: 85%; perspective: 460px }
+.arrival-inside, .arrival-leaf { position: absolute; inset: 0; width: 100%; height: 100% }
+.arrival-leaf { transform-origin: left center; transform: rotateY(-20deg); animation: arrival-sway 2.4s ease-in-out infinite alternate }
+.arrival-lantern {
   position: absolute;
-  inset: 18% 14%;
-  border: 2px dashed color-mix(in srgb, var(--theme-accent, #edcf90) 70%, #fff 10%);
-  border-radius: 42% 58% 38% 62% / 48% 42% 58% 52%;
-  border-top-color: transparent;
-  border-left-color: transparent;
-  opacity: .85;
-  animation: map-loading-trail 2.2s cubic-bezier(.45,.05,.55,.95) infinite;
+  left: -27%;
+  top: 22%;
+  width: 19%;
+  filter: drop-shadow(0 0 9px #ffb04acc);
+  animation: arrival-flicker 1.7s ease-in-out infinite alternate;
 }
-.map-loading-compass {
-  position: absolute;
-  inset: 28%;
-  display: grid;
-  place-items: center;
+.arrival-veil { position: fixed; z-index: 200; pointer-events: auto }
+.arrival-veil.open { pointer-events: none; animation: arrival-clear .42s ease-in .36s forwards }
+.arrival-veil.open .arrival-leaf { animation: arrival-swing .52s cubic-bezier(.45,0,.3,1) forwards }
+.arrival-veil.open .arrival-door { animation: arrival-through .78s cubic-bezier(.6,0,.9,.6) forwards }
+.arrival-veil.open .map-loading-copy { opacity: 0; transition: opacity .18s }
+@keyframes arrival-breathe { from { opacity: .65; transform: scale(.96) } to { opacity: 1; transform: scale(1.03) } }
+@keyframes arrival-sway { from { transform: rotateY(-16deg) } to { transform: rotateY(-25deg) } }
+@keyframes arrival-flicker {
+  from { filter: drop-shadow(0 0 6px #ffb04a99) }
+  60% { filter: drop-shadow(0 0 11px #ffb04add) }
+  to { filter: drop-shadow(0 0 8px #ffb04abb) }
 }
-.map-loading-ring {
-  position: absolute;
-  inset: 0;
-  border: 2px solid color-mix(in srgb, var(--theme-accent, #edcf90) 55%, transparent);
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--theme-line, #4b5b48) 40%, transparent);
-  animation: map-loading-spin 6s linear infinite;
-}
-.map-loading-needle {
-  width: 3px;
-  height: 42%;
-  border-radius: 2px;
-  background: linear-gradient(to top, var(--theme-muted, #b9c8b6), var(--theme-accent, #edcf90));
-  transform-origin: 50% 85%;
-  animation: map-loading-needle 2.8s ease-in-out infinite;
-}
-.map-loading-n {
-  position: absolute;
-  top: -1.15rem;
-  font: 700 .72rem/1 var(--display, "DM Sans", system-ui, sans-serif);
-  letter-spacing: .18em;
-  color: var(--theme-accent, #edcf90);
+@keyframes arrival-swing { from { transform: rotateY(-20deg) } to { transform: rotateY(-102deg) } }
+@keyframes arrival-through { 30% { transform: scale(1) } to { transform: scale(3.2) } }
+@keyframes arrival-clear { to { opacity: 0 } }
+@media (prefers-reduced-motion: reduce) {
+  .arrival-glow, .arrival-leaf, .arrival-lantern, .arrival-veil.open .arrival-leaf, .arrival-veil.open .arrival-door { animation: none }
+  .arrival-veil.open { animation: arrival-clear .25s linear forwards }
 }
 .map-loading-copy {
   margin: 0;
@@ -119,24 +103,6 @@
 .map-loading-copy span {
   font: 500 .86rem/1.35 var(--body, "DM Sans", system-ui, sans-serif);
   color: var(--theme-muted, #b9c8b6);
-}
-@keyframes map-loading-chart {
-  0%, 100% { opacity: .35; transform: translateY(4px) }
-  50% { opacity: .7; transform: translateY(-2px) }
-}
-@keyframes map-loading-trail {
-  0% { transform: rotate(-12deg) scale(.92); opacity: .3 }
-  50% { transform: rotate(8deg) scale(1); opacity: .9 }
-  100% { transform: rotate(24deg) scale(1.04); opacity: .45 }
-}
-@keyframes map-loading-spin { to { transform: rotate(360deg) } }
-@keyframes map-loading-needle {
-  0%, 100% { transform: rotate(-18deg) }
-  50% { transform: rotate(22deg) }
-}
-@media (prefers-reduced-motion: reduce) {
-  .map-loading-grid, .map-loading-path, .map-loading-ring, .map-loading-needle { animation: none }
-  .map-loading-path { clip-path: none; opacity: .7 }
 }
 
 /* NPC speech above tokens */
@@ -401,6 +367,7 @@
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
+  position: relative;
   place-content: center;
   justify-items: center;
   gap: 12px;
@@ -409,7 +376,7 @@
   color: var(--theme-muted, #b9c8b6);
   text-align: center;
 }
-.session-connecting[data-pending] { color: transparent }
+.map-loading.boot-loading { position: fixed }
 .session-connecting p {
   margin: 0;
   font: 500 1rem/1.4 var(--body, "DM Sans", system-ui, sans-serif);
@@ -518,9 +485,91 @@ body:has(.session-entry-dark) {
 }
 
 .game-parley{position:absolute;z-index:8;left:50%;top:4.4rem;transform:translateX(-50%);width:min(25rem,calc(100% - 8rem));max-height:38%;overflow:auto;padding:.75rem .85rem;border:1px solid #9e8a52;border-radius:.65rem;background:#172a22;color:#f8eed8;box-shadow:0 4px 16px #0006}
-.game-parley summary{cursor:pointer;font-weight:700}.game-parley p{margin:.45rem 0}.game-parley .game-button{display:block;margin-top:.35rem;text-align:left}.game-parley-reply,.game-parley small{color:#dccca6}
+.game-parley details{margin:0;border:0;background:none}.game-parley summary{cursor:pointer;font-weight:700;padding:0;color:inherit}.game-parley details>p{margin:.45rem 0;font-size:.95rem}.game-parley .game-button{display:block;margin-top:.35rem;text-align:left}.game-parley-reply,.game-parley small{color:#dccca6}
 .wall-encounter-inspector{display:grid;gap:.4rem;margin-top:.5rem}.wall-encounter-inspector label{display:flex;gap:.35rem;align-items:center;flex-wrap:wrap}.wall-encounter-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.35rem}.wall-encounter-inspector input,.wall-encounter-inspector select{max-width:100%}
 .wall-secret-fields{grid-template-columns:1fr minmax(4.5rem,auto);gap:.5rem}
 .wall-secret-fields label{flex-flow:column nowrap;align-items:stretch;min-width:0}
 .wall-secret-fields label:has([data-encounter-field="name"]),.wall-secret-fields label:has(textarea),.wall-secret-fields button{grid-column:1/-1}
 .wall-secret-fields textarea{width:100%;resize:vertical}
+
+/* "Someone is waiting to talk" markers */
+.talk-marker-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+.talk-marker {
+  --size: 20px;
+  position: fixed;
+  width: var(--size);
+  height: var(--size);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--theme-text, #f4efdf);
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+.talk-marker[hidden] {
+  display: none;
+}
+.talk-marker-label {
+  position: absolute;
+  bottom: calc(100% + var(--label-gap, 6px));
+  left: 50%;
+  translate: -50% 0;
+  padding: 3px 8px;
+  border: 1px solid var(--theme-accent, #edcf90);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--theme-ground, #19271f) 92%, #000 8%);
+  font: 650 .75rem/1.25 var(--display, "DM Sans", system-ui, sans-serif);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+}
+.talk-marker.is-away { --label-gap: 16px; }
+.talk-marker.label-below .talk-marker-label {
+  top: calc(100% + var(--label-gap, 6px));
+  bottom: auto;
+}
+.talk-marker:hover .talk-marker-label,
+.talk-marker:focus-visible .talk-marker-label {
+  opacity: 1;
+}
+.talk-marker-bang {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  border: 1.5px solid #2b1d05;
+  border-radius: 50%;
+  background: #ffcc3d;
+  color: #2b1d05;
+  font: 900 calc(var(--size) * .68)/1 var(--display, "DM Sans", system-ui, sans-serif);
+  box-shadow: 0 2px 6px #0008;
+  animation: talk-marker-call 1.8s ease-in-out infinite;
+}
+.talk-marker-arrow {
+  display: none;
+}
+.talk-marker.is-away .talk-marker-arrow {
+  display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+  border-block: 5px solid transparent;
+  border-left: 8px solid #ffcc3d;
+  transform: translate(-50%, -50%) rotate(var(--bearing, 0rad)) translateX(calc(var(--size) / 2 + 6px));
+}
+@keyframes talk-marker-call {
+  0%, 100% { translate: 0 0; }
+  50% { translate: 0 -3px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .talk-marker-bang { animation: none; }
+}

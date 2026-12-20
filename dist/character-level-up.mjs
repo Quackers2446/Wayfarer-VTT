@@ -1,5 +1,5 @@
 import {abilityModifiers, proficiencyFor} from "./attack-scaling.mjs";
-import {enrichCharacter} from "./character-rules.mjs";
+import {addableClasses,enrichCharacter} from "./character-rules.mjs";
 
 export const levelAbilities = {
   str:"Strength",dex:"Dexterity",con:"Constitution",int:"Intelligence",wis:"Wisdom",cha:"Charisma",
@@ -57,7 +57,10 @@ function increases(edits, scores, choice, advancement) {
 export function planLevelUp(record, {classId, subclassId, hpRoll, advancement, selections = {}} = {}) {
   const before = enrichCharacter(record);
   const classes = levelUpClasses(before);
-  const cls = classes.find(entry => entry.id === classId) ?? classes[0];
+  const adding = String(classId ?? "").startsWith("new:")
+    ? classes.length && addableClasses(before).find(entry => entry.id === classId) : null;
+  if (String(classId ?? "").startsWith("new:") && !adding) throw new Error("This character does not meet the requirements for that class.");
+  let cls = adding || (classes.find(entry => entry.id === classId) ?? classes[0]);
   if (!cls) throw new Error("Record your class levels before leveling up.");
   const level = before.level+1;
   const classLevel = cls.level+1;
@@ -65,9 +68,20 @@ export function planLevelUp(record, {classId, subclassId, hpRoll, advancement, s
     ...structuredClone(record.sheetEdits ?? {}),
     level,classLevels:Object.fromEntries(classes.map(entry => [entry.id,entry.level+Number(entry.id === cls.id)])),
   };
+  if (adding) {
+    edits.characterClass = before.characterClass+" / "+adding.name+" ("+adding.source+")";
+    // Saving throws and starting hit points stay with the class the character began in.
+    edits.startingClass = before.startingClass || classes[0].name;
+    edits.classLevels[adding.key] = 1;
+    if (subclassId) (edits.subclasses ??= {})[adding.key] = subclassId;
+  }
   const proficiency = (before.proficiency ?? proficiencyFor(before.level))+proficiencyFor(level)-proficiencyFor(before.level);
   if (proficiency !== before.proficiency) edits.proficiency = proficiency;
-  const chooseSubclass = !cls.subclassId && classLevel >= cls.subclassLevel;
+  if (adding) {
+    cls = enrichCharacter({...record,sheetEdits:edits}).rulesDetails.classDetails.classes.find(entry => entry.name === adding.name);
+    if (!cls) throw new Error("That class could not be added to this sheet.");
+  }
+  const chooseSubclass = adding ? classLevel >= cls.subclassLevel : !cls.subclassId && classLevel >= cls.subclassLevel;
   if (chooseSubclass && cls.subclasses.some(entry => entry.id === subclassId)) {
     (edits.subclasses ??= {})[cls.id] = subclassId;
   }

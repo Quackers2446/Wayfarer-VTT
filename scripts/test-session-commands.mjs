@@ -11,7 +11,10 @@ import { sessionRequest } from '../worker/session.mjs';
 import { cragmawHideoutMap, trainingMap, trainingActors } from '../dist/encounters.mjs';
 import {undermountainMap} from '../dist/adventure-library/wdmm/dungeon-level.mjs';
 import { makeActor, moveToken, newBattle } from '../dist/combat.mjs';
-import { commitRoomState, compactRoomSnapshot, roomBattle, travelRoom } from '../dist/room-state.mjs';
+import { commitRoomState, compactRoomSnapshot, roomBattle, travelExpedition, travelRoom } from '../dist/room-state.mjs';
+import {DELVE_BOARD,driftwoodMap} from '../dist/driftwood-tavern.mjs';
+import {delveDeparture,delveMap,delvePlan,seedDelve,setDelveReady} from '../dist/delve.mjs';
+import {expeditionStateForParties} from '../dist/hub-quests.mjs';
 import { arcaneLanding } from '../dist/adventure-library/wdmm/arcane-landing.mjs';
 import { gameScreen } from '../dist/game-screen.mjs';
 import { writeSession } from '../dist/multiplayer.mjs';
@@ -490,6 +493,66 @@ console.log('Room commits enforce concurrent speaker claims, speaker-only choice
   assert.equal(saved.state.battle.parley[key].node,'admitted','The other player receives the paid passage');
 }
 console.log('Undermountain toll charges the saved party size exactly once and shares passage on rejoin.');
+
+{
+  const hubId=crypto.randomUUID(),path='/api/sessions/'+hubId;
+  const battle={...newBattle(),actors:people.map(person=>makeActor({id:person.name,name:person.name,side:'party',level:3,
+    hp:24,maxHp:24,sceneKey:driftwoodMap.key,x:DELVE_BOARD.x,y:DELVE_BOARD.y+1})),
+    controllers:Object.fromEntries(people.map(person=>[person.name,person.id]))};
+  const hub=commitRoomState(null,driftwoodMap,battle);
+  hub.room={name:'Driftwood Tavern',adventure:'YPHub',kind:'hub'};
+  sqlite.prepare('INSERT INTO game_sessions (id,map,state) VALUES (?,?,?)')
+    .run(hubId,JSON.stringify(driftwoodMap),JSON.stringify(hub));
+  for (const person of people) sqlite.prepare('INSERT INTO session_players (session_id,controller,username,username_key,joined_at,last_seen) VALUES (?,?,?,?,?,?)')
+    .run(hubId,person.id,person.name,person.name.toLowerCase(),Date.now(),Date.now());
+
+  const votes=people.map(person=>createActionCommand('delve-ready',person.name,{vote:'delve-ready',step:0}));
+  const initial=people.map((_,index)=>{
+    const next=structuredClone(hub);
+    assert.equal(setDelveReady(next.battle,next.battle.actors[index],true),null);
+    return next;
+  });
+  async function vote(index,revision,state){
+    cookies.set('__Host-wayfarer-account',people[index].token);
+    return api(path,'PUT',{revision,state,controller:people[index].id,command:votes[index]});
+  }
+  assert.equal((await vote(0,0,initial[0])).status,200);
+  const conflict=await vote(1,0,initial[1]);
+  assert.equal(conflict.status,409);
+  const {revision,state} = await conflict.json();
+  const plan=setDelveReady(state.battle,state.battle.actors[1],true);
+  assert.ok(plan);
+  assert.equal((await vote(1,revision,state)).status,200);
+
+  const map=delveMap(delveDeparture(state.battle,state.battle.actors[1],plan));
+  const moved=travelExpedition(expeditionStateForParties(state,plan,'Delve'),map);
+  const active=roomBattle(moved,map);
+  const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
+  await seedDelve(map,active,monsters);
+  const floor=commitRoomState(moved,map,active);
+  floor.room={name:map.title,adventure:'Delve',kind:'campaign',hubSession:hubId,expeditionPartyIds:plan.partyIds};
+  const request={controller:companion.id,expeditionId:plan.id,map,state:floor};
+
+  const changed=structuredClone(state);
+  changed.battle.actors[0].sceneKey='elsewhere';
+  const changedVote=await api(path,'PUT',{revision:2,state:changed,controller:companion.id});
+  assert.equal(changedVote.status,200,await changedVote.clone().text());
+  const staleDeparture=await api('/api/sessions','POST',request);
+  assert.equal(staleDeparture.status,409,await staleDeparture.clone().text());
+  const restored=await api(path,'PUT',{revision:3,state,controller:companion.id});
+  assert.equal(restored.status,200,await restored.clone().text());
+
+  const created=await api('/api/sessions','POST',request);
+  assert.equal(created.status,201,await created.clone().text());
+  assert.equal((await created.json()).id,plan.id);
+  const repeated=await api('/api/sessions','POST',request);
+  assert.equal(repeated.status,200);
+  assert.equal((await repeated.json()).id,plan.id);
+  const reopened=await (await api('/api/sessions/'+plan.id)).json();
+  assert.deepEqual(reopened.state.battle.actors.map(actor=>actor.id),active.actors.map(actor=>actor.id));
+  assert.ok(delvePlan((await (await api(path)).json()).state.battle,'party-1').openedAt);
+}
+console.log('Two ready votes rebase into one saved delve. A split party cannot deploy an outdated roster.');
 
 const movementRoom=crypto.randomUUID(), movementPath='/api/sessions/'+movementRoom;
 const walker=makeActor({id:'walker',name:'Walker',side:'party',hp:12,maxHp:12,x:2,y:2,

@@ -38,10 +38,9 @@ export const conditionTable = {
     mods: {incapacitated: true, noReactions: true, speedZero: true, autoFail: ['str', 'dex'], attackedBy: 'adv'}},
   Unconscious: {summary: 'Incapacitated and prone; fails STR/DEX saves; attacks against have advantage and crit within 5 ft.',
     mods: {incapacitated: true, noReactions: true, speedZero: true, autoFail: ['str', 'dex'], attackedBy: 'adv', autoCritNear: true}},
-  // Existing app condition for the Sleep spell: unconscious until damaged or woken.  The app deliberately keeps
-  // natural-20-only critical hits against sleepers (scripts/test-play-feedback.mjs), so there is no autoCritNear here.
+  // Existing app condition for the Sleep spell: unconscious until damaged or woken.
   Asleep: {summary: 'Unconscious until damaged or woken.',
-    mods: {incapacitated: true, noReactions: true, speedZero: true, autoFail: ['str', 'dex'], attackedBy: 'adv'}},
+    mods: {incapacitated: true, noReactions: true, speedZero: true, autoFail: ['str', 'dex'], attackedBy: 'adv', autoCritNear: true}},
   // Spell statuses with a fixed mechanical shape (BG3-style).
   Hasted: {summary: 'Speed doubled, +2 AC, advantage on DEX saves, one extra limited action.',
     mods: {speedMultiplier: 2, acBonus: 2, save: {dex: 'adv'}, extraAction: true}},
@@ -69,9 +68,15 @@ const merge = (target, mods) => {
   if (mods.negateFall) target.negateFall = true;
   if (mods.extraAction) target.extraAction = true;
   if (mods.blockMagicMissile) target.blockMagicMissile = true;
+  if (mods.noSpells) target.noSpells = true;
+  if (mods.banished) target.banished = true;
+  if (Number.isFinite(mods.regen)) target.regen = Math.max(target.regen, mods.regen);
+  if (Number.isFinite(mods.minSwings)) target.minSwings = Math.max(target.minSwings, mods.minSwings);
+  target.conditionImmune.push(...asArray(mods.conditionImmune));
   if (Number.isFinite(mods.speedBonus)) target.speedBonus += mods.speedBonus;
   if (Number.isFinite(mods.flySpeed)) target.flySpeed = Math.max(target.flySpeed ?? 0, mods.flySpeed);
   if (Number.isFinite(mods.speedMultiplier)) target.speedMultiplier *= mods.speedMultiplier;
+  if (Number.isFinite(mods.jumpMultiplier)) target.jumpMultiplier = Math.max(target.jumpMultiplier, mods.jumpMultiplier);
   if (Number.isFinite(mods.acBonus)) target.acBonus += mods.acBonus;
   if (Number.isFinite(mods.maxHpBonus)) target.maxHpBonus += mods.maxHpBonus;
   if (mods.acBase) target.acBases.push(mods.acBase);
@@ -93,11 +98,11 @@ const merge = (target, mods) => {
 };
 
 export const emptyMods = () => ({
-  incapacitated: false, noReactions: false, noOpportunityAttacks: false, speedZero: false, speedBonus: 0, flySpeed: 0, speedMultiplier: 1, acBonus: 0, acBases: [], acBase: 0,
+  incapacitated: false, noReactions: false, noOpportunityAttacks: false, speedZero: false, speedBonus: 0, flySpeed: 0, speedMultiplier: 1, jumpMultiplier: 1, acBonus: 0, acBases: [], acBase: 0,
   autoFail: new Set(), autoCritNear: false, resistAll: false, negateFall: false, extraAction: false, blockMagicMissile: false, maxHpBonus: 0,
   attackAdv: false, attackDis: false, attackedAdv: false, attackedDis: false, checkAdv: false, checkDis: false,
   attackedNearAdv: false, attackedNearDis: false, attackedFarAdv: false, attackedFarDis: false,
-  saveAdv: {}, saveDis: {}, saveBonus: {}, resist: [], immune: [], vulnerable: [], riders: [], markRiders: [],
+  saveAdv: {}, saveDis: {}, saveBonus: {}, noSpells: false, banished: false, regen: 0, minSwings: 0, conditionImmune: [], resist: [], immune: [], vulnerable: [], riders: [], markRiders: [],
 });
 
 export function afflictionKind(effect) {
@@ -114,14 +119,22 @@ export function activeConditionNames(actor) {
 }
 export const entryMods = entry => {
   const preset = Object.hasOwn(conditionTable, entry.name) && !entry.statusOnly ? conditionTable[entry.name].mods : null;
-  return [preset, entry.mods];
+  return [entry.exhaustion > 0 ? exhaustionMods(entry) : preset, entry.mods];
 };
+
+// The six PHB levels of exhaustion are cumulative; `maxHpBase` is half the creature's unbuffed hit point maximum.
+export function exhaustionMods({exhaustion: level, maxHpBase = 0}) {
+  return {check: 'dis', speedMultiplier: level >= 2 ? .5 : 1, attack: level >= 3 ? 'dis' : undefined,
+    save: level >= 3 ? {all: 'dis'} : undefined, maxHpBonus: level >= 4 ? -maxHpBase : 0, speedZero: level >= 5};
+}
 
 // Aggregate every effect currently on `actor` (conditions list, prone flag) into one flat structure.
 export function modsOf(actor) {
   const result = emptyMods();
   if (!actor) return result;
   for (const entry of actor.conditions ?? []) {
+    // An Antimagic Field suppresses, but does not end, what spells have done.
+    if (actor.antimagic && (entry.spell || entry.concentration)) continue;
     for (const mods of entryMods(entry)) merge(result, mods);
     for (const rider of asArray(entry.mods?.riders)) result.riders.push({...rider, entry});
     for (const rider of asArray(entry.mods?.markRiders)) result.markRiders.push({...rider, entry});
@@ -168,7 +181,8 @@ export function syncStatusHp(actor) {
   const wanted = modsOf(actor).maxHpBonus, applied = actor.maxHpBonusApplied ?? 0;
   if (wanted === applied) return;
   actor.maxHp += wanted - applied;
-  if (wanted > applied) actor.hp += wanted - applied;
+  const gain = Math.max(0, wanted) - Math.max(0, applied);
+  if (gain > 0) actor.hp += gain;
   else actor.hp = Math.max(actor.hp > 0 ? 1 : 0, Math.min(actor.hp, actor.maxHp));
   actor.maxHpBonusApplied = wanted;
   if (!wanted) delete actor.maxHpBonusApplied;
@@ -177,12 +191,15 @@ export function syncStatusHp(actor) {
 // A short human readable line for tooltips / token badges.
 export function conditionSummary(entry) {
   if (entry.summary) return entry.summary;
+  if (entry.exhaustion > 0) return 'Exhaustion ' + entry.exhaustion + ': ' + ['disadvantage on ability checks', 'speed halved',
+    'disadvantage on attacks and saves', 'hit point maximum halved', 'speed 0'].slice(0, entry.exhaustion).join(', ') + '.';
   if (Object.hasOwn(conditionTable, entry.name)) return conditionTable[entry.name].summary;
   const mods = entry.mods ?? {}, parts = [];
   if (mods.acBonus) parts.push((mods.acBonus > 0 ? '+' : '') + mods.acBonus + ' AC');
   if (mods.acBase) parts.push('AC ' + mods.acBase.base + (mods.acBase.dex ? ' + Dex' : ''));
   if (mods.speedBonus) parts.push((mods.speedBonus > 0 ? '+' : '') + mods.speedBonus + ' ft speed');
   if (mods.speedMultiplier && mods.speedMultiplier !== 1) parts.push('speed ×' + mods.speedMultiplier);
+  if (mods.jumpMultiplier && mods.jumpMultiplier !== 1) parts.push('jump distance ×' + mods.jumpMultiplier);
   for (const [key, value] of Object.entries(entry.rollModifiers ?? {})) parts.push(value + ' ' + key);
   if (mods.attack) parts.push((mods.attack === 'adv' ? 'advantage' : 'disadvantage') + ' on attacks');
   if (mods.attackedBy) parts.push('attacks against: ' + (mods.attackedBy === 'adv' ? 'advantage' : 'disadvantage'));

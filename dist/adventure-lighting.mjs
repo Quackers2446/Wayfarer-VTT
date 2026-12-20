@@ -8,6 +8,7 @@ import {mapLineClear} from './map-walls.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {darkvisionRange} from './equipment.mjs';
 import {carriedLights} from './weapon-effects.mjs';
+import {changeStamp} from './change-stamp.mjs';
 
 const defaultLighting={mode:'legacy',ambient:'bright',regions:{},sources:[]};
 const presets=new WeakMap(),cellCache=new WeakMap(),motionBoards=new WeakMap();
@@ -98,8 +99,10 @@ function lightingForBoard(battle,map,config) {
   const sources=[...emitters(battle,map,config),...zLights.sources];
   const darkness=(battle.spellZones??[]).filter(zone=>zone.name==='Darkness'&&lightingZoneActive(battle,map,zone))
     .flatMap(zone=>zone.cells??[]);
+  // Walls, doors and terrain are large and rarely change, so they contribute a stamp instead of their text.
   const signature=JSON.stringify([map.key,map.offsetX,map.offsetY,map.cellWidth??map.size,map.cellHeight??map.size,battle.wallRevision,
-    config,battle.flags?.wdmm_candles_dispelled,battle.terrain,walls?.walls,walls?.doors,sources,darkness,[...zLights.footprint]]);
+    changeStamp(config),battle.flags?.wdmm_candles_dispelled,changeStamp(battle.terrain),changeStamp(walls?.walls),changeStamp(walls?.doors),
+    sources,darkness,[...zLights.footprint]]);
   if(old?.signature===signature&&old.walls===walls)return old;
   const next={signature,walls,sources,darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
   cellCache.set(battle,next);

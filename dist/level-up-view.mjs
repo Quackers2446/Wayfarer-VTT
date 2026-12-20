@@ -2,6 +2,7 @@ import {createDiceTheatre} from './dice-theatre.mjs';
 import {escape, signed} from "./format.mjs";
 import {featureChoiceFields} from "./class-feature-view.mjs";
 import {levelAbilities, levelUpClasses, planLevelUp} from "./character-level-up.mjs";
+import {addableClasses} from "./character-rules.mjs";
 import {readSheetEdits, validateSheetEdits} from "./sheet-editor.mjs";
 import {openSubeditor} from "./sheet-subeditors.mjs";
 
@@ -85,6 +86,7 @@ function bindChoiceLimits(fields, choices) {
 export function openLevelUp(record, onSave, {campaign = false} = {}) {
   const initial = planLevelUp(record);
   const classes = levelUpClasses(initial.before);
+  const addable = classes.length ? addableClasses(initial.before) : [];
   let shown, step = 0;
   let dice;
   const steps = ['Hit points','Class and subclass','Ability score or feat','Spells','Summary'];
@@ -116,8 +118,10 @@ export function openLevelUp(record, onSave, {campaign = false} = {}) {
     const casting = after.spellDC != null && after.spellDC !== before.spellDC ? ["Spell save DC "+after.spellDC] : [];
     const buildChoices=choices.filter(choice => !['spells','spellbook','prepared','cantrips'].includes(choice.kind));
     const spellChoices=choices.filter(choice => !buildChoices.includes(choice));
-    const classSelector=classes.length > 1 ? `<label>Advance a class<select name="classId">
-      ${classes.map(entry => option(entry.id,entry.name+" "+entry.level+" → "+(entry.level+1),cls.id)).join("")}
+    const chosen = draft.classId?.startsWith("new:") ? draft.classId : cls.id;
+    const classSelector=classes.length > 1 || addable.length ? `<label>Advance a class<select name="classId">
+      ${classes.map(entry => option(entry.id,entry.name+" "+entry.level+" → "+(entry.level+1),chosen)).join("")}
+      ${addable.length ? `<optgroup label="Multiclass into">${addable.map(entry => option(entry.id,entry.name+" 1",chosen)).join("")}</optgroup>` : ""}
       </select></label>` : `<input type="hidden" name="classId" value="${escape(cls.id)}">`;
     const featureFields=`${chooseSubclass ? `<label>${escape(cls.subclassTitle)}<select name="subclassId">
       ${option("","Choose a subclass",draft.subclassId)}

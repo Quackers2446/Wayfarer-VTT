@@ -1,10 +1,12 @@
 import {sceneLighting,sceneLightReader,perceivedLight} from './adventure-lighting.mjs';
+import {damagePills,spellDamage,weaponDamagePreview} from './damage-preview.mjs';
 import {carriedLights} from './weapon-effects.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {armorClass,attackMode,canSee,diceTerms,distanceFt,exploringMovement,lineClear,moveLeft,previewMovement,
   hasFeature,passesD20,rangedBlockedByZone,rollModifiersFor,savingThrowProfile,spellcastingScores,spellSaveOptions,threatensOpportunity,weaponAttackProfile,zoneAlongLine} from './combat.mjs';
 import {actorCells,tokenSize} from './actor-space.mjs';
 import {blockingSegments} from './dynamic-fog.mjs';
+import {getWallData} from './map-walls.mjs';
 import {segmentEnds,segmentIntersection} from './wall-geometry.mjs';
 import {activeConditionNames,modsOf} from './conditions.mjs';
 import {customSaveOptions} from './custom-spells.mjs';
@@ -117,24 +119,33 @@ export function createCoverReader(battle,map,segments=blockingSegments(battle,ma
       const topRight={x:b.x,y:a.y},bottomLeft={x:a.x,y:b.y};
       return {id:actor.id,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
     }));
+  // Low furniture a map lists (coffins, tables): half cover for whoever is behind it, never more.
+  const low=(getWallData(map,battle)?.cover ?? []).map(({x,y})=>{
+    const a={x:x+.12,y:y+.12},b={x:x+.88,y:y+.88},topRight={x:b.x,y:a.y},bottomLeft={x:a.x,y:b.y};
+    return {x,y,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
+  });
   return (from,to)=>{
     if (!lineClear(battle,from,to,map)) return 'total';
     const size=tokenSize(to),offset=tokenSize(from)/2;
     const start={x:from.x+offset,y:from.y+offset};
-    let blocked=0;
+    // Nobody hides behind the thing they are standing on.
+    const under=cell=>[from,to].some(actor=>cell.x>=actor.x&&cell.x<actor.x+tokenSize(actor)&&cell.y>=actor.y&&cell.y<actor.y+tokenSize(actor));
+    const between=low.filter(cell=>!under(cell));
+    let blocked=0,behind=false;
     for (const [x,y] of [[.08,.08],[size-.08,.08],[.08,size-.08],[size-.08,size-.08]]) {
       const end={x:to.x+x,y:to.y+y},ray=segmentBounds(start,end,.001);
       const intersects=(a,b)=>{
         const hit=segmentIntersection(start,end,a,b);
         return hit?.t>0.001 && hit.t<.999;
       };
+      behind ||= between.some(cell=>boundsOverlap(ray,cell) && cell.edges.some(([a,b])=>intersects(a,b)));
       if (walls.some(wall=>boundsOverlap(ray,wall) && intersects(wall.a,wall.b)) ||
           blockers.some(blocker=>blocker.id!==from.id && blocker.id!==to.id && boundsOverlap(ray,blocker) &&
             blocker.edges.some(([a,b])=>intersects(a,b)))) {
         if (++blocked===3) return 'threeQuarters';
       }
     }
-    return blocked ? 'half' : 'none';
+    return blocked || behind ? 'half' : 'none';
   };
 }
 
@@ -168,7 +179,7 @@ export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
   const cover=enemies.length ? createCoverReader(battle,map,undefined,visible) : null;
   const sightlines=enemies.map(enemy=>({id:enemy.id,visible:canSee(projected,dest,enemy,map,{readLight:read}),
     cover:cover(dest,enemy),destinationCover:cover(enemy,dest)}));
-  return {...route,difficult,oaThreats,sightlines,light,remaining:exploring ? null : moveLeft(battle,actor)-route.cost};
+  return {...route,difficult,oaThreats,sightlines,light,remaining:exploring ? null : moveLeft(battle,actor)-(route.moveCost ?? route.cost)};
 }
 
 export function enemyDetails(actor) {
@@ -192,7 +203,10 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   const ability=def?.save ?? def?.effects?.find(block=>block.save)?.save;
   if (weapon) weapon=weaponProperties(martialArtsWeapon(actor,weapon));
   const type=weapon || def?.attack ? 'attack' : ability ? 'save' : null;
-  if (!type) return null;
+  const spellHit=custom && spell ? spellDamage(actor,target,def,rank ?? spell.level) : null;
+  // Magic Missile and the like need no roll, but the damage is still worth showing.
+  if (!type) return spellHit && !area && distanceFt(actor,target) <= (def.range ?? Infinity) && lineClear(battle,actor,target,map)
+    ? {damage:spellHit,pills:damagePills(spellHit,target)} : null;
   const delivery=!area && spell && channelMagicOrigin(battle,actor,target,spell,map);
   const origin=delivery || actor;
   const tier=tacticalCover(battle,map,origin,target,undefined,visible);
@@ -234,6 +248,9 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   pills.push(...mods.map(({name,formula})=>name+' '+(/^[+−–-]/.test(formula)?'':'+')+formula));
   if (def?.carefulTargets?.includes(target.id)) return {saveFailChance:0,pills:[...pills,'Careful Spell']};
   if (saveOptions?.autoFail) return {saveFailChance:1,pills:[...pills,'Automatic failure']};
+  const damage=weapon ? weaponDamagePreview(battle,actor,target,weapon,{mode:modes,maneuver,map}) : spellHit;
+  const damagePill=damagePills(damage,target,{save:type==='save'});
+  pills.unshift(...damagePill);
   const images=type==='attack' && (weapon || custom) && (target.conditions ?? []).find(entry=>(entry.mods?.images ?? entry.images)>0);
   const count=images ? images.mods?.images ?? images.images : 0;
   if (count) pills.push('Mirror Image');
@@ -246,5 +263,5 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
     modifiers:mods.map(mod=>mod.formula),attack:type==='attack',save:type==='save',focusedAim:2*ki,precisionFaces:precision,
     seeking:Boolean(def?.seeking),mirror:count>=3 ? .75 : count===2 ? .65 : count===1 ? .5 : 0});
   if (!odds) return null;
-  return type==='attack' ? {hitChance:odds.success,critChance:odds.crit,pills} : {saveFailChance:1-odds.success,pills};
+  return type==='attack' ? {hitChance:odds.success,critChance:odds.crit,damage,pills} : {saveFailChance:1-odds.success,damage,pills};
 }

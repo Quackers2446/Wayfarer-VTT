@@ -48,10 +48,11 @@ export function loadRules() {
 }
 
 export function matchSpell(label) {
-  return findByPrefix(spellOptions, label)?.spell;
+  return findByPrefix(spellOptions, ruleKey(label)==='resistence' ? 'resistance' : label)?.spell;
 }
 
 export function matchWeapon(label) {
+  if (ruleKey(label)==='quaterstaff') label='quarterstaff';
   const exact=findByPrefix(weaponOptions,label)?.weapon;if(exact)return exact;
   // Imported magic weapons often keep their ordinary weapon type in the name.
   const words=' '+ruleKey(String(label??'').split('(')[0])+' ';
@@ -223,6 +224,11 @@ export async function fullSpell(spell) {
   const merged = entry ? {...spell, ...entry} : spell;
   spellEntryCache.set(key, merged);
   return merged;
+}
+
+export async function monsterLegendaryGroup(reference) {
+  const file = await readArchive("bestiary/legendarygroups.json");
+  return file?.legendaryGroup?.find(entry => ruleKey(entry.name) === ruleKey(reference.name) && entry.source === reference.source) ?? null;
 }
 
 export async function monsterRecord(name, source = "MM") {

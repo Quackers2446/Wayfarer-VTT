@@ -2,6 +2,7 @@ import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
 import {planShopCommit,shopCommand} from '../dist/shop-authority.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
+import {validPixelArt} from '../dist/pixel-art-schema.mjs';
 
 export function databaseQuotaExceeded(error) {
   for (let cause = error; cause; cause = cause.cause) {
@@ -102,7 +103,7 @@ export const accounts=(()=>{
  const name=value=>typeof value==='string'&&value.trim().length>0&&value.trim().length<=24&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value);
  const blank=()=>({characters:[],spellRules:{},active:null,preferredCharacter:null});
  const preferredId=workspace=>{const id=workspace?.preferredCharacter;return typeof id==='string'&&id&&(workspace.characters??[]).some(character=>character.id===id)?id:null;};
- function validWorkspace(value){return value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.characters)&&value.characters.length<=100&&new Set(value.characters.map(c=>c?.id)).size===value.characters.length&&value.characters.every(c=>c&&typeof c==='object'&&!Array.isArray(c)&&typeof c.id==='string'&&c.id.length>0&&c.id.length<=160&&typeof c.name==='string'&&c.name.length<=50000&&(c.tokenImage==null||/^[a-f0-9]{64}$/.test(c.tokenImage)))&&(value.preferredCharacter==null||preferredId(value)===value.preferredCharacter)&&validRuleSet(value.spellRules??{})&&new TextEncoder().encode(JSON.stringify(value)).byteLength<=maxBytes;}
+ function validWorkspace(value){return value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.characters)&&value.characters.length<=100&&new Set(value.characters.map(c=>c?.id)).size===value.characters.length&&value.characters.every(c=>c&&typeof c==='object'&&!Array.isArray(c)&&typeof c.id==='string'&&c.id.length>0&&c.id.length<=160&&typeof c.name==='string'&&c.name.length<=50000&&(c.tokenImage==null||/^[a-f0-9]{64}$/.test(c.tokenImage))&&validPixelArt(c.pixelArt))&&(value.preferredCharacter==null||preferredId(value)===value.preferredCharacter)&&validRuleSet(value.spellRules??{})&&new TextEncoder().encode(JSON.stringify(value)).byteLength<=maxBytes;}
  async function workspace(env,user){const row=await env.DB.prepare('SELECT data,revision FROM account_workspaces WHERE user_id=?').bind(user.id).first();const tokens=await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=?').bind(user.id).all();return {workspace:row?JSON.parse(row.data):blank(),revision:row?.revision??0,tokens:tokens.results.map(row=>row.token_id)};}
  async function shopPurchase(request,env,user){
   let input;

@@ -14,8 +14,7 @@ export const batch = [
     status({name: 'Frostbite', attack: 'dis', until: 'targetStart'}, {save: 'con'}),
   ]}),
   xge('Toll the Dead', 0, {range: 60, effects: [
-    // Simplified: uses the larger die (missing-HP case). Full branching stays deferred.
-    damage(cantrip('1d12', 'necrotic'), {save: 'wis'}),
+    damage({...cantrip('1d12', 'necrotic'), fullHpDie: 8}, {save: 'wis'}),
   ]}),
   xge('Thunderclap', 0, {range: 0, shape: 'cube', side: 10, origin: 'caster',
     effects: [damage(cantrip('1d6', 'thunder'), {save: 'con', affects: 'enemies'})]}),

@@ -1,7 +1,7 @@
 // Dominate Person / Dominate Beast: telepathic commands (free) and total control (action).
 import {
   actorIsUp, approachPath, canTakeTurn, diceTerms, distanceFt, incapacitated, lineClear,
-  log, moveLeft, moveToken, occupies, rollStrike, speedOf, turnAction, turnView,
+  log, moveLeft, moveToken, occupies, rollStrike, speedOf, swingsOf, turnAction, turnView,
 } from './combat.mjs';
 import {recordAction} from './action-events.mjs';
 import {overlaps} from './actor-space.mjs';
@@ -143,7 +143,7 @@ function executeOrder(battle, map, actor, order, random) {
       if (battle.movement) return;
       attackOne(battle, map, actor, target, weapons, random);
     }
-    while (canAct(actor) && (!battle.action || battle.action === 'attack') && battle.attacksMade < actor.swings) {
+    while (canAct(actor) && (!battle.action || battle.action === 'attack') && battle.attacksMade < swingsOf(actor)) {
       if (!attackOne(battle, map, actor, target, weapons, random)) break;
       if (battle.classReaction) return;
     }

@@ -18,7 +18,7 @@ function fixture(){const battle=newBattle(),hero=makeActor({id:'party:a',name:'H
  const {battle,hero,foe}=fixture();foe.hp=0;foe.resolveDeath=true;foe.creatureSize='H';assert.throws(()=>carryBody(battle,hero,foe,map),/heavy/);foe.creatureSize='S';carryBody(battle,hero,foe,map);assert.throws(()=>placeBody(battle,hero,foe,{x:30,y:2},map,{thrown:true}),/20 feet/);assert.equal(hero.carrying,foe.id);placeBody(battle,hero,foe,{x:5,y:2},map,{thrown:true},()=>.5);assert.equal(foe.failures,1);assert(!foe.dead);
 }
 {
- const {battle,hero}=fixture(),source={name:'Chest',x:3,y:3,items:[{name:'Potion of Healing',quantity:2}],lootCurrency:{gp:35,sp:7}};takeLoot(battle,hero,source,map);assert.equal(hero.potions[0].quantity,2);assert.equal(hero.currency.gp,35);assert.equal(hero.currency.sp,7);assert(source.looted);
+ const {battle,hero}=fixture(),source={name:'Chest',x:3,y:3,items:[{name:'Potion of Healing',quantity:2}],lootCurrency:{gp:35,sp:7}};takeLoot(battle,hero,source,map);assert.equal(hero.potions[0].quantity,2);assert.deepEqual(hero.currency,{gp:17,sp:8,cp:5},'coins are split across the party');assert(source.looted);
 }
 {
  const {battle,hero,foe}=fixture();foe.dead=true;foe.hp=0;startInitiative(battle,()=>.5);battle.round=1;carryBody(battle,hero,foe,map);assert.equal(battle.action,'carry-body');assert.throws(()=>placeBody(battle,hero,foe,{x:6,y:2},map,{thrown:true}),/used its action/);assert.equal(foe.carriedBy,hero.id);

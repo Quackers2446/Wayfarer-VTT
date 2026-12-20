@@ -6,6 +6,7 @@ import {formatEntries} from "./rules-library.mjs";
 import {cragmawProgress, markCragmawProgress} from './cragmaw-progress.mjs';
 import {rescuedPassage, SILDAR_DEN_REGION, SILDAR_REACH_FT} from './adventure-library/lmop/cragmaw-hideout.mjs';
 import {isEntryWell} from './adventure-library/wdmm/dungeon-level.mjs';
+import {hubName,isDriftwood} from './driftwood-tavern.mjs';
 
 const hideout = (map) => map.module === "LMoP" && map.id === "1ab";
 const practice = (map) => map.module === "training";
@@ -15,6 +16,8 @@ const intro = (map) => hideout(map)
   : isEntryWell(map) ? "Search the landing for signs of earlier delvers. The winch rope leads back to the Yawning Portal."
   : practice(map)
     ? "Cross the yard to challenge the guard. When combat starts, choose your actions on the bottom bar. The guard acts automatically on its initiative."
+    : isDriftwood(map)
+      ? "Say hello to Mme Roseanne, look over the delve board when your party is ready for trouble, or walk on to the Yawning Portal."
     : tavern(map)
       ? "The street noticeboard has work on the Triboar Trail. For Undermountain leads, ask Durnan about the well and speak to the guests upstairs. The kitchen stairs lead to the cellar."
       : "Explore the map with your party. New places announce themselves as you enter; this journal keeps the record.";
@@ -51,14 +54,26 @@ export function storyVersion(battle) {
   return story ? 1 + (story.visited?.length ?? 0) + (story.discoveries?.length ?? 0) + Number(cragmawProgress(battle,"sildar_freed")) + (story.featureFinds?.length ?? 0) : 0;
 }
 
-export function canRescue(battle, map, actor) {
-  if (!hideout(map) || battle.round || cragmawProgress(battle,"sildar_freed") || !actorIsUp(actor) || actor.side !== "party") return false;
+/** Sildar, once this party is able to free him. */
+function captiveToFree(battle, map, partyId) {
+  if (!hideout(map) || battle.round || cragmawProgress(battle,"sildar_freed")) return null;
   const captive = battle.actors.find((entry) => entry.side === "neutral" &&
     /\bsildar\b/i.test(entry.statName ?? entry.name) && actorIsUp(entry) && occupies(entry));
-  if (!captive || !occupies(actor) || distanceFt(actor,captive) > SILDAR_REACH_FT || !lineClear(battle,actor,captive,map,{vision:true})) return false;
-  if (battle.flags?.[actorPartyId(actor)+':yeemik_bargain']) return true;
-  return !battle.actors.some((enemy) => enemy.side === "hostile" && actorIsUp(enemy) && occupies(enemy) &&
-    regionAt(map,...cellCenter(map,enemy))?.id === SILDAR_DEN_REGION);
+  if (!captive) return null;
+  const guarded = !battle.flags?.[partyId+':yeemik_bargain'] && battle.actors.some((enemy) => enemy.side === "hostile" &&
+    actorIsUp(enemy) && occupies(enemy) && regionAt(map,...cellCenter(map,enemy))?.id === SILDAR_DEN_REGION);
+  return guarded ? null : captive;
+}
+
+export function canRescue(battle, map, actor) {
+  if (!actorIsUp(actor) || actor.side !== "party" || !occupies(actor)) return false;
+  const captive = captiveToFree(battle, map, actorPartyId(actor));
+  return Boolean(captive && distanceFt(actor,captive) <= SILDAR_REACH_FT && lineClear(battle,actor,captive,map,{vision:true}));
+}
+
+export function rescuePrompts(battle, map, partyId) {
+  const captive = captiveToFree(battle, map, partyId);
+  return captive ? [{action: "rescue-sildar", name: captive.name, actor: captive, label: "Free " + captive.name}] : [];
 }
 
 export function rescueSildar(battle, map, actor) {
@@ -96,11 +111,11 @@ export function storyPanel(battle, map, tavernEntries = null, partyId = null) {
       ${Array.isArray(region.entries) && typeof region.entries[0] === "string" && !region.entries[0]?.type
         ? region.entries.map((line) => `<p>${escape(line)}</p>`).join("")
         : formatEntries(region.entries)}</section>`).join("")}
-    <section><h3>${hideout(map) ? "Follow the goblin trail" : practice(map) ? "Challenge the guard" : tavern(map) ? "The Yawning Portal" : "Explore the area"}</h3><p>${intro(map)}${findKeys.size ? " Search, Investigate, and Use uncover traps, secrets, and mechanisms recorded above." : ""}</p></section>`;
+    <section><h3>${hideout(map) ? "Follow the goblin trail" : practice(map) ? "Challenge the guard" : tavern(map) ? hubName(map) : "Explore the area"}</h3><p>${intro(map)}${findKeys.size ? " Search, Investigate, and Use uncover traps, secrets, and mechanisms recorded above." : ""}</p></section>`;
 }
 
 /** Floating read-aloud toasts for newly entered areas / finds (journal stays a record). */
-export function createStoryToasts() {
+export function createStoryToasts(onLayout = () => {}) {
   const host = document.createElement("div");
   host.className = "story-toast-hud";
   host.hidden = true;
@@ -116,10 +131,11 @@ export function createStoryToasts() {
     if (!card.isConnected) return;
     if (immediate) {
       card.remove();
+      onLayout();
       return;
     }
     card.classList.add("is-leaving");
-    setTimeout(() => card.remove(), 240);
+    setTimeout(() => { card.remove(); onLayout(); }, 240);
   }
 
   function clear({ immediate = false } = {}) {
@@ -152,6 +168,7 @@ export function createStoryToasts() {
     if (!host.isConnected) document.body.append(host);
     host.hidden = false;
     host.append(card);
+    onLayout();
     const settle = () => card.classList.add("is-settled");
     card.addEventListener("animationend", settle, { once: true });
     timers.set(card, setTimeout(() => dismiss(card), duration));

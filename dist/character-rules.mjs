@@ -2,14 +2,15 @@ import {normalizeThundersmithCharacter,sheetStormAttacks,stormPool,stormSpellCar
 import {itemSpellGrants,weaponDamageRiders} from "./weapon-effects.mjs";
 import {hestiaSpells} from './hestias-fury.mjs';
 import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
+import {hasWandOfFear,wandPool,wandSpells} from './wand-of-fear.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
 import {equipmentArmorClass,legacyEquipment} from "./equipment.mjs";
 import {gearBonus} from "./magic-inventory.mjs";
-import {applySpellGrantEdits, storedSpellRows} from "./character-spells.mjs";
-import {applySpellChoices, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
+import {applySpellGrantEdits, storedSpellRows,workbookSpell} from "./character-spells.mjs";
+import {applySpellChoices, arcanumUse, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
 import {loreholdSource,withLoreholdSubclasses} from './lorehold-rules.mjs';
 import {abilityModifiers, attackContext, proficiencyFor, scaleAttack} from "./attack-scaling.mjs";
-import {ruleKey} from "./rules-library.mjs";
+import {matchWeapon,ruleKey} from "./rules-library.mjs";
 
 const skills = {
   acrobatics:"dex","animal handling":"wis",arcana:"int",athletics:"str",deception:"cha",history:"int",
@@ -73,6 +74,22 @@ function editionOf(value) {
   return "";
 }
 
+function importedSubclass(rules,notes) {
+  const explicit=notes.flatMap(note=>{
+    const match=note.match(/^(?:subclass|sacred oath|arcane tradition|druid circle)\s*[:–-]\s*(.+)$/i) ??
+      note.match(/^druid circle\s*\(([^)]+)\)/i);
+    return match ? [normalize(match[1])] : [];
+  });
+  const named=rules.subclasses.find(sub=>[sub.name,sub.shortName].some(name=>explicit.includes(normalize(name))));
+  if (named) return named;
+  const featureHeadings=new Set(notes.map(note=>ruleKey(note.split(/\s+[-–—:]\s+/)[0])));
+  const featureNames=entries=>entries.flatMap(entry=>entry && typeof entry==='object' && entry.name ?
+    [ruleKey(entry.name),...featureNames(entry.entries ?? [])] : []);
+  const candidates=rules.subclasses.filter(sub=>new Set(sub.featureDetails.flatMap(feature=>
+    [ruleKey(feature.name),...featureNames(feature.entries)]).filter(name=>featureHeadings.has(name))).size>=2);
+  return candidates.length===1 ? candidates[0] : undefined;
+}
+
 function parseClasses(character, edition) {
   const parts = String(character.characterClass ?? "").split(/\s*[/+|,]\s*|\s+and\s+/i).filter(Boolean);
   let lorehold=false;
@@ -91,6 +108,9 @@ function parseClasses(character, edition) {
         const key = normalize(value);
         return key.length > 2 && ` ${name} `.includes(` ${key} `);
     }));
+    if (!subclass && !hasSubclassChoice && rules.edition===edition && character.importedFeatures?.length) {
+      subclass=importedSubclass(rules,character.importedFeatures);
+    }
     if (rules.source==='EFA') {
       const legacyChoice=character.sheetEdits?.subclasses?.['artificer|tce'];
       const preferred=rules.subclasses.find(entry=>entry.source==='EFA' &&
@@ -106,6 +126,28 @@ function parseClasses(character, edition) {
     }
     return {rules,subclass,level};
   });
+}
+
+const requirementsMet = (requirements, scores) => {
+  const meets = (key, minimum) => !Number.isFinite(scores[key]) || scores[key] >= minimum;
+  if (!requirements) return true;
+  if (requirements.or) return requirements.or.some(group => Object.entries(group).some(([key,value]) => meets(key,value)));
+  return Object.entries(requirements).every(([key,value]) => meets(key,value));
+};
+
+/** 2014 multiclassing: classes this character could take a first level in (PHB ability prerequisites). */
+export function addableClasses(character) {
+  if (character.rulesDetails?.edition !== "2014" || !(character.level < 20)) return [];
+  const owned = character.rulesDetails.classDetails?.classes ?? [];
+  if (!owned.length || owned.some(cls => !cls.level)) return [];
+  const scores = Object.fromEntries((character.abilities ?? []).map(({abbr,score}) => [abbr.toLowerCase(),score]));
+  const options = [...library.classes.values()].map(records => pick(records,"2014")).filter(Boolean);
+  const current = owned.map(cls => options.find(rules => rules.name === cls.name));
+  if (current.some(rules => rules && !requirementsMet(rules.multiclassing?.requirements,scores))) return [];
+  return [...new Map(options.filter(rules => rules.multiclassing?.requirements &&
+    !owned.some(cls => cls.name === rules.name) && requirementsMet(rules.multiclassing.requirements,scores))
+    .map(rules => [rules.name,{id:"new:"+rules.name,key:classKey(rules),name:rules.name,source:rules.source,level:0}])).values()]
+    .sort((a,b) => a.name.localeCompare(b.name));
 }
 
 function commonFlags(groups, accept = () => true) {
@@ -176,6 +218,7 @@ export function enrichCharacter(record) {
   const backgroundOptions = candidates(raw.background,library.backgrounds);
   const edition = editionOf(raw.rulesEditionOverride ?? raw.rulesEdition) ||
     ([speciesOptions,backgroundOptions].some((group) => group.length && group.every((record) => record.edition === "2024")) ? "2024" : "2014");
+  character.spells=character.spells.map(spell=>workbookSpell(spell,edition));
   const species = pick(speciesOptions,edition);
   const background = pick(backgroundOptions,edition);
   const classes = parseClasses(raw,edition);
@@ -239,10 +282,12 @@ export function enrichCharacter(record) {
     const jack = edition === "2014" && qualified.some(({rules,level}) => rules.name === "Bard" && level >= 2);
     const alert = edition === "2024" && feats.some((name) => normalize(name) === "alert");
     if ((!jack && !alert) || Number.isFinite(pb)) {
+      const temporal=qualified.some(({subclass,level})=>subclass?.name==='Chronurgy Magic' && level>=2);
       if (Number.isFinite(raw.initiative) && raw.sheetEdits?.initiative == null) {
         character.initiative += modifierDelta("dex") + (jack ? Math.floor(pb/2)-Math.floor(oldPb/2) : 0) + (alert ? pbDelta : 0);
+        if (temporal) character.initiative+=modifierDelta("int");
       }
-      fill("initiative",mod.dex + (jack ? Math.floor(pb/2) : 0) + (alert ? pb : 0),"Initiative");
+      fill("initiative",mod.dex + (jack ? Math.floor(pb/2) : 0) + (alert ? pb : 0) + (temporal ? mod.int ?? 0 : 0),"Initiative");
     }
   }
 
@@ -373,11 +418,13 @@ export function enrichCharacter(record) {
     ].filter(({entries}) => entries.length),
   };
   if(raw.creation?.traitChoices?.length)character.rulesDetails.features.push({name:'Origin choices',entries:raw.creation.traitChoices});
+  if(raw.importedFeatures?.length) character.rulesDetails.features.push({name:'Workbook notes',entries:raw.importedFeatures});
   const classDetails = buildClassFeatures(character,qualified,mod,pb,edition);
   character.rulesDetails.classDetails = classDetails;
   character.classRules = classDetails.mechanics;
   character.resources = Object.fromEntries(Object.entries(classDetails.pools).map(([key,pool]) =>
-    [key,{...pool,current:Math.min(pool.maximum,raw.sheetEdits?.resources?.[key] ?? (key==="pactMagic" ? importedPactRemaining : undefined) ?? pool.maximum)}]));
+    [key,{...pool,current:Math.min(pool.maximum,raw.sheetEdits?.resources?.[key] ?? raw.importedResources?.[key] ??
+      (key==="pactMagic" ? importedPactRemaining : undefined) ?? pool.maximum)}]));
   const unarmoredMonk = classDetails.traits.includes("Unarmored Defense") && classDetails.mechanics.levels.Monk &&
     (!raw.sheetEdits?.armor || raw.sheetEdits.armor === "unarmored") && !raw.sheetEdits?.shield;
   if (unarmoredMonk && Number.isFinite(mod.dex) && Number.isFinite(mod.wis)) {
@@ -467,6 +514,9 @@ export function enrichCharacter(record) {
       if (grant.castUsage && (!grant.castUsage.ritual || existing.grantedBy)) Object.assign(existing,{castUsage:grant.castUsage,castingAbility:grant.castingAbility,grantedBy:grant.grantedBy});
     }
   }
+  // A sheet can list a Warlock's high-level spells without saying how they are cast: they are Mystic Arcanum.
+  character.spells=character.spells.map(spell=>spell.level>=6 && !spell.castUsage && !character.spellSlots?.[spell.level] &&
+    classDetails.pools["arcanum:"+spell.level] ? {...spell,castUsage:arcanumUse(spell.level),grantedBy:'Mystic Arcanum',prepared:true} : spell);
   if (character.loadout) {
     character.equipmentRules=legacyEquipment(character);
     character.equipmentBaseAC=character.ac;
@@ -477,13 +527,37 @@ export function enrichCharacter(record) {
   const originalAttacks = attackContext({...record, spellcastingAbility:record.spellcastingAbility ?? character.spellcastingAbility,
     level:record.level ?? level, classRules:character.classRules});
   character.attacks = (record.attacks ?? []).map(attack => {
-    const scaled = scaleAttack(attack,originalAttacks,currentAttacks);
+    if (attack.separateDamageDice) {
+      const weapon=matchWeapon(attack.name);
+      const options=weapon?.property?.includes("F") ? [oldMods.str,oldMods.dex] :
+        [weapon?.type==="R" ? oldMods.dex : oldMods.str];
+      const bonus=Number(attack.bonus)-oldPb;
+      if (weapon && Number.isFinite(bonus) && bonus!==0 && options.includes(bonus)) {
+        attack={...attack,damage:attack.damage.replace(/^\d*d\d+/i,dice=>dice+(bonus>0 ? '+' : '')+bonus)};
+      }
+    }
+    let scaled = scaleAttack(attack,originalAttacks,currentAttacks);
+    // Daggers, javelins and the like can also be thrown.
+    const catalog=matchWeapon(scaled.baseWeapon ?? scaled.name);
+    if (catalog?.property?.some(property=>property.split('|')[0]==='T') && catalog.range && !scaled.thrown && !scaled.normalRange) {
+      const [normalRange,longRange]=catalog.range.split('/').map(Number);
+      scaled={...scaled,thrown:{normalRange,longRange}};
+    }
     const riders = weaponDamageRiders(character,scaled);
     return riders.length ? {...scaled,damageRiders:riders} : scaled;
   });
   character.spells = hestiaSpells(character);
   character.spells = vernalbloomSpells(character);
   if (hasVernalbloom(character)) character.resources = {...vernalbloomPools(), ...character.resources};
+  character.spells = wandSpells(character);
+  if (hasWandOfFear(character)) {
+    const pool=wandPool(), stored=record.sheetEdits?.resources;
+    for (const [key,value] of Object.entries(pool)) value.current=stored?.[key] ?? value.current;
+    character.resources = {...character.resources,...pool};
+  }
+  // Aarakocra Wind Caller: the sheet's free Gust of Wind returns on a long rest.
+  if (/aarakocra/i.test(character.species ?? '')) character.spells=character.spells.map(spell=>
+    spell.name==='Gust of Wind' && spell.castUsage ? {...spell,castUsage:{...spell.castUsage,rest:'long'}} : spell);
   character.thundersmith = thundersmithConfig(record);
   if (character.thundersmith) {
     character.rulesDetails.tools = unique([...character.rulesDetails.tools,"Tinker’s Tools","Smith’s Tools"]);

@@ -23,7 +23,9 @@ import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
 import {syncActorEconomy} from "./character-sync.mjs";
 import {COIN_UNITS, itemKey} from "./item-exchange.mjs";
 import {addGold} from "./coin-purse.mjs";
-import {addRoomGold, roomSheetStatus, setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=efa-artificer";
+import {addRoomGold, roomSheetStatus, setGamePixelSprite, setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=workbook-subclasses";
+import {mountPixelSpritePicker,paintBoardPreviews,pixelSpritePickerMarkup} from "./pixel-sprite-picker.mjs";
+import {mountPixelTokenEditor,pixelTokenEditorMarkup} from "./pixel-token-editor.mjs";
 import {archiveName, attachArchive, formatEntries, fullSpell, hasArchive, loadRules, restoreArchive, spellByKey, spellFacts} from "./rules-library.mjs";
 import {characterPage, characterProfile, fillSheetResults, initials, sheetPath} from "./character-view.mjs?v=efa-artificer";
 import {sheetEffectsPanel} from "./sheet-effects.mjs";
@@ -79,7 +81,7 @@ function currentRoute(hash = location.hash) {
   if (requested === "invite") {
     return {page: "invite", character: null, section: "overview", newRoom: false, roomAdventure: null, hubEntry: false, inviteToken: characterId || ""};
   }
-  // #hub is the central Yawning Portal entry — not an adventure room.
+  // #hub is the central tavern entry — not an adventure room.
   if (requested === "hub") {
     return {page: "play", character: null, section: "overview", newRoom: false, roomAdventure: null, hubEntry: true};
   }
@@ -331,9 +333,9 @@ function overview() {
   return `<section class="hero" aria-labelledby="hero-title">
     <div class="hero-content">
       <h1 id="hero-title">Your next adventure<br>starts here.</h1>
-      <p>Step into the Yawning Portal, meet your party, and set out into published 5e adventures.</p>
+      <p>Step into the Driftwood Tavern, meet your party, and set out into delves and published 5e adventures.</p>
       <div class="hero-actions">
-        <a class="button gold" href="#hub">${icon("flag", 18)}Enter the Yawning Portal</a>
+        <a class="button gold" href="#hub">${icon("flag", 18)}Enter the Driftwood Tavern</a>
         <a class="button outline" href="#library">${icon("compass", 18)}Explore the library</a>
       </div>
     </div>
@@ -482,7 +484,7 @@ function render() {
     return;
   }
   const visibleNav = navItems.filter(([id]) => id !== "map-studio" || account.betaAdmin);
-  const pageLabel = hubEntry ? "Yawning Portal" : newRoom ? "New room" : page === "profile" ? "Profile" : (visibleNav.find(([id]) => id === page) ?? navItems.find(([id]) => id === page))[1];
+  const pageLabel = hubEntry ? "Driftwood Tavern" : newRoom ? "New room" : page === "profile" ? "Profile" : (visibleNav.find(([id]) => id === page) ?? navItems.find(([id]) => id === page))[1];
   const crumbSep = icon("chevron", 13);
   const crumbPart = (label, target, { current = false } = {}) => current
     ? `<span class="crumb-current" aria-current="page">${escape(label)}</span>`
@@ -570,6 +572,7 @@ function render() {
     activeAdventure:state.active, preferredCharacter:preferredCharacterId(), localArchive, newRoom, roomAdventure, hubEntry});
   if (character) fillSheetResults(character, section);
   paintCharacterPortraits(app);
+  if (character) paintBoardPreviews(app,character);
 }
 
 function openDialog(title, subtitle, body, lead = "file", wide = false, dialogClass = "") {
@@ -662,6 +665,7 @@ function showGameSheet(character, section = "overview") {
   openDialog(character.name, subtitle, (character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '')+characterPage(character,section,{embedded:true,tokenEditable:Boolean(character.gameActorId),levelEditable:false}), "users", true, "game-sheet-dialog");
   fillSheetResults(character,section);
   paintCharacterPortraits(dialog);
+  paintBoardPreviews(dialog,character);
   dialog.querySelector('.dialog-content').scrollTop=scrollTop;
   if (focusedGear) focusGearSlot(dialog,focusedGear.dataset.equipmentSlot);
   else if (section !== "overview") dialog.querySelector('.sheet-tab[aria-current]')?.focus({preventScroll:true});
@@ -687,7 +691,8 @@ function gameSheetCharacter(actor) {
     swimSpeed:Number.isFinite(actor.swimSpeed) ? actor.swimSpeed : imported?.swimSpeed,
     flySpeed:Number.isFinite(actor.flySpeed) ? actor.flySpeed : imported?.flySpeed,
     initiative:actor.initiative, tempHp:actor.tempHp,
-    tokenImage:actor.tokenImage, tokenSession:actor.tokenSession, gameActorId:actor.side === "party" ? actor.id : undefined,
+    tokenImage:actor.tokenImage, pixelSprite:actor.pixelSprite,pixelPalette:actor.pixelPalette,pixelArt:actor.pixelArt,
+    tokenSession:actor.tokenSession, gameActorId:actor.side === "party" ? actor.id : undefined,
     spellDC:actor.spellDC, spellAttack:actor.spellAttack, spellSlots:actor.slots,
     attacks:actor.attacks,resources:actor.resources,classRules:actor.classRules,
     xp:actor.xp ?? imported?.xp,currency:actor.currency ?? imported?.currency,
@@ -698,6 +703,47 @@ function gameSheetCharacter(actor) {
 }
 
 document.addEventListener("wayfarer:inspect", (event) => showGameSheet(gameSheetCharacter(event.detail)));
+
+// Save how a character looks on the pixel board, to the room and to the sheet in this browser.
+async function keepPixelLook(view,character,returnSheet,sprite,palette,drawing) {
+  const id=character.gameActorId, raw=state.characters.find(entry=>id ? id==="party:"+entry.id : entry.id===character.id);
+  const pixelArt=drawing ?? character.pixelArt ?? raw?.pixelArt;
+  if(id)await setGamePixelSprite(id,sprite,character.tokenSession,palette,sprite==="custom" ? pixelArt : undefined);
+  const appearance={pixelSprite:sprite,pixelPalette:palette,...(pixelArt && {pixelArt})};
+  if(raw){
+    Object.assign(raw,appearance,{sheetUpdatedAt:Date.now()});
+    touchCharacter(raw);
+    if(!save()){
+      if(!id)throw Error("Browser storage could not save your sprite preference.");
+      notice("Sprite saved to the room. Browser storage could not save it to your character sheet.");
+    }
+    if(!id)document.dispatchEvent(new CustomEvent("wayfarer:character-sheet-updated",{detail:{characterId:raw.id}}));
+  }
+  if(!dialog.open||!view.isConnected)return;
+  if(returnSheet)showGameSheet({...returnSheet.character,...appearance},returnSheet.section);
+  else{
+    dialog.close();
+    if(!id)render();
+  }
+}
+
+function openPixelSpritePicker(character,returnSheet=null) {
+  gameSheet=null; // the room must not redraw the sheet over a half-chosen or half-drawn token
+  openDialog("Choose a pixel sprite",character.name,pixelSpritePickerMarkup(character),"users",true);
+  const form=dialog.querySelector(".pixel-sprite-picker");
+  void mountPixelSpritePicker(form,character,
+    (sprite,palette)=>keepPixelLook(form,character,returnSheet,sprite,palette),
+    ()=>openPixelTokenEditor(character,returnSheet));
+}
+
+function openPixelTokenEditor(character,returnSheet) {
+  openDialog("Draw your token",character.name,pixelTokenEditorMarkup(character),"users",true,"dialog-token");
+  const editor=dialog.querySelector(".token-editor");
+  mountPixelTokenEditor(editor,character,{
+    onSave:drawing=>keepPixelLook(editor,character,returnSheet,"custom",undefined,drawing),
+    onBack:()=>openPixelSpritePicker(character,returnSheet),
+  });
+}
 
 document.addEventListener("wayfarer:room-sheet-state",()=>{
   const character=gameSheet?.character;
@@ -880,6 +926,7 @@ function storeCharacters(characters, name, sourceKey) {
     const previous=state.characters[index];
     const id = previous?.id ?? crypto.randomUUID();
     const record = touchCharacter({...character, id, sourceName: name, sourceKey,tokenImage:previous?.tokenImage,
+      pixelSprite:previous?.pixelSprite,pixelPalette:previous?.pixelPalette,pixelArt:previous?.pixelArt,
       currency:character.currency ? {...previous?.currency,...character.currency} : previous?.currency,
       rulesEditionOverride:previous?.rulesEditionOverride,sheetEdits:previous?.sheetEdits,
       spellGrantEdits:previous?.spellGrantEdits,updatedAt:previous?.updatedAt});
@@ -1542,6 +1589,18 @@ document.addEventListener("click", async (event) => {
     case "upload": importDialog(); break;
     case "pick": document.querySelector("#workbooks").click(); break;
     case "pick-token": if (!changingToken) control.closest(".character-sheet").querySelector("#character-token-file").click(); break;
+    case "customize-pixel-sprite": {
+      const active=getActiveCharacterView(control);
+      if(active)openPixelSpritePicker(active.character,active.isGame?active.view:null);
+      break;
+    }
+    case "draw-pixel-token": {
+      const active=getActiveCharacterView(control);
+      if(!active)break;
+      gameSheet=null;
+      openPixelTokenEditor(active.character,active.isGame?active.view:null);
+      break;
+    }
     case "edit-token": {
       if (changingToken) break;
       const view = dialog.contains(control) ? gameSheet : currentRoute();

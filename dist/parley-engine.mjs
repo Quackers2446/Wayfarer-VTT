@@ -36,6 +36,19 @@ export function speakerPresent(battle,map,entry,online) {
     online.has(entry.speaker) && battle.controllers?.[actor.id]===entry.speaker);
 }
 
+/**
+ * The conversation whose speaker's people are holding their fire for this party: a demand
+ * not yet made, or one still waiting on an answer. Without the first, a guard with keen eyes
+ * starts the fight before the speaker is close enough to say anything.
+ */
+export function holdingParley(battle,map,partyId,online) {
+  const current=sceneParley(battle,map,partyId);
+  if (current) return current.node.choices && speakerPresent(battle,map,current.entry,online) ? current.graph : null;
+  if (!partyId) return null;
+  return (adventureScene(map)?.parleys ?? []).map(id=>parleyGraphs[id]).find(graph=>
+    graph.guardOrigins && !battle.flags?.[partyId+':'+graph.foughtFlag] && authoredNpc(battle,map,graph)) ?? null;
+}
+
 export function nearbyParleys(battle,map,actor,online) {
   if (battle.round || !onScene(actor,map) || !actorIsUp(actor) || !occupies(actor) || incapacitated(actor)) return [];
   const party=actorPartyId(actor);
@@ -46,6 +59,17 @@ export function nearbyParleys(battle,map,actor,online) {
     if (existing && existing.entry.graph!==id) return false;
     const target=authoredNpc(battle,map,parleyGraphs[id]);
     return withinConversation(battle,map,actor,target);
+  });
+}
+
+/** Conversations this party has not finished, whether or not anyone is close enough yet. */
+export function parleyPrompts(battle,map,partyId) {
+  const current=sceneParley(battle,map,partyId);
+  return (adventureScene(map)?.parleys ?? []).flatMap(id=>{
+    const graph=parleyGraphs[id], actor=authoredNpc(battle,map,graph);
+    // A conversation under way has its own panel; only flag it again if the speaker left.
+    if (!actor || current && (current.entry.graph!==id || !current.node.choices || speakerPresent(battle,map,current.entry))) return [];
+    return [{action:'parley:'+id,name:actor.name,actor,label:'Talk to '+actor.name}];
   });
 }
 
@@ -104,7 +128,11 @@ export function renderParley(battle,map,partyId,speaker,online) {
   const {entry,graph,node}=current, latest=entry.history.at(-1);
   const actor=battle.actors.find(actor=>actor.id===entry.actorId);
   const available=speakerPresent(battle,map,entry,online);
-  const inReach=!graph.guardOrigins || available && withinConversation(battle,map,actor,authoredNpc(battle,map,graph));
+  const npc=authoredNpc(battle,map,graph);
+  // A talk that turned to blows, or whose speaker fell or fled, has nothing left to show.
+  // A finished one stays only while the party's speaker is still standing with them.
+  if (battle.round || !npc || !node.choices && !(available && withinConversation(battle,map,actor,npc))) return '';
+  const inReach=!graph.guardOrigins || available && withinConversation(battle,map,actor,npc);
   const controls=available && inReach && entry.speaker===speaker && !battle.round;
   const choice=latest && graph.nodes[latest.node]?.choices?.find(choice=>choice.id===latest.choice);
   return `<aside class="game-parley" aria-label="Parley"><details open><summary>${escape(graph.npc)}</summary>

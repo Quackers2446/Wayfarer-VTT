@@ -1,4 +1,5 @@
 import {cellCenter} from './map-grid.mjs';
+import {boardProjection} from './board-views.mjs';
 
 const effects = {
   acid: ['drops','#a9eb45','#f0ffad'],
@@ -46,15 +47,16 @@ export function createDamageEffects(getView, onSettled) {
     const view=getView();
     if(!view?.layer.isConnected)return;
     const bounds=view.grid.getBoundingClientRect(),origin=view.layer.getBoundingClientRect();
-    const unit=view.map.size/view.map.width*bounds.width;
+    const projection=boardProjection(view.grid,view.map,bounds),unit=view.map.size*projection.scaleX;
     for(const effect of active){
       const {node,impact,start,delay}=effect;
       node.hidden=view.fogEnabled&&!view.sight.has(impact.x+':'+impact.y);
       const [x,y]=cellCenter(view.map,impact);
       const units={S:1,M:1,L:2,H:3,G:4}[impact.creatureSize]??1;
       const size=Math.max(20,unit*(units*.55+.95))*(impact.critical?1.14:1);
-      node.style.left=(bounds.left-origin.left+x/view.map.width*bounds.width)+'px';
-      node.style.top=(bounds.top-origin.top+y/view.map.height*bounds.height)+'px';
+      const at=projection.point(x,y);
+      node.style.left=(at.x-origin.left)+'px';
+      node.style.top=(at.y-origin.top)+'px';
       node.style.width=node.style.height=size+'px';
       if(node.parentElement!==view.layer){
         node.style.setProperty('--damage-delay',(delay+start-performance.now())+'ms');

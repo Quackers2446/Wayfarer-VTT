@@ -1,3 +1,4 @@
+import {regeneratingDown} from './monster-traits.mjs';
 import {escape} from "./format.mjs";
 
 /** Brief BG3-style victory banner when an encounter is cleared. */
@@ -88,6 +89,6 @@ export function clearCombatVictory() {
 export function shouldPlayCombatVictory(previousRound, battle, { partyWiped = false } = {}) {
   if (!(previousRound > 0) || battle?.round || partyWiped) return false;
   return !(battle.actors ?? []).some((actor) =>
-    actor.side === "hostile" && !actor.escaped && !actor.surrendered && actor.hp > 0 && !actor.dead &&
+    actor.side === "hostile" && !actor.escaped && !actor.surrendered && (actor.hp > 0 || regeneratingDown(actor)) && !actor.dead &&
     actor.x != null && actor.y != null && !actor.carriedBy && !actor.draggedBy);
 }

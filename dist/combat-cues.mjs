@@ -10,8 +10,9 @@ import {fogOfWarEnabled} from "./game-settings.mjs";
 import {waitsForImpact} from './health-presentation.mjs';
 import {createSpellVisuals} from './spell-visuals.mjs';
 import {createZoneVisuals} from './zone-visuals.mjs';
+import {boardProjection} from './board-views.mjs';
 
-export const movementEvent=event=>(event.kind==='move'||event.kind==='forced-move') || /^Moved /.test(event.action ?? '');
+export const movementEvent=event=>(event.kind==='move'||event.kind==='jump'||event.kind==='forced-move') || /^Moved /.test(event.action ?? '');
 export const cueDuration=event=>event.healthChanges?.some(change=>!change.before.dead && change.after.dead) ? (event.healthChanges.some(change=>change.side==='party' && change.after.dead)?6500:4800) : movementEvent(event) ? 0 : event.outcome ? event.side==='party' ? event.outcome==='Critical hit' ? 5000 : 4200 : 3200 : event.rolls?.length ? event.side==='party' ? 3600 : 2600 : 1800;
 
 /** Backlog depth → stagger / motion soft-gate / cue & FX compression. Depth 1 stays readable; deeper stacks overlap hard. */
@@ -22,6 +23,7 @@ export function resolvePace(depth){
   if(n<=4) return {stagger:110,motionScale:0.1,cueScale:0.52,revealAfter:70,fxScale:0.68,maxInFlight:4};
   return {stagger:65,motionScale:0,cueScale:0.38,revealAfter:35,fxScale:0.55,maxInFlight:5};
 }
+const monsterPace={motionScale:1,cueScale:1,revealAfter:null,fxScale:1,maxInFlight:2,impactLead:180};
 const visibleAt = (sight, event, fogEnabled=fogOfWarEnabled) => !fogEnabled || event.side === "party" || sight.has(keyAt(event.x,event.y));
 
 function visibleEvent(event,sight,fogEnabled) {
@@ -152,10 +154,13 @@ export function createCombatCues({skipDice = false} = {}) {
   const damageEffects=createDamageEffects(()=>view, notifySettled);
   const activeCues = [];
   const impactAnimations = new Set();
+  const pendingMonsters = new Set();
 
   const hasDice = event => Boolean(event?.rolls?.some(roll => roll.dice?.length) && (event.kind !== "initiative" || event.side === "party"));
   const backlogDepth = () => queue.length + inFlight + (isRolling ? 1 : 0);
   const settled = () => !queue.length && !isRolling && !inFlight && !spellVisuals.active && !damageEffects.active && !impactAnimations.size;
+  const pacedMonster = event => view?.paceMonsters && event?.side==='hostile' && event.visible && !event.reaction;
+  const paceFor = event => pacedMonster(event) ? monsterPace : resolvePace(backlogDepth());
   function notifySettled() {
     if (settled()) view?.onSettled?.();
   }
@@ -208,7 +213,7 @@ export function createCombatCues({skipDice = false} = {}) {
 
   function placeImpacts(origin) {
     if (!activeCues.some(cue=>cue.impacts.length)) return;
-    const grid = view.grid.getBoundingClientRect();
+    const projection = boardProjection(view.grid, view.map);
     const byActor = new Map();
     for (const cue of activeCues) {
       for (const entry of cue.impacts) {
@@ -225,9 +230,10 @@ export function createCombatCues({skipDice = false} = {}) {
         const [x, y] = cellCenter(view.map, impact);
         // Vertical lane above the token — no sideways scatter into neighboring cues.
         const stack = index * 26;
-        const aboveToken = tokenRadius(view.map, impact) * grid.height / view.map.height + 8;
-        element.style.left = (grid.left - origin.left + x / view.map.width * grid.width) + "px";
-        element.style.top = (grid.top - origin.top + y / view.map.height * grid.height - aboveToken - stack) + "px";
+        const aboveToken = tokenRadius(view.map, impact) * projection.scaleY + 8;
+        const at = projection.point(x, y);
+        element.style.left = (at.x - origin.left) + "px";
+        element.style.top = (at.y - origin.top - aboveToken - stack) + "px";
         element.style.zIndex = String(5 + index);
         if (element.parentElement !== view.layer) {
           element.style.animationDelay = (revealedAt - performance.now()) + "ms";
@@ -238,9 +244,10 @@ export function createCombatCues({skipDice = false} = {}) {
       const numberBand = numbers.length ? (numbers.length - 1) * 26 + 36 : 0;
       deaths.forEach(({element, impact, revealedAt}, index) => {
         const [x, y] = cellCenter(view.map, impact);
-        const aboveToken = tokenRadius(view.map, impact) * grid.height / view.map.height + 8;
-        element.style.left = (grid.left - origin.left + x / view.map.width * grid.width) + "px";
-        element.style.top = (grid.top - origin.top + y / view.map.height * grid.height - aboveToken - numberBand - index * 52) + "px";
+        const aboveToken = tokenRadius(view.map, impact) * projection.scaleY + 8;
+        const at = projection.point(x, y);
+        element.style.left = (at.x - origin.left) + "px";
+        element.style.top = (at.y - origin.top - aboveToken - numberBand - index * 52) + "px";
         element.style.zIndex = String(8 + index);
         if (element.parentElement !== view.layer) {
           element.style.animationDelay = (revealedAt - performance.now()) + "ms";
@@ -286,6 +293,7 @@ export function createCombatCues({skipDice = false} = {}) {
 
   function reveal(event, pace=resolvePace(1)) {
     if(!event || !view) return;
+    pendingMonsters.delete(event.id);
     for(const entry of event.partyEvents??[event])presentActionEvent(entry,'reveal');
     view.onReveal?.(event);
     const revealedAt = performance.now();
@@ -359,8 +367,9 @@ export function createCombatCues({skipDice = false} = {}) {
   }
 
   function resolveOne(event) {
-    const pace = resolvePace(backlogDepth());
+    const pace = paceFor(event);
     const cycle = generation;
+    const earliestImpact = performance.now() + (pace.impactLead ?? 0);
     let settled = false;
     const finish = () => {
       if (settled || cycle !== generation) return;
@@ -372,7 +381,11 @@ export function createCombatCues({skipDice = false} = {}) {
     spellVisuals.play(event, () => {
       if (cycle !== generation) return;
       if (settled) notifySettled();
-      else finish();
+      else {
+        const wait=earliestImpact-performance.now();
+        if(wait>12)setTimeout(finish,wait);
+        else finish();
+      }
     }, {durationScale: pace.fxScale});
     if (!waitsForImpact(event) && pace.revealAfter != null && !settled) setTimeout(finish, pace.revealAfter);
   }
@@ -384,8 +397,10 @@ export function createCombatCues({skipDice = false} = {}) {
     }
     if (!batch.length) { processQueue(); return; }
     const pace = resolvePace(queue.length + inFlight + batch.length);
-    nextSlot = performance.now() + pace.stagger;
-    scheduleProcess(pace.stagger);
+    const last=batch.at(-1), next=queue[0];
+    const stagger=pacedMonster(last) && pacedMonster(next) ? (last.actor===next.actor ? 260 : 600) : pace.stagger;
+    nextSlot = performance.now() + stagger;
+    scheduleProcess(stagger);
     const cycle = generation;
     inFlight += batch.length;
     batch.forEach((event, index) => {
@@ -405,10 +420,10 @@ export function createCombatCues({skipDice = false} = {}) {
       return;
     }
 
-    const pace = resolvePace(backlogDepth());
+    const next = queue[0];
+    const pace = paceFor(next);
     if (inFlight >= pace.maxInFlight) return;
 
-    const next = queue[0];
     const slotWait = Math.max(0, nextSlot - performance.now());
     const motion = Math.max(view.motion?.remaining(next.actor) ?? 0, view.motion?.remaining(next.targetActor) ?? 0);
     const wait = Math.max(slotWait, motion * pace.motionScale);
@@ -474,6 +489,7 @@ export function createCombatCues({skipDice = false} = {}) {
     zoneVisuals.reset();
     damageEffects.reset();
     impactAnimations.clear();
+    pendingMonsters.clear();
     queue = [];
     isRolling = false;
     reactionHold = false;
@@ -523,10 +539,14 @@ export function createCombatCues({skipDice = false} = {}) {
         appendFeed(fresh.map(event=>byId.get(event.id) ?? event),event=>queued.has(event.id));
         for(const event of immediate) view.onReveal?.(event);
         const wasIdle = !queue.length && !inFlight && !isRolling;
+        for(const event of grouped)if(pacedMonster(event))pendingMonsters.add(event.id);
         queue.push(...grouped);
         const dropped=queue.splice(0,Math.max(0,queue.length-16));
         appendFeed(dropped.flatMap(event=>event.partyEvents ?? [event]));
-        for(const event of dropped) view.onReveal?.(event);
+        for(const event of dropped) {
+          pendingMonsters.delete(event.id);
+          view.onReveal?.(event);
+        }
         cursor = latest;
         // A new burst after the queue drains should not inherit the previous stagger slot.
         if (wasIdle) nextSlot = 0;
@@ -576,6 +596,7 @@ export function createCombatCues({skipDice = false} = {}) {
     },
     aimPreview(preview) { zoneVisuals.aimPreview(preview); },
     reset,
+    get monsterActionsPending() {return pendingMonsters.size>0;},
     get diceEnabled() {return !skipDice && dice.enabled;},
     toggleDice:() => dice.toggle(),
   };

@@ -89,7 +89,7 @@ targets: {base: 3, perSlot: 1, perTier: 0, repeat: true, sharedRoll: false, side
 
 ### Effect blocks
 
-Kinds include `damage`, `healing`, `effect`, `teleport`, `summon`, `dispel`, `sleep`, and `revive`.
+Kinds include `damage`, `healing`, `effect`, `teleport`, `summon`, `dispel`, `sleep`, `revive`, and `special` (`polymorph`, `wish`, `time-stop`, `antimagic`; code in `greater-spells.mjs`).
 
 Triggers: `cast`, `enter`, `start`, `end`, `ram`, `step` (per 5 ft of movement through a zone).
 
@@ -99,7 +99,7 @@ Newer block fields: `cure: ['Poisoned', …]` (on `effect`/`healing` blocks) rem
 
 The `splash` block measures its radius from the attack target. Set `single` for a second creature selected in the form, `includePrimary` to include the impact target, and `always` to resolve the burst after a miss. Chaos Bolt uses `chaos: true` on a ranged damage block starting with 2d8. The match selects a damage type from the two d8s, and doubles can chain to a creature that this cast has not hit.
 
-`cureChoice` ends one selected condition. Pair it with `cureDustCp` to consume diamond dust. A `revive` block defines `within` in game seconds and `materialCp` in copper. Shared rooms validate Revivify against the caster’s saved seat, preparation, range, expended slot, and consumed inventory. `disintegrate` marks a creature destroyed if the damage reduces it to 0 HP.
+`cureChoice` ends one selected condition. Pair it with `cureDustCp` to consume diamond dust. A `revive` block defines `within` in game seconds and `materialCp` in copper, plus optional `fullHp` and `penalty` (Raise Dead’s −4, one less per long rest). Shared rooms validate each resurrection spell (`revivalSpells` in `worker/session.mjs`) against the caster’s saved seat, preparation, range, expended slot, and consumed inventory. `disintegrate` marks a creature destroyed if the damage reduces it to 0 HP.
 
 Persistent zones may set `difficult: true` plus `difficultFor: 'enemies'` (the caster's side walks through freely), and a status with `zone: true` (persistent rule, on-cast effect) follows creatures in and out of the area (`syncZoneStatuses`), lasting only while they stand in it.
 
@@ -112,6 +112,10 @@ The `sustain` mode stores the active spell’s slot, original target, and other 
 ### Item powers (Vernal Bloom, Hestia's Fury)
 
 Items grant level-0 `HB` spells with `castUsage: {maximum, rest, resource, itemOnly, itemPower: true}`. `itemOnly` ties the cast to the item (`castSpell` `itemOwner`), `itemPower` skips the one-leveled-spell-per-turn rule (only the bonus action itself is checked), and `resource` points at the pool in `actor.resources`. Item riders that are not castable (Vernal Bloom's Spring's Momentum and Verdant Shot) are listed as disabled built-ins in `spell-library/batch-items.mjs` so their clips resolve and appear in the Spell FX gallery. See `dist/vernalbloom.mjs` (hydration) and `dist/vernalbloom-combat.mjs` (hit riders); pools with `rest: 'dawn'` regain 1d3 on a long rest.
+
+### Extra fields
+
+`castSeconds` marks a spell too long to cast in combat and advances game time by that much. A damage component’s `fullHpDie` swaps in a smaller die against an unhurt target (Toll the Dead). `teleport: {who: 'target'}` on a point spell moves another creature: the first square picks it, the second is the destination (Vortex Warp). The statuses `goading` and `seeInvisible` cover Compelled Duel and See Invisibility.
 
 ### Status model
 
@@ -188,6 +192,31 @@ assert(hasStatus(s.byId.ally, 'Bless'));
 - Place allies within range (touch spells need `x`/`y` within 5 ft of the caster at `2,10`).
 - `setup` starts initiative by default; `kit.fresh()` clears action / bonus / reaction for the next cast.
 
+## Levels 6–9
+
+`batch-level5-9.mjs` holds the combat spells. These fields exist for them:
+
+| Field | Meaning |
+|-------|---------|
+| `points: {count, adjacent}` | Several instant circles or cubes (Meteor Swarm, Fire Storm). Casting takes `options.points`; a creature is hit once. |
+| `squared` | A ring that is the border of a box (Forcecage). |
+| `targetHp` / `targetHpAbove` | The block applies only within that band of current hit points (power words, Divine Word). |
+| `slay`, `fullHeal`, `healPool` | Kill outright, restore all hit points, or share one healing total. |
+| `noInitialSave`, `tally`, `banishOnFail` | Repeated saves without a first one, three-strikes saves, and a second save that banishes. |
+| `minHp`, `drainMaxHp` | Harm’s floor and maximum hit point loss. |
+| `prismatic` | A random ray per creature. |
+| Status `regen`, `noSpells`, `minSwings`, `banished`, `conditionImmune`, `maxHpBonusRoll`, `escape` | See `conditions.mjs`. `escape.urgent` makes monsters spend their action getting free. |
+
+Warlocks of 11th level and higher cast one 6th–9th level spell of each rank per long rest (`arcanum:<rank>` pools).
+
+Not automated:
+
+- **Left to the table:** Shapechange and True Polymorph, Gate and other planar travel, Simulacrum, Prismatic Wall, Earthquake, Eyebite, and the higher-level summons.
+- **Polymorph** offers the Monster Manual beasts Wild Shape uses. **Wish** duplicates a built-in spell of 8th level or lower (cast it next, at no cost), restores the party, grants a resistance, or creates 25,000 gp; anything else is the table’s call, and the Strength drop from Wish stress is not applied. **Time Stop** ends once the caster changes another creature. **Antimagic Field** blocks spells and potions, suppresses spell conditions and magic weapon bonuses, but does not dismiss summons or suppress Polymorph.
+- **Delayed Blast Fireball** detonates at once, **Incendiary Cloud** does not drift, and **Finger of Death** raises no zombie.
+- **Forcecage** has no teleport save, **Divine Word** banishes nothing, **Holy Aura** has no blinding flash, and **Tenser’s Transformation** gives no save proficiencies.
+- Costly material components for these spells are not charged.
+
 ## Still deferred
 
 Find Familiar covers animal forms, independent turns, Help, dismissal and recall, and touch delivery. Its normal cast advances an hour and consumes one set of familiar components. Summon Beast offers Air, Land, and Water forms and acts immediately after its summoner. A few follow-ups still need distinct engine behavior.
@@ -199,13 +228,12 @@ Find Familiar covers animal forms, independent turns, Help, dismissal and recall
 | Phantasmal Force | Free-form physical interactions with imagined terrain or objects |
 | Heat Metal | Creatures picking up and reheating a previously dropped item |
 | Call Lightning | Full cloud clearance and separate cloud height above complex terrain |
-| True Strike and Compelled Duel | Next-turn attack advantage and movement restrictions for a duel |
-| Polymorph and Enlarge/Reduce | General target-form and footprint changes |
+| True Strike and Compelled Duel | Next-turn attack advantage; the duel’s 30-foot leash and early-end triggers |
+| Enlarge/Reduce | General footprint changes |
 | Wall of Stone and Bigby’s Hand | Destructible wall panels and hand-specific actions |
 | Guardian of Faith | Stationary creature with a shared damage limit |
 | Disintegrate | Targeting objects and creations of magical force |
 | Invisibility | Audit breaking the effect on attack or spellcasting |
-| Toll the Dead | Choose the die based on missing HP |
 | Thunder Step | Resolve the blast at the departure point |
 | Melf’s Minute Meteors | Track and launch the individual meteors |
 

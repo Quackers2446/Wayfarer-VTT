@@ -1,0 +1,35 @@
+/* The crypt is drawn to fit the stage itself, so the board frame never scrolls. */
+.board-frame.iso-board{overflow:hidden;background:#07080a;touch-action:none}
+.board-frame.iso-board .board-content{width:100%!important;height:100%!important}
+.board-frame.iso-board #play-grid{position:absolute!important;left:0!important;top:0!important;width:100%!important;height:100%!important}
+.board-frame.iso-board #play-grid canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.board-frame.iso-board::after{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 80% 75% at 50% 48%,transparent 60%,#000000b0 100%)}
+/* Words stand upright over the scene: a tag under each miniature, chips for move and cover notes. */
+.crypt-labels{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;font-family:inherit}
+.crypt-labels>div{position:absolute;left:0;top:0;white-space:nowrap;line-height:1.25}
+.crypt-plate{display:grid;justify-items:center;gap:1px;font-size:12px;font-weight:700;color:#fff5dd;text-shadow:0 1px 2px #000,0 0 3px #000}
+.crypt-plate b{position:relative;min-width:46px;padding:0 5px;border:1px solid #bca677;border-radius:7px;background:#100f12ee;font-size:10px;text-align:center;overflow:hidden;isolation:isolate}
+.crypt-plate b::before{content:'';position:absolute;inset:0 auto 0 0;width:var(--full);background:var(--tone);z-index:-1}
+.crypt-plate i{font-style:normal;font-size:10px;color:#d7f3ff}
+.crypt-chip{padding:3px 9px;border:1px solid #d3e4ce55;border-radius:999px;background:#14221ef2;font-size:13px;font-weight:600;box-shadow:0 2px 8px #000a}
+.crypt-labels>.crypt-chip{z-index:1}
+.crypt-labels.far .crypt-plate span,.crypt-labels.far .crypt-plate i{display:none}
+.crypt-labels.far .crypt-plate b{min-width:26px;height:5px;padding:0;border-radius:3px;font-size:0}
+.board-frame.pixel-board{background:#130f1a}
+.board-frame.pixel-board #play-grid canvas{image-rendering:pixelated}
+.board-frame.iso-pixel #play-grid canvas{image-rendering:pixelated}
+/* The dungeon prototype's own controls. */
+.dungeon-panel{position:absolute;left:92px;top:10px;z-index:3;display:grid;gap:6px;max-width:250px;padding:10px 12px;border:1px solid #bca67766;border-radius:10px;background:#14121af0;color:#fff5dd;font-size:13px;box-shadow:0 4px 18px #000a}
+.dungeon-panel strong{font-size:15px}
+.dungeon-panel label{display:flex;align-items:center;gap:6px}
+.dungeon-panel select,.dungeon-panel textarea{min-width:0;flex:1;background:#221f2b;color:inherit;border:1px solid #bca67766;border-radius:6px;padding:3px 6px;font:inherit}
+.dungeon-panel textarea{width:100%;box-sizing:border-box;font:13px/1.15 ui-monospace,monospace;letter-spacing:2px;white-space:pre}
+.dungeon-panel summary{cursor:pointer}
+.dungeon-panel small{display:block;margin:4px 0;opacity:.75;line-height:1.4}
+.dungeon-panel p{margin:4px 0 0;color:#ff9d8a}
+.dungeon-panel.dungeon-won{left:50%;top:64px;transform:translateX(-50%);justify-items:center;max-width:min(420px,90%);padding:14px 22px;border-color:#ffd75e;text-align:center}
+.dungeon-panel.dungeon-won[hidden]{display:none}
+.dungeon-won b{color:#ffd75e;font-size:19px}
+.dungeon-panel.fighting{top:52px}
+.dungeon-panel details{margin:0;padding:0;border:0;background:none;color:inherit}
+.dungeon-panel summary{margin:0;padding:2px 0;border:0;background:none;color:inherit}

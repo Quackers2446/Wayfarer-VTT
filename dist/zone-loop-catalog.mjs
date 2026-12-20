@@ -22,6 +22,23 @@ function clip(id, spells, {kind = 'burst', diameter = 2, length, url, source} = 
 
 // Local cast/sustain clips reused with video.loop while the zone lasts.
 export const zoneLoopReuse = [
+  clip('zone-loop-blade-barrier', ['blade barrier'], {
+    diameter: 4, url: '/assets/animations/2nd-level-cloud-of-daggers-cloudofdaggers-01-light-orange-400x400.webm',
+  }),
+  clip('zone-loop-wall-of-thorns', ['wall of thorns'], {diameter: 4, url: '/assets/animations/zone-loop-vines.webm'}),
+  clip('zone-loop-forcecage', ['forcecage'], {
+    diameter: 4, url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-h-200x200.webm',
+  }),
+  clip('zone-loop-holy-aura', ['holy aura'], {diameter: 12, url: '/assets/animations/zone-loop-energy-ring.webm'}),
+  clip('zone-loop-incendiary-cloud', ['incendiary cloud'], {
+    diameter: 8, url: '/assets/animations/4th-level-wall-of-fire-walloffire-01-yellow-ring-400x400.webm',
+  }),
+  clip('zone-loop-maddening-darkness', ['maddening darkness'], {
+    diameter: 24, url: '/assets/animations/2nd-level-darkness-darkness-01-black-600x600.webm',
+  }),
+  clip('zone-loop-mordenkainens-sword', ['mordenkainens sword'], {
+    diameter: 2, url: '/assets/animations/2nd-level-spiritual-weapon-spiritualweapon-club01-02-spectral-green-400x400.webm',
+  }),
   clip('zone-loop-globe-of-invulnerability', ['globe of invulnerability'], {
     diameter: 4, url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400.webm',
   }),

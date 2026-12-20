@@ -7,6 +7,7 @@ import {exploredCells,rememberCells,saveExplored} from './fog-memory.mjs';
 import {actorPartyId} from './parties.mjs';
 import {darkvisionRange} from './equipment.mjs';
 import {isCenterlineVisionZone,visionSegmentsForZone,zoneBlocksVision} from './spell-shapes.mjs';
+import {changeStamp} from './change-stamp.mjs';
 const cache=new WeakMap(),holders=new WeakMap(),combined=new WeakMap(),lightRays=new WeakMap();
 const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
 export const fogSettings=b=>({sharedVision:true,remember:true,opacity:1,exploredOpacity:.65,softness:2,blockMovement:true,...b.fogSettings});
@@ -56,10 +57,17 @@ export function blockingSegments(battle,map) {
   }
   return segments;
 }
+const boards=new WeakMap();
+// Every action and every update from another player brings a fresh copy of the battle. While the walls
+// are unchanged they share one segment list, so the ray index built for it carries over.
 function boardSegments(battle,map){
-  return [...blockingSegments(battle,map),
+  const segments=[...blockingSegments(battle,map),
     {x1:0,y1:0,x2:map.cols,y2:0},{x1:map.cols,y1:0,x2:map.cols,y2:map.rows},
     {x1:map.cols,y1:map.rows,x2:0,y2:map.rows},{x1:0,y1:map.rows,x2:0,y2:0}];
+  const stamp=changeStamp(segments,map),last=boards.get(map);
+  if(last?.stamp===stamp)return last.segments;
+  boards.set(map,{stamp,segments});
+  return segments;
 }
 function memoryHolder(battle,id) {
   let map=holders.get(battle);if(!map)holders.set(battle,map=new Map());
@@ -68,7 +76,7 @@ function memoryHolder(battle,id) {
 }
 function visibilityGeometry(battle,map) {
   return JSON.stringify([map.key,map.cols,map.rows,map.width,map.height,map.size,map.cellWidth,map.cellHeight,map.offsetX,map.offsetY,
-    battle.wallRevision,getWallData(map,battle),battle.terrain]);
+    battle.wallRevision,changeStamp(getWallData(map,battle)),changeStamp(battle.terrain)]);
 }
 const viewerPosition=actor=>JSON.stringify([actor.id,actor.x,actor.y,tokenSize(actor),actor.altitudeFt,actor.absoluteAltitudeFt,
   Boolean(actor.astralVisage),hasFeature(actor,"Devil's Sight"),actor.vision,darkvisionRange(actor)]);

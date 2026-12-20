@@ -523,6 +523,14 @@ export function characterPage(character, requestedSection, {embedded = false, to
   const levelUp = levelEditable && levelUpClasses(character).length && (!character.gameActorId || canLevelFromXp(character)) ?
     '<button class="button small outline" type="button" data-action="level-up">'+icon("plus",14)+' Level up</button>' : "";
   const portrait = `<div class="sheet-avatar${character.tokenImage ? " has-photo" : ""}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession)}</div>`;
+  const lookable = tokenEditable && (!embedded || character.roomInventoryEditable);
+  // What stands on the 2.5D board; the preview is painted once the page is up.
+  const boardToken = lookable ? `<section class="sheet-board-token" aria-label="Board token">
+    <canvas data-board-preview width="128" height="128" role="img" aria-label="How this character looks on the board"></canvas>
+    <p><strong>Board token</strong><span data-board-label></span></p>
+    <button type="button" class="game-button" data-action="customize-pixel-sprite">Change</button>
+    <button type="button" class="game-button" data-action="draw-pixel-token">${character.pixelArt ? "Edit my drawing" : "Draw my own"}</button>
+  </section>` : "";
   const tokenControls = tokenEditable ? `<div class="sheet-token-controls">
     <button type="button" class="game-button" data-action="pick-token">${character.tokenImage ? "Replace token" : "Upload token"}</button>
     ${character.tokenImage ? '<button type="button" class="game-button" data-action="edit-token">Edit token</button>' : ""}
@@ -531,14 +539,14 @@ export function characterPage(character, requestedSection, {embedded = false, to
     <p class="sheet-token-status" role="status"></p>
   </div>` : "";
   return `<article class="character-sheet">
-    ${embedded ? tokenEditable && section!=="inventory" ? `<div class="sheet-token-bar">${portrait}${tokenControls}${levelUp}</div>` : "" : `<header class="sheet-hero">
+    ${embedded ? tokenEditable && section!=="inventory" ? `<div class="sheet-token-bar">${portrait}${tokenControls}${levelUp}</div>${boardToken}` : "" : `<header class="sheet-hero">
       ${portrait}
       <div><h1>${escape(character.name)}</h1>
         ${profile ? `<p>${profile}</p>` : ""}
         ${tokenControls}
       </div>
       ${character.level != null ? `<div class="sheet-level-control"><span class="level-badge">Level ${text(character.level)}</span>${levelUp}</div>` : ""}
-    </header>`}
+    </header>${section==="inventory" ? "" : boardToken}`}
     ${section==="inventory" ? "" : vitals(character,embedded && section==="overview")}
     <nav class="sheet-nav" aria-label="Character sheet sections">
       ${nav.map(([key,label]) => {

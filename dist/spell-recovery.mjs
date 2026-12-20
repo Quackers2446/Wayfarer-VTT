@@ -30,7 +30,7 @@ export function restoreCondition(actor,entry) {
 
 export function resurrectionTarget(battle,actor,map,within) {
   const age=deathAge(battle,actor);
-  return actor?.dead && !actor.replacedBy && !actor.dismissed && !actor.escaped &&
+  return actor?.dead && actor.creatureType!=='undead' && !actor.replacedBy && !actor.dismissed && !actor.escaped &&
     Number.isInteger(actor.x) && Number.isInteger(actor.y) && !actor.carriedBy && !actor.draggedBy &&
     !actor.missingVitalParts && actor.deathCause!=='old age' && age>=0 && age<=within &&
     canStand(battle,actor,actor.x,actor.y,map);

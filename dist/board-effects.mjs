@@ -77,6 +77,11 @@ export function createBoardEffects(paint,{now=stamp,animate=callback=>requestAni
       const weight=motion.recoil?(progress<.25?progress*4:(1-progress)/.75):Math.sin(Math.PI*progress);
       return {x:motion.x*weight,y:motion.y*weight};
     },
+    /** Whether this creature is mid-swing (a recoil from being hit is not). */
+    striking(id){
+      const motion=motions.get(id),at=now();
+      return Boolean(motion && !motion.recoil && !reduce() && at>=motion.start && at<motion.until);
+    },
     position(id,position){
       if(stopUntil<=now()||reduce())return position;
       if(!frozenPositions.has(id))frozenPositions.set(id,position);

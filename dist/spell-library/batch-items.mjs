@@ -22,6 +22,17 @@ export const batch = [
       healing(dmg('3d8', 'radiant'), {affects: 'allies', cure: ['Poisoned']}),
       status({name: 'Arrow of Renewal', acBonus: 2, zone: true}, {affects: 'allies'}),
     ]}),
+  // Wand of Fear (see wand-of-fear.mjs): save DC 15.
+  spell('Cone of Fear', 0, {...hb, range: 0, shape: 'cone', length: 60, duration: 60,
+    notes: 'Frightened creatures must flee and cannot take reactions; run that movement at the table.',
+    effects: [condition('Frightened', {save: 'wis', repeatSave: 'end'})]}),
+  spell('Command Grovel', 0, {...hb, range: 60, sight: true, hearing: true, effects: [
+    condition('Prone', {save: 'wis', excludeTypes: ['undead']}),
+    status({name: 'Grovel', incapacitated: true, until: 'targetEnd'}, {save: 'wis', excludeTypes: ['undead']}),
+  ]}),
+  spell('Command Flee', 0, {...hb, range: 60, sight: true, hearing: true, effects: [
+    {kind: 'effect', trigger: 'cast', area: 'footprint', save: 'wis', onSave: 'none', push: {mode: 'away', distance: 30}, excludeTypes: ['undead']},
+  ]}),
   // The two riders below are resolved by vernalbloom-combat.mjs when a Vernal Bloom arrow hits; they are listed here
   // (disabled, so no one can cast them) so their animations appear in the Spell FX gallery next to the item's other powers.
   spell("Spring’s Momentum", 0, {...hb, enabled: false, range: 600, notes: 'Item rider, not a spell. After moving 10+ ft this turn, the first Vernal Bloom hit deals +1d6 radiant.',

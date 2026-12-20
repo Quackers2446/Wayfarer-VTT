@@ -8,12 +8,15 @@ import {mapFloor} from './map-walls.mjs';
 import {addInspiration,actorIsUp,canTakeTurn,incapacitated,distanceFt,lineClear,canStand,log,occupies,spendObjectAction,rollDice,applyDamage,d20,armorClass,placeToken,keyAt} from './combat.mjs';
 import {creatureSize,containsCell,actorCells} from './actor-space.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
+import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 import {sweepDroppedBags} from './item-exchange.mjs';
 import {FEATURE_STATES, featuresInRegion, setFeatureState, syncMarkerForFeature} from './room-features.mjs';
 import {rerollSuccessfulD20} from './reactions.mjs';
 import {loreholdCheck} from './lorehold-play.mjs';
 import {equippedInfusion} from './equipment.mjs';
 import {flashOfGenius,strengthArmorBonus} from './artificer-play.mjs';
+import {spiritCheck,tryChronalShift} from './subclass-play.mjs';
+import {delveLootBlock} from './delve-result.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
@@ -34,8 +37,58 @@ export function grantInventoryItem(actor,item) {
  else actor.potions.push({name:item.name,formula,quantity});
 }
 export function lootContents(source){return {items:(source?.loot ?? source?.items ?? []).filter(item=>item.quantity>0),currency:Object.fromEntries(Object.entries(source?.lootCurrency ?? {}).filter(([,amount])=>amount>0))};}
+// Coins are shared out as they are found. Items others could also want wait a few seconds, then are rolled for.
+// A bag a player dropped is theirs to hand over, so neither applies to it.
+export const LOOT_ROLL_MS=10000;
+const sceneOf=(actor,map)=>actor.sceneKey ?? map?.key;
+const lootParty=(battle,actor,map)=>[actor,...battle.actors.filter(other=>other!==actor && isPlayerCharacter(other) && !other.dead &&
+ actorPartyId(other)===actorPartyId(actor) && sceneOf(other,map)===sceneOf(actor,map))];
+/** Is there a second player here who might want it too? */
+const contested=(battle,actor,map)=>Boolean(battle.controllers) && lootParty(battle,actor,map).some(other=>
+ battle.controllers[other.id] && battle.controllers[other.id]!==battle.controllers[actor.id]);
+/** Even shares, breaking larger coins down as needed; the last odd coppers go to the first in line. */
+export function splitCoins(coins,ways){
+ const shares=Array.from({length:ways},()=>({})),carry={};
+ for(const [unit,lower,rate] of [['pp','gp',10],['gp','sp',10],['ep','sp',5],['sp','cp',10],['cp',null,0]]){
+  const total=(Number(coins[unit])||0)+(carry[unit]||0),each=Math.floor(total/ways),rest=total-each*ways;
+  if(each)for(const share of shares)share[unit]=each;
+  if(lower)carry[lower]=(carry[lower]||0)+rest*rate;
+  else for(let index=0;index<rest;index++)shares[index][unit]=(shares[index][unit]||0)+1;
+ }
+ return shares;
+}
+const coinText=coins=>Object.entries(coins).map(([unit,n])=>n+' '+unit).join(', ');
+const paid=actor=>{actor.rewardsRevision=(actor.rewardsRevision??0)+1;};
+function awardItem(actor,item,newTreasure){
+ const first=lootItem(item,{newTreasure});
+ if(first.attunement && !item.instanceId){
+  for(let index=0;index<item.quantity;index++){const copy=index?lootItem(item,{newTreasure:true}):first;grantInventoryItem(actor,{...copy,quantity:1});}
+ }else grantInventoryItem(actor,first);
+ paid(actor);return first;
+}
+const rollsFor=(battle,source)=>(battle.lootRolls??[]).filter(roll=>roll.sourceId===source.id);
+function settleSource(battle,source){
+ const left=lootContents(source);
+ source.looted=!left.items.length&&!Object.keys(left.currency).length&&!rollsFor(battle,source).length;
+ if(source.dropped&&source.looted)sweepDroppedBags(battle);
+}
+export const lootSource=(battle,id)=>battle.actors.find(actor=>actor.id===id) ?? battle.markers?.find(marker=>marker.id===id) ?? null;
+export function openChest(battle,actor,source,map){
+ awake(battle,actor);if(!source?.sealed)fail('That is already open.');
+ const blocked=delveLootBlock(battle,map,source);if(blocked)fail(blocked);
+ if(!withinReach(battle,actor,source,map))fail('Move within 5 feet of the chest with a clear path.');
+ return withActionEvent(battle,actor,{action:'Open '+source.name,kind:'loot',target:source.name},()=>{
+  delete source.sealed;
+  const {items,currency}=lootContents(source);
+  const found=[...items.map(item=>item.name+(item.quantity>1?' × '+item.quantity:'')+(item.rarity&&item.rarity!=='Supplies'?' ('+item.rarity.toLowerCase()+')':'')),
+   ...Object.entries(currency).map(([unit,n])=>n+' '+unit)];
+  log(battle,actor.name+' opens '+source.name+': '+(found.join(', ')||'nothing')+'.');
+ });
+}
 export function takeLoot(battle,actor,source,map,index=null){
  awake(battle,actor);if(!source || source.side && !source.dead)fail('Loot is available on defeated creatures.');
+ const blocked=delveLootBlock(battle,map,source);if(blocked)fail(blocked);
+ if(source.sealed)fail('Open the chest first.');
  if(source.carriedBy && source.carriedBy!==actor.id)fail('Another character is carrying this body.');
  if(source.draggedBy && source.draggedBy!==actor.id)fail('Another character is dragging this body.');
  if(actor.dragging)fail('Drop the dragged body before looting with your hands.');
@@ -43,23 +96,73 @@ export function takeLoot(battle,actor,source,map,index=null){
  if(source.hidden&&!source.revealed)fail('Discover this treasure before collecting it.');
  const contents=lootContents(source),items=index==null?contents.items:contents.items.filter(item=>(source.loot ?? source.items).indexOf(item)===index);
  const coins=index==null?contents.currency:{};if(!items.length&&!Object.keys(coins).length)fail('Nothing remains to take.');
+ const sharers=source.dropped?[actor]:lootParty(battle,actor,map),rolled=!source.dropped&&contested(battle,actor,map);
  return withActionEvent(battle,actor,{action:'Loot '+source.name,kind:'loot',target:source.name},()=>{
   spendObjectAction(battle,actor,'loot');
-  const received=[];
+  const received=[],reached=[];
   for(const item of items){
-   const count=item.quantity;
-   const first=lootItem(item,{newTreasure:!source.dropped});
-   if(first.attunement && !item.instanceId){
-    for(let index=0;index<count;index++){const copy=index?lootItem(item,{newTreasure:true}):first;grantInventoryItem(actor,{...copy,quantity:1});}
-   }else grantInventoryItem(actor,first);
-   received.push(first);item.quantity=0;
+   if(rolled){
+    const at=(source.loot ?? source.items).indexOf(item);
+    (battle.lootRolls??=[]).push({id:crypto.randomUUID(),sourceId:source.id,source:source.name,index:at,item:structuredClone(item),claimants:[actor.id]});
+    reached.push(itemIdentity(item));
+   }else received.push(itemIdentity(awardItem(actor,item,!source.dropped)));
+   item.quantity=0;
   }
-  actor.currency ??= {};for(const [unit,amount] of Object.entries(coins)){actor.currency[unit]=(Number(actor.currency[unit])||0)+amount;source.lootCurrency[unit]=0;}
-  source.looted=lootContents(source).items.length===0&&!Object.keys(lootContents(source).currency).length;
-  if(source.dropped&&source.looted)sweepDroppedBags(battle);
-  actor.rewardsRevision=(actor.rewardsRevision??0)+1;syncRewardSheets(battle);
-  log(battle,actor.name+' collects '+[...received.map(itemIdentity),...Object.entries(coins).map(([unit,n])=>n+' '+unit)].join(', ')+' from '+source.name+'.');
+  const shares=Object.keys(coins).length?splitCoins(coins,sharers.length):[];
+  shares.forEach((share,i)=>{
+   const member=sharers[i];member.currency ??= {};
+   for(const [unit,amount] of Object.entries(share))member.currency[unit]=(Number(member.currency[unit])||0)+amount;
+   if(Object.keys(share).length)paid(member);
+  });
+  for(const unit of Object.keys(coins))source.lootCurrency[unit]=0;
+  settleSource(battle,source);syncRewardSheets(battle);
+  if(shares.length>1)log(battle,actor.name+' finds '+coinText(coins)+' on '+source.name+'. Split between '+
+   sharers.map((member,i)=>member.name+' ('+(coinText(shares[i])||'nothing')+')').join(', ')+'.');
+  const own=[...received,...(shares.length===1?[coinText(shares[0])]:[])];
+  if(own.length)log(battle,actor.name+' collects '+own.join(', ')+' from '+source.name+'.');
+  if(reached.length)log(battle,actor.name+' reaches for '+reached.join(', ')+'. Anyone else who wants '+(reached.length>1?'them':'it')+' has a few seconds to claim.');
  });
+}
+/** Add this character to a pending roll. A player gets one entry however many characters they run. */
+export function joinLootRoll(battle,actor,rollId,map){
+ const roll=battle.lootRolls?.find(entry=>entry.id===rollId);if(!roll)fail('That has already been handed out.');
+ awake(battle,actor);
+ const source=lootSource(battle,roll.sourceId);
+ if(!withinReach(battle,actor,source,map))fail('Move within 5 feet of the loot with a clear path.');
+ if(roll.claimants.includes(actor.id))fail(actor.name+' is already in the roll.');
+ const player=battle.controllers?.[actor.id];
+ return withActionEvent(battle,actor,{action:'Claim '+roll.item.name,kind:'loot',target:roll.source},()=>{
+  spendObjectAction(battle,actor,'loot');
+  roll.claimants=[...roll.claimants.filter(id=>!player||battle.controllers[id]!==player),actor.id];
+  log(battle,actor.name+' also wants '+itemIdentity(roll.item)+'.');
+ });
+}
+/** Roll off the listed claims. A stack is dealt out one at a time, highest roll first. */
+export function resolveLootRolls(battle,ids,random=Math.random){
+ for(const roll of (battle.lootRolls??[]).filter(entry=>ids.includes(entry.id))){
+  battle.lootRolls=battle.lootRolls.filter(entry=>entry!==roll);
+  const source=lootSource(battle,roll.sourceId);
+  const claimants=roll.claimants.map(id=>battle.actors.find(actor=>actor.id===id)).filter(actor=>actor && !actor.dead);
+  if(!claimants.length){
+   const item=source && (source.loot ?? source.items)?.[roll.index];
+   if(item){item.quantity=roll.item.quantity;source.looted=false;}
+   continue;
+  }
+  const taken=new Set();
+  const order=claimants.map(actor=>{
+   let value=1+Math.floor(random()*100);while(taken.has(value))value=value%100+1;
+   taken.add(value);return {actor,value};
+  }).sort((a,b)=>b.value-a.value);
+  const quantity=roll.item.quantity,winners=order.slice(0,quantity);
+  winners.forEach(({actor},i)=>awardItem(actor,{...roll.item,quantity:Math.floor(quantity/winners.length)+(i<quantity%winners.length?1:0)},true));
+  const name=itemIdentity(roll.item);
+  log(battle,order.length===1?order[0].actor.name+' collects '+name+'.':
+   'Loot roll for '+name+': '+order.map(entry=>entry.actor.name+' '+entry.value).join(', ')+'. '+
+   (winners.length>1?'Shared, '+winners[0].actor.name+' first.':winners[0].actor.name+' takes it.'));
+  if(source)settleSource(battle,source);
+ }
+ if(!battle.lootRolls?.length)delete battle.lootRolls;
+ syncRewardSheets(battle);
 }
 export const bodyWeight=body=>Number.isFinite(body.weight)?Math.max(1,body.weight):({T:5,S:40,M:150,L:600,H:2400,G:10000})[creatureSize(body)];
 export function carryingCapacity(actor){return Math.max(1,actor.strength ?? 10+2*(actor.ability?.str??0))*15*({T:.5,S:1,M:1,L:2,H:4,G:8})[creatureSize(actor)];}
@@ -177,9 +280,12 @@ function rollFeatureCheck(battle, actor, feature, random, map) {
   const target=Number.isInteger(feature.x)?feature:actor;
   const disadvantage=skill.toLowerCase()==='perception'&&perceivedLight(battle,map,actor,target)==='dim';
   const lorehold=loreholdCheck(battle,actor,skill.toLowerCase());
-  const result = d20(modifier+lorehold.bonus, { actor,check:true,random,advantage:lorehold.advantage,disadvantage,label:skill+" check" });
+  const advantage=lorehold.advantage || skill.toLowerCase()==='perception' && spiritCheck(battle,actor,'Hawk') ||
+    skill.toLowerCase()==='athletics' && spiritCheck(battle,actor,'Bear');
+  const result = d20(modifier+lorehold.bonus, { actor,check:true,random,advantage,disadvantage,label:skill+" check" });
   addInspiration(actor,result,random);
   if (skill.toLowerCase()==='athletics') strengthArmorBonus(battle,actor,result,dc);
+  tryChronalShift(battle,actor,result,result.total>=dc,map,random);
   if (result.total>=dc) rerollSuccessfulD20(battle,actor,result,'checkSuccess',map,random);
   flashOfGenius(battle,actor,result,dc,map);
   log(battle, actor.name + " " + skill + " check (DC " + dc + ") — " + result.breakdown + " = " + result.total + ".");

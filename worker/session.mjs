@@ -1,9 +1,10 @@
 import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';
 import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
+import {validPixelArt} from '../dist/pixel-art-schema.mjs';
 import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyMembers,partyRosterLimit} from '../dist/parties.mjs';
 import {copperBalance} from '../dist/coin-purse.mjs';
 import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';
-import {hubExpeditionKey,hubExpeditionsForParty,WELL_FARE} from '../dist/hub-expeditions.mjs';
+import {DRIFTWOOD,delveRoster,hubExpeditionKey,hubExpeditionsForParty,sameDelveRoster,WELL_FARE} from '../dist/hub-expeditions.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
@@ -293,6 +294,7 @@ function validState(state) {
       (actor.partyId == null || actor.side === "party" && typeof actor.partyId === "string" && /^party-\d+$/.test(actor.partyId) && actor.partyId.length <= 16) &&
       [actor.tempHp,actor.successes,actor.failures].every((value) => value == null || Number.isFinite(value)) &&
       (actor.tokenImage == null || actor.side === "party" && typeof actor.tokenImage === "string" && tokenIdPattern.test(actor.tokenImage)) &&
+      (actor.pixelArt == null || actor.side === "party" && validPixelArt(actor.pixelArt)) &&
       (actor.initiativeRoll == null || Number.isFinite(actor.initiativeRoll)) &&
       [actor.x,actor.y].every((value) => value == null || Number.isInteger(value)) &&
       [actor.attacks,actor.spells].every(Array.isArray) && record(actor.slots)) &&
@@ -469,7 +471,7 @@ async function create(request, env) {
   if (input.expeditionId != null) {
     if (typeof input.expeditionId!=='string' || !uuid.test(input.expeditionId) ||
         room?.kind!=='campaign' || !room.hubSession || !room.expeditionPartyIds ||
-        !["LMoP","WDMM"].includes(room.adventure) || input.map.module!==room.adventure || artwork) {
+        !["LMoP","WDMM","Delve"].includes(room.adventure) || input.map.module!==room.adventure || artwork) {
       return fail(400,"The expedition departure is invalid.");
     }
     const seat = await authorizePlayerSeat(request,env,room.hubSession,input.controller);
@@ -483,6 +485,12 @@ async function create(request, env) {
         JSON.stringify(plan.partyIds)!==JSON.stringify(room.expeditionPartyIds) ||
         !plan.partyIds.every(party=>plans[hubExpeditionKey(room.adventure,party)]?.id===plan.id)) {
       return fail(409,"The party’s departure changed. Return to the tavern and try again.");
+    }
+    if (room.adventure==="Delve" && plan.roster) {
+      const roster=delveRoster(hub.battle,plan.partyIds[0],hub.currentMap?.key);
+      if (plan.partyIds.length!==1 || !sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==DRIFTWOOD)) {
+        return fail(409,"The party changed. Reset the ready check at the delve board.");
+      }
     }
     const members = hub.battle.actors.filter(actor=>actor.side==='party' && !actor.dead && plan.partyIds.includes(actor.partyId ?? 'party-1'));
     const eligible = new Map(members.map(actor=>[actor.id, hub.battle.controllers?.[actor.id]]));
@@ -596,12 +604,19 @@ async function linkedResurrectionWasSaved(env,id,original,old,next,controller) {
   return false;
 }
 
+// The spells that may bring a teammate back, mirroring their entries in the spell library.
+const revivalSpells={
+  'phb|revivify':{level:3,within:60,costCp:30000},
+  'phb|raise dead':{level:5,within:10*86400,costCp:50000},
+  'phb|resurrection':{level:7,within:100*365*86400,costCp:100000,fullHp:true},
+  'phb|true resurrection':{level:9,within:200*365*86400,costCp:2500000,fullHp:true},
+};
 function validRevivifySave(original,incoming,old,next,seat,command) {
-  const intent=command?.intent;
-  if (intent?.action!=='spell' || intent.spell!=='phb|revivify' || !Array.isArray(intent.targets) || intent.targets.length!==1 ||
+  const intent=command?.intent,revival=revivalSpells[intent?.spell];
+  if (intent?.action!=='spell' || !revival || !Array.isArray(intent.targets) || intent.targets.length!==1 ||
       intent.targets[0]!==old.id || !validateCommandEnvelope(command).ok || !Number.isInteger(intent.slot) ||
-      intent.slot<3 || intent.slot>9 || old.replacedBy || old.dismissed || old.escaped || old.missingVitalParts ||
-      old.deathCause==='old age' || old.carriedBy || old.draggedBy || next.hp!==1 ||
+      intent.slot<revival.level || intent.slot>9 || old.replacedBy || old.dismissed || old.escaped || old.missingVitalParts ||
+      old.deathCause==='old age' || old.carriedBy || old.draggedBy || next.hp!==(revival.fullHp ? next.maxHp : 1) ||
       next.x!==old.x || next.y!==old.y || next.sceneKey!==old.sceneKey) return false;
   const previous=original.battle,author=previous.actors.find(actor=>actor.id===intent.actor);
   const caster=incoming.actors.find(actor=>actor.id===intent.actor);
@@ -609,7 +624,7 @@ function validRevivifySave(original,incoming,old,next,seat,command) {
       previous.controllers?.[author.id]!==seat || incoming.controllers?.[author.id]!==seat ||
       previous.controllers?.[old.id]!==incoming.controllers?.[old.id] ||
       !actorPartyId(author) || actorPartyId(author)!==actorPartyId(old) ||
-      !author.spells?.some(spell=>spell.reference==='phb|revivify' && spell.edition==='2014' && spell.level===3 && spell.prepared!==false)) return false;
+      !author.spells?.some(spell=>spell.reference===intent.spell && spell.edition==='2014' && spell.level===revival.level && spell.prepared!==false)) return false;
   const focus=original.currentMap?.key;
   const scene=author.sceneKey ?? focus;
   const age=deathAge(previous,old);
@@ -618,14 +633,14 @@ function validRevivifySave(original,incoming,old,next,seat,command) {
   if(distant && (!(points>0) || caster.resources?.['sorcery-points']?.current!==points-1)) return false;
   const reach=distant ? 6 : 1;
   if ((old.sceneKey ?? focus)!==scene || scene!==focus && !original.world?.maps?.[scene]?.map ||
-      ![old.x,old.y,author.x,author.y].every(Number.isInteger) || age<0 || age>60 ||
+      ![old.x,old.y,author.x,author.y].every(Number.isInteger) || age<0 || age>revival.within ||
       Math.max(Math.abs(author.x-old.x),Math.abs(author.y-old.y))>reach) return false;
   const pact=intent.slotPool==='pact';
   const previousPool=pact ? author.resources?.pactMagic : author.slots?.[intent.slot];
   const updatedPool=pact ? caster.resources?.pactMagic : caster.slots?.[intent.slot];
   if (pact && previousPool?.slotLevel!==intent.slot || !(previousPool?.current>0) ||
       updatedPool?.current!==previousPool.current-1) return false;
-  const expected=structuredClone(author),payment=diamondPayment(expected,30000);
+  const expected=structuredClone(author),payment=diamondPayment(expected,revival.costCp);
   if (!payment) return false;
   consumeDiamonds(expected,payment);
   return JSON.stringify(expected.items)===JSON.stringify(caster.items);

@@ -152,8 +152,13 @@ async function restoreSession(){
   consumePendingCharacters();notify();return false;
  }
 }
+let settle;
+const settled=new Promise(resolve=>{settle=resolve;});
+// Resolves once the sign-in check is done. It stays pending when that check reloads the page,
+// and gives up after a while so a slow account service cannot keep a guest out of a room.
+export const accountSettled=(limit=8000)=>Promise.race([settled,new Promise(resolve=>setTimeout(resolve,limit))]);
 export async function startAccounts(){
- await restoreSession();
+ if(!await restoreSession())settle();
  setInterval(()=>{if(Date.now()>=retryAccountAt&&document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&!document.activeElement?.matches('input,textarea,select')){if(!sessionReached&&!user)void restoreSession();else void syncAccount();}},20000);window.addEventListener('online',()=>{if(!sessionReached&&!user)void restoreSession();else void syncAccount();});window.addEventListener('focus',()=>{if(!ready)return;if(!sessionReached&&!user)void restoreSession();else void syncAccount();});document.addEventListener('wayfarer:library-saved',accountLibraryChanged);
 }
 async function googleScript(){if(window.google?.accounts?.id)return;googleLoading??=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=resolve;script.onerror=()=>{googleLoading=null;reject(Error('Google sign-in could not load. Check your connection or content blocker.'));};document.head.append(script);});await googleLoading;}

@@ -14,8 +14,9 @@ function resolve(m,depth=0){if(!m||depth>12)return null;const parent=m._copy?res
  }
  if(m._copy?._templates?.some(t=>t.name==='Reduced Threat')){result.hp.average=Math.floor(result.hp.average/2);if(['H','G'].includes(result.size?.[0]))result.size=['L'];for(const ability of ['str','dex','con','int','wis','cha'])(result.save??={})[ability]=String(Number(result.save?.[ability]??Math.floor((result[ability]-10)/2))-2);for(const field of ['action','trait'])if(result[field])result[field]=JSON.parse(JSON.stringify(result[field]).replace(/\{@(hit|dc) ([-+]?\d+)\}/g,(_,kind,n)=>'{@'+kind+' '+(Number(n)-2)+'}'));result.restXpMultiplier=.5;}
  return result;}
-for(const id of required){const m=resolve(raw.get(id));if(!m?.hp?.average||!m.ac?.[0])continue;const keys=['name','source','size','hp','ac','speed','str','dex','con','int','wis','cha','save','cr','type','attachedItems','resist','immune','vulnerable','conditionImmune','tokenHref','hasToken','token','isNpc','restXpMultiplier'];const attacks=m.action?.flatMap(monsterAttack)??[];
- monsters[id]={...Object.fromEntries(keys.filter(k=>m[k]!=null).map(k=>[k,m[k]])),attacks,multiattack:repeatedAttacks(m.action,attacks),trait:(m.trait??[]).filter(t=>['Pack Tactics','Nimble Escape'].includes(t.name)).map(t=>({name:t.name}))};}
+for(const id of required){const m=resolve(raw.get(id));if(!m?.hp?.average||!m.ac?.[0])continue;const keys=['name','source','size','hp','ac','speed','str','dex','con','int','wis','cha','save','cr','type','attachedItems','resist','immune','vulnerable','conditionImmune','senses','passive','tokenHref','hasToken','token','isNpc','restXpMultiplier'];const attacks=m.action?.flatMap(monsterAttack)??[];
+ monsters[id]={...Object.fromEntries(keys.filter(k=>m[k]!=null).map(k=>[k,m[k]])),attacks,multiattack:repeatedAttacks(m.action,attacks),// Only the traits the combat engine reads. Regeneration needs its wording for the amount and what stops it.
+  trait:(m.trait??[]).filter(t=>/^(Pack Tactics|Nimble Escape|Magic Resistance|Undead Fortitude|Regeneration|Legendary Resistance.*)$/.test(t.name)).map(t=>t.name==='Regeneration'?{name:t.name,entries:t.entries}:{name:t.name})};}
 for(const policy of Object.values(policies))for(const row of policy.rows){
  if(row.none)row.text='No encounter.';
  else if(row.creatures.length)row.text=row.creatures.map(c=>c.count+' × '+c.name).join(', ');

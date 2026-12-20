@@ -314,6 +314,6 @@ assert.ok(ruleProblems({...builtinRule('hb|arrow of renewal'), difficultFor: 'al
   assert.match(spellGallery, /v=blfx8/);
   assert.match(attackGallery, /v=blfx4/);
   const {builtinList} = await import('../dist/spell-library/index.mjs');
-  assert.equal(builtinList().filter(rule => rule.source === 'HB').length, 4, 'All four Vernal Bloom powers are in the spell gallery list');
+  assert.equal(builtinList().filter(rule => ['Bounding Step', 'Arrow of Renewal', 'Spring’s Momentum', 'Verdant Shot'].includes(rule.name)).length, 4, 'All four Vernal Bloom powers are in the spell gallery list');
 }
 console.log('Vernal Bloom: hydration, Spring’s Momentum, Verdant Shot, Bounding Step, Arrow of Renewal, dawn recharge, rules and animations passed.');

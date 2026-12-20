@@ -1,5 +1,6 @@
 /** PHB surprise — Stealth vs passive Perception when one side sees the other first. */
 
+import {hasFeat} from './feats.mjs';
 import { addCondition, actorIsUp, canSee, condition, d20, distanceFt, log, occupies } from "./combat.mjs";
 import { actorPartyId } from "./parties.mjs";
 
@@ -74,7 +75,9 @@ function applySurpriseTo(battle, victims, stealthTotal, awareIds) {
       continue;
     }
     const passive = passivePerception(actor);
-    if (passive < stealthTotal) {
+    if (hasFeat(actor,'Alert')) {
+      log(battle, actor.name + " is not surprised (Alert).");
+    } else if (passive < stealthTotal) {
       addCondition(battle, actor, "Surprised", SURPRISE_DURATION);
       surprised.push(actor.name + " (passive " + passive + ")");
       surprisedIds.push(actor.id);

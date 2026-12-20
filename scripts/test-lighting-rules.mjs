@@ -16,7 +16,8 @@ const spell=(name,level)=>({name,key:name.toLowerCase(),reference:'phb|'+name.to
 const sword={name:'Greatsword',twoHanded:true,bonus:5,reach:5,damage:'2d6+3',type:'slashing'};
 const pistol={name:'Sling',normalRange:30,longRange:120,bonus:5,damage:'1d4+3',type:'bludgeoning'};
 
-for(const authored of [cragmawHideoutMap,...ypHubMaps]){
+// Floors drawn from their own plan (the Driftwood) have no authored lighting to opt into.
+for(const authored of [cragmawHideoutMap,...ypHubMaps.filter(floor=>!floor.pixel)]){
   const legacy=commitRoomState(null,authored,newBattle());
   assert.equal(sceneLighting(roomBattle(JSON.parse(JSON.stringify(legacy)),authored),authored).mode,'legacy');
   const fresh=commitRoomState(null,authored,{...newBattle(),authoredLighting:true});

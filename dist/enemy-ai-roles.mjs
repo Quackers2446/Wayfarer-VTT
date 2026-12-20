@@ -4,9 +4,10 @@ import {hazardMatchesEncounter, runAdventureHooks, writeSceneFlag} from './adven
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {
   actorIsUp, approachPath, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
-  occupies, recordDamage, rollDice, saveDamageOutcome, savingThrow, scoredApproach, speedOf, turnAction,
+  occupies, recordDamage, rollDice, saveDamageOutcome, savingThrow, scoredApproach, speedOf, threatensOpportunity, turnAction,
 } from './combat.mjs';
 import {captureSave,withActionEvent} from './action-events.mjs';
+import {cunning} from './enemy-tactics.mjs';
 import {actorPartyId} from './parties.mjs';
 import {shapeCells} from './spell-shapes.mjs';
 import {createCoverReader} from './tactical-preview.mjs';
@@ -366,7 +367,7 @@ export function scoreAoePlacement(battle, map, origin, radiusFt = 15, {side = 'h
 export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role = classifyEnemyRole(actor), {
   segments,visible,cover=createCoverReader(battle,map,segments,visible),
   readLight=sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null,
-  preferredTargets, remaining,
+  preferredTargets, remaining, threats=nearbyFoes(battle,actor),
 }={}) {
   const from = {...actor, ...cell};
   let score = 0;
@@ -385,7 +386,7 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
     if (role === AI_ROLES.brute && distanceFt(from, target) <= 5) threat += 2;
     // Close on another opponent when the enemy can still attack this turn.
     if (preferredTargets?.has(target) && (cell.cost ?? 0) <= remaining &&
-        weapons.some(weapon => distanceFt(from,target) <= weaponRange(weapon))) threat += 10;
+        weapons.some(weapon => distanceFt(from,target) <= weaponRange(weapon))) threat += 30;
     bestThreat = Math.max(bestThreat, threat);
   }
   score += bestThreat * threatWeight;
@@ -441,10 +442,17 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
     if (needy && distanceFt(from, needy) <= 5) score += 6;
   }
 
+  // Walking out of someone's reach hands them a free swing.
+  if (cunning(actor) !== 'instinct' && !actor.disengaged && !actor.nimbleEscape) {
+    score -= threats.filter(foe => threatensOpportunity(battle,actor,foe,actor,cell,map)).length * 4;
+  }
+
   // Prefer staying put when scores tie — cheaper movement, fewer OAs.
   score -= (cell.cost || 0) * 0.02;
   return score;
 }
+
+const nearbyFoes = (battle, actor) => battle.actors.filter(foe => foe.side !== actor.side && occupies(foe) && distanceFt(actor,foe) <= 15);
 
 export function chooseEnemyTile(battle, map, actor, targets, weapons, {
   role = classifyEnemyRole(actor),
@@ -455,7 +463,7 @@ export function chooseEnemyTile(battle, map, actor, targets, weapons, {
   if (!occupies(actor) || !targets.length || !weapons.length) return null;
   const remaining=moveLeft(battle,actor);
   const budget=remaining+(allowDash ? speedOf(actor) : 0);
-  const geometry={cover:createCoverReader(battle,map),preferredTargets,remaining,
+  const geometry={cover:createCoverReader(battle,map),preferredTargets,remaining,threats:nearbyFoes(battle,actor),
     readLight:sceneLighting(battle,map).mode==='authored'?sceneLightReader(battle,map):null};
   const score=cell=>scoreEnemyTile(battle,map,actor,cell,targets,weapons,role,geometry);
   let route=budget>0 ? scoredApproach(battle,actor,map,score,{budget}) : null;

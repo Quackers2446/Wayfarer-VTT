@@ -1,0 +1,71 @@
+// Coins are split on pickup; items other players could want are rolled for after a moment.
+import assert from 'node:assert/strict';
+import {makeActor,newBattle} from '../dist/combat.mjs';
+import {joinLootRoll,resolveLootRolls,splitCoins,takeLoot} from '../dist/world-interactions.mjs';
+import {map,sequence} from './spell-test-kit.mjs';
+
+const copper=share=>(share.pp??0)*1000+(share.gp??0)*100+(share.ep??0)*50+(share.sp??0)*10+(share.cp??0);
+for (const [coins,ways] of [[{gp:10},3],[{pp:1,ep:1,cp:7},4],[{gp:30},3],[{cp:2},3]]) {
+  const shares=splitCoins(coins,ways);
+  assert.equal(shares.reduce((sum,share)=>sum+copper(share),0),copper(coins),'no coin is lost or minted');
+  assert.ok(Math.max(...shares.map(copper))-Math.min(...shares.map(copper))<=1,'shares are even');
+}
+assert.deepEqual(splitCoins({gp:30},3),[{gp:10},{gp:10},{gp:10}]);
+
+const hero=(id,x,extra={})=>makeActor({id,name:id,side:'party',x,y:5,hp:20,maxHp:20,currency:{},items:[],...extra});
+function table({controllers,dropped}={}) {
+  const chest={id:'chest',name:'Chest',type:'treasure',x:6,y:5,lootCurrency:{gp:31},items:[{name:'Longsword',quantity:1}],dropped};
+  const actors=[hero('ann',5),hero('ben',7),hero('cal',20),hero('gone',8,{dead:true,hp:0}),hero('other',9,{partyId:'party-2'})];
+  const battle={...newBattle(),actors,markers:[chest]};
+  if (controllers) battle.controllers=controllers;
+  return {battle,chest,who:id=>actors.find(actor=>actor.id===id)};
+}
+const has=(actor,name)=>actor.items.some(item=>item.name===name);
+
+// One player: coins still split across the living party, items go straight to whoever took them.
+{
+  const {battle,chest,who}=table();
+  takeLoot(battle,who('ann'),chest,map);
+  assert.deepEqual(['ann','ben','cal'].map(id=>copper(who(id).currency)),[1034,1033,1033]);
+  assert.equal(copper(who('gone').currency),0);
+  assert.equal(copper(who('other').currency),0,'another party gets nothing');
+  assert.ok(has(who('ann'),'Longsword'));
+  assert.equal(battle.lootRolls,undefined);
+  assert.equal(chest.looted,true);
+  assert.equal(who('ben').rewardsRevision,1,'their saved sheet hears about it');
+}
+
+// Two players: the item waits, the other may claim it, and the dice decide.
+{
+  const {battle,chest,who}=table({controllers:{ann:'p1',ben:'p2',cal:'p2'}});
+  takeLoot(battle,who('ann'),chest,map);
+  const [roll]=battle.lootRolls;
+  assert.ok(!has(who('ann'),'Longsword'));
+  assert.equal(chest.looted,false,'still on the map while it can be claimed');
+  assert.throws(()=>takeLoot(battle,who('ben'),chest,map),/Nothing remains/);
+  assert.throws(()=>joinLootRoll(battle,who('cal'),roll.id,map),/within 5 feet/);
+  joinLootRoll(battle,who('ben'),roll.id,map);
+  assert.throws(()=>joinLootRoll(battle,who('ben'),roll.id,map),/already/);
+  resolveLootRolls(battle,[roll.id],sequence([.1,.9]));
+  assert.ok(has(who('ben'),'Longsword') && !has(who('ann'),'Longsword'));
+  assert.match(battle.log.at(-1),/Loot roll for Longsword: ben \d+, ann \d+/);
+  assert.equal(battle.lootRolls,undefined);
+  assert.equal(chest.looted,true);
+  resolveLootRolls(battle,[roll.id]);
+  assert.equal(who('ben').items.length,1,'resolving twice awards nothing more');
+}
+
+// Nobody else claims: the first hand gets it. A dropped bag is handed over with no split or wait.
+{
+  const {battle,chest,who}=table({controllers:{ann:'p1',ben:'p2'}});
+  takeLoot(battle,who('ann'),chest,map);
+  resolveLootRolls(battle,battle.lootRolls.map(roll=>roll.id));
+  assert.ok(has(who('ann'),'Longsword'));
+  const dropped=table({controllers:{ann:'p1',ben:'p2'},dropped:true});
+  takeLoot(dropped.battle,dropped.who('ann'),dropped.chest,map);
+  assert.equal(copper(dropped.who('ann').currency),3100);
+  assert.equal(copper(dropped.who('ben').currency),0);
+  assert.ok(has(dropped.who('ann'),'Longsword'));
+}
+
+console.log('test-loot-sharing: ok');

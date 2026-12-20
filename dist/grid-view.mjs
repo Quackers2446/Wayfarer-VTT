@@ -9,6 +9,7 @@ import {drawMonsterArtwork} from "./monster-art.mjs";
 import {isSpectralSummon, keyAt, occupies} from "./combat.mjs";
 import {regionAt} from "./encounters.mjs";
 import {hasExplored} from "./fog-memory.mjs";
+import {boardProjection} from './board-views.mjs';
 import {artworkDestination, cellAt, cellBounds, cellCenter, firstLine} from "./map-grid.mjs";
 import {actorCells,tokenSize,tokenRadius,containsCell} from './actor-space.mjs';
 import {getWallData,visibleDoorSpans} from "./map-walls.mjs";
@@ -320,7 +321,17 @@ function drawMovement(c,map,cursor,path,scale,fog,showDestinationIcon) {
   const px=1/Math.max(.01,scale);
   c.save();
   const last=path?.at(-1);
-  if (path?.length>1) {
+  if (cursor?.jump && path?.length===2) {
+    // One arc from take-off to landing; the squares underneath are never stepped on.
+    const [ax,ay]=cellCenter(map,path[0]),[bx,by]=cellCenter(map,path[1]);
+    const rise=Math.min(unit*2.2,unit*.6+Math.hypot(bx-ax,by-ay)*.22);
+    c.beginPath();c.moveTo(ax,ay);c.quadraticCurveTo((ax+bx)/2,(ay+by)/2-rise*2,bx,by);
+    c.lineCap='round';
+    c.strokeStyle='#0f201eaa';c.lineWidth=Math.min(unit*.2,5*px);c.stroke();
+    c.setLineDash?.([7*px,5*px]);
+    c.strokeStyle=cursor.warning?'#f5b49a':'#ffe7a6';c.lineWidth=Math.min(unit*.1,2.2*px);c.stroke();
+    c.setLineDash?.([]);
+  } else if (path?.length>1) {
     c.beginPath();
     for (let i=1;i<path.length;i++) {
       const from=path[i-1], to=path[i];
@@ -370,7 +381,7 @@ function drawMovement(c,map,cursor,path,scale,fog,showDestinationIcon) {
     }
     const label=blocked?"Can't move here":[cursor?.label,cursor?.warning].filter(Boolean).join(' · ');
     if(label){
-      tacticalBadge(c,x,y+unit*.38*tokenSize(area),unit,label,color,px,danger?'weapon/sword':undefined);
+      tacticalBadge(c,x,y+unit*.38*tokenSize(area),unit,label,color,px,danger?'weapon/sword':undefined,{x,y});
     }
   }
   c.restore();
@@ -397,8 +408,16 @@ function drawBoardIcon(c, source, x, y, size, color, outlined = false) {
 }
 
 function drawToken(c,map,actor,portrait,highlight,scale,hasSummonAnimation) {
-  const [x,y] = cellCenter(map,actor);
+  let [x,y] = cellCenter(map,actor);
   const radius = tokenRadius(map,actor);
+  if (actor.lift > 0) {
+    const fade=Math.max(.35,1-actor.lift*.3);
+    c.save();
+    c.fillStyle='rgba(10,18,16,'+(.45*fade).toFixed(2)+')';
+    c.beginPath();c.ellipse(x,y+radius*.62,radius*.8*fade,radius*.34*fade,0,0,Math.PI*2);c.fill();
+    c.restore();
+    y-=actor.lift*(map.cellHeight??map.size);
+  }
   if (isSpectralSummon(actor)) {
     if (!hasSummonAnimation?.(actor.id)) drawBoardIcon(c,'weapon/hammer',x,y,2*radius,highlight || '#94dfcf',true);
     return;
@@ -648,7 +667,7 @@ function drawCarriedLight(c,map,battle,actor,light,fog,mask) {
   c.restore();
 }
 
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, hasSummonAnimation, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, doorPicking = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false}) {
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, hasSummonAnimation, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, doorPicking = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false,leapCells}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -677,10 +696,12 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
       perfCount(cached && cached.key===backgroundKey ? "boardPanRebuild" : "boardKeyRebuild");
     }
   }
+  const decal=Boolean(view.decal);
+  liftLabel=decal?view.liftLabel??null:null;
   if(!reuse){
   c.fillStyle = "#1f2b24";
-  c.fillRect(left,top,width,height);
-  if (!art && map.floorRows) {
+  if (decal) c.clearRect(left,top,width,height); else c.fillRect(left,top,width,height);
+  if (!art && map.floorRows && !decal) {
     c.fillStyle = "#4b6551";
     for (const [row,spans] of Object.entries(map.floorRows)) {
       for (const [first,last] of spans) {
@@ -742,7 +763,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   }
   c.lineWidth = Math.max(1,map.size *.042);
 
-  for (const {id, points} of showRegions ? map.regions : []) {
+  for (const {id, points} of showRegions && !decal ? map.regions : []) {
     polygon(c,points);
     c.fillStyle = id === room?.id ? "#c9a65c51" : art ? "#dcd7b818" : "#4b6551";
     c.fill();
@@ -750,7 +771,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.stroke();
   }
 
-  const layer = overlay === "none" ? null : overlay === "artwork" ? (art ? null : "tactical") : overlay;
+  const layer = decal || overlay === "none" ? null : overlay === "artwork" ? (art ? null : "tactical") : overlay;
   if (layer) {
     const spacing = layer === "printed" && map.printedGrid ? map.printedGrid : {
       x:map.offsetX,y:map.offsetY,width:map.cellWidth ?? map.size,height:map.cellHeight ?? map.size,
@@ -767,7 +788,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.stroke(grid);
   }
 
-  for (const {entry, points} of showRegions ? map.regions : []) {
+  for (const {entry, points} of showRegions && !decal ? map.regions : []) {
     const label = /^([A-Za-z]?\d+[A-Za-z]?)\./.exec(entry?.name ?? "")?.[1];
     if (!label) continue;
     const [x,y] = points.reduce(([x,y],[px,py]) => [x+px/points.length,y+py/points.length],[0,0]);
@@ -780,20 +801,21 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.fillText(label,x,y);
   }
 
-  for (const [pair, value] of Object.entries(battle.terrain)) {
+  for (const [pair, value] of Object.entries(decal ? {} : battle.terrain)) {
     const [x,y] = pair.split(":").map(Number);
     c.fillStyle = value === "wall" ? "#111713dd"
       : value === "water" ? "#2a6f9ecc"
+      : value === "chasm" ? "#05070bee"
       : "#be874a8d";
     c.fillRect(...cellBounds(map,{x,y}));
   }
 
   // Placement strokes belong to the artwork layer. Player door hints are drawn after fog.
   if (wallEditor || showWalls) drawWallsAndDoors(c, map, battle, fog);
-  else drawWallsAndDoors(c, map, battle, fog, { doorsOnly: true });
+  else if (!decal) drawWallsAndDoors(c, map, battle, fog, { doorsOnly: true });
 
   // When layered, fog is painted on the token overlay so vision changes don't rebuild artwork.
-  if (fog && !layered) drawFog(c,map,fog,fogColor);
+  if (fog && !layered && !decal) drawFog(c,map,fog,fogColor);
 
   for (const zone of battle.spellZones ?? []) {
     c.fillStyle = zone.tint ?? (zone.name === "Darkness" ? "#160e28a8" : "#b3cad252");
@@ -858,7 +880,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     return shown===actor?actor:{...actor,x:shown.x,y:shown.y};
   });
   const authored=sceneLighting(battle,map).mode==='authored';
-  if (layered || !fog) {
+  if (!decal && (layered || !fog)) {
     if(authored){
       c.save();
       clipLightSight(c,map,fog);
@@ -892,17 +914,28 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   const transients=tacticalOverlay?.frame(tacticalSight);
   drawAllyAims(c,map,transients?.ghosts,tokens);
   const hoveredDoor=typeof hovered==="string" && hovered.startsWith("door:") ? hovered.slice(5) : null;
+  if (leapCells?.length) {
+    c.save();
+    c.fillStyle='rgba(255,231,166,.16)';c.strokeStyle='rgba(255,231,166,.34)';c.lineWidth=1/Math.max(.01,scale);
+    for (const cell of leapCells) {
+      if (fog && !fog.visible.has(keyAt(cell.x,cell.y)) && !hasExplored(fog.memory,cell.x,cell.y)) continue;
+      const [x,y,w,h]=cellBounds(map,cell);
+      c.fillRect(x,y,w,h);c.strokeRect(x,y,w,h);
+    }
+    c.restore();
+  }
   if (!hoveredDoor && (path?.length || cursor?.movement && !hovered && !overToken)) {
     const hoveringFeature = typeof hovered === "string" && hovered.startsWith("feature:");
     drawMovement(c, map, cursor, path, scale, fog, !hoveringFeature);
   }
   if (!hoveredDoor) drawMovementTactics(c,map,movementTactics,tokens,tacticalSight,fog,scale);
-  if (showDoorHints && !wallEditor && !showWalls) {
+  if (showDoorHints && !decal && !wallEditor && !showWalls) {
     drawVisibleDoorHints(c,map,battle,fog,scale,{left,top,right:left+width,bottom:top+height},
       {artwork:Boolean(art),picking:doorPicking,hoveredDoor});
   }
   const highlight=actor=>actor.id===selected?'#ffe7a6':actor.id===target?'#ffb6a6':actor.id===hovered?'#fff7dc':'';
   // Living tokens (and their HP bars) appear on top when they share a defeated creature's square.
+  if (!decal) {
   for (const actor of tokens.filter(defeatedCreature)) drawToken(c,map,actor,tokenImages?.get(actor.id),highlight(actor),scale,hasSummonAnimation);
   for (const actor of tokens.filter(occupies)){
     const offset=boardEffects?.offset(actor.id);
@@ -911,9 +944,11 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   }
   for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
   for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:elevationLabel(battle,actor)});
+  }
   for(const actor of tokens) {
     const label=movementLabels?.get(actor.id);if(!label) continue;
     const [x,y]=cellCenter(map,actor),top=y-tokenRadius(map,actor)-map.size*.12;
+    if(liftLabel){liftLabel({text:label.text,color:'#f5e7c6',x,y,actorId:actor.id});continue;}
     c.font='600 '+map.size*.18+'px system-ui';c.textAlign='center';c.textBaseline='bottom';
     const width=c.measureText(label.text).width+map.size*.16;
     c.fillStyle='#122b23ed';c.fillRect(x-width/2,top-map.size*.24,width,map.size*.29);c.fillStyle='#f5e7c6';c.fillText(label.text,x,top);
@@ -1010,7 +1045,10 @@ function drawAllyAims(c,map,ghosts,tokens) {
   }
 }
 
-function tacticalBadge(c, x, y, unit, label, color, px, glyph) {
+// A tilted board takes its words from here and stands them upright itself; flat boards draw them.
+let liftLabel=null;
+function tacticalBadge(c, x, y, unit, label, color, px, glyph, anchor) {
+  if(liftLabel){liftLabel({text:label,color,x,y,...anchor});return;}
   const font=px ? Math.max(9*px,Math.min(unit*.32,12*px)) : unit*.22;
   const height=font*1.8,padding=font*.65,iconGap=glyph?font*1.35:0;
   c.font='600 '+font+'px system-ui';
@@ -1060,7 +1098,7 @@ function drawMovementTactics(c,map,tactics,tokens,sight,fog,scale) {
     const cover=tier[entry.cover], destination=tier[entry.destinationCover];
     const label=cover || destination ? [cover && 'Target cover '+cover,destination && 'Your cover '+destination].filter(Boolean).join(' · ') : 'Out of sight';
     const [x,y]=cellCenter(map,target);
-    tacticalBadge(c,x,y-tokenRadius(map,target)-13*px,unit,label,entry.visible ? '#e9dbb9' : '#c5d3ce',px);
+    tacticalBadge(c,x,y-tokenRadius(map,target)-13*px,unit,label,entry.visible ? '#e9dbb9' : '#c5d3ce',px,undefined,{x,y,actorId:target.id});
   }
   c.restore();
 }
@@ -1342,9 +1380,7 @@ export function nearestGridEdge(x, y, fx, fy) {
 }
 
 export function gridPosition(map, surface, event) {
-  const bounds = surface.getBoundingClientRect();
-  const px = (event.clientX - bounds.left) * map.width / bounds.width;
-  const py = (event.clientY - bounds.top) * map.height / bounds.height;
+  const {x: px, y: py} = boardProjection(surface, map).unproject(event.clientX, event.clientY);
   const cellWidth = map.cellWidth ?? map.size;
   const cellHeight = map.cellHeight ?? map.size;
   const gx = (px - map.offsetX) / cellWidth;

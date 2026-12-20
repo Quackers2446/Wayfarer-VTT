@@ -48,10 +48,24 @@ export function applyWildShape(actor,id,form,elapsed) {
   syncStatusHp(actor);
 }
 
+// Polymorph replaces mental scores, class features and every special ability as well as the body.
+const polymorphFields = [...formFields,"classRules","spells","feats","traits","trait","legendary","lairActions","rechargeActions",
+  "rechargeReady","multiattack","slots","resources","level","proficiency","magicResistance","spellcasting"];
+
+export function applyPolymorph(actor,id,form,caster,expires) {
+  const normal = Object.fromEntries(polymorphFields.filter((key) => actor[key] !== undefined).map((key) => [key,actor[key]]));
+  const stats = structuredClone(form.stats);
+  for (const key of polymorphFields) delete actor[key];
+  Object.assign(actor,stats,{hp:stats.maxHp,saves:stats.saves ?? {},spells:[],slots:{},resources:{},feats:[]});
+  // A character keeps an empty class record so that sheet code finds no features rather than nothing at all.
+  if (normal.classRules) actor.classRules = {edition:normal.classRules.edition,traits:[],levels:{}};
+  actor.wildShape = {id,name:form.name,normal,expires,polymorph:caster,fields:polymorphFields};
+}
+
 export function revertWildShape(actor) {
   const form = actor.wildShape;
   if (!form) return null;
-  for (const key of formFields) {
+  for (const key of form.fields ?? formFields) {
     if (form.normal[key] === undefined) delete actor[key];
     else actor[key] = form.normal[key];
   }

@@ -37,7 +37,8 @@ function party() {
   const rested = await takeDungeonRest(battle,map,false,{leaderId:hero.id,random:()=>0});
   assert.equal(rested.completed, true);
   assert.equal(rested.checks, 0);
-  assert.equal(battle.actors[0].hp, 30);
+  assert.equal(battle.actors[0].hp, 10, 'a short rest heals only through hit dice');
+  assert.ok(battle.actors[0].hitDiceReady);
 }
 
 {
@@ -79,7 +80,7 @@ function party() {
   battle.round = 0;
   const resumed = await takeDungeonRest(battle,map,false,{leaderId:hero.id,confirmed:true,random:()=>.99});
   assert.equal(resumed.completed, true);
-  assert.equal(battle.actors.find(actor => actor.id === 'hero').hp, 30, 'a resumed rest still applies the recovery that the interruption withheld');
+  assert.ok(battle.actors.find(actor => actor.id === 'hero').hitDiceReady, 'a resumed rest still applies the recovery that the interruption withheld');
 }
 
 {

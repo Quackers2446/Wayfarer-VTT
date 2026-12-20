@@ -66,7 +66,8 @@ export const wholeNumber = (value) => (typeof value === "number" || NUMBER.test(
 export const SLOT_COSTS = {1:2,2:3,3:5,4:6,5:7};
 
 /** Arcane Recovery: up to half Wizard level (rounded up) in combined slot levels, none above 5th. */
-export const arcaneRecoveryBudget = (actor) => Math.ceil(levelOf(actor,"Wizard")/2);
+export const arcaneRecoveryBudget = (actor) => Math.ceil(levelOf(actor,"Wizard")/2)+Math.max(0,
+  ...(actor.items ?? []).filter(item=>(item.quantity ?? 1)>0).map(item=>Number(item.arcaneRecoveryBonus) || 0));
 
 /** Challenge ratings are stored as numbers, strings ("1/2") or {cr}. */
 export function challengeRating(actor) {

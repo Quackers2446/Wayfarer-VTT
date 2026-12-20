@@ -2,7 +2,7 @@ export const crExperience={'0':10,'1/8':25,'1/4':50,'1/2':100,'1':200,'2':450,'3
 export const xpForCR=cr=>{if(Number.isFinite(cr?.xp))return Math.max(0,cr.xp);const value=typeof cr==='object'?cr?.cr:cr;return crExperience[String(value)] ?? 0;};
 export const itemFromReference=ref=>{const [name,source='PHB']=String(ref).split('|');return {name:name.replace(/\b\w/g,c=>c.toUpperCase()),reference:source.toLowerCase()+'|'+name.toLowerCase(),quantity:1};};
 export function awardDefeatXP(battle,victim,killer,writeLog){
-  if(!battle.round || victim.side!=='hostile' || victim.xpAwarded || !victim.dead)return;
+  if(!battle.round || victim.side!=='hostile' || victim.xpAwarded || !victim.dead && !victim.knockedOut)return;
   victim.xpAwarded=true;
   const ids=battle.encounterParticipants ?? battle.order;
   const party=battle.actors.filter(actor=>actor.side==='party' && !actor.homunculusOwner && ids.includes(actor.id)).sort((a,b)=>a.id.localeCompare(b.id));

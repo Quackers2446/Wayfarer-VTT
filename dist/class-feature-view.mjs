@@ -7,7 +7,8 @@ const activeFeatures=new Set(["Ki","Martial Arts","Flurry of Blows","Patient Def
   "Quickened Healing","Ki-Fueled Attack","Cunning Action","Second Wind","Action Surge","Bardic Inspiration","Master of Tactics","Steady Aim","Bladesong","Stillness of Mind",
   "Rage","Reckless Attack","Lay on Hands","Divine Smite","Arcane Recovery","Natural Recovery","Wild Shape","Combat Wild Shape",
   "Elemental Wild Shape","Homunculus Servant","Font of Magic","Channel Divinity: Turn Undead","Infuse Item","Tinker's Magic",
-  "Replicate Magic Item","Magic Item Tinker","Experimental Elixir","Alchemical Savant","Flash of Genius","Restorative Reagents"]);
+  "Replicate Magic Item","Magic Item Tinker","Experimental Elixir","Alchemical Savant","Flash of Genius","Restorative Reagents",
+  "Wild Companion","Circle of the Shepherd","Spirit Totem","Chronurgy Magic","Momentary Stasis","Oath of the Watchers","Divine Sense"]);
 const automaticFeatures=new Set(["Unarmored Defense","Unarmored Movement","Extra Attack","Sneak Attack","Evasion","Ki-Empowered Strikes","Reliable Talent","Font of Inspiration","Jack of All Trades",
   "Danger Sense","Fast Movement","Feral Instinct","Brutal Critical","Relentless Rage","Persistent Rage","Indomitable Might","Improved Divine Smite","Destroy Undead","Song of Rest","Superior Inspiration","Divine Health","Aura of Protection","Sorcerous Restoration","Alchemical Savant"]);
 function featureMode(feature) {
@@ -73,7 +74,7 @@ export function featureRules(character) {
     <p class="sheet-rules-note">Features and choices below come from the local 5etools data. Play controls appear in Abilities, attacks, or spells. Features marked “Rules reference” are not fully automated yet.</p>
     ${Object.entries(character.resources ?? details.pools).length ? `<dl class="sheet-slot-summary">${Object.entries(character.resources ?? details.pools).map(([,pool]) =>
       `<div><dt>${escape(pool.name)}</dt><dd>${pool.unlimited ? "Unlimited" : (pool.current != null ? escape(pool.current)+" / " : "")+escape(pool.maximum)}</dd>
-      <small>${pool.rest === "short" ? "Short or long rest" : pool.rest === "dawn" ? "Dawn · regains 1d3 per long rest" : "Long rest"}</small></div>`).join("")}</dl>` : ""}
+      <small>${pool.rest === "short" ? "Short or long rest" : pool.rest === "dawn" ? "Dawn · regains "+(pool.recharge ?? "1d3")+" per long rest" : "Long rest"}</small></div>`).join("")}</dl>` : ""}
     ${unchosen.map((cls) => `<p class="sheet-rules-note">Choose ${escape(cls.name)}’s ${escape(cls.subclassTitle.toLowerCase())} in Edit sheet.</p>`).join("")}
     ${details.classes.some(cls=>!cls.level) ? '<p class="sheet-rules-note">Record each class level in Edit sheet to unlock the correct features.</p>' : ""}
     ${details.needsStartingClass ? '<p class="sheet-rules-note">Choose the starting class in Edit sheet to populate starting and multiclass proficiencies.</p>' : ""}

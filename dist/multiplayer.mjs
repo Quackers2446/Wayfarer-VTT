@@ -134,7 +134,7 @@ export function writeSession(id, revision, state, controller, command) {
     perfSample("saveBytes", bytes);
   }
   const send=()=>request(`${api}/${id}`,{method:"PUT",headers:{"Content-Type":"application/json"},body},true);
-  return ['hub-depart','end-turn'].includes(command?.intent?.action) ? retryRoomRequest(send) : send();
+  return ['hub-depart','delve-ready','end-turn'].includes(command?.intent?.action) ? retryRoomRequest(send) : send();
 }
 
 export function syncSessionPlayers(id, controller, username) {

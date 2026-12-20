@@ -53,6 +53,71 @@
 .sheet-token-controls { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px }
 .sheet-token-controls button { font-size:.82rem }
 .sheet-token-controls .sheet-token-status { flex-basis:100%; margin:0; font-size:.8rem }
+.sheet-board-token { display:flex; align-items:center; flex-wrap:wrap; gap:8px 12px; margin:10px 0; padding:10px 14px;
+  border:1px solid var(--theme-line, #3b5240); border-radius:13px }
+.sheet-board-token canvas { width:72px; height:72px; flex:none }
+.sheet-board-token p { display:grid; flex:1; min-width:130px; margin:0 }
+.sheet-board-token p span { font-size:.82rem; opacity:.8 }
+.sheet-board-token button { font-size:.82rem }
+.pixel-sprite-picker { display:grid; gap:14px }
+.pixel-sprite-picker fieldset { min-width:0; margin:0; border:0; padding:0 }
+.pixel-sprite-picker legend { margin-bottom:7px; font-weight:650 }
+.sprite-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(88px,1fr)); gap:6px }
+.sprite-option { display:grid; place-items:center; align-content:start; gap:3px; position:relative; cursor:pointer;
+  padding:5px; border:1px solid var(--border); border-radius:8px; font-size:.74rem; text-align:center; text-wrap:balance }
+.sprite-option[hidden] { display:none }
+.sprite-option small { font-size:.66rem; opacity:.75 }
+.sprite-option:has(input:disabled) { cursor:default; opacity:.6 }
+.sprite-option input { position:absolute; width:1px; height:1px; opacity:0; margin:0 }
+.sprite-option:has(input:checked) { border-color:var(--theme-accent,#b38839); box-shadow:inset 0 0 0 1px var(--theme-accent,#b38839) }
+.sprite-option:has(input:focus-visible) { outline:2px solid currentColor; outline-offset:2px }
+.sprite-option canvas,.sprite-preview-stage canvas { image-rendering:pixelated }
+.sprite-option canvas { width:46px; height:46px }
+.sprite-workbench { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:14px;
+  padding:10px; border:1px solid var(--border); border-radius:10px }
+.sprite-preview { display:grid; gap:5px; font-size:.79rem; text-align:center }
+.sprite-preview-stage { display:grid; place-items:center; min-width:105px; min-height:100px;
+  border-radius:7px; background:var(--theme-ground,#223128) }
+.sprite-preview-stage canvas { width:84px; height:84px }
+.sprite-presets,.sprite-colors { display:flex; flex-wrap:wrap; align-items:center; gap:7px }
+.sprite-colors { margin-top:9px }
+.sprite-colors label { display:flex; align-items:center; gap:5px; font-size:.82rem }
+.sprite-colors input { width:31px; height:26px; padding:1px; cursor:pointer }
+.sprite-presets button[aria-pressed="true"] { box-shadow:inset 0 0 0 1px currentColor }
+.sprite-swatch { width:14px; height:14px; flex:none; border-radius:50%;
+  background:linear-gradient(135deg,var(--main) 50%,var(--accent) 50%); border:1px solid #0004 }
+.sprite-draw { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; font-size:.82rem }
+.sprite-draw span { flex:1 1 200px }
+/* drawing your own token */
+dialog.dialog-token { width:min(880px,calc(100vw - 20px)) }
+.token-editor { display:grid; gap:10px }
+.token-modes,.token-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+.token-editor button[aria-pressed="true"] { box-shadow:inset 0 0 0 2px var(--theme-accent,#b38839) }
+.token-layout { display:grid; grid-template-columns:minmax(0,384px) minmax(0,1fr); gap:14px; align-items:start }
+.token-stage { display:grid; gap:5px }
+.token-board { width:100%; max-width:384px; aspect-ratio:1; image-rendering:pixelated; touch-action:none; cursor:crosshair;
+  border:1px solid var(--border); border-radius:4px }
+.token-hint { margin:0; font-size:.8rem }
+.token-side { display:grid; gap:10px; min-width:0 }
+.token-draw,.token-parts { display:grid; gap:8px }
+.token-editor[data-mode="draw"] .token-parts,.token-editor[data-mode="parts"] .token-draw { display:none }
+.token-palette { display:flex; flex-wrap:wrap; gap:4px }
+.token-palette button { width:24px; height:24px; padding:0; cursor:pointer; background:var(--color); border:1px solid #0006; border-radius:5px }
+.token-editor .token-palette button[aria-pressed="true"] { box-shadow:0 0 0 2px var(--theme-accent,#b38839) }
+.token-color { display:flex; align-items:center; gap:5px; font-size:.82rem }
+.token-color input[type="color"] { width:31px; height:26px; padding:1px; cursor:pointer }
+.token-dot { display:inline-block; width:10px; height:10px; margin-right:5px; border-radius:3px; background:var(--dot) }
+.token-preview { margin:0; border:1px solid var(--border); border-radius:10px; padding:8px; display:grid; gap:6px }
+.token-preview legend { font-weight:650; font-size:.85rem }
+.token-poses { display:flex; gap:8px }
+.token-poses figure { margin:0; flex:1; display:grid; justify-items:center; gap:3px; padding:5px; border-radius:7px;
+  background:var(--theme-ground,#223128); color:#eceddf; font-size:.74rem }
+.token-poses canvas { width:104px; max-width:100%; aspect-ratio:52/42; image-rendering:pixelated }
+.token-start { font-size:.82rem }
+@media (max-width:720px) { .token-layout { grid-template-columns:minmax(0,1fr) } .token-board { justify-self:center } }
+.sprite-footer { display:flex; justify-content:flex-end; gap:8px }
+.sprite-status,.sprite-original-note { font-size:.85rem; margin:0 }
+.sprite-status:empty { display:none }
 .sheet-token-status:empty { display:none }
 .sheet-token-bar { display:flex; align-items:center; gap:10px; padding:4px 0 10px }
 .sheet-token-bar .sheet-token-controls { margin:0 }

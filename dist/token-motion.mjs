@@ -11,7 +11,10 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
     while(index<track.lengths.length-2 && track.lengths[index+1]<distance) index++;
     const a=track.points[index],b=track.points[index+1];
     const fraction=(distance-track.lengths[index])/(track.lengths[index+1]-track.lengths[index]);
-    return {point:{x:a.x+(b.x-a.x)*fraction,y:a.y+(b.y-a.y)*fraction},index};
+    const point={x:a.x+(b.x-a.x)*fraction,y:a.y+(b.y-a.y)*fraction};
+    // A leap rises and falls in squares; the board draws the token that far above its shadow.
+    if(track.height) point.lift=4*track.height*progress*(1-progress);
+    return {point,index};
   }
   function tick(time) {
     frame=undefined;
@@ -48,15 +51,12 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
     sync(nextScope,battle) {
       const events=battle.actionEvents ?? [],latest=events.at(-1)?.id ?? 0,time=now(),initial=scope!==nextScope || latest<cursor;
       if(initial) {reset();scope=nextScope;}
-      const fresh=events.filter(e=>e.id>cursor && (e.kind==='move' || /^Moved /.test(e.action))),live=new Set();
-      // Several tokens shifting in one sync (enemy wave) share a compressed slide so moves overlap instead of feeling serial.
-      const movingIds=new Set();
-      if(!initial) for(const actor of battle.actors) {
-        if(actor.side==='party' || actor.x==null || actor.y==null) continue;
-        const previous=last.get(actor.id);
-        if(previous && !same(previous,{x:actor.x,y:actor.y}) && fresh.some(e=>e.actor===actor.id)) movingIds.add(actor.id);
-      }
-      const crowd=movingIds.size,moveScale=crowd>1 ? Math.max(0.4,0.92-(crowd-1)*0.09) : 1;
+      const fresh=events.filter(e=>e.id>cursor && (e.kind==='move' || e.kind==='jump' || /^Moved /.test(e.action))),live=new Set();
+      // Give each monster a visible stride, in the order its move was recorded.
+      const movingMonsters=new Set(battle.actors.filter(actor=>actor.side==='hostile' && actor.hp>0 && !actor.dead &&
+        actor.x!=null && actor.y!=null && last.has(actor.id) && !same(last.get(actor.id),actor)).map(actor=>actor.id));
+      const order=[...new Set(fresh.filter(event=>movingMonsters.has(event.actor)).map(event=>event.actor))];
+      const delay=new Map(order.map((id,index)=>[id,Math.min(index*140,420)]));
       for(const actor of battle.actors) {
         if(actor.x==null || actor.y==null) continue;live.add(actor.id);
         const previous=last.get(actor.id),destination={x:actor.x,y:actor.y};
@@ -74,10 +74,13 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
             for (let i=1;i<route.length;i++) {
               lengths.push(lengths[i-1]+Math.hypot(route[i].x-route[i-1].x,route[i].y-route[i-1].y));
             }
-            const length=lengths.at(-1),stride=actor.side==='party' ? 126 : 145;
+            const length=lengths.at(-1),stride=actor.side==='hostile' ? 172 : actor.side==='party' ? 126 : 145;
             const base=Math.min(4200,Math.max(155,length*stride/(1+length/145)));
-            const duration=Math.round(base*(actor.side==='party' ? 1 : moveScale));
-            tracks.set(actor.id,{points:route,started:time,duration,lengths,length,easing:old?.duration ? .18 : .48});
+            const leaping=moves.at(-1)?.kind==='jump';
+            const duration=Math.round(leaping ? 380+Math.min(12,length)*45 : base);
+            const started=time+(old ? 0 : delay.get(actor.id)??0);
+            tracks.set(actor.id,{points:route,started,duration,lengths,length,easing:leaping ? 0 : old?.duration ? .18 : .48,
+              ...(leaping ? {height:Math.min(1.8,.5+length*.2)} : {})});
             positions.set(actor.id,route[0]);
           } else {tracks.delete(actor.id);positions.set(actor.id,destination);}
           if(moves.length) {

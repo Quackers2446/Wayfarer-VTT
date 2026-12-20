@@ -4,6 +4,7 @@ import {isDrawnProjectile,paintDrawnProjectile} from './drawn-projectiles.mjs';
 import {cellCenter} from './map-grid.mjs';
 import {spellVisualValid} from './spell-rule-schema.mjs';
 import {spellClipBlend} from './zone-visuals.mjs';
+import {boardProjection} from './board-views.mjs';
 
 // Native video playback. No Foundry globals, scripts or animation-pack runtime.
 function createSingleVisual(getView){
@@ -25,8 +26,9 @@ function createSingleVisual(getView){
  function place(){
   const view=getView();if(!active||!view?.layer.isConnected)return;
   const {event,element}=active,{map,grid,layer}=view,rect=grid.getBoundingClientRect(),origin=layer.getBoundingClientRect();
-  const project=point=>{const [x,y]=cellCenter(map,point);return [rect.left-origin.left+x/map.width*rect.width,rect.top-origin.top+y/map.height*rect.height];};
-  const [sx,sy]=project(event.visualFrom??event),[targetX,targetY]=project(event.visualPoint??event),[ax,ay]=project(event.visualAim??event.visualPoint??event),unit=map.size/map.width*rect.width;
+  const projection=boardProjection(grid,map,rect);
+  const project=point=>{const at=projection.point(...cellCenter(map,point));return [at.x-origin.left,at.y-origin.top];};
+  const [sx,sy]=project(event.visualFrom??event),[targetX,targetY]=project(event.visualPoint??event),[ax,ay]=project(event.visualAim??event.visualPoint??event),unit=map.size*projection.scaleX;
   let tx=targetX,ty=targetY;
   if(['projectile','drawn-projectile'].includes(event.attackMotion) && event.outcome==='Miss'){
     const heading=Math.atan2(ty-sy,tx-sx);

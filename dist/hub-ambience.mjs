@@ -1,7 +1,8 @@
-/** Authored patrons, ambient barks, and casual table seating for the Yawning Portal. */
+/** Authored patrons, ambient barks, and casual table seating for the Driftwood Tavern and the Yawning Portal. */
 
 import {distanceFt, lineClear, log, makeActor, occupies} from "./combat.mjs";
 import {bestiaryTokenPath} from "./rules-library.mjs";
+import {DRIFTWOOD} from "./driftwood-tavern.mjs";
 
 const YP_FIRST = "/assets/yawning-portal/1st-floor.webp";
 const YP_SECOND = "/assets/yawning-portal/2nd-floor.webp";
@@ -17,8 +18,10 @@ const ACOLYTE = bestiaryTokenPath({name: "Acolyte", source: "MM"});
 
 /** Table benches the party can sit at (first floor common room). */
 export const HUB_TABLES = [
-  {id: "table-east", x: 15, y: 17, label: "Sit at the east table"},
-  {id: "table-south", x: 19, y: 19, label: "Sit near the hearth tables"},
+  {id: "table-east", x: 15, y: 17, floor: YP_FIRST, label: "Sit at the east table"},
+  {id: "table-south", x: 19, y: 19, floor: YP_FIRST, label: "Sit near the hearth tables"},
+  {id: "driftwood-west", x: 4, y: 8, floor: DRIFTWOOD, label: "Pull up a chair"},
+  {id: "driftwood-south", x: 11, y: 11, floor: DRIFTWOOD, label: "Sit by the door table"},
 ];
 
 export const HUB_PATRONS = [
@@ -125,11 +128,39 @@ const CELLAR_PATRONS = [
     greet:["Mind the slick stones on the way in."]},
 ];
 
+const DRIFTWOOD_PATRONS = [
+  {hubId:"roseanne",name:"Mme Roseanne",x:2,y:4,statName:"Noble",source:"MM",tokenArt:NOBLE,
+    lines:["Sit, sit. Nobody plans anything sensible on an empty stomach.", "I kept your chair. I keep everyone's chair.",
+      "If the floor below wants you back, tell it you have a tab here first."],
+    greet:["Welcome to the Driftwood, darling. I'm Sylvia Roseanne. Everyone who matters calls me Roseanne."]},
+  {hubId:"henry",name:"Lord Henry Hastings",x:5,y:4,statName:"Noble",source:"MM",tokenArt:NOBLE,
+    lines:["In Neverwinter they stand when I come in. Here I'm told to mind the wet floor.", "Don't tell the council where I am. They'll only want something signed.",
+      "She says I hover. I call it standing watch."],
+    greet:["Henry, please. The title stays at the door; she insists."]},
+  {hubId:"aneirin",name:"Aneirin",x:14,y:2,statName:"Bard",source:"VGM",tokenArt:bestiaryTokenPath({name:"Bard",source:"VGM"}),
+    lines:["\u266a Driftwood burns in colours, love, that no dry timber knows \u266a", "\u266a And every road that took you out will bring you to her door \u266a",
+      "\u266a ...a lord came down from Neverwinter, and stayed to dry his boots \u266a"],
+    greet:["A request? I take coin, compliments and very good gossip."]},
+  {hubId:"gundren",name:"Gundren Rockseeker",x:11,y:4,statName:"Commoner",source:"MM",tokenArt:COMMONER,
+    lines:["Wave Echo Cave. Say it slow. Hear that? That's a dwarf's fortune.", "My brothers think I drink too much here. My brothers are not here.",
+      "Good stone rings when you tap it. Bad stone lies to you."],
+    greet:["Gundren Rockseeker. If you're any good in the dark, we should talk."]},
+  {hubId:"eldeth",name:"Eldeth Feldrun",x:14,y:4,statName:"Veteran",source:"MM",tokenArt:VETERAN,
+    lines:["Gauntlgrym ale had more bite. Don't tell the elf.", "Keep your shield side to the unknown. Every time.",
+      "I'll see my own halls again. Until then this one will do."],
+    greet:["Feldrun. Sit, if you don't talk too much."]},
+  {hubId:"sarith",name:"Sarith Kzekarit",x:3,y:12,statName:"Drow",source:"MM",tokenArt:bestiaryTokenPath({name:"Drow",source:"MM"}),
+    lines:["Too bright in here. I will not complain to her twice.", "You stamp when you walk. Below, that is how you die.",
+      "...Did you hear something growing?"],
+    greet:["You want something. Surface people always open with their names first."]},
+];
+
 const patronsByFloor = {
   [YP_FIRST]: HUB_PATRONS,
   [YP_SECOND]: UPSTAIRS_PATRONS,
   [YP_THIRD]: TOP_FLOOR_PATRONS,
   [YP_CELLAR]: CELLAR_PATRONS,
+  [DRIFTWOOD]: DRIFTWOOD_PATRONS,
 };
 
 function matchesPatron(actor, spec) {
@@ -199,7 +230,10 @@ function ensurePatron(battle, map, spec) {
 /** Place authored patrons while keeping positions from Map Studio. */
 export function seedHubPatrons(map, battle) {
   if (!isYpHub(map)) return;
-  const patrons = patronsByFloor[map.key] ?? [];
+  // Lord Henry only drops in: whether he is at the bar is settled each time a party sets out.
+  const away = map.key === DRIFTWOOD && battle.story?.driftwood?.henry === false;
+  if (away) battle.actors = battle.actors.filter(actor => actor.hubId !== "henry");
+  const patrons = (patronsByFloor[map.key] ?? []).filter(spec => !(away && spec.hubId === "henry"));
   const foreignIds = new Set(Object.entries(patronsByFloor)
     .filter(([key]) => key !== map.key).flatMap(([, specs]) => specs.map(spec => spec.hubId)));
   battle.actors = battle.actors.filter(actor=>!foreignIds.has(actor.hubId) ||
@@ -212,6 +246,10 @@ export function seedHubPatrons(map, battle) {
 }
 
 const exchanges = [
+  ["roseanne","henry","You\u2019re early. The council can\u2019t have finished with you.",
+    "They haven\u2019t. I finished with them."],
+  ["gundren","eldeth","My cave has a forge older than your grandmother.",
+    "Then somebody should have cleaned it by now."],
   ["mira","torvin","I sold you fifty feet of rope. You came back with twelve.",
     "A fair trade. The other thirty-eight are holding up a bridge."],
   ["lirael","pell","There’s a copper for the missing on the rim. Leave it there.",
@@ -296,7 +334,7 @@ export function sitAtHubTable(battle, actor, table) {
   actor.x = table.x;
   actor.y = table.y;
   actor.hubSitting = table.id;
-  log(battle, actor.name + " sits at a table in the Yawning Portal.");
+  log(battle, actor.name + " sits at a table in the " + (table.floor === DRIFTWOOD ? "Driftwood Tavern." : "Yawning Portal."));
   const floor = actor.sceneKey ?? null;
   const neighbor = battle.actors.find((entry) =>
     entry.hubPatron && occupies(entry) &&

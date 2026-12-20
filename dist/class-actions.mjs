@@ -1,3 +1,6 @@
+import {bonusStrikeWeapons} from './feats.mjs';
+import {exhaustionLevel,setExhaustion} from './survival.mjs';
+import {greaterSpellsLongRest} from './greater-spells.mjs';
 import {hideFromEnemies} from './stealth-engine.mjs';
 import {stormWeapons} from "./thundersmith-rules.mjs";
 import {resolveStormAction,stormActions} from "./thundersmith-play.mjs";
@@ -17,6 +20,8 @@ import {loreholdCheck,syncLoreholdLessons} from './lorehold-play.mjs';
 import {artificerLongRest} from './artificer-play.mjs';
 import {efaLevel,hasArtificerFeature} from './artificer-rules.mjs';
 import {rechargeEfaItems} from './efa-artificer.mjs';
+import {spiritCheck} from './subclass-play.mjs';
+import {syncStatusHp} from './conditions.mjs';
 
 export function migratePactResources(actor) {
   if(!actor.classRules?.pact || actor.resources?.pactMagic) return;
@@ -53,7 +58,7 @@ export function migrateSubclassResources(actor) {
   }
 }
 
-export function classWeapons(actor,battle) {
+export function classWeapons(actor,battle,{strikes=false}={}) {
   battle=turnView(battle,actor);
   const attacks = equippedAttacks(actor).map(weapon=>martialArtsWeapon(actor,weaponProperties(weapon)));
   if (actor.conditions?.some(effect=>effect.elixirForm==='Natural Weapons')) {
@@ -77,7 +82,7 @@ export function classWeapons(actor,battle) {
     if(ordinary>wisdom) attacks.push({...attacks.at(-1),name:"Astral Arms (physical ability)",bonus:ordinary+(actor.proficiency ?? 0),
       damage:(actor.classRules.unarmoredMonk ? "1d"+actor.classRules.martialDie : "1")+(ordinary>=0 ? "+" : "")+ordinary});
   }
-  return attacks;
+  return strikes ? [...attacks,...bonusStrikeWeapons(actor,battle,attacks)] : attacks;
 }
 
 export function syncClassResources(actor,source) {
@@ -138,6 +143,7 @@ export function classActions(actor,battle) {
     (entry.id !== "martial-arts" || equipmentMonk(actor)) &&
     (entry.id !== "flurry-strike" || battle.flurry > 0)).map(entry=>({...entry,
       name:entry.id === "end-wild-shape" ? "Revert · "+actor.wildShape.name :
+        entry.id==='chronal-shift' && actor.chronalShiftArmed ? 'Disarm Chronal Shift' :
         entry.id==='artificer-flash' ? (actor.flashOfGeniusArmed ? 'Disarm' : 'Arm')+' Flash of Genius' : entry.name,
       timing:entry.id === "wild-shape" && hasClassTrait(actor,"Combat Wild Shape") ||
         entry.id==='artificer-restore' && efaLevel(actor) || entry.id==='artificer-refuel' &&
@@ -299,7 +305,8 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   const raging = name === "athletics" && isRaging(actor);
   const lorehold=loreholdCheck(battle,actor,name);
   const physical=name==='athletics' ? 'str' : ['acrobatics','stealth','sleight of hand'].includes(name) ? 'dex' : null;
-  const result = d20(modifier+lorehold.bonus,{actor,check:true,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage),
+  const spirit=name==='athletics' && spiritCheck(battle,actor,'Bear') || name==='perception' && spiritCheck(battle,actor,'Hawk');
+  const result = d20(modifier+lorehold.bonus,{actor,check:true,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit),
     disadvantage:equipmentDisadvantage(actor,physical,{stealth:name==='stealth'}),
     random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.
@@ -314,15 +321,55 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   return result;
 }
 
-/** Song of Rest: a Bard who is up adds one extra die of healing for everyone who finishes the short rest. */
-function songOfRest(battle,heroes,random) {
-  const dice=heroes.filter(actorIsUp).flatMap(bard=>(bard.classRules?.traits??[]).map(name=>/^Song of Rest(?: \(d(\d+)\))?$/.exec(name)).filter(Boolean)
-    .map(match=>({bard,faces:Number(match[1]??6)})));
-  if(!dice.length) return;
-  const best=dice.reduce((top,entry)=>entry.faces>top.faces?entry:top);
-  const roll=rollDice('1d'+best.faces,{random,label:'Song of Rest'});
-  for(const actor of heroes.filter(actorIsUp)) heal(actor,roll.total);
-  log(battle,best.bard.name+"’s Song of Rest restores an extra "+roll.total+" HP to the party.");
+/** Hit dice by size, largest first.  A sheet without recorded classes counts as one d8 per level. */
+export function hitDicePool(actor) {
+  const dice=Object.keys(actor?.hitDice ?? {}).length ? actor.hitDice : {8:Math.max(1,actor?.level ?? 1)};
+  return Object.entries(dice).map(([die,max])=>({die:Number(die),max,left:Math.max(0,max-(actor.hitDiceSpent?.[die] ?? 0))}))
+    .sort((a,b)=>b.die-a.die);
+}
+
+// Hit dice are spent as a short rest ends; the chance passes with a fight or after ten minutes.
+export const hitDiceOpen=(battle,actor)=>Boolean(actor?.hitDiceReady && !battle.round && !actor.dead &&
+  (battle.elapsed ?? 0)-actor.hitDiceReady.at<600);
+
+/** Spends one die: roll + Constitution (never below 0), plus a Bard's Song of Rest on the first. */
+export function spendHitDie(battle,actor,die,random=Math.random) {
+  if(!hitDiceOpen(battle,actor)) throw new Error('Hit dice are spent at the end of a short rest.');
+  if(actor.hp>=actor.maxHp) throw new Error(actor.name+' is already at full health.');
+  const pool=hitDicePool(actor).find(entry=>entry.die===Number(die));
+  if(!pool?.left) throw new Error('No hit dice of that size are left.');
+  withActionEvent(battle,actor,{action:'Hit die · d'+pool.die,kind:'heal'},()=>{
+    const before=actor.hp;
+    let amount=Math.max(0,rollDice('1d'+pool.die,{random,label:actor.name+' · hit die'}).total+(actor.ability?.con ?? 0));
+    const song=actor.hitDiceReady.song;
+    if(song) {
+      amount+=rollDice('1d'+song,{random,label:'Song of Rest'}).total;
+      delete actor.hitDiceReady.song;
+    }
+    heal(actor,amount);
+    (actor.hitDiceSpent ??= {})[pool.die]=(actor.hitDiceSpent[pool.die] ?? 0)+1;
+    if(actor.hp>0) actor.prone=false;
+    log(battle,actor.name+' spends a d'+pool.die+' and recovers '+(actor.hp-before)+' HP ('+(pool.left-1)+' left).');
+  });
+}
+
+/** A long rest returns half of a character's total hit dice (at least one), largest first. */
+function recoverHitDice(actor) {
+  if(!actor.hitDiceSpent) return;
+  const pool=hitDicePool(actor);
+  let back=Math.max(1,Math.floor(pool.reduce((sum,entry)=>sum+entry.max,0)/2));
+  for(const {die} of pool) {
+    const restored=Math.min(back,actor.hitDiceSpent[die] ?? 0);
+    if(restored) {actor.hitDiceSpent[die]-=restored;back-=restored;}
+    if(!actor.hitDiceSpent[die]) delete actor.hitDiceSpent[die];
+  }
+  if(!Object.keys(actor.hitDiceSpent).length) delete actor.hitDiceSpent;
+}
+
+/** Song of Rest: a Bard who is up adds one die to the healing of everyone who spends hit dice. */
+function songOfRest(heroes) {
+  return Math.max(0,...heroes.filter(actorIsUp).flatMap(bard=>(bard.classRules?.traits??[])
+    .map(name=>/^Song of Rest(?: \(d(\d+)\))?$/.exec(name)).filter(Boolean).map(match=>Number(match[1]??6))));
 }
 
 export function shortRestsLeft(battle,partyId){
@@ -348,23 +395,32 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
       actor.loreholdRestReady=true;
       syncLoreholdLessons(battle,actor);
     }
+    // Drains and curses that a rest lifts go first, so healing can reach the full total.
+    if (actor.conditions?.some(effect=>effect.lifts)) {
+      actor.conditions=actor.conditions.filter(effect=>!(effect.lifts==='short' || long && effect.lifts==='long'));
+      syncStatusHp(actor);
+    }
     const beforeHp=actor.hp;
     for (const pool of Object.values(actor.resources ?? {})) {
-      // Dawn pools (Vernal Bloom's charges) regain 1d3 per long rest instead of refilling.
+      // Dawn pools (item charges) regain their recharge roll (default 1d3) per long rest instead of refilling.
       if (pool.rest === "dawn") {
         if (long && pool.current < pool.maximum) {
-          const gained = rollDice("1d3",{random,label:pool.name+" · dawn recharge"}).total;
+          const gained = rollDice(pool.recharge ?? "1d3",{random,label:pool.name+" · dawn recharge"}).total;
           pool.current = Math.min(pool.maximum,(pool.current ?? 0)+gained);
         }
-      } else if (long || pool.rest === "short") pool.current = pool.maximum;
+      } else if (pool.rest!=="manual" && (long || pool.rest === "short")) pool.current = pool.maximum;
     }
     if (long) {
+      // A night's rest (with food and drink) removes one level of exhaustion.
+      if (exhaustionLevel(actor)) setExhaustion(actor,exhaustionLevel(actor)-1);
+      greaterSpellsLongRest(actor);
       if (actor.stormforge && actor.thundersmith) {
         actor.stormforge.restCraft=actor.attacks.some(attack=>attack.stormAmmo) ||
           actor.stormforge.owned.some(id=>stormWeapons[id]?.range) ? 50 : 0;
         actor.stormforge.restAttune=true;
       }
       heal(actor,actor.maxHp);
+      delete actor.luckSpent;delete actor.luckArmed;
       if (hasClassTrait(actor,"Homunculus Servant")) actor.homunculusInfusionReady = true;
       artificerLongRest(battle,actor,random);
       actor.tempHp=0;
@@ -376,7 +432,8 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
       const sorcery = actor.resources?.["sorcery-points"];
       if (sorcery) sorcery.current = Math.min(sorcery.maximum,sorcery.current+4);
     }
-    if(!long)heal(actor,Math.floor(actor.maxHp/2));
+    delete actor.hitDiceReady;
+    if(long) recoverHitDice(actor);
     if(actor.hp>0)actor.prone=false;
     actor.reactionUsed = false;
     delete actor.astralArms;
@@ -396,10 +453,13 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
     else if(hasClassTrait(actor,"Arcane Recovery") && actor.resources?.arcaneRecovery?.current>0) actor.arcaneRecoveryReady=true;
     if(long) delete actor.naturalRecoveryReady;
     else if(hasClassTrait(actor,"Natural Recovery") && actor.resources?.naturalRecovery?.current>0) actor.naturalRecoveryReady=true;
-    log(battle,actor.name+' recovers '+(actor.hp-beforeHp)+' HP; '+(long?'long':'short')+'-rest resources refreshed.');
+    log(battle,actor.name+(long ? ' recovers '+(actor.hp-beforeHp)+' HP; long' : ': short')+'-rest resources refreshed.');
     });
   }
-  if(!long) songOfRest(battle,heroes,random);
   if(advance)advanceTime(battle,long ? 28800 : 3600);
+  if(!long) {
+    const song=songOfRest(heroes);
+    for(const actor of heroes) actor.hitDiceReady={at:battle.elapsed ?? 0,...(song ? {song} : {})};
+  }
   log(battle,"The party finishes a "+(long ? "long" : "short")+" rest.");
 }

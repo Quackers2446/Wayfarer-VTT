@@ -1,3 +1,4 @@
+import {hubName} from './driftwood-tavern.mjs';
 import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {cellAt, gridGeometry} from './map-grid.mjs';
 import {canStand, placeToken} from './combat.mjs';
@@ -145,7 +146,7 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
  // Hub floors keep the tavern name; same-adventure map hops keep the campaign room name.
  // Expeditions (allowModuleChange) rename to the destination map below.
  if(next.room && nextMap.module==='YPHub'){
-  next.room={...next.room,name:'Yawning Portal',updatedAt:Date.now()};
+  next.room={...next.room,name:hubName(nextMap),updatedAt:Date.now()};
  }
   if(allowModuleChange){
   // Fog is per-map. Prefer the destination scene’s saved setting; otherwise default on (hub included).
@@ -155,9 +156,9 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
   const sameAdventure=next.room?.adventure===nextMap.module;
   next.room={
    ...(next.room ?? {}),
-   name:hub?'Yawning Portal':nextMap.title,
+   name:hub?hubName(nextMap):nextMap.title,
    adventure:nextMap.module,
-   adventureName:hub?'Yawning Portal':(sameAdventure&&next.room?.adventureName?next.room.adventureName:nextMap.title),
+   adventureName:hub?hubName(nextMap):(sameAdventure&&next.room?.adventureName?next.room.adventureName:nextMap.title),
    kind:hub?'hub':'campaign',
    updatedAt:Date.now(),
   };

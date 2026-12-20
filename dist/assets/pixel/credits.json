@@ -1,0 +1,34 @@
+{
+  "notice": "Pixel art for the isometric board. Creative Commons Zero: free to use, no attribution required.",
+  "pack": "16x16 DungeonTileset II v1.7",
+  "author": "0x72",
+  "license": "CC0-1.0",
+  "source": "https://0x72.itch.io/dungeontileset-ii",
+  "files": [
+    {
+      "file": "assets/pixel/dungeon.png",
+      "sha256": "b222e563f9006e609cb0a5ec99878b7ef9a92953de3abf4cf2ae9d2aff1355d2"
+    },
+    {
+      "file": "assets/pixel/tiles.txt",
+      "sha256": "7ef0043788db7f5a28a4e2a139a7c23073874ed4d795728b7556c776e5e4b448"
+    }
+  ],
+  "packs": [
+    {
+      "file": "assets/pixel/crawl.png",
+      "sha256": "c1803fadf049b7be54fa5afd1e57849ebc903942522300dfecc7f3dfbf0759c6",
+      "pack": "Dungeon Crawl 32x32 tiles (a selection, trimmed, drop shadows removed, packed)",
+      "author": "Dungeon Crawl Stone Soup artists",
+      "license": "CC0-1.0",
+      "source": "https://github.com/crawl/tiles"
+    }
+  ],
+  "originalSprites": [
+    {
+      "file": "assets/pixel/partysprites.png",
+      "sha256": "0c2dc73e82cef050a78e6fc57d8a391f32387261d1ca53dbe647f827db274593",
+      "credit": "Pebbly, Meelit, and Azuros’s duckling. Pixel sprites generated for Wayfarer from the players’ character drawings."
+    }
+  ]
+}

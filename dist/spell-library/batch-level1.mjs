@@ -2,6 +2,11 @@
 import {spell, dmg, damage, healing, condition, status, sleep, summon, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Compelled Duel',1,{timing:'bonus',range:30,sight:true,concentration:true,duration:60,
+    notes:'Disadvantage on attacks against anyone but the caster. The 30-foot leash and the ways the duel ends early are tracked at the table.',
+    effects:[status({name:'Compelled Duel',goading:true},{save:'wis'})]}),
+  spell('Id Insinuation',1,{source:'UAPSY',range:60,sight:true,concentration:true,duration:60,
+    effects:[condition('Incapacitated',{save:'wis',repeatSave:'end',repeatDamage:dmg('1d12','psychic')})]}),
   spell('Healing Word',1,{source:'XPHB',edition:'2024',timing:'bonus',range:60,sight:true,
     effects:[healing(dmg('2d4','radiant',{upcast:'2d4',addAbility:true}))]}),
   spell('Cure Wounds',1,{source:'XPHB',edition:'2024',range:5,
@@ -60,6 +65,8 @@ export const batch = [
     effects: [status({name: 'Divine Favor', riders: [{formula: '1d4', type: 'radiant', when: 'weapon'}]})]}),
   spell('Heroism', 1, {range: 5, concentration: true, duration: 60, targets: {base: 1, side: 'ally'},
     effects: [status({name: 'Heroism'})]}),
+  spell('Jump', 1, {range: 5, duration: 60, targets: {base: 1, side: 'ally'},
+    effects: [status({name: 'Jump', jumpMultiplier: 3})]}),
   spell('Longstrider', 1, {range: 5, duration: 3600, targets: {base: 1, perSlot: 1, side: 'ally'},
     effects: [status({name: 'Longstrider', speedBonus: 10})]}),
   spell('Protection from Evil and Good', 1, {range: 5, concentration: true, duration: 600, targets: {base: 1, side: 'ally'},

@@ -1,0 +1,174 @@
+// A delve: a party picks a difficulty at the tavern, everyone readies up, and one saved floor opens for them all.
+import {actorIsUp,log} from './combat.mjs';
+import {actorPartyId} from './parties.mjs';
+import {creatureActor} from './encounters.mjs';
+import {isLanternItem,isTorchItem} from './carried-light.mjs';
+import {darkvisionRange} from './equipment.mjs';
+import {DIFFICULTIES,floorTerrain,generateFloor} from './dungeon-generator.mjs';
+import {keep} from './dungeon-rooms-keep.mjs';
+import {underdark} from './dungeon-rooms-underdark.mjs';
+import {addEnvironmentZone} from './custom-spells.mjs';
+import {environmentRule} from './adventure-schema.mjs';
+import {normalizedMapPoint} from './adventure-projection.mjs';
+import {floorMap} from './floor-map.mjs';
+import {DRIFTWOOD,delveLevel,delvePartyMembers,delveRoster,hubExpeditionKey,sameDelveRoster} from './hub-expeditions.mjs';
+import {recordDelveStart} from './delve-result.mjs';
+import {chestMarkers,seeded} from './delve-loot.mjs';
+import {monsterLoot} from './delve-objects.mjs';
+
+export const DELVE='Delve';
+export const isDelve=map=>map?.module===DELVE;
+export {DIFFICULTIES,delveLevel};
+/** Where the board can send you, in the order it offers them. */
+export const THEMES={keep,underdark};
+const themeOf=id=>THEMES[id]??keep;
+export {delveWon} from './delve-result.mjs';
+
+/** The living characters of this actor's party: who goes down together. */
+export const delveMembers=(battle,actor)=>delvePartyMembers(battle.actors,actorPartyId(actor));
+
+export const delvePlan=(battle,partyId)=>battle.story?.hubExpeditions?.[hubExpeditionKey(DELVE,partyId)]??null;
+export const delveState=(battle,partyId)=>battle.story?.delve?.[partyId]??{step:0,ready:[]};
+
+/** Who still has to say yes. Characters nobody has claimed come along without a vote. */
+export function delveCheck(battle,actor,{actors=battle.actors,focus=DRIFTWOOD}={}){
+  const partyId=actorPartyId(actor),state=delveState(battle,partyId);
+  const members=delvePartyMembers(actors,partyId);
+  const roster=delveRoster({...battle,actors},partyId,focus);
+  const ready=sameDelveRoster(state.roster,roster)?state.ready:[];
+  const away=new Set(roster.filter(entry=>entry.scene!==DRIFTWOOD).map(entry=>entry.id));
+  return {members,roster,ready,away:members.filter(member=>away.has(member.id)),step:state.step,theme:themeOf(state.theme).id};
+}
+
+export function delveWaiting(battle,actor,scope){
+  const {members,ready}=delveCheck(battle,actor,scope);
+  const claimed=members.filter(member=>battle.controllers?.[member.id]);
+  return (claimed.length?claimed:members).filter(member=>!ready.includes(member.id));
+}
+
+function stateFor(battle,partyId){
+  battle.story??={visited:[],rescued:false};
+  battle.story.delve??={};
+  return battle.story.delve[partyId]??={step:0,ready:[]};
+}
+
+/** A new difficulty asks everyone again. */
+export function setDelveStep(battle,actor,step){
+  if(!DIFFICULTIES.some(entry=>entry.step===step))throw Error('Choose a difficulty from the board.');
+  Object.assign(stateFor(battle,actorPartyId(actor)),{step,ready:[]});
+}
+
+/** So does a new destination. */
+export function setDelveTheme(battle,actor,theme){
+  if(!Object.hasOwn(THEMES,theme))throw Error('Choose a destination from the board.');
+  Object.assign(stateFor(battle,actorPartyId(actor)),{theme,ready:[]});
+}
+
+/**
+ * Ready (or unready) every character this player holds. When nobody is left to wait for, the delve
+ * is settled and returned: who goes, how hard, and the seed the floor grows from.
+ */
+export function setDelveReady(battle,actor,ready,random=Math.random,scope){
+  const partyId=actorPartyId(actor),state=stateFor(battle,partyId);
+  if(delvePlan(battle,partyId))throw Error('Your party already has an open delve.');
+  const check=delveCheck(battle,actor,scope);
+  if(check.away.length)throw Error('Gather the whole party at Driftwood before readying.');
+  if(!check.roster.some(member=>member.id===actor.id))throw Error('Choose a character in this party.');
+  const holder=battle.controllers?.[actor.id];
+  if(scope?.shared&&!holder)throw Error('Claim a character before readying.');
+  const mine=check.members.filter(member=>battle.controllers?.[member.id]===holder).map(member=>member.id);
+  state.roster=check.roster;
+  state.ready=check.ready.filter(id=>!mine.includes(id));
+  if(!ready)return null;
+  state.ready.push(...mine);
+  if(delveWaiting(battle,actor,scope).length)return null;
+  const plan={mode:'separate',id:crypto.randomUUID(),partyIds:[partyId],roster:check.roster,step:state.step,theme:check.theme,seed:1+Math.floor(random()*999999)};
+  (battle.story.hubExpeditions??={})[hubExpeditionKey(DELVE,partyId)]=plan;
+  state.ready=[];
+  // Lord Henry comes and goes: decided now, seen when the party gets back.
+  (battle.story.driftwood??={}).henry=random()<.5;
+  return plan;
+}
+
+/** What the tavern hands the game to open: the floor itself is grown when the room is made. */
+export const delveDeparture=(battle,actor,plan)=>({
+  module:DELVE,key:'delve-'+plan.id,title:themeOf(plan.theme).name,
+  plan:{id:plan.id,seed:plan.seed,step:plan.step,theme:themeOf(plan.theme).id},levels:plan.roster?.map(entry=>entry.level)??delveMembers(battle,actor).map(delveLevel),
+});
+
+export function delveMap({plan,levels}){
+  const floor=generateFloor({theme:themeOf(plan.theme),seed:plan.seed,levels,step:plan.step});
+  // Ids carry the plan's own id, so two delves from the same seed never share creatures or fog.
+  floor.id+='-'+plan.id.slice(0,8);
+  return floorMap(floor,{module:DELVE,key:'delve-'+plan.id,id:'delve-'+plan.id,title:floor.title});
+}
+
+let stats=null;
+const monsterStats=()=>stats??=fetch(new URL('./rest-encounters.json',import.meta.url))
+  .then(response=>{if(!response.ok)throw Error('The delve’s monsters could not be read.');return response.json();})
+  .then(data=>data.monsters)
+  .catch(error=>{stats=null;throw error;});
+
+/** Put the monsters, chests and party on a fresh floor. Runs once; the room keeps what it made. */
+export async function seedDelve(map,battle,monsters){
+  if(battle.sceneReady)return;
+  const floor=map.pixel;
+  monsters??=await monsterStats();
+  const foes=await Promise.all(floor.foes.map(async({id,name,nickname,room,x,z,leader,cr},i)=>{
+    const actor=await creatureActor({name,source:'MM',nickname,side:'hostile',data:monsters[name.toLowerCase()+'|mm']});
+    // Those who share a room wake together. Ids come from the floor, so every player names them alike.
+    return Object.assign(actor,{id:floor.id+':'+id,x,y:z,origin:floor.theme+'-room-'+room,sceneKey:map.key,...(leader&&{catchesLedges:true}),
+      // What it carried, and what can be cut from it once it is dead.
+      loot:[...(actor.loot??[]),...monsterLoot(name,{cr,leader,random:seeded(floor.seed*101+i)})]});
+  }));
+  if(battle.sceneReady)return;
+  battle.actors=[...battle.actors.filter(actor=>actor.side==='party'),...foes];
+  battle.actors.filter(actor=>actor.side==='party'&&actorIsUp(actor)).forEach((actor,i)=>{
+    const spot=floor.start[i];
+    if(spot)Object.assign(actor,{x:spot[0],y:spot[1],sceneKey:map.key});
+  });
+  Object.assign(battle,{
+    terrain:floorTerrain(floor),
+    markers:chestMarkers(floor,battle.actors.filter(actor=>actor.side==='party')),
+    features:[],worldLootVersion:1,wallData:structuredClone(map.wallData),wallRevision:1,sceneReady:true,fogEnabled:true,fogDefaultApplied:true,
+  });
+  puffballs(battle,map);
+  darkness(battle,map);
+  recordDelveStart(battle,map.key.replace(/^delve-/,''));
+}
+
+// What grows down there gives off its own light; everything else is black.
+const GLOWS={glowcap:{bright:10,dim:20},crystals:{bright:10,dim:20}},SEAM={bright:5,dim:15};
+
+/** The Underdark has no daylight. Darkvision, a torch or a lit patch of fungus is all there is to see by. */
+function darkness(battle,map){
+  const floor=map.pixel;
+  if(floor.theme!=='underdark')return;
+  const at=({x,z},glow)=>({point:normalizedMapPoint(map,x+.5,z+.5),...glow});
+  battle.wallData.sceneLighting={mode:'authored',ambient:'dark',regions:{},sources:[
+    ...floor.props.filter(prop=>GLOWS[prop.kind]).map(prop=>at(prop,GLOWS[prop.kind])),
+    ...floor.sconces.map(seam=>at(seam,SEAM)),
+  // A room keeps at most 32 standing lights; the fungus and crystals come first.
+  ].slice(0,32)};
+  // Nobody is sent down blind: a hero who needs light and has none is handed torches.
+  for(const actor of battle.actors.filter(actor=>actor.side==='party'&&actorIsUp(actor))){
+    if(darkvisionRange(actor)>0||actor.items?.some(item=>isTorchItem(item)||isLanternItem(item)))continue;
+    (actor.items??=[]).push({name:'Torch',reference:'phb|torch',quantity:3,weight:1,valueCp:1});
+    actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+    log(battle,'Mme Roseanne presses three torches into '+actor.name+'’s hands. It is black down there.');
+  }
+}
+
+/** Spore patches burst under whoever steps in them, friend or foe: one hazard for each room that has any. */
+function puffballs(battle,map){
+  const floor=map.pixel,rooms=new Map();
+  for(const {kind,x,z,room} of floor.props)if(kind==='spores')(rooms.get(room)??rooms.set(room,[]).get(room)).push(x+':'+z);
+  const dice=Math.max(1,...floor.chests.map(chest=>chest.level))>=5?'2d6':'1d6';
+  for(const [room,cells] of rooms){
+    const [x,y]=cells[0].split(':').map(Number);
+    const rule=environmentRule(floor.id+'-spores-'+room,'Spore puffballs',[
+      {kind:'damage',trigger:'enter',save:'con',onSave:'none',damage:[{formula:dice,type:'poison'}],condition:'Poisoned',conditionDuration:6}]);
+    const zone=addEnvironmentZone(battle,map,normalizedMapPoint(map,x+.5,y+.5),rule,12,{duration:31536000,tint:'#8fd06a55'},{cells});
+    zone.environment.fixedCells=true;
+  }
+}

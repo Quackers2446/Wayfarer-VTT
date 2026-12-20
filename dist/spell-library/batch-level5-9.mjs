@@ -1,7 +1,25 @@
-// Level 5 combat spells, plus Wall of Ice (6th). Higher levels stay deferred.
-import {spell, dmg, damage, healing, condition, status, onTriggers} from './builders.mjs';
+// Level 5–9 spells.  Spells that only a table can adjudicate (Gate, True Polymorph, Legend Lore and the like) are left out.
+import {spell, dmg, damage, healing, condition, status, tempHp, summon, onTriggers, zoneTriggers} from './builders.mjs';
+import {damageTypes} from '../spell-rule-schema.mjs';
+
+const touch = {range: 5, targets: {base: 1, side: 'ally'}};
+// Divine Word: one Charisma save, with the effect set by the creature's current hit points.
+const word = (name, above, upTo, duration) => condition(name, {save: 'cha', targetHp: upTo, targetHpAbove: above, conditionDuration: duration});
+
+const special = name => [{kind: 'special', special: name}];
+const resurrection = (name, level, within, materialCp, extra) => spell(name, level, {range: 5, targets: {base: 1}, castSeconds: 3600,
+  effects: [{kind: 'revive', revive: {within, materialCp, ...extra}}]});
+const year = 365 * 86400;
 
 export const batch = [
+  spell('Polymorph', 4, {range: 60, sight: true, targets: {base: 1}, concentration: true, duration: 3600, effects: special('polymorph')}),
+  spell('Antimagic Field', 8, {range: 0, shape: 'aura', radius: 10, concentration: true, duration: 3600, persistent: true,
+    blocksVision: false, effects: special('antimagic')}),
+  spell('Time Stop', 9, {range: 0, shape: 'self', effects: special('time-stop')}),
+  spell('Wish', 9, {range: 0, shape: 'self', effects: special('wish')}),
+  resurrection('Raise Dead', 5, 10 * 86400, 50000, {penalty: 4}),
+  resurrection('Resurrection', 7, 100 * year, 100000, {fullHp: true, penalty: 4}),
+  resurrection('True Resurrection', 9, 200 * year, 2500000, {fullHp: true}),
   spell('Greater Restoration',5,{range:5,effects:[{kind:'effect',cureDustCp:10000,
     cureChoice:['Charmed','Petrified','Exhaustion','Curse','Ability reduction','HP maximum reduction']}]}),
   spell('Wall of Force',5,{range:120,shape:'wall',length:100,width:5,radius:10,concentration:true,duration:600,
@@ -48,4 +66,101 @@ export const batch = [
     effects: [
       {...damage(dmg('10d6', 'cold', {upcast: '2d6'}), {save: 'dex', onSave: 'half'}), trigger: 'cast'},
     ]}),
+
+  // ── 6th level ──
+  spell('Harm', 6, {range: 60, sight: true,
+    effects: [damage(dmg('14d6', 'necrotic'), {save: 'con', onSave: 'half', minHp: 1, drainMaxHp: true})]}),
+  spell('Circle of Death', 6, {range: 150, shape: 'circle', radius: 60,
+    effects: [damage(dmg('8d6', 'necrotic', {upcast: '2d6'}), {save: 'con', onSave: 'half'})]}),
+  spell('Otiluke’s Freezing Sphere', 6, {range: 300, shape: 'circle', radius: 60,
+    effects: [damage(dmg('10d6', 'cold', {upcast: '1d6'}), {save: 'con', onSave: 'half'})]}),
+  spell('Blade Barrier', 6, {range: 90, shape: 'wall', length: 100, width: 5, concentration: true, duration: 600, persistent: true, difficult: true,
+    effects: onTriggers(damage(dmg('6d10', 'slashing'), {save: 'dex', onSave: 'half'}), zoneTriggers.entering)}),
+  spell('Wall of Thorns', 6, {range: 120, shape: 'wall', length: 60, width: 5, concentration: true, duration: 600, persistent: true,
+    difficult: true, blocksVision: true,
+    effects: [damage(dmg('7d8', 'piercing', {upcast: '1d8'}), {save: 'dex', onSave: 'half'}),
+      ...onTriggers(damage(dmg('7d8', 'slashing', {upcast: '1d8'}), {save: 'dex', onSave: 'half'}), ['enter', 'end'])]}),
+  spell('Otto’s Irresistible Dance', 6, {range: 30, sight: true, concentration: true, duration: 60,
+    effects: [status({name: 'Dancing', speedZero: true, attack: 'dis', attackedBy: 'adv', save: {dex: 'dis'},
+      escape: {ability: 'wis', save: true, urgent: true}})]}),
+  spell('Flesh to Stone', 6, {range: 60, sight: true, concentration: true, duration: 60,
+    effects: [condition('Restrained', {save: 'con', repeatSave: 'end', tally: {successes: 3, failures: 3, becomes: 'Petrified'},
+      excludeTypes: ['construct', 'elemental', 'ooze', 'plant']})]}),
+  spell('Mental Prison', 6, {source: 'XGE', range: 60, sight: true, concentration: true, duration: 60,
+    effects: [damage(dmg('5d10', 'psychic')), condition('Restrained', {save: 'int'})]}),
+  // Ten minutes to lay the table and an hour to eat.
+  spell('Heroes’ Feast', 6, {range: 30, targets: {base: 12, side: 'ally'}, castSeconds: 4200, duration: 86400,
+    effects: [status({name: 'Heroes’ Feast', maxHpBonusRoll: '2d10', save: {wis: 'adv'}, immune: ['poison'],
+      conditionImmune: ['frightened', 'poisoned']}, {cure: ['Poisoned', 'Disease', 'Frightened']})]}),
+  spell('True Seeing', 6, {...touch, duration: 3600, effects: [status({name: 'True Seeing', seeInvisible: true})]}),
+  spell('Tenser’s Transformation', 6, {source: 'XGE', range: 0, shape: 'self', concentration: true, duration: 600,
+    effects: [tempHp('50', {status: {name: 'Tenser’s Transformation', attack: 'adv', noSpells: true, minSwings: 2,
+      riders: [{formula: '2d12', type: 'force', when: 'weapon'}]}})]}),
+
+  // ── 7th level ──
+  spell('Finger of Death', 7, {range: 60, sight: true,
+    effects: [damage(dmg('7d8+30', 'necrotic'), {save: 'con', onSave: 'half'})]}),
+  spell('Fire Storm', 7, {range: 150, shape: 'cube', side: 10, points: {count: 10, adjacent: true},
+    effects: [damage(dmg('7d10', 'fire'), {save: 'dex', onSave: 'half'})]}),
+  spell('Delayed Blast Fireball', 7, {range: 150, shape: 'circle', radius: 20,
+    notes: 'Detonates as soon as it is cast; holding the bead for extra dice is not automated.',
+    effects: [damage(dmg('12d6', 'fire', {upcast: '1d6'}), {save: 'dex', onSave: 'half'})]}),
+  spell('Prismatic Spray', 7, {range: 0, shape: 'cone', length: 60,
+    effects: [{kind: 'effect', trigger: 'cast', save: 'dex', prismatic: true}]}),
+  spell('Regenerate', 7, {...touch, castSeconds: 60, duration: 3600,
+    effects: [healing(dmg('4d8+15', 'radiant')), status({name: 'Regenerate', regen: 1})]}),
+  // The 20-foot cage: nothing walks through the bars, but attacks and spells pass between them.
+  spell('Forcecage', 7, {range: 100, shape: 'ring', radius: 10, squared: true, duration: 3600, persistent: true, blocksMovement: true, effects: []}),
+  spell('Divine Word', 7, {timing: 'bonus', range: 30, sight: true, hearing: true, targets: {base: 12, side: 'enemy'},
+    effects: [{kind: 'effect', trigger: 'cast', save: 'cha', targetHp: 20, slay: true},
+      word('Blinded', 20, 30, 3600), word('Deafened', 20, 30, 3600), word('Stunned', 20, 30, 3600),
+      word('Blinded', 30, 40, 600), word('Deafened', 30, 40, 600), word('Deafened', 40, 50, 60)]}),
+  spell('Mordenkainen’s Sword', 7, {range: 60, shape: 'point', concentration: true, duration: 60,
+    effects: [summon({name: 'Mordenkainen’s Sword', hp: 1000, ac: 40, speed: 20, size: 'M', creatureType: 'construct',
+      attacks: [{name: 'Sword of Force', bonus: 'spell', damage: '3d10', type: 'force', reach: 5}]})]}),
+
+  // ── 8th level ──
+  spell('Sunburst', 8, {range: 150, shape: 'circle', radius: 60,
+    effects: [damage(dmg('12d6', 'radiant'), {save: 'con', onSave: 'half', disadvantagedTypes: ['undead', 'ooze']}),
+      condition('Blinded', {save: 'con', repeatSave: 'end', conditionDuration: 60, disadvantagedTypes: ['undead', 'ooze']})]}),
+  spell('Power Word Stun', 8, {range: 60, sight: true,
+    effects: [condition('Stunned', {save: 'con', repeatSave: 'end', noInitialSave: true, targetHp: 150, conditionDuration: 86400})]}),
+  spell('Dominate Monster', 8, {range: 60, sight: true, concentration: true, duration: 3600, scale: {duration: 25200},
+    targets: {base: 1, side: 'enemy'},
+    effects: [condition('Charmed', {save: 'wis', repeatSave: 'damaged', dominated: true})]}),
+  spell('Feeblemind', 8, {range: 150, sight: true, duration: 86400,
+    effects: [damage(dmg('4d6', 'psychic')),
+      status({name: 'Feebleminded', noSpells: true, saveBonus: {int: -5, cha: -5}}, {save: 'int'})]}),
+  spell('Holy Aura', 8, {range: 0, shape: 'aura', radius: 30, concentration: true, duration: 60, persistent: true,
+    effects: [status({name: 'Holy Aura', zone: true, save: {all: 'adv'}, attackedBy: 'dis'}, {affects: 'allies'})]}),
+  spell('Incendiary Cloud', 8, {range: 150, shape: 'circle', radius: 20, concentration: true, duration: 60, persistent: true, blocksVision: true,
+    effects: onTriggers(damage(dmg('10d8', 'fire'), {save: 'dex', onSave: 'half'}), ['cast', 'enter', 'end'])}),
+  spell('Maddening Darkness', 8, {source: 'XGE', range: 150, shape: 'circle', radius: 60, concentration: true, duration: 600,
+    persistent: true, blocksVision: true,
+    effects: [damage(dmg('8d8', 'psychic'), {save: 'wis', onSave: 'half', trigger: 'start'})]}),
+  spell('Abi-Dalzim’s Horrid Wilting', 8, {source: 'XGE', range: 150, shape: 'cube', side: 30,
+    effects: [damage(dmg('12d8', 'necrotic'), {save: 'con', onSave: 'half', excludeTypes: ['construct', 'undead'], disadvantagedTypes: ['plant']})]}),
+  // A mazed creature is on another plane: it cannot be harmed, and can only spend its action trying to leave.
+  spell('Maze', 8, {range: 60, sight: true, concentration: true, duration: 600,
+    effects: [status({name: 'Mazed', banished: true, speedZero: true, escape: {ability: 'int', dc: 20, urgent: true}})]}),
+
+  // ── 9th level ──
+  spell('Meteor Swarm', 9, {range: 600, shape: 'circle', radius: 40, points: {count: 4},
+    effects: [damage([dmg('20d6', 'fire'), dmg('20d6', 'bludgeoning')], {save: 'dex', onSave: 'half'})]}),
+  spell('Power Word Kill', 9, {range: 60, sight: true,
+    effects: [{kind: 'effect', trigger: 'cast', targetHp: 100, slay: true}]}),
+  spell('Power Word Heal', 9, {range: 5,
+    effects: [{kind: 'effect', trigger: 'cast', fullHeal: true, cure: ['Charmed', 'Frightened', 'Paralyzed', 'Stunned'],
+      excludeTypes: ['undead', 'construct']}]}),
+  spell('Mass Heal', 9, {range: 60, sight: true, targets: {base: 12},
+    effects: [healing(dmg('700', 'radiant'), {healPool: true, cure: ['Blinded', 'Deafened', 'Disease'], excludeTypes: ['undead', 'construct']})]}),
+  spell('Psychic Scream', 9, {source: 'XGE', range: 90, sight: true, targets: {base: 10},
+    effects: [damage(dmg('14d6', 'psychic'), {save: 'int', onSave: 'half'}),
+      condition('Stunned', {save: 'int', repeatSave: 'end', conditionDuration: 86400})]}),
+  spell('Foresight', 9, {...touch, castSeconds: 60, duration: 28800,
+    effects: [status({name: 'Foresight', attack: 'adv', check: 'adv', save: {all: 'adv'}, attackedBy: 'dis'})]}),
+  spell('Weird', 9, {range: 120, shape: 'circle', radius: 30, concentration: true, duration: 60,
+    effects: [condition('Frightened', {save: 'wis', repeatSave: 'end', repeatDamage: dmg('4d10', 'psychic')})]}),
+  spell('Invulnerability', 9, {source: 'XGE', range: 0, shape: 'self', concentration: true, duration: 600,
+    effects: [status({name: 'Invulnerability', immune: [...damageTypes]})]}),
 ];

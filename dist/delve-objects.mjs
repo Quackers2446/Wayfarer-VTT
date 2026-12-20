@@ -1,0 +1,283 @@
+// Things to do on a delve floor besides fighting: pots, kegs and egg sacs to smash; parts to cut
+// from the fallen; shrines, springs, peddlers and lever puzzles.
+import {actorIsUp,canTakeTurn,distanceFt,heal,incapacitated,lineClear,log,recordDamage,rollDice,savingThrow,turnView,weaponTurnReason} from './combat.mjs';
+import {withActionEvent} from './action-events.mjs';
+import {spendStormAttack} from './thundersmith-play.mjs';
+import {grantInventoryItem,syncRewardSheets,takeLoot,withinReach} from './world-interactions.mjs';
+import {spendCopper,copperBalance} from './coin-purse.mjs';
+import {monsterParts} from './shop-stock.mjs';
+import {delveLevel} from './hub-expeditions.mjs';
+import {delveLootBlock} from './delve-result.mjs';
+
+const fail=message=>{throw Error(message);};
+const partNamed=new Map(monsterParts.map(offer=>[offer.item.name,offer]));
+/** A stack of a sellable part, as an inventory item. */
+export const part=(name,quantity=1)=>({...partNamed.get(name).item,quantity});
+
+// ---------- parts from the fallen ----------
+// Stat block name to [part, fewest, most].
+const HARVEST={
+  'giant spider':[['Spider eye',2,4],['Spider silk',1,1]],'giant wolf spider':[['Spider eye',1,2]],skeleton:[['Old bone',1,2]],zombie:[['Old bone',1,1]],
+  ghoul:[['Ghoul claw',1,2]],shadow:[['Shadow residue',1,1]],'flying sword':[['Enchanted steel',1,1]],'animated armor':[['Enchanted steel',1,2]],
+  wight:[['Wight signet',1,1]],mummy:[['Grave wrappings',1,2]],'vampire spawn':[['Vampire fang',1,2]],
+  troglodyte:[['Troglodyte gland',1,1]],'kuo-toa':[['Kuo-toa scale',1,3]],drow:[['Drow house badge',1,1]],'myconid adult':[['Myconid spores',1,2]],
+  darkmantle:[['Darkmantle hide',1,1]],'quaggoth spore servant':[['Quaggoth pelt',1,1]],quaggoth:[['Quaggoth pelt',1,1]],duergar:[['Duergar steel',1,1]],
+  grick:[['Grick beak',1,1]],'gibbering mouther':[['Mouther eye',1,4]],grell:[['Grell beak',1,1]],'hook horror':[['Hook horror claw',1,2]],
+  'umber hulk':[['Umber hulk mandible',1,2]],drider:[['Drider venom sac',1,1],['Spider silk',1,3]],
+};
+const whole=(random,low,high)=>low+Math.floor(random()*(high-low+1));
+/** What a creature can be cut up for. Small fry are not always worth it; a lord gives twice as much. */
+export function monsterLoot(name,{cr=1,leader=false,random=Math.random}={}){
+  const table=HARVEST[String(name).toLowerCase()];
+  if(!table||cr<1&&!leader&&random()>=.6)return [];
+  return table.map(([item,low,high])=>part(item,whole(random,low,high)*(leader?2:1)));
+}
+
+// ---------- breaking things ----------
+const coins=(random,level)=>({lootCurrency:random()<.5?{sp:whole(random,2,6)*level}:{gp:whole(random,1,3)*Math.ceil(level/2)}});
+const potion={name:'Potion of Healing',reference:'dmg|potion of healing',magic:true,formula:'2d4+2',quantity:1};
+const ration={name:'Rations (1 day)',reference:'rations (1 day)|phb',weight:2,quantity:1};
+/** `loot` says what may fall out; `burst` is what happens to whoever is beside it. */
+export const BREAKABLE={
+  pot:{name:'Clay pot',loot:(random,level)=>random()<.3?coins(random,level):random()<.1?{items:[potion]}:null},
+  crate:{name:'Crate',loot:(random,level)=>random()<.3?{items:[ration]}:random()<.3?coins(random,level):null},
+  barrel:{name:'Barrel',loot:(random,level)=>random()<.2?{items:[ration]}:random()<.15?coins(random,level):null},
+  table:{name:'Table'},
+  coffin:{name:'Coffin',loot:(random,level)=>random()<.5?coins(random,level):{items:[part('Old bone',whole(random,1,3))]}},
+  books:{name:'Bookshelf',loot:random=>random()<.2?{items:[{name:'Spell Scroll of Magic Missile',reference:'dmg|spell scroll of magic missile',magic:true,quantity:1,
+    scroll:{name:'Magic Missile',rank:1,reference:'phb|magic missile',timing:'action',dc:13,attack:5},detail:'One use · level 1'}]}:null},
+  bones:{name:'Bone pile',loot:random=>({items:[part('Old bone',whole(random,1,3))]})},
+  keg:{name:'Powder keg',burst:{save:'dex',type:'fire',text:'goes up in a sheet of flame'}},
+  mushrooms:{name:'Mushroom cluster',loot:random=>({items:[part('Glowcap',whole(random,1,3))]})},
+  eggsac:{name:'Egg sac',loot:random=>({items:[part('Spider eye',whole(random,1,4))]})},
+  ore:{name:'Crystal cluster',loot:random=>({items:[part('Underdark crystal',whole(random,1,2))]})},
+  gaspod:{name:'Gas pod',burst:{save:'con',type:'poison',text:'bursts into a choking cloud'}},
+};
+export const propKey=({x,z})=>x+':'+z;
+export const isBroken=(battle,prop)=>Boolean(battle.broken?.[propKey(prop)]);
+/** The unbroken thing on a square that can be smashed, if there is one. */
+export const breakableAt=(battle,map,x,y)=>map?.pixel?.props?.find(prop=>prop.x===x&&prop.z===y&&BREAKABLE[prop.kind]&&!isBroken(battle,prop))??null;
+
+const levelOf=map=>Math.max(1,...(map.pixel.chests??[]).map(chest=>chest.level??1));
+const living=(battle,map)=>battle.actors.filter(actor=>actor.x!=null&&!actor.dead&&actor.hp>0&&(actor.sceneKey??map.key)===map.key);
+
+function dropLoot(battle,prop,found){
+  if(!found)return;
+  (battle.markers??=[]).push({id:'drop-'+propKey(prop),type:'treasure',drop:true,name:BREAKABLE[prop.kind].name+' spill',x:prop.x,y:prop.z,lootInitialized:true,
+    items:structuredClone(found.items??[]),lootCurrency:{...found.lootCurrency}});
+}
+
+/** Break one thing where it stands, then whatever a blast from it takes with it. Returns who was hurt. */
+function shatter(battle,map,prop,random,hurt){
+  const rule=BREAKABLE[prop.kind],key=propKey(prop);
+  (battle.broken??={})[key]=true;
+  // What it was blocking is open now.
+  if(map.pixel.grid[prop.z]?.[prop.x]==='c'){
+    delete battle.terrain?.[key];
+    if(battle.wallData?.cover){
+      battle.wallData.cover=battle.wallData.cover.filter(cell=>cell.x!==prop.x||cell.y!==prop.z);
+      battle.wallRevision=(battle.wallRevision??0)+1;
+    }
+  }
+  dropLoot(battle,prop,rule.loot?.(random,levelOf(map)));
+  if(!rule.burst)return;
+  const level=levelOf(map),dice=(level>=5?4:level>=3?3:2)+'d6',at={x:prop.x,y:prop.z};
+  log(battle,'The '+rule.name.toLowerCase()+' '+rule.burst.text+'!');
+  for(const actor of living(battle,map).filter(actor=>distanceFt(actor,at)<=5)){
+    const rolled=rollDice(dice,{random}),save=savingThrow(actor,rule.burst.save,{battle,random,dc:12,map,damaging:true});
+    recordDamage(battle,actor,save.saved?Math.floor(rolled.total/2):rolled.total,rule.burst.type,
+      rule.burst.save.toUpperCase()+' save '+save.total+' vs DC 12'+(save.saved?', half':''),false,random);
+    if(!hurt.includes(actor.id))hurt.push(actor.id);
+  }
+  for(const next of map.pixel.props.filter(next=>BREAKABLE[next.kind]&&!isBroken(battle,next)&&Math.max(Math.abs(next.x-prop.x),Math.abs(next.z-prop.z))===1))
+    if(!isBroken(battle,next))shatter(battle,map,next,random,hurt);
+}
+
+/**
+ * Smash the thing on a square with a weapon (or a boot, within reach). No roll: it cannot dodge.
+ * In a fight this is one attack of the Attack action. Returns the ids of anyone a blast caught.
+ */
+export function smash(battle,map,actor,square,weapon=null,random=Math.random){
+  const prop=breakableAt(battle,map,square.x,square.y);
+  if(!prop)fail('There is nothing there to break.');
+  if(!actorIsUp(actor)||incapacitated(actor)||actor.dragging)fail('Choose a conscious character with a free hand.');
+  const reach=weapon?weapon.longRange??weapon.normalRange??weapon.reach??5:5,at={x:prop.x,y:prop.z};
+  if(distanceFt(actor,at)>reach)fail('That is out of reach.');
+  if(!lineClear(battle,actor,at,map))fail('Something is in the way.');
+  const turn=turnView(battle,actor);
+  if(battle.round){
+    if(!weapon)fail('Choose a weapon to break it in a fight.');
+    if(!canTakeTurn(battle,actor)||battle.movement||battle.classReaction)fail('Wait for this character’s turn.');
+    const blocked=weaponTurnReason(turn,actor,weapon);
+    if(blocked)fail(blocked);
+  }
+  const hurt=[],name=BREAKABLE[prop.kind].name;
+  withActionEvent(battle,actor,{action:'Smash '+name.toLowerCase(),kind:'attack',target:name},()=>{
+    if(weapon)spendStormAttack(actor,weapon);
+    if(battle.round){turn.action='attack';turn.attacksMade+=1;}
+    log(battle,actor.name+' smashes the '+name.toLowerCase()+'.');
+    shatter(battle,map,prop,random,hurt);
+  });
+  return {hurt};
+}
+
+// ---------- picking things up ----------
+/** Spills and carcasses still holding something, on the floor this map shows. */
+export function lootLying(battle,map){
+  const bodies=battle.actors.filter(actor=>actor.side!=='party'&&actor.dead&&actor.x!=null&&(actor.sceneKey??map.key)===map.key&&
+    actor.loot?.some(item=>item.quantity>0));
+  const spills=(battle.markers??[]).filter(marker=>marker.drop&&!marker.looted&&
+    (marker.items?.some(item=>item.quantity>0)||Object.values(marker.lootCurrency??{}).some(amount=>amount>0)));
+  return [...bodies,...spills];
+}
+/** Out of a fight, whoever walks up to loose loot picks it up. */
+export function gather(battle,map,actor){
+  if(battle.round||battle.movement||battle.classReaction||actor?.side!=='party'||!actorIsUp(actor)||incapacitated(actor)||actor.dragging)return 0;
+  let taken=0;
+  for(const source of lootLying(battle,map)){
+    if(!withinReach(battle,actor,source,map)||battle.lootRolls?.some(roll=>roll.sourceId===source.id))continue;
+    if(source.sealed||source.carriedBy||source.draggedBy||source.hidden&&!source.revealed||delveLootBlock(battle,map,source))continue;
+    takeLoot(battle,actor,source,map);taken++;
+  }
+  return taken;
+}
+
+// ---------- shrines, springs, peddlers and levers ----------
+const stateOf=(battle,id)=>battle.delveFixtures?.[id]??{};
+const touch=(battle,id)=>((battle.delveFixtures??={})[id]??={});
+export const puzzleSolved=(battle,room)=>Boolean(stateOf(battle,'puzzle-'+room).solved);
+const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers'};
+const coinsText=cp=>cp%100===0?cp/100+' gp':cp%10===0?cp/10+' sp':cp+' cp';
+/** A peddler pays three quarters of what Mme Roseanne does. */
+const peddlerPrice=offer=>Math.floor(offer.sell*.75);
+
+/** The parts someone is carrying, as [offer, quantity]. */
+export function carriedParts(actor){
+  const counts=new Map();
+  for(const item of actor.items??[]){
+    const offer=partNamed.get(item.name);
+    if(offer&&item.quantity!==0)counts.set(offer,(counts.get(offer)??0)+(item.quantity??1));
+  }
+  return [...counts];
+}
+/** Sell every part this character carries, each at `price(offer)`. Returns the copper paid. */
+export function sellParts(actor,price=offer=>offer.sell){
+  const carried=carriedParts(actor);
+  if(!carried.length)fail('You have no monster parts to sell.');
+  let paid=0;
+  for(const [offer] of carried)for(const item of (actor.items??[]).filter(item=>item.name===offer.item.name&&item.quantity!==0)){
+    paid+=price(offer)*(item.quantity??1);
+    item.quantity=0;
+  }
+  actor.items=actor.items.filter(item=>!partNamed.has(item.name)||item.quantity>0);
+  pay(actor,paid);
+  return paid;
+}
+function pay(actor,copper){
+  const currency=actor.currency??={},cp=(Number(currency.cp)||0)+copper;
+  currency.gp=(Number(currency.gp)||0)+Math.floor(cp/100);
+  currency.sp=(Number(currency.sp)||0)+Math.floor(cp%100/10);
+  currency.cp=cp%10;
+  actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+}
+export const partsList=actor=>carriedParts(actor).map(([offer,count])=>count+' × '+offer.item.name).join(', ');
+export const partsWorth=(actor,price=offer=>offer.sell)=>carriedParts(actor).reduce((sum,[offer,count])=>sum+price(offer)*count,0);
+
+export const fixtureNear=(map,actor)=>map?.pixel?.fixtures?.filter(fixture=>distanceFt(actor,{x:fixture.x,y:fixture.z})<=5)??[];
+
+/** What a character standing by a fixture can do with it, or null. `id` in each action is `fixture|choice`. */
+export function fixtureCard(battle,map,actor){
+  if(!actor||actor.x==null||!actorIsUp(actor)||incapacitated(actor)||(actor.sceneKey??map.key)!==map.key)return null;
+  const near=fixtureNear(map,actor),first=near[0];
+  if(!first)return null;
+  const state=stateOf(battle,first.id),action=(fixture,choice,label,disabled=false)=>({id:fixture.id+'|'+choice,label,disabled:Boolean(battle.round)||disabled});
+  const card=(title,text,actions)=>({seat:actor.id+':'+first.id,title,text:battle.round?'Not while there is fighting to do.':text,actions});
+  if(first.kind==='shrine'){
+    if(state.used?.includes(actor.id))return card('A quiet shrine','It has given '+actor.name+' what it will.',[]);
+    return card('A shrine','Each adventurer may ask it for one thing.',[action(first,'mend','Pray for mending',actor.hp>=actor.maxHp),action(first,'ward','Pray for warding')]);
+  }
+  if(first.kind==='fountain'){
+    if(state.used?.includes(actor.id))return card('A spring','One taste was enough.',[]);
+    return card('A spring','The water glimmers. It may mend you, or it may not.',[action(first,'drink','Drink')]);
+  }
+  if(first.kind==='trader'){
+    const funds=copperBalance(actor.currency),worth=partsWorth(actor,peddlerPrice);
+    const buy=first.stock.map((entry,i)=>{
+      const left=entry.quantity-(state.bought?.[i]??0);
+      return action(first,'buy-'+i,entry.name+' · '+coinsText(entry.price)+(left?' ('+left+' left)':' (sold out)'),!left||funds<entry.price);
+    });
+    return card('A peddler',worth?'“I’ll give you '+coinsText(worth)+' for '+partsList(actor)+'. Roseanne would pay more, but she is not here.”'
+      :'“Potions, oddments. I buy what you cut off things, too.”',[...buy,...(worth?[action(first,'sell','Sell your parts · '+coinsText(worth))]:[])]);
+  }
+  const room='puzzle-'+first.room,puzzle=stateOf(battle,room),pulled=puzzle.pulled??[];
+  if(puzzle.solved)return card('Three levers','They have locked into place. Something clicked open nearby.',[]);
+  const {solution}=map.pixel.puzzles.find(entry=>entry.room===first.room);
+  return card('Three levers','Carved above them: “'+solution[0]+' leads the night. '+solution[2]+' waits until the others have gone.”'+
+    (pulled.length?' Pulled: '+pulled.join(', ')+'.':''),
+    near.filter(fixture=>fixture.kind==='lever'&&fixture.room===first.room).map(fixture=>action(fixture,'pull','Pull the '+fixture.symbol+' lever',pulled.includes(fixture.symbol))));
+}
+
+const SPRING=[
+  ['poison',(battle,actor,random)=>{const hit=rollDice('1d6',{random});recordDamage(battle,actor,hit.total,'poison','the water was foul',false,random);}],
+  ['nothing',(battle,actor)=>log(battle,actor.name+' tastes nothing but cold.')],
+  ['heal',(battle,actor,random)=>log(battle,actor.name+' feels better: '+heal(actor,rollDice('2d4+2',{random}).total)+' hit points back.')],
+  ['heal',(battle,actor,random)=>log(battle,actor.name+' feels better: '+heal(actor,rollDice('2d4+2',{random}).total)+' hit points back.')],
+  ['ward',(battle,actor)=>ward(battle,actor)],
+  ['find',(battle,actor)=>{grantInventoryItem(actor,structuredClone(potion));actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+    log(battle,actor.name+' finds a stoppered healing potion under the water.');}],
+];
+function ward(battle,actor){
+  const amount=5+2*delveLevel(actor);
+  actor.tempHp=Math.max(actor.tempHp??0,amount);
+  log(battle,actor.name+' is warded: '+actor.tempHp+' temporary hit points.');
+}
+
+export function useFixture(battle,map,actor,id,choice,random=Math.random){
+  const fixture=map?.pixel?.fixtures?.find(entry=>entry.id===id);
+  if(!fixture)fail('That is not here.');
+  if(!actorIsUp(actor)||incapacitated(actor))fail('Choose a conscious character.');
+  if(battle.round)fail('Not while there is fighting to do.');
+  if(distanceFt(actor,{x:fixture.x,y:fixture.z})>5)fail('Stand beside it first.');
+  const once=()=>{const state=touch(battle,id);if(state.used?.includes(actor.id))fail(actor.name+' has already had their turn here.');(state.used??=[]).push(actor.id);};
+  withActionEvent(battle,actor,{action:nameOf[fixture.kind],kind:'ability'},()=>{
+    if(fixture.kind==='shrine'){
+      if(choice!=='mend'&&choice!=='ward')fail('The shrine does not understand.');
+      once();
+      if(choice==='ward')ward(battle,actor);
+      else log(battle,'The shrine answers '+actor.name+': '+heal(actor,rollDice('2d8',{random}).total+delveLevel(actor))+' hit points back.');
+    }else if(fixture.kind==='fountain'){
+      once();
+      log(battle,actor.name+' drinks from the spring.');
+      SPRING[Math.floor(random()*SPRING.length)][1](battle,actor,random);
+    }else if(fixture.kind==='trader'){
+      if(choice==='sell'){
+        const list=partsList(actor),paid=sellParts(actor,peddlerPrice);
+        log(battle,actor.name+' sells '+list+' to the peddler for '+coinsText(paid)+'.');
+      }else{
+        const index=Number(choice.slice(4)),entry=fixture.stock[index],state=touch(battle,id);
+        if(!entry||(state.bought?.[index]??0)>=entry.quantity)fail('The peddler has none left.');
+        actor.currency=spendCopper(actor.currency??{},entry.price);
+        grantInventoryItem(actor,{...structuredClone(entry.item),quantity:1});
+        actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+        (state.bought??={})[index]=(state.bought[index]??0)+1;
+        log(battle,actor.name+' buys '+entry.name+' for '+coinsText(entry.price)+'.');
+      }
+    }else{
+      const key='puzzle-'+fixture.room,puzzle=touch(battle,key);
+      if(puzzle.solved)fail('The levers have locked into place.');
+      const {solution}=map.pixel.puzzles.find(entry=>entry.room===fixture.room),pulled=puzzle.pulled??=[];
+      if(pulled.includes(fixture.symbol))fail('That lever is already down.');
+      if(solution[pulled.length]===fixture.symbol){
+        pulled.push(fixture.symbol);
+        puzzle.solved=pulled.length===solution.length;
+        log(battle,actor.name+' pulls the '+fixture.symbol+' lever. '+(puzzle.solved?'Stone grinds, and the chest’s lock falls open.':'Something clicks into place.'));
+      }else{
+        puzzle.pulled=[];
+        const level=levelOf(map),save=savingThrow(actor,'dex',{battle,random,dc:12,map,damaging:true}),darts=rollDice((level>=5?'3d6':'1d6'),{random});
+        log(battle,actor.name+' pulls the '+fixture.symbol+' lever. The levers snap back up and darts fly!');
+        recordDamage(battle,actor,save.saved?Math.floor(darts.total/2):darts.total,'piercing','DEX save '+save.total+' vs DC 12'+(save.saved?', half':''),false,random);
+      }
+    }
+    syncRewardSheets(battle);
+  });
+}

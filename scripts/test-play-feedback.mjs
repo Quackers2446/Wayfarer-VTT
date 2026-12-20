@@ -20,7 +20,7 @@ assert.ok(s.b.actionEvents.at(-1).rolls.some(r=>r.label==='Sneak Attack'&&r.dice
 rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>.5);assert.equal(s.target.hp,970,'Sneak Attack applies only once per turn');
 for(const options of [{ally:false},{weapon:'Longsword'}]) {s=setup(options);rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>.5);assert.equal(s.target.hp,991);}
 s=setup();s.friend.conditions=[{name:'Paralyzed',expires:9999}];rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>.5);assert.equal(s.target.hp,991);
-s=setup({ally:false,asleep:true,bonus:30});rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>.5);assert.equal(s.b.actionEvents.at(-1).outcome,'Hit','Incapacitation does not bypass the requested natural-twenty-only rule');
+s=setup({ally:false,asleep:true,bonus:30});rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>.5);assert.equal(s.b.actionEvents.at(-1).outcome,'Critical hit','A hit from within 5 ft on a paralyzed creature is a critical hit');
 s=setup();let first=true;rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>{if(first){first=false;return .999;}return .5;});assert.equal(s.b.actionEvents.at(-1).outcome,'Critical hit');assert.equal(s.target.hp,962,'A kept natural twenty doubles damage dice and Sneak Attack dice, not flat bonuses');
 s=setup({ally:false});const rolls=[.999,.2];rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map,mode:'disadvantage'},()=>rolls.length?rolls.shift():.5);assert.equal(s.b.actionEvents.at(-1).outcome,'Hit','A discarded twenty is not a critical');
 withActionEvent(s.b,s.rogue,{action:'Mixed dice'},()=>rollDice('100d6+1d4+1d8+1d10+1d12+1d20',{random:()=>.5}));
@@ -45,6 +45,22 @@ actor.x=15;battle.actionEvents.push({id:4,actor:actor.id,kind:'move',x:15,y:1});
 reducedMotion.sync('table',battle);
 assert.deepEqual(reducedMotion.positions.get(actor.id),{x:15,y:1});
 assert.equal(reducedMotion.moving(actor.id),false);
+const firstFoe=makeActor({name:'First foe',hp:20,x:0,y:0}),secondFoe=makeActor({name:'Second foe',hp:20,x:0,y:1});
+const wave={actors:[secondFoe,firstFoe],actionEvents:[]};
+const monsterMotion=createTokenMotion(()=>{},()=>time,()=>false);
+monsterMotion.sync('wave',wave);
+for(const [index,foe] of [firstFoe,secondFoe].entries()){
+  foe.x=3;
+  wave.actionEvents.push({id:index+1,actor:foe.id,side:'hostile',kind:'move',x:3,y:foe.y});
+}
+monsterMotion.sync('wave',wave);
+assert.ok(monsterMotion.remaining(firstFoe.id)>=500,'The monster keeps its full stride in a wave');
+time+=100;raf(time);
+assert.ok(monsterMotion.positions.get(firstFoe.id).x>0);
+assert.equal(monsterMotion.positions.get(secondFoe.id).x,0,'Moves start in event order');
+assert.equal(secondFoe.x,3,'Both monster moves are already committed');
+time+=1000;raf(time);
+assert.deepEqual(monsterMotion.positions.get(secondFoe.id),{x:3,y:1});
 // A distance label is static once painted; it must not keep the animation loop alive.
 let labeledTime=time,labelFrameCount=0,labelFrame;
 globalThis.requestAnimationFrame=callback=>{labelFrameCount++;labelFrame=callback;return labelFrameCount;};

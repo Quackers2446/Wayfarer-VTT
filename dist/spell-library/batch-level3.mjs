@@ -1,8 +1,10 @@
 // Level 3 combat spells. Haste, Slow, Lightning Bolt, Spirit Guardians, Dispel Magic are exemplars.
 // Counterspell lives in batch-gaps.mjs. Call Lightning sustain and rich conjurations stay deferred.
-import {spell, dmg, damage, healing, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
+import {spell, dmg, damage, healing, condition, status, summon, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  spell('Conjure Animals',3,{shape:'point',range:60,sight:true,concentration:true,duration:3600,
+    effects:[summon({profile:'conjured-animals',name:'Conjured Animals',hp:11,ac:13,speed:40,attacks:[]})]}),
   spell('Call Lightning',3,{shape:'circle',radius:5,range:60,sight:true,concentration:true,duration:600,sustain:'call-lightning',
     effects:[damage(dmg('3d10','lightning',{upcast:'1d10'}),{save:'dex',onSave:'half'})]}),
   spell('Revivify',3,{range:5,targets:{base:1},

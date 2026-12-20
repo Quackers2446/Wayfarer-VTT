@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {makeActor, newBattle, startInitiative, endInitiative, sharedTurnGroup, canTakeTurn, requestTruce, currentActor} from '../dist/combat.mjs';
+import {makeActor, newBattle, startInitiative, endInitiative, sharedTurnGroup, canTakeTurn, requestTruce, declineTruce, currentActor} from '../dist/combat.mjs';
 import {engageEnemy, partyDefeated, partyEscaped} from '../dist/exploration.mjs';
 import {MAX_PARTY_SIZE, actorPartyId, createParty, ensureParties, isAttackablePc, isCombatFoe, isPvpCombat, partyFull, sameParty} from '../dist/parties.mjs';
 
@@ -71,6 +71,20 @@ function hero(name, partyId, x, y, initiative = 10) {
   assert.equal(requestTruce(battle, b), 'ended');
   assert.equal(battle.round, 0);
   assert.equal(battle.truceVotes, undefined);
+}
+
+// Refusing a truce clears the offer, and the next one starts from scratch
+{
+  const a = hero('Ann', 'party-1', 2, 2);
+  const b = hero('Ben', 'party-2', 3, 2);
+  const battle = {...newBattle(), actors: [a, b]};
+  engageEnemy(battle, map, a, b, false, () => .5);
+  assert.throws(() => declineTruce(battle, b), /No truce/);
+  requestTruce(battle, a);
+  declineTruce(battle, b);
+  assert.equal(battle.truceVotes, undefined);
+  assert.equal(battle.round, 1);
+  assert.equal(requestTruce(battle, b), 'pending');
 }
 
 // Monster fights still auto-clear; truce refused while hostiles remain

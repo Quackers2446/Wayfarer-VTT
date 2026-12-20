@@ -50,7 +50,9 @@ function numeric(value) {
 }
 
 function grid(sheet) {
-  return (address) => clean(sheet[address]?.t === "e" ? undefined : sheet[address]?.v);
+  const cell = (address) => clean(sheet[address]?.t === "e" ? undefined : sheet[address]?.v);
+  cell.link = (address) => sheet[address]?.l?.Target;
+  return cell;
 }
 
 function rowRange(start, end) {
@@ -58,11 +60,16 @@ function rowRange(start, end) {
 }
 
 function readAttacks(cell, start, end, name, bonus, damage) {
-  return rowRange(start, end).map((row) => ({
-    name: asText(cell(name + row)),
-    bonus: cell(bonus + row),
-    damage: asText(cell(damage + row)),
-  })).filter((attack) => attack.name);
+  return rowRange(start, end).flatMap(row => {
+    const label=asText(cell(name+row));
+    if (!label) return [];
+    const dice=label.match(/\s*\((\d*d\d+(?:\s*[+-]\s*\d+)?)\)\s*$/i);
+    const rawDamage=asText(cell(damage+row)).replace(/\bblud(?:geon)?\.?$/i,'bludgeoning');
+    const split=rawDamage.match(/^(bludgeoning|piercing|slashing|acid|cold|fire|force|lightning|necrotic|poison|psychic|radiant|thunder)$/i);
+    return [{name:dice ? label.slice(0,dice.index) : label,bonus:cell(bonus+row),
+      damage:dice && (split || !rawDamage) ? [dice[1],rawDamage].filter(Boolean).join(' ') : rawDamage,
+      ...(dice && split && !/[+-]/.test(dice[1]) ? {separateDamageDice:true} : {})}];
+  });
 }
 
 function readInventory(cell, layout) {
@@ -80,6 +87,11 @@ function readInventory(cell, layout) {
   return items;
 }
 
+function spellSlug(value) {
+  const match=String(value ?? '').match(/^https?:\/\/dnd5e\.wikidot\.com\/spell(?::|%3a)([a-z0-9-]+)\/?$/i);
+  return match?.[1].replace(/-ua$/i,'').replaceAll('-',' ');
+}
+
 function readSpells(cell, rightColumn) {
   const cantrips = rowRange(1, 190).find((row) => /^cantrips$/i.test(asText(cell("F" + row))));
   if (!cantrips) return [];
@@ -90,10 +102,16 @@ function readSpells(cell, rightColumn) {
     const first = cantrips - 1 + offset;
     const columns = level % 2 ? [["D","C"], ...middle] : [...middle, right];
     return rowRange(first, first + count - 1).flatMap((row) => columns.flatMap(([column, flagColumn]) => {
-      const name = cell(column + row);
-      if (typeof name !== "string" || !name || /^\([^)]*\)$/.test(name)) return [];
+      const address=column+row;
+      const value = cell(address);
+      if (typeof value !== "string" || !value || /^\([^)]*\)$/.test(value)) return [];
+      const pasted=value.match(/\s+(https?:\/\/\S+)\s*$/i);
+      const name=pasted ? value.slice(0,pasted.index).trim() : value;
+      const linkedSpell=spellSlug(cell.link(address)) ?? spellSlug(pasted?.[1]);
+      const charge=name.match(/^(.+?)\s+(\d+)\s+free charges?$/i);
       const marker = cell(flagColumn + row);
-      return [{name, level, prepared: Boolean(marker && marker !== "0" && marker !== "FALSE")}];
+      return [{name:charge?.[1] ?? name, level, workbook:true, prepared: Boolean(marker && marker !== "0" && marker !== "FALSE"),
+        ...(linkedSpell ? {linkedSpell} : {}), ...(charge ? {recordedCharges:Number(charge[2])} : {})}];
     }));
   });
 }
@@ -140,6 +158,23 @@ function templateCharacter(cell, sheetName, additional) {
     attacks.push(...readAttacks(additional, 3, 13, "W", "AD", "AH"));
   }
   const spellLabels = rowRange(1, 190).find((row) => /^(?:spell save dc|save dc)$/i.test(asText(cell(layout.spellDC + row))));
+  const notes = [
+    ...rowRange(45,55).flatMap(row=>[layout.alignment,layout.spellRight].map(column=>asText(cell(column+row)))),
+    ...attacks.filter(attack=>attack.bonus==null && !attack.damage).map(attack=>attack.name),
+  ].filter(Boolean);
+  // The "Weapons & armor" box sits under the attack-bonus column; only properties that change play are kept.
+  notes.push(...rowRange(31,42).map(row=>asText(cell(layout.spellAttack+row))).filter(value=>/adamantine/i.test(value)));
+  const weapons=attacks.filter(attack=>attack.bonus!=null || attack.damage);
+  const layOnHands=notes.map(note=>note.match(/^lay on hands.*?heal\s+(\d+)\).*?used\s+(\d+)/i)).find(Boolean);
+  const items=readInventory(cell,layout);
+  // A wand described only in the features box is still carried.
+  if (notes.some(note=>/^wand of fear\b/i.test(note)) && !items.some(item=>/^wand of fear\b/i.test(item.name))) {
+    items.push({name:'Wand of Fear',quantity:1,weight:1});
+  }
+  if (notes.some(note=>/arcane recovery.*\barcane grimoire\b/i.test(note))) {
+    const grimoire=items.find(item=>/\barcane grimoire\b/i.test(item.name));
+    if (grimoire) grimoire.arcaneRecoveryBonus=1;
+  }
   return {
     sheetName, name,
     characterClass: asText(cell("T5")),
@@ -165,8 +200,11 @@ function templateCharacter(cell, sheetName, additional) {
     skills: rowRange(25, 42).map((row) => ({
       name: asText(cell("J" + row)), bonus: numeric(cell("I" + row)),
     })).filter((skill) => skill.name && skill.bonus !== null),
-    attacks,
-    items: readInventory(cell, layout),
+    attacks:weapons,
+    importedFeatures:[...new Set(notes)],
+    ...(layOnHands ? {importedResources:{layOnHands:Math.max(0,Number(layOnHands[1])-Number(layOnHands[2]))}} : {}),
+    languages:rowRange(45,48).map(row=>asText(cell('R'+row))).filter(Boolean),
+    items,
     spells: uniqueSpells(spells),
     spellSlots: readSlots(cell, wide),
     spellcastingAbility: spellLabels ? cell("U" + (spellLabels - 2)) : null,

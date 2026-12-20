@@ -1,3 +1,5 @@
+import {maneuverActions} from './maneuvers.mjs';
+import {hasFeat,luckLeft} from './feats.mjs';
 import {familiarOf} from "./summons.mjs";
 import {replicaSpellRanks} from './efa-artificer.mjs';
 import {spellSustainActions} from "./spell-sustain.mjs";
@@ -7,7 +9,7 @@ import {carriesSpellItem} from "./weapon-effects.mjs";
 import {reactionManeuvers} from "./class-core.mjs";
 import {canQuicken} from "./metamagic.mjs";
 import {wildShapeCastReason} from "./wild-shape.mjs";
-import {turnView, canTakeTurn, actorIsUp, canMoveThisTurn, concentrationRemaining, condition, currentActor, distanceFt, exploringMovement, handsOccupied, hasFeature, incapacitated, moveLeft, speedOf, spellNeedsHands, supportedSpell, weaponTurnReason} from "./combat.mjs";
+import {attacksLeft, turnView, canTakeTurn, actorIsUp, canMoveThisTurn, concentrationRemaining, condition, currentActor, distanceFt, escapeOf, exploringMovement, handsOccupied, hasFeature, incapacitated, moveLeft, speedOf, spellNeedsHands, supportedSpell, swingsOf, weaponTurnReason,JUMP_MOVE_COST,jumpReachFt,jumpReason} from "./combat.mjs";
 import {thrallsOf} from "./dominate.mjs";
 import {classActions} from "./class-actions.mjs";
 import {abilityReason} from "./class-abilities.mjs";
@@ -198,20 +200,31 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     if(!thrallsOf(battle,actor).some((thrall) => thrall.id === entry.thrallId)) return "That creature is no longer dominated.";
     return "";
   }
+  // Jump has its own cost and limits; Move's "any movement left" shortcut must not cover it.
+  if(entry.actionId==="jump") return baseReason(actor,battle,canAct) || jumpReason(battle,actor);
   if(entry.mode==='move' && canAct && actorIsUp(actor) && !incapacitated(actor) && !battle.classReaction && !battle.movement && canMoveThisTurn(battle,actor)) return !exploringMovement(battle,actor) && moveLeft(battle,actor)<=0 ? 'No movement remains.' : '';
   const blocked=baseReason(actor,battle,canAct);
   if(blocked) return blocked;
   if(entry.mode==="move") return battle.round && moveLeft(battle,actor)<=0 ? "No movement remains." : "";
   if(entry.mode==="passive") return entry.resource && !entry.toggled && !(actor.resources?.[entry.resource]?.current>=entry.cost) ? "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining." : "";
+  const maneuver=String(entry.actionId??'').startsWith('maneuver:') ? entry.actionId.slice(9) : '';
+  if(maneuver) {
+    if(entry.timing==="attack") return handsOccupied(actor) ? "Your hands are full." :
+      battle.action && battle.action!=="attack" || !attacksLeft(battle,actor) ? "No attacks remain this turn." : "";
+    if(maneuver.startsWith('ready:') || maneuver==='help') return battle.action ? "Your action has already been used." : "";
+    return "";
+  }
   if(!battle.round) {
     if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide","sustain-spell","pocket-familiar","recall-familiar"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
     if(entry.mode==="feature" && !entry.data?.outOfCombat) return "Use this class ability during combat.";
   }
   if(entry.mode==="weapon" && stormWeaponReason(actor,entry.data)) return stormWeaponReason(actor,entry.data);
+  const bearer=entry.stuckOn && battle.actors.find(other=>other.id===entry.stuckOn);
+  if(bearer && distanceFt(actor,bearer)>5) return "Get next to "+bearer.name+" to pull it free.";
   if(entry.mode==="weapon" && battle.round) {
     const reason=weaponTurnReason(battle,actor,entry.data);
     if(reason) return reason;
-  } else if(battle.round && entry.timing==="action" && battle.action && !(entry.mode==="spell" && canQuicken(actor,battle,entry.data,entry.timing))) return "Your action has already been used.";
+  } else if(battle.round && entry.timing==="action" && battle.action && !entry.data?.castUsage?.wish && !(entry.mode==="spell" && canQuicken(actor,battle,entry.data,entry.timing))) return "Your action has already been used.";
   if(battle.round && entry.timing==="bonus" && battle.bonusUsed) return "Your bonus action has already been used.";
   if(entry.resource && !actor.resources?.[entry.resource]?.unlimited && !(actor.resources?.[entry.resource]?.current>=entry.cost)) return "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining.";
   if(entry.mode==="feature" && entry.data) {
@@ -235,7 +248,10 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     if(shapeReason && spell.key !== "exhale dragons breath") return shapeReason;
     if(spell.prepared===false) return "This spell is not prepared.";
     if(spell.castUsage?.itemId && !carriesSpellItem(actor,spell.castUsage.itemId)) return "This spell needs "+spell.grantedBy+".";
-    if(!entry.usable) return entry.manual ? "This spell currently requires a manual ruling. See its rules in your character sheet." : "This spell’s effect is not automated yet. See its rules in your character sheet.";
+    if(!entry.usable && !(entry.manual && spell.importedWorkbook)) return entry.manual ?
+      "This spell currently requires a manual ruling. See its rules in your character sheet." :
+      "This spell’s effect is not automated yet. See its rules in your character sheet.";
+    if(battle.round && spell.castSeconds>0) return "This spell requires time outside combat.";
     if(handsOccupied(actor) && spellNeedsHands(spell)) return "Dragging occupies your hands. Only verbal-only spells can be cast.";
     const revised=actor.classRules?.artificer?.source==='EFA';
     if(!revised && battle.round && entry.timing==="bonus" && !spell.castUsage?.itemPower && (battle.cast?.level || battle.cast?.bonus || battle.cast?.reaction)) return "Another spell has restricted bonus-action casting this turn.";
@@ -246,7 +262,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     }
     if(spell.level>0) {
       const usage=spell.castUsage;
-      const feature=usage && (usage.atWill || usage.replica && replicaSpellRanks(actor,spell).length ||
+      const feature=usage && (usage.atWill || usage.scroll || usage.replica && replicaSpellRanks(actor,spell).length ||
         usage.resource && actor.resources?.[usage.resource]?.current >= (usage.cost ?? 1));
       if (revised && battle.round && battle.cast?.slotSpent && !feature) return "You already spent a spell slot to cast a spell this turn.";
       const ordinary=Object.entries(actor.slots).some(([rank,pool])=>Number(rank)>=spell.level && pool.current>0);
@@ -257,7 +273,6 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   if(entry.mode==="potion" && handsOccupied(actor)) return "Dragging occupies your hands. Drop the creature first.";
   if(entry.mode==="potion" && !entry.usable) return "This item has no uses left.";
   if(entry.mode==="common" && entry.actionId==="stand" && moveLeft(battle,actor)<speedOf(actor)/2) return "Standing requires half your movement speed.";
-  if(entry.actionId==="jump" && battle.round && moveLeft(battle,actor)<5) return "Not enough movement left to jump.";
   if(entry.actionId==="hide" && condition(actor,"Hidden")) return "This character is already hidden.";
   if(entry.actionId==="hide" && battle.round && battle.action) return "This character has used their action.";
   if(entry.mode==="weapon" && handsOccupied(actor)) return "Dragging occupies your hands. Drop the creature first.";
@@ -271,8 +286,8 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   const entries=[{id:"common:move",name:"Move",mode:"move",tab:"common",timing:"move",symbol:"footprints",
     description:"Select a square on the map. Movement is free outside combat; in combat, your path shows the distance and movement remaining."},
     // mode "move" so explore/combat movement gates match Move; actionId still selects jump aiming.
-    {id:"common:jump",actionId:"jump",name:"Jump",mode:"move",tab:"common",timing:"move",instant:false,symbol:"jump",
-    description:"Leap up to your Strength score in feet (spends movement). Can cross drop edges; authored edges may make you fall, block the jump, or let you cross safely."}];
+    {id:"common:jump",actionId:"jump",name:"Jump",mode:"move",tab:"common",timing:actor.stepOfTheWind ? "move" : "bonus",instant:false,symbol:"jump",
+    description:"Leap up to "+jumpReachFt(actor)+" ft in one arc, over creatures, rough ground and hazards. In combat: "+(actor.stepOfTheWind ? "" : "a bonus action and ")+JUMP_MOVE_COST+" ft of movement; leaving an enemy's reach still provokes. Walls stop you, and some ledges make you fall."}];
   entries.push({id:"common:hide",actionId:"hide",name:"Hide",mode:"common",tab:"common",timing:"action",
     instant:true,symbol:"eye",description:"Roll Stealth from outside enemy sight."});
   for(const [index,entry] of list.entries()) {
@@ -280,8 +295,8 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     const data=entry.data;
     if(entry.mode==="spell" && data.prepared===false) continue;
     const spellEffect=entry.mode==="spell" ? supportedSpell(data.reference || data.key,battle.spellRules) : null;
-    const timing=entry.mode==="spell" ? data.timing ?? (spellEffect?.bonus ? "bonus" : "action") : "action";
-    const itemId=data.castUsage?.itemId ?? data.castUsage?.replica;
+    const timing=entry.mode==="spell" ? data.timing ?? (spellEffect?.bonus ? "bonus" : "action") : data.bonusAttack ? "bonus" : "action";
+    const itemId=data.castUsage?.itemId ?? data.castUsage?.replica ?? data.castUsage?.scroll;
     const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(itemId ? ":"+itemId : "") :
       data.name+(data.equipmentId ? ":"+data.equipmentId : "")+(entry.thrown ? ":throw" : ""));
     const source=entry.mode==="spell" ? resolveSpellSource(data) : null;
@@ -296,7 +311,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
       data.normalRange ? "Range "+data.normalRange+"/"+(data.longRange || data.normalRange)+" ft" : "Reach "+(data.reach || 5)+" ft"] :
       entry.mode==="potion" ? [data.formula+" healing",...(entry.thrown ? ["Range 30 ft"] : []),data.quantity+" remaining"] :
       entry.mode==="spell" ? [...spellHotbarFacts(data, source, definition),...(itemId ? [data.grantedBy] : [])] : [];
-    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.castUsage?.replica ? entry.name : data.name,tab:entry.mode,timing,...style,stats,
+    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.castUsage?.replica || data.castUsage?.scroll ? entry.name : data.name,tab:entry.mode,timing,...style,stats,
       description:entry.mode==="spell" ? spellHotbarDescription(source, definition) : entry.mode==="potion" ? entry.thrown ? "Use your action to throw this potion to a creature within 30 feet along a clear path. Consumes one potion and rolls its normal healing." : "Restore hit points with this item." : "Select this attack, then choose a target on the map.",
       resource:data.castUsage?.resource,cost:data.castUsage?.cost ?? (data.castUsage?.maximum ? 1 : undefined),
       level:data.level ?? 0});
@@ -331,6 +346,12 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     ["dodge","Dodge","Focus on avoiding attacks until your next turn."],["disengage","Disengage","Avoid opportunity attacks for the rest of this turn."]]) {
     entries.push({id:"common:"+id,actionId:id,name,mode:"common",tab:"common",timing:"action",instant:true,symbol:symbol(name,"common"),description});
   }
+  for(const action of maneuverActions(battle,actor,{weapons:list.filter(entry=>entry.mode==="weapon"&&!entry.thrown).map(entry=>entry.data),map})) {
+    entries.push({id:"common:maneuver:"+action.id,actionId:"maneuver:"+action.id,name:action.name,mode:"common",tab:"common",timing:action.timing,
+      instant:!action.target,symbol:symbol(action.name,"common"),description:action.description});
+  }
+  if(list.some(entry=>entry.mode==="weapon"&&!entry.data.normalRange)) entries.push({id:"passive:nonlethal",actionId:"arm-nonlethal",name:"Knock out",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.nonlethal),symbol:"fist",
+    description:"When a melee attack would kill a creature, knock it out instead."});
   if(actor.prone) entries.push({id:"common:stand",actionId:"stand",name:"Stand up",mode:"common",tab:"common",timing:"move",instant:true,symbol:"footprints",description:"Stand from prone by spending half your speed."});
   for(const target of battle.actors.filter(target=>target.side===actor.side && target.x!=null && target.y!=null && !target.dead && target.hp===0 && Math.max(Math.abs(target.x-actor.x),Math.abs(target.y-actor.y))<=1)) {
     entries.push({id:"common:help-up:"+target.id,actionId:"help-up",targetId:target.id,name:"Help Up "+target.name,mode:"common",tab:"common",timing:"action",instant:true,symbol:"heart",description:"Use your action to restore this adjacent unconscious ally to 1 HP."});
@@ -352,10 +373,14 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     symbol:"sparkles",description:familiar.pocketed?"Bring back your familiar in an unoccupied space within 30 feet.":"Send your familiar to its pocket dimension."});
   if(actor.familiar && battle.round)entries.push({id:"common:familiar-help",actionId:"familiar-help",name:"Help attack",mode:"common",
     tab:"common",timing:"action",instant:false,symbol:"hand",description:"Distract an adjacent enemy so your ally has advantage on its next attack."});
-  const escapeEffect=actor.conditions?.find(entry=>entry.escape);
+  const escapeEffect=escapeOf(actor);
   if(escapeEffect && battle.round)entries.push({id:"common:escape",actionId:"escape",name:escapeEffect.extinguish?"Extinguish flames":
-    escapeEffect.phantasm?"Investigate illusion":"Break free",mode:"common",tab:"common",timing:"action",instant:true,symbol:"hand",
-    description:"Use your action to end or attempt to break this effect."});
+    escapeEffect.phantasm?"Investigate illusion":escapeEffect.stuckOn?"Pull weapon free":"Break free",mode:"common",tab:"common",timing:"action",instant:true,symbol:"hand",
+    ...(escapeEffect.stuckOn && {stuckOn:escapeEffect.stuckOn}),
+    description:escapeEffect.stuckOn?"Use your action next to the shield bearer: a Strength check to get your "+escapeEffect.stuck+" back.":"Use your action to end or attempt to break this effect."});
+  if(battle.round && actor.conditions?.some(entry=>entry.stuck && entry.grappler))entries.push({id:"common:let-go",actionId:"let-go",name:"Let go",
+    mode:"common",tab:"common",timing:"free",instant:true,symbol:"hand",
+    description:"Leave your weapon on the shield and move freely. Pull it free later, or collect it when the bearer drops."});
   const sustain=actor.concentration?.sustain;
   const sustainAction=spellSustainActions[sustain?.mode];
   if(sustainAction && !sustain.equipment?.dropped && (sustainAction.timing!=='bonus' || !battle.round || sustain.round!==battle.round || sustain.combat!==battle.combatId))
@@ -400,6 +425,10 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   if(actor.thundersmith?.level>=5) entries.push({id:"passive:devastating-blasts",actionId:"arm-devastating",
     name:"Devastating Blasts",mode:"passive",tab:"passive",timing:"hit",instant:true,toggled:actor.devastatingBlastsArmed!==false,
     symbol:"sparkles",description:"On a miss, spend the Thundermonger charge to deal half its rolled damage."});
+  if(hasFeat(actor,'Great Weapon Master') || hasFeat(actor,'Sharpshooter')) entries.push({id:"passive:power-attack",actionId:"arm-power",name:"Power attack",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.powerAttackArmed),symbol:"sparkles",
+    description:"Great Weapon Master (heavy melee weapons) or Sharpshooter (ranged weapons): take −5 to hit for +10 damage."});
+  if(luckLeft(actor)) entries.push({id:"passive:lucky",actionId:"arm-luck",name:"Lucky · "+luckLeft(actor),mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.luckArmed),symbol:"award",
+    description:"Spend a luck point on your next d20 roll: roll an extra die and keep the best. Three per long rest."});
   if(actor.inspiration) entries.push({id:"passive:arm-inspiration",actionId:"arm-inspiration",name:"Use Inspiration",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.inspirationArmed),symbol:"award",description:"Add your Bardic Inspiration die to your next supported attack, save, or skill check."});
   entries.push({id:"reference:features",name:"Feature rules",mode:"reference",tab:"passive",timing:"free",symbol:"book",inspect:true,description:"Open your character sheet to read all unlocked features and any choices still to record."});
   const filters=parseHotbarFilters(filter);
@@ -604,7 +633,7 @@ export function renderActionResources(actor,battle,filter="") {
   if(!actor) return "";
   const active=new Set(parseHotbarFilters(filter));
   const chip=(id,label,tone,used=false)=>`<button type="button" class="hotbar-resource resource-${tone}${used ? ' spent' : ''}" data-play="hotbar-filter" data-id="${escape(id)}" aria-pressed="${active.has(id)}" aria-label="Filter ${escape(label)}"><i></i><span>${escape(label)}</span></button>`;
-  const attacks=battle.action==="attack" ? Math.max(0,actor.swings-battle.attacksMade) : 0;
+  const attacks=battle.action==="attack" ? Math.max(0,swingsOf(actor)-battle.attacksMade) : 0;
   return `<div class="hotbar-resources game-class-resources" aria-label="Action economy and resources">
     ${chip('action',battle.round ? battle.action ? attacks ? attacks+' attack'+(attacks===1 ? '' : 's')+' left' : 'Action spent' : 'Action ready' : 'Actions','action',battle.round && Boolean(battle.action) && !attacks)}
     ${chip('bonus',battle.round ? battle.bonusUsed ? 'Bonus spent' : 'Bonus ready' : 'Bonus actions','bonus',battle.round && battle.bonusUsed)}

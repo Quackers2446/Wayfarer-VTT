@@ -59,3 +59,15 @@ export function manageMagicItem(actor, key, action, {atSage = false, afterRest =
   actor.rewardsRevision = (actor.rewardsRevision ?? 0)+1;
   return item;
 }
+
+export const heldScroll = (actor, key) => actor.items?.find(item => item.scroll && inventoryKey(item)===key && inventoryQuantity(item)>0 && !item.unidentified);
+
+/** A spell entry for each scroll carried, castable by anyone. Identify is read from the item itself. */
+export function scrollSpells(actor) {
+  return (actor.items ?? []).filter(item => item.scroll && item.scroll.reference!=='phb|identify' && heldScroll(actor,inventoryKey(item))===item)
+    .map(item => {
+      const {name,rank,reference,timing='action',dc=13,attack=5} = item.scroll;
+      return {name,key:reference.split('|').at(-1),reference,level:rank,edition:'2014',timing,prepared:true,grantedBy:item.name,
+        components:{v:true,s:true},castUsage:{itemOnly:true,scroll:inventoryKey(item),dc,attack}};
+    });
+}

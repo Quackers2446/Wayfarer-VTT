@@ -29,7 +29,7 @@ function diceStyleControls() {
   </details>`;
 }
 
-function portraits(party, selected, inCombat, controllers, controller, players, movers, parties, levelReady = new Set()) {
+function portraits(party, selected, inCombat, controllers, controller, players, movers, parties, levelReady = new Set(), travel = null) {
   const names = new Map(players.map(({id,username}) => [id,username]));
   const multi = (parties?.length || 0) > 1;
   if (!party.length) return '<a class="game-link" href="#play">Add a party member</a>';
@@ -73,6 +73,8 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
       ${selectable && !selectedHere
         ? button("Control","", "control-party", `data-id="${id}" aria-label="${inCombat ? "Control " + name : "Control"}"`) : ""}
       ${claimable ? button(mine ? "Release" : "Claim","","claim-party",`data-id="${id}" aria-label="${mine ? "Release" : "Claim"} ${name}"`) : ""}
+      ${travel?.has(character.id) ? button(travel.get(character.id) ? "Staying" : "Following","","party-follow",
+        `data-id="${id}" aria-pressed="${!travel.get(character.id)}" title="${travel.get(character.id) ? name+' stays put when you move your other characters' : name+' walks along when you move your other characters nearby'}"`) : ""}
     </div>`;
   }).join("")}`).join("");
 }
@@ -92,12 +94,14 @@ function activityLog(history,mode) {
 }
 
 function tavernConversationPanel(conversation, busy) {
-  const {name,role,text,reply,choices,games} = conversation;
+  const {name,role,text,reply,choices,games,receipt} = conversation;
   return `<aside class="tavern-conversation${games ? " tavern-casino-panel" : ""}" aria-labelledby="tavern-contact-name">
     <header><div><p>${escape(role)}</p><h2 id="tavern-contact-name">${escape(name)}</h2></div>
       <button type="button" class="game-button" data-play="tavern-close" aria-label="End conversation">${icon("close",16)}</button>
     </header>
     <p class="tavern-dialogue">${escape(text)}</p>
+    ${receipt ? `<section class="tavern-delve-receipt" aria-label="Last delve"><strong>${escape(receipt.title)}</strong>
+      ${receipt.rows.length ? `<p>Net haul</p><dl>${receipt.rows.map(row=>`<dt>${escape(row.name)}</dt><dd>${escape(row.summary)}</dd>`).join("")}</dl>` : ""}</section>` : ""}
     ${reply ? `<p class="tavern-reply" role="status">${escape(reply)}</p>` : ""}
     ${games ? tavernGamesPanel(games,busy) : ""}
     ${choices.length ? `<ul>${choices.map(({id,label,detail}) => `<li>
@@ -149,9 +153,9 @@ export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
-  defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false,
+  defeated=false, recovery=null, stranded=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, monsterSprites=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
-  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[],
+  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null,
 }) {
   const active = battle.round > 0;
   const storyActions = tavernConversation ? [] : hubActions;
@@ -198,6 +202,9 @@ export function gameScreen({
     button("Story","book","game-story",`aria-pressed="${storyOpen}"`),
     eventLogPlacement === "chat" ? "" : button("Activity log","book","game-log",`aria-pressed="${logOpen}"`),
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
+    // Only the tile board stands monsters up, so only there is there a choice to make.
+    monsterSprites === null ? "" : button(monsterSprites ? "Monsters: sprites" : "Monsters: tokens","eye","monster-style",`aria-pressed="${monsterSprites}" title="How monsters look on your screen"`),
+    shared ? button(turnAlerts ? "Turn alerts on" : "Turn alerts off","flag","turn-alerts",`aria-pressed="${turnAlerts}" title="Get a silent notification when it is your turn and this tab is in the background"`) : "",
   ].filter(Boolean).join("");
   const chatLabel = eventLogPlacement === "chat" ? "Chat & log" : "Chat";
   return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen && (!compact || eventLogMode === "expanded") ? " game-social-open" : ""}" aria-label="Wayfarer game">
@@ -228,7 +235,7 @@ export function gameScreen({
     <div class="game-middle">
       <aside class="game-party" aria-label="Party">
         <h2>${multiParty ? "Parties" : "Party"}</h2>
-        <div class="game-roster">${portraits(party,selected,active,controllers,controller,players,movers,parties,new Set(levelReady))}</div><button type="button" class="game-party-add game-button" data-play="game-party" aria-label="Add characters to party">+ Add</button>
+        <div class="game-roster">${portraits(party,selected,active,controllers,controller,players,movers,parties,new Set(levelReady),travel)}</div><button type="button" class="game-party-add game-button" data-play="game-party" aria-label="Add characters to party">+ Add</button>
       </aside>
       <div class="game-stage">
         ${shared ? `<div class="game-voice-channel-slot"></div>` : ""}
@@ -283,6 +290,39 @@ export function gameScreen({
         <button type="button" class="game-button" data-play="actions-back" aria-label="Back to actions">${icon("plus",15)}<span>Actions</span></button>
         <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel action">${icon("close",15)}<span>Cancel</span></button>
       </div>
+    </div>` : ""}
+    ${truce || lootRolls.length || darkness || stuck || fixture ? `<div class="game-notices">
+    ${fixture ? `<div class="game-darkness game-fixture" role="status">
+      <p><strong>${escape(fixture.title)}</strong>
+        <small>${escape(fixture.text)}</small></p>
+      ${fixture.actions.map(action => `<button type="button" class="game-button game-darkness-light" data-play="fixture-use" data-id="${escape(action.id)}"${busy || action.disabled ? " disabled" : ""}><span>${escape(action.label)}</span></button>`).join("")}
+      <button type="button" class="game-button game-darkness-close" data-play="dismiss-fixture" data-id="${escape(fixture.seat)}" aria-label="Close">${icon("close",14)}</button>
+    </div>` : ""}
+    ${stuck ? `<div class="game-darkness game-stuck" role="status">
+      <p><strong>${escape(stuck.name)}'s ${escape(stuck.weapon)} is ${stuck.held ? "stuck to" : "still on"} ${escape(stuck.bearer)}'s shield</strong>
+        <small>${escape(stuck.hint)}</small></p>
+      ${stuck.actions.map(action => `<button type="button" class="game-button game-darkness-light" data-play="hotbar-select" data-id="${action.id}"${busy || action.disabled ? " disabled" : ""}>${icon("hand",16)}<span>${action.label}</span></button>`).join("")}
+    </div>` : ""}
+    ${darkness ? `<div class="game-darkness" role="status">
+      <p><strong>It's pitch dark for ${escape(darkness.name)}</strong>
+        <small>${escape(darkness.hint)}</small></p>
+      ${darkness.actions.map(action => `<button type="button" class="game-button game-darkness-light" data-play="manage-light" data-id="${action.id}"${busy || darkness.waiting ? " disabled" : ""}>${icon("flame",16)}<span>${action.label}</span></button>`).join("")}
+      <button type="button" class="game-button game-darkness-close" data-play="dismiss-darkness" data-id="${escape(darkness.seat)}" aria-label="Hide darkness notice">${icon("close",14)}</button>
+    </div>` : ""}
+    ${lootRolls.map(roll => `<div class="game-loot-roll" role="status">
+      <p><strong>${escape(roll.name)}</strong>
+        <small>${roll.mine ? "You want this" : "From " + escape(roll.source)} · wanted by ${escape(roll.claimants)}</small></p>
+      ${roll.canJoin ? `<button type="button" class="game-button" data-play="loot-join" data-id="${escape(roll.id)}"${busy ? " disabled" : ""}>${icon("check",16)}<span>Me too</span></button>` : ""}
+      <i class="game-loot-timer" aria-hidden="true" style="animation-duration:${roll.total}ms;animation-delay:-${roll.total - roll.left}ms"></i>
+    </div>`).join("")}
+    ${truce ? `<div class="game-truce" role="alertdialog" aria-label="Truce offered">
+      <span class="game-truce-flag" aria-hidden="true">🏳</span>
+      <p><strong>${escape(truce.offered)} ${truce.plural ? "offer" : "offers"} a truce</strong>
+        <small>${truce.answer ? "The fight ends if everyone agrees." : "Waiting on " + escape(truce.waiting)}</small></p>
+      ${truce.answer ? `<button type="button" class="game-button game-truce-accept" data-play="truce-accept"${busy ? " disabled" : ""}>${icon("check",16)}<span>Accept truce</span></button>
+        <button type="button" class="game-button" data-play="truce-decline"${busy ? " disabled" : ""}>${icon("sword",16)}<span>Keep fighting</span></button>`
+      : truce.withdraw ? `<button type="button" class="game-button" data-play="truce-decline"${busy ? " disabled" : ""}>${icon("close",16)}<span>Withdraw</span></button>` : ""}
+    </div>` : ""}
     </div>` : ""}
     <footer class="game-hud" aria-busy="${busy}">
       <div class="game-hud-top">

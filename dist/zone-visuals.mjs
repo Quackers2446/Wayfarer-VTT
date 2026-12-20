@@ -281,6 +281,11 @@ export function createZoneVisuals(getView) {
       if(aimEntry) hideEntry(aimEntry);
       return;
     }
+    if(view.grid.boardProjection) {
+      for(const entry of active.values()) hideEntry(entry);
+      if(aimEntry) hideEntry(aimEntry);
+      return;
+    }
     const rect=view.grid.getBoundingClientRect(), viewport=view.layer.getBoundingClientRect();
     const left=rect.left-viewport.left, top=rect.top-viewport.top;
     const scaleX=rect.width/view.map.width, scaleY=rect.height/view.map.height;
@@ -303,7 +308,7 @@ export function createZoneVisuals(getView) {
       if (!isSpectralSummon(actor) || actor.dismissed || !occupies(actor) || actor.sceneKey && actor.sceneKey!==view.map?.key ||
         actor.summonExpires!=null && actor.summonExpires<=(battle.elapsed ?? 0)) continue;
       const rule=customSpellRule(actor.summonSpell ?? 'spiritual weapon',battle.spellRules);
-      zones.push({id:'summon:'+actor.id,actor:actor.id,caster:actor.summoner,name:'Spiritual Weapon',rule});
+      zones.push({id:'summon:'+actor.id,actor:actor.id,caster:actor.summoner,name:rule?.name ?? 'Spiritual Weapon',rule});
     }
     const keep = new Set();
     for (const effect of zones) {

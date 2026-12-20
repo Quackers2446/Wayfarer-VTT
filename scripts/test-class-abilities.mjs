@@ -8,7 +8,7 @@ import {loadCharacterRules,enrichCharacter} from "../dist/character-rules.mjs";
 import {commitRoomState,roomBattle} from "../dist/room-state.mjs";
 import {partyActor} from "../dist/encounters.mjs";
 import {abilityFields,abilityReason,readAbilityOptions} from "../dist/class-abilities.mjs";
-import {classActions,classSkillCheck,migrateDruidResources,restParty,rollClassSkillCheck,syncClassResources,useClassAction} from "../dist/class-actions.mjs";
+import {classActions,classSkillCheck,migrateDruidResources,restParty,spendHitDie,rollClassSkillCheck,syncClassResources,useClassAction} from "../dist/class-actions.mjs";
 import {addCondition,advanceTime,applyDamage,armorClass,attackMode,castSpell,deathSave,checkCast,condition,endTurn,jumpReachFt,makeActor,moveToken,newBattle,rollStrike,savingThrow,sneakAttackStatus,startInitiative} from "../dist/combat.mjs";
 import {runEnemyTurns} from "../dist/enemy-turn.mjs";
 import {prerequisiteProblems} from "../dist/class-choice-rules.mjs";
@@ -443,10 +443,13 @@ assert.equal(enrichCharacter(sheet('Barbarian',5,{sheetEdits:{armor:'plate'}})).
   const battle=newBattle();battle.actors=[bard,ally];
   bard.hp=10;
   restParty(battle,false,{random:()=>.5});
-  // half max (30) + d8 (5)
-  assert.equal(bard.hp,10+30+5);
-  assert.equal(ally.hp,10+20+5);
-  assert.match(battle.log.join('\n'),/Song of Rest/);
+  // The rest heals nothing by itself; Song of Rest adds its die to the first hit die spent.
+  assert.equal(bard.hp,10);
+  assert.ok(ally.hitDiceReady.song>=6);
+  spendHitDie(battle,ally,8,()=>.5);
+  // d8 (5) + Song of Rest d8 (5)
+  assert.equal(ally.hp,20);
+  assert.equal(ally.hitDiceReady.song,undefined);
 }
 
 // ---- Hotbar: instant versus form abilities, reasons, and exploration use.

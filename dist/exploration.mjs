@@ -3,6 +3,9 @@ import {visionData,rememberDynamicVision} from './dynamic-fog.mjs';
 import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, startInitiative, withinCombatReach} from "./combat.mjs";
 import {cellCenter, regionAt} from "./encounters.mjs";
 import {mapWalls} from "./map-walls.mjs";
+import {sceneLighting} from "./adventure-lighting.mjs";
+import {activeHandLight} from "./carried-light.mjs";
+import {carriedLights} from "./weapon-effects.mjs";
 import {actorPartyId, isAttackablePc, isCombatFoe, sameParty} from "./parties.mjs";
 import { resolveEncounterSurprise } from "./surprise.mjs";
 import {parleyPassage} from "./adventure-parley-data.mjs";
@@ -44,9 +47,23 @@ export function inSight(battle, map, partyMember, target, maxDistance = 30) {
 export function partyVision(battle,map) {return visionData(battle,map).all;}
 export function rememberVision(battle,map,moves) {rememberDynamicVision(battle,map,moves);}
 
+// Carrying a flame in the dark: seen from twice as far.
+const LIT_RANGE = 60;
+export const givesOffLight = (battle,actor) => Boolean(activeHandLight(actor,battle) || carriedLights(actor).length ||
+  actor.spellLights?.some(light => light.expires > (battle.elapsed ?? 0)));
+
+/** In a delve's dark the monsters do not wait to be seen: their own eyes, or your torch, start the fight. */
+function spottedInDark(battle,map,hero,enemy) {
+  if (map.module !== "Delve" || sceneLighting(battle,map).ambient !== "dark" || condition(hero,"Invisible") || condition(hero,"Hidden") ||
+      !actorIsUp(hero) || !occupies(hero)) return false;
+  return inSight(battle,map,enemy,hero,enemy.sight ?? 30) ||
+    givesOffLight(battle,hero) && distanceFt(enemy,hero) <= LIT_RANGE && canSee(battle,enemy,hero,map);
+}
+
 export function noticesEnemy(battle,map,partyMember,enemy) {
   return hostile(enemy) && !parleyPassage(battle,map,actorPartyId(partyMember),enemy) &&
-    inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30);
+    (inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30) ||
+      spottedInDark(battle,map,partyMember,enemy));
 }
 
 export function enemyInSight(battle, map, actor) {

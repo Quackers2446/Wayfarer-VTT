@@ -1,10 +1,28 @@
-import {ruleKey} from "./rules-library.mjs";
+import {matchSpell,ruleKey,spellByKey} from "./rules-library.mjs";
 
 const storedSpell = Symbol("storedSpell");
 const spellGrant = Symbol("spellGrant");
 
 const isSpell = spell => typeof spell?.name === "string" && Boolean(spell.name.trim());
 const spellList = spells => Array.isArray(spells) ? spells : [];
+const playtestSpells={
+  'id insinuation':{source:'UAPSY',reference:'uapsy|id insinuation',timing:'action'},
+  'summon warrior spirit':{source:'UAWM',reference:'uawm|summon warrior spirit',timing:'action'},
+  'healing elixir':{source:'UASS',reference:'uass|healing elixir',timing:'minute',castSeconds:60},
+  'guiding hand':{source:'UASS',reference:'uass|guiding hand',timing:'minute',castSeconds:60},
+};
+
+export function workbookSpell(spell,edition) {
+  if (!spell.workbook && !/\shttps?:\/\/\S+$/i.test(spell.name)) return spell;
+  const [label,url]=spell.name.split(/\s+(?=https?:\/\/)/i);
+  const slug=spell.linkedSpell ?? url?.match(/^https?:\/\/dnd5e\.wikidot\.com\/spell:([a-z0-9-]+)$/i)?.[1].replaceAll('-',' ');
+  const found=(slug && matchSpell(slug)) || matchSpell(label);
+  const rule=found && (edition==='2024' ? spellByKey('xphb|'+ruleKey(found.name)) ?? found : found);
+  const {workbook,linkedSpell,recordedCharges,...rest}=spell;
+  const uses=recordedCharges>0 ? {maximum:recordedCharges,rest:'manual',resource:'workbook:'+ruleKey(rule?.name ?? label)} : null;
+  return {...rest,name:rule?.name ?? label,level:rule?.level ?? spell.level,importedWorkbook:true,
+    ...(rule ? {source:rule.source} : playtestSpells[ruleKey(label)]),...(uses ? {castUsage:uses} : {})};
+}
 
 export function storedSpellRows(spells) {
   // Older spell edits could leave empty slots in the saved list. Keep each valid row's original position.
