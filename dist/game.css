@@ -6270,5 +6270,6 @@ body:has(.shop-flyout) .story-toast-hud { visibility: hidden; }
 .game-darkness .game-darkness-light:disabled {
   opacity: 0.55;
 }
+body:has(.game-fixture) .story-toast-hud { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 188px); }
 .game-fixture { width: min(560px, calc(100vw - 24px)); }
 .game-fixture p { flex: 1 1 100%; text-align: center; }

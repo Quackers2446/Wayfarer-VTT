@@ -152,7 +152,7 @@ import { cleanPixelArt } from "./pixel-art-schema.mjs";
 import { drawnTokenArtwork } from "./pixel-art-token.mjs";
 import { arriving, doorMarkup, dropArrival, openArrival, showArrival } from "./arrival.mjs";
 import { delveCheck, delveDeparture, delvePlan, isDelve, seedDelve } from "./delve.mjs";
-import { breakableAt, fixtureCard, gather, smash, useFixture } from "./delve-objects.mjs";
+import { BREAKABLE, breakableAt, fixtureCard, gather, smash, useFixture } from "./delve-objects.mjs";
 import { delveLootBlock, delveReceipt, delveResult, delveWon, finishDelve, saveDelveResult } from "./delve-result.mjs";
 import { chestChances } from "./delve-loot.mjs";
 import { driftwoodMap, hubName, isDriftwood } from "./driftwood-tavern.mjs";
@@ -6295,7 +6295,13 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
       }
       // Whoever walks up to loose loot on a delve picks it up.
       if (!cosmetic && context?.game && isDelve(map) && !battle.round) {
-        for (const actor of battle.actors) if ((ownsForTravel(actor) || actor === selectedActor() && canControl(actor)) && gather(battle, map, actor)) status = battle.log.at(-1);
+        for (const actor of battle.actors) {
+          const before = battle.log.at(-1);
+          if ((ownsForTravel(actor) || actor === selectedActor() && canControl(actor)) && gather(battle, map, actor)) {
+            status = battle.log.at(-1);
+            delveNotice(actor.name + " picks something up", before);
+          }
+        }
       }
       syncRewardSheets(battle);
       if (connection !== table) return;
@@ -7385,8 +7391,10 @@ document.addEventListener("click", async (event) => {
     return interact(() => {
       const actor = selectedActor();
       requireControl(actor);
+      const before = battle.log.at(-1);
       useFixture(battle, map, actor, id, choice);
       status = battle.log.at(-1);
+      delveNotice(actor.name, before);
     });
   }
   if (play === "monster-style") { setMonsterSprites(!monsterSprites()); redraw(); return; }
@@ -7980,7 +7988,9 @@ function refreshMovementPreview(request,sight) {
   const known=canUseMapSquare(x,y);
   request.known=known;
   const mode=Boolean(battle.round),verb=jumping?'Jump':'Move';
-  const route=canControl(actor) && known && (actor.x!==x || actor.y!==y)
+  // Beside a pot the click breaks it, so say that instead of offering a walk.
+  const smashable=!jumping && smashClick(x,y) ? BREAKABLE[breakableAt(battle,map,x,y).kind].name.toLowerCase() : '';
+  const route=!smashable && canControl(actor) && known && (actor.x!==x || actor.y!==y)
     ? moveCache.read([battle,map,sight],JSON.stringify([actor.id,x,y,jumping]),()=>{
       const end=perfBegin('tacticalMove');
       try {
@@ -7989,15 +7999,15 @@ function refreshMovementPreview(request,sight) {
       } finally { end(); }
     }) : null;
   tacticalMove=route;
-  const talk=route || jumping ? null : talkableAt(x,y);
-  request.blocked=!route && !talk;
-  request.label=route ? route.cost+' ft' : talk ? 'Talk' : '';
+  const talk=route || jumping || smashable ? null : talkableAt(x,y);
+  request.blocked=!route && !talk && !smashable;
+  request.label=route ? route.cost+' ft' : talk ? 'Talk' : smashable ? 'Break' : '';
   request.warning=route?.oaThreats.length ? 'Opportunity attack' : '';
   pathPreview=route?.path.length ? [actor,...route.path.map(cell=>({...cell,creatureSize:request.creatureSize}))] : null;
   const threats=route?.oaThreats.map(({enemyId})=>battle.actors.find(enemy=>enemy.id===enemyId)?.name).filter(Boolean);
   previewMessage=route ? verb+' '+actor.name+' · '+route.cost+' ft'+(mode && route.remaining!=null ? ' · '+route.remaining+' ft movement left' : '')+
     (route.difficult.length ? ' · Difficult terrain' : '')+(threats.length ? ' · Opportunity attack: '+threats.join(', ') : '') :
-    talk ? 'Talk to '+talk.name :
+    talk ? 'Talk to '+talk.name : smashable ? 'Break the '+smashable :
     !known ? 'Choose a seen square for '+actor.name+'.' : actor.x===x && actor.y===y ? 'Choose a destination for '+actor.name+'.' :
     "Can't "+verb.toLowerCase()+" "+actor.name+" here · "+(jumping?jumpReason(battle,actor)||'out of range, behind a wall, or occupied':mode?'blocked or beyond remaining movement':'blocked or unreachable');
   updateMovementPreviewMessage();
@@ -8618,6 +8628,12 @@ function stuckCard() {
       ? "You can't move while you hold on. Letting go is free."
       : "Pulling it free takes your action.",
     actions: [pull, held.grappler && {id: 'common:let-go', label: 'Let go', disabled: waiting}].filter(Boolean)};
+}
+
+/** Say on screen what a delve's furniture or floor just did, not only in the log. */
+function delveNotice(name, before) {
+  const lines = battle.log.slice(battle.log.lastIndexOf(before) + 1);
+  if (lines.length) storyToasts.show({ key: "delve:" + crypto.randomUUID(), label: "Delve", name, entries: lines }, { duration: 7000 });
 }
 
 /** What the selected character can do with the shrine, spring, peddler or levers beside them. */

@@ -63,7 +63,25 @@ and side branches that are worth the risk.
 | Boss | Its own arena and gimmick, then the boss chest | 1 |
 
 Hazard, puzzle and merchant rooms **take the place of a side fight** when they exist; they
-don't make the floor longer. That is 5 or 6 fights a floor today, 4 of them on the main road.
+don't make the floor longer.
+
+**Built (generator version 3):** every floor has 9 or 10 rooms, with a chest room, a shrine
+and two of peddler, lever vault and spring (half of floors keep an extra side fight).
+
+| Room | What it does |
+|---|---|
+| Shrine | Once per character: mend (2d8 + level) or ward (temporary HP) |
+| Spring | Once per character: a d6 drink, mostly good, sometimes foul |
+| Peddler | Sells potions, torches and rations; buys monster parts at 3/4 price |
+| Lever vault | Pull three levers in the order the rhyme gives, or take darts. Opens a locked chest of iron grade or better |
+
+**Things to break.** Pots, crates, barrels, egg sacs, crystal clusters and the like smash with
+one click (a weapon and one attack in a fight) and may spill coins or items. Powder kegs and
+gas pods burst on everyone beside them and set off their neighbours.
+
+**Monster parts.** Creatures carry what can be cut from them (spider eyes, old bones, a
+grell's beak). Walking next to loose loot out of a fight picks it up. Mme Roseanne buys parts
+at full price, and so does the Guild shop.
 
 **A room is resolved, not only cleared.** Kill its monsters, talk them down or slip past them,
 and it counts: the way forward opens and there is a reward. Proposed (your call):
@@ -254,7 +272,8 @@ room('chapel', 'fight', 'medium', 'Braziers burn around stone coffins.', [
 ```
 
 Every room uses the same marks: `#` wall, `.` floor, `D` door, `c` cover, `f` fire,
-`p` pillar, `h` hazard, `C` chest, `S` shrine, `~` chasm, `w` web, and `s`, `m`, `b` for a
+`p` pillar, `h` hazard, `C` chest, `S` shrine, `T` peddler, `L` lever, `W` spring, `~` chasm,
+`w` web, and `s`, `m`, `b` for a
 strong monster, a minion and the boss.
 
 - **Doors are sockets.** `D` marks where a door *may* go, on one edge of the room, facing
@@ -309,7 +328,7 @@ fortitude, magic resistance, monster spellcasting.
 - Cover is shown, not applied: the game says "Half cover available" and the attacker ticks
   it. Monsters weigh cover when they move but their attacks don't add it for you.
 - Squeezing through narrow gaps. Floors are built so nobody needs to.
-- Hazard, puzzle and merchant rooms. Shrines are scenery until they can bless or rest you.
+- Hazard rooms. Shrines bless but don't offer a rest yet.
 - Monster abilities: paralysis and grabbing on a hit (ghoul, roper, mimic), spores and
   death bursts.
 - Theme mechanics: light that draws monsters, rising blight, moving lava, hiding under

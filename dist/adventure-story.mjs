@@ -160,7 +160,7 @@ export function createStoryToasts(onLayout = () => {}) {
     const card = document.createElement("article");
     card.className = "story-toast-card";
     card.dataset.story = entry.key;
-    card.innerHTML = `<header><span class="story-toast-label">Story</span><strong>${escape(entry.name || "Discovered area")}</strong>
+    card.innerHTML = `<header><span class="story-toast-label">${escape(entry.label || "Story")}</span><strong>${escape(entry.name || "Discovered area")}</strong>
       <button type="button" class="story-toast-dismiss" aria-label="Dismiss story">×</button></header>
       ${text ? `<p>${escape(text)}</p>` : ""}`;
     card.querySelector(".story-toast-dismiss")?.addEventListener("click", () => dismiss(card));
