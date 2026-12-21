@@ -22,6 +22,10 @@ const MIME_TYPES = {
   jpeg: 'image/jpeg',
   png: 'image/png',
   woff2: 'font/woff2',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  webm: 'video/webm',
+  webp: 'image/webp',
   txt: 'text/plain',
 };
 

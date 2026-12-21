@@ -3,14 +3,15 @@ import {visionData,rememberDynamicVision} from './dynamic-fog.mjs';
 import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, startInitiative, withinCombatReach} from "./combat.mjs";
 import {cellCenter, regionAt} from "./encounters.mjs";
 import {mapWalls} from "./map-walls.mjs";
-import {sceneLighting} from "./adventure-lighting.mjs";
+import {sceneLighting,sightPerceptionPenalty} from "./adventure-lighting.mjs";
 import {activeHandLight} from "./carried-light.mjs";
 import {carriedLights} from "./weapon-effects.mjs";
 import {actorPartyId, isAttackablePc, isCombatFoe, sameParty} from "./parties.mjs";
-import { resolveEncounterSurprise } from "./surprise.mjs";
+import { passivePerception, resolveEncounterSurprise } from "./surprise.mjs";
 import { slumbers } from "./sleepers.mjs";
 import { caughtAt } from "./delve-scenes.mjs";
 import {parleyPassage} from "./adventure-parley-data.mjs";
+import {outsideCampFoe,shelterBlocksPath} from './camp-shelter.mjs';
 
 const roomGrids = new WeakMap();
 const roomNeighbors = [[-1,0],[1,0],[0,-1],[0,1]];
@@ -54,18 +55,24 @@ const LIT_RANGE = 60;
 export const givesOffLight = (battle,actor) => Boolean(activeHandLight(actor,battle) || carriedLights(actor).length ||
   actor.spellLights?.some(light => light.expires > (battle.elapsed ?? 0)));
 
-/** In a delve's dark the monsters do not wait to be seen: their own eyes, or your torch, start the fight. */
-function spottedInDark(battle,map,hero,enemy) {
-  if (map.module !== "Delve" || sceneLighting(battle,map).ambient !== "dark" || condition(hero,"Invisible") || condition(hero,"Hidden") ||
-      !actorIsUp(hero) || !occupies(hero)) return false;
-  return inSight(battle,map,enemy,hero,enemy.sight ?? 30) ||
-    givesOffLight(battle,hero) && distanceFt(enemy,hero) <= LIT_RANGE && canSee(battle,enemy,hero,map);
+/** Delve monsters can spot an explorer even when the explorer cannot see them. */
+export function enemySpotsExplorer(battle,map,hero,enemy) {
+  if (!hostile(enemy) || slumbers(enemy) || enemy.vision?.enabled===false || !actorIsUp(hero) || !occupies(hero) ||
+      parleyPassage(battle,map,actorPartyId(hero),enemy) || outsideCampFoe(battle,map,hero,enemy) ||
+      shelterBlocksPath(battle,map,hero,enemy)) return false;
+  const hidden=condition(hero,'Hidden');
+  if (hidden && hidden.stealth >= passivePerception(enemy)-sightPerceptionPenalty(battle,map,enemy,hero)) return false;
+  const exposed=hidden ? {...hero,conditions:hero.conditions.filter(effect=>effect!==hidden)} : hero;
+  return inSight(battle,map,enemy,exposed,enemy.vision?.range ?? enemy.sight ?? 30) ||
+    map.module === 'Delve' && sceneLighting(battle,map).ambient === "dark" && givesOffLight(battle,hero) &&
+      distanceFt(enemy,hero) <= LIT_RANGE && canSee(battle,enemy,exposed,map);
 }
 
 export function noticesEnemy(battle,map,partyMember,enemy) {
   return hostile(enemy) && !slumbers(enemy) && !parleyPassage(battle,map,actorPartyId(partyMember),enemy) &&
-    (inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30) ||
-      spottedInDark(battle,map,partyMember,enemy));
+    !outsideCampFoe(battle,map,partyMember,enemy) && !shelterBlocksPath(battle,map,partyMember,enemy) &&
+    (!condition(partyMember,'Hidden') && inSight(battle,map,partyMember,enemy,condition(partyMember,"Invisible") ? 5 : enemy.sight ?? 30) ||
+      (map.module === 'Delve' || condition(partyMember,'Hidden')) && enemySpotsExplorer(battle,map,partyMember,enemy));
 }
 
 export function enemyInSight(battle, map, actor) {
@@ -74,7 +81,7 @@ export function enemyInSight(battle, map, actor) {
 
 export function engageEnemy(battle, map, actor, enemy, noticed = false, random = Math.random, options = {}) {
   if (!actorIsUp(actor) || !occupies(actor) || !enemy || !isCombatFoe(actor, enemy) || !actorIsUp(enemy) || !occupies(enemy)) return false;
-  if (battle.round) return false;
+  if (battle.round || outsideCampFoe(battle,map,actor,enemy) || shelterBlocksPath(battle,map,actor,enemy)) return false;
   const pvp = isAttackablePc(actor, enemy);
   const participants = new Set();
   if (pvp) {

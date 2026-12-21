@@ -249,4 +249,7 @@ for at, weight in ((.69, .9), (.835, 1.5), (.89, 1.2), (.945, 1.1)):
 layers.append((mix(.25, (tone(.25, 130, .001, .05, .25), .8), (snap(casino, 1500, .004), .6)), .7, SPIN * .96))
 write("wheel", mix(total, *layers), .6)
 
-(OUTPUT / "credits.json").write_text(json.dumps({"clips": credits}, indent=2) + "\n")
+credits_path = OUTPUT / "credits.json"
+existing = json.loads(credits_path.read_text()).get("clips", []) if credits_path.exists() else []
+external = [clip for clip in existing if clip.get("source") != "scripts/build-audio.py"]
+credits_path.write_text(json.dumps({"clips": [*credits, *external]}, indent=2) + "\n")

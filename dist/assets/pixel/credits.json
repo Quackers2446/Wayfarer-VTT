@@ -1,5 +1,5 @@
 {
-  "notice": "Pixel art for the isometric board. Creative Commons Zero: free to use, no attribution required.",
+  "notice": "Pixel art for the isometric board. Artist credits and licenses are listed by pack.",
   "pack": "16x16 DungeonTileset II v1.7",
   "author": "0x72",
   "license": "CC0-1.0",
@@ -30,6 +30,97 @@
       "author": "LuizMelo",
       "license": "CC0-1.0",
       "source": "https://luizmelo.itch.io/monsters-creatures-fantasy-2"
+    },
+    {
+      "file": "assets/pixel/delvemonsters.png",
+      "sha256": "9c29296bfcdee0281b71fc1816595b53de108d2720cb236423590efe5eb3bdd4",
+      "pack": "Wayfarer delve monster atlas",
+      "author": "Contributing artists listed below",
+      "license": "CC0-1.0 and CC-BY-4.0 (by source)",
+      "source": "Compiled from the following packs",
+      "sources": [
+        {
+          "pack": "Skull Enemy",
+          "author": "ChrisPpop",
+          "source": "https://chrisppop.itch.io/skeleton-head",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "creatures": ["Flameskull"],
+          "changes": "Sampled, cropped and resized idle and movement frames, then layered them over the Voxel Mire ember wisp."
+        },
+        {
+          "pack": "Animated insect enemy assets",
+          "author": "Ponk",
+          "source": "https://ponkpixels.itch.io/insect-enemies",
+          "license": "CC-BY-4.0",
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "creatures": ["Rust Monster", "Carrion Crawler", "Hook Horror"],
+          "changes": "Selected directions and extracted the beetle, maggot and mantis frames into the Wayfarer atlas."
+        },
+        {
+          "pack": "Free Monster Pack",
+          "author": "Frakassets",
+          "source": "https://frakassets.itch.io/free-monster-pack",
+          "license": "CC-BY-4.0",
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "creatures": ["Stirge", "Grell", "Magma Mephit"],
+          "changes": "Sampled front-facing idle frames from the lit, outlined top-down bat, eye and wisp sheets and repacked them."
+        },
+        {
+          "pack": "Voxel Mire Pack",
+          "author": "Cole Foster",
+          "source": "https://colefoster.itch.io/voxel-mire-pack",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "creatures": ["Flameskull", "Violet Fungus", "Kuo-toa", "Kuo-toa Whip", "Chuul"],
+          "changes": "Sampled and cropped south-facing ember wisp, glowcap, frogfolk, dartfrog and crawdad frames, then scaled them to fit the atlas."
+        },
+        {
+          "pack": "Voxel Dungeon Pack",
+          "author": "Cole Foster",
+          "source": "https://colefoster.itch.io/voxel-dungeon-pack",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "creatures": ["Galeb Duhr"],
+          "changes": "Sampled, cropped and scaled the south-facing golem frames."
+        },
+        {
+          "pack": "Voxel Dungeon Bosses",
+          "author": "Cole Foster",
+          "source": "https://colefoster.itch.io/voxel-dungeon-bosses",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "creatures": ["Minotaur Skeleton"],
+          "changes": "Sampled, cropped and scaled the south-facing minotaur frames."
+        },
+        {
+          "pack": "Dungeon Crawl 32x32 tiles",
+          "author": "Dungeon Crawl Stone Soup artists",
+          "source": "https://github.com/crawl/tiles/tree/a6ea1655db5c044829d9eea19a232fa6fcac87b0/releases/Nov-2015",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "creatures": ["Darkmantle", "Umber Hulk", "Cultist", "Steam Mephit", "Smoke Mephit", "Spined Devil", "Bearded Devil", "Barbed Devil", "Efreeti"],
+          "changes": "Repacked selected single-frame tiles."
+        },
+        {
+          "pack": "Simples Pimples Lizardman",
+          "author": "FiveBrosStopMosYT",
+          "source": "https://opengameart.org/content/simples-pimples-lizardman",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "creatures": ["Troglodyte"],
+          "changes": "Selected and scaled frames from the unclothed Arne16 sprite sheet."
+        },
+        {
+          "pack": "Monsters Creatures Fantasy 2",
+          "author": "LuizMelo",
+          "source": "https://luizmelo.itch.io/monsters-creatures-fantasy-2",
+          "license": "CC0-1.0",
+          "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+          "creatures": ["Swarm of Rats"],
+          "changes": "Grouped three rats with offset idle and movement frames."
+        }
+      ]
     },
     {
       "file": "assets/pixel/heroes.png",

@@ -362,6 +362,10 @@ export function doorAdjacentCells(door) {
   });
 }
 
+export function doorSideAt(door,{x,y}) {
+  return Math.sign((door.x2-door.x1)*(y+.5-door.y1)-(door.y2-door.y1)*(x+.5-door.x1));
+}
+
 /** True when fog is off, or at least one cell touching the door is currently visible. */
 export function doorInVision(door, sight, fogOn = true) {
   if (!door) return false;

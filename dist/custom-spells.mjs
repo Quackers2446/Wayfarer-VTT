@@ -28,6 +28,7 @@ import {forcedMove} from './forced-movement.mjs';
 import {spawnSummons,summonedBy,summonForms,summonFits,familiarComponents,consumeFamiliarComponents} from './summons.mjs';
 import {ruleKey} from './spell-rule-schema.mjs';
 import {finishResurrection,specialSpells} from './greater-spells.mjs';
+import {expireShelters,hutDuration,makeShelter,shelterBlocksPath,tinyHutRitual} from './camp-shelter.mjs';
 import {consumeDiamonds,curableConditions,diamondPayment,resurrectionTarget,reviveInPlace,restoreCondition} from './spell-recovery.mjs';
 import {noteLeap} from './vernalbloom-combat.mjs';
 export {lineSquares};
@@ -480,8 +481,12 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  }
  const baseRule=customSpellRule(spell.reference ?? spell.key,battle.spellRules);if(!baseRule)throw Error('This spell has no enabled rules in this room.');
  if(baseRule.level!==spell.level||baseRule.edition!==spell.edition)throw Error('The automation must match this spell’s source level and edition.');
- const reaction=options.reaction,usage=spell.castUsage&&slot===0?spell.castUsage:undefined,
+ const hut=baseRule.effects.some(block=>block.special==='tiny-hut');
+ const ritual=options.ritual && hut && slot===0 && !spell.castUsage && tinyHutRitual(caster)?.edition===spell.edition;
+ if(options.ritual&&!ritual)throw Error('This character cannot cast Tiny Hut as a ritual.');
+ const reaction=options.reaction,usage=ritual?{ritual:true,rank:3}:spell.castUsage&&slot===0?spell.castUsage:undefined,
   effectiveSlot=usage ? usage.rank ?? baseRule.level : slot,map=options.map;
+ const spellPath={spellRank:effectiveSlot};
  if (baseRule.reactionTrigger==='falling' && reaction?.trigger!=='falling') throw Error('Arm this spell to cast it when a creature falls.');
  if (baseRule.reference===silveryBarbsRef && !reaction?.silveryBarbs) throw Error('Arm Silvery Barbs to use it when a foe succeeds on a roll.');
  const rule=prepareMetamagic(caster,spell,formRule(baseRule,options.form),effectiveSlot,battle,options.metamagic,options);
@@ -531,15 +536,15 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  if(points){
   if(points.length>rule.points.count)throw Error('Choose at most '+rule.points.count+' points for '+rule.name+'.');
   for(const point of points)if(!Number.isInteger(point.x)||!Number.isInteger(point.y)||point.x<0||point.y<0||point.x>=map?.cols||point.y>=map?.rows||
-   distanceFt(caster,point)>rule.range||!lineClear(battle,caster,point,map))throw Error('Choose points in range with a clear path.');
+   distanceFt(caster,point)>rule.range||!lineClear(battle,caster,point,map,spellPath))throw Error('Choose points in range with a clear path.');
   if(!pointsConnected(rule,points))throw Error('Each square of '+rule.name+' must share a side with another.');
   options={...options,points};
  }
  if(aimed&&rule.shape!=='aura'){
   if(!square||!Number.isInteger(square.x)||!Number.isInteger(square.y)||square.x<0||square.y<0||square.x>=map?.cols||square.y>=map?.rows)throw Error('Choose a point on the map.');
   if(directional(rule)){if(!distanceFt(caster,square))throw Error('Choose the direction of the effect.');}
-  else if(distanceFt(caster,square)>rule.range||!lineClear(battle,caster,square,map)||rule.sight&&!canSee(battle,caster,square,map))throw Error('Choose a point in range with a clear path.');
-  if(rule.shape==='wall'&&(!options.end||!Number.isInteger(options.end.x)||!Number.isInteger(options.end.y)||options.end.x<0||options.end.y<0||options.end.x>=map.cols||options.end.y>=map.rows||distanceFt(square,options.end)>sized.length-5||!lineClear(battle,square,options.end,map)))throw Error('Choose a clear wall endpoint within its length.');
+  else if(distanceFt(caster,square)>rule.range||!lineClear(battle,caster,square,map,spellPath)||rule.sight&&!canSee(battle,caster,square,map))throw Error('Choose a point in range with a clear path.');
+  if(rule.shape==='wall'&&(!options.end||!Number.isInteger(options.end.x)||!Number.isInteger(options.end.y)||options.end.x<0||options.end.y<0||options.end.x>=map.cols||options.end.y>=map.rows||distanceFt(square,options.end)>sized.length-5||!lineClear(battle,square,options.end,map,spellPath)))throw Error('Choose a clear wall endpoint within its length.');
   if(rule.shape==='movable'&&!canStand(battle,{id:'spell-sphere'},square.x,square.y,map))throw Error('Place the sphere in an unoccupied square.');
  }else if(rule.shape==='creature'){
   if(!chosenTargets.length)throw Error('Choose a creature in range with a clear path.');
@@ -550,7 +555,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
    const chained=spec?.chain && chosen!==target;
    const origin=chained?target:options.delivery??caster;
    const range=chained?spec.chain:rule.range;
-   if(!battle.actors.includes(chosen)||(map?.key && (chosen.sceneKey ?? map.key)!==map.key)||chosen.dead&&!revival||chosen.x==null||distanceFt(origin,chosen)>range||!lineClear(battle,origin,chosen,map)||!chained&&rule.sight&&!canSee(battle,origin,chosen,map)&&!reaction)throw Error('Choose a creature in range with a clear path and required sight.');
+   if(!battle.actors.includes(chosen)||(map?.key && (chosen.sceneKey ?? map.key)!==map.key)||chosen.dead&&!revival||chosen.x==null||distanceFt(origin,chosen)>range||!lineClear(battle,origin,chosen,map,spellPath)||!chained&&rule.sight&&!canSee(battle,origin,chosen,map)&&!reaction)throw Error('Choose a creature in range with a clear path and required sight.');
    if(chosen!==caster&&modsOf(chosen).banished)throw Error(chosen.name+' is on another plane.');
    const problem=targetProblem(caster,chosen,spec);if(problem)throw Error(chosen.name+' '+problem+'.');
    if(rule.effects.some(hostileBlock)&&charmedBy(caster,chosen))throw Error('This character is charmed by a target.');
@@ -594,6 +599,22 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  if((rule.attack||rule.effects.some(block=>block.summon?.attacks?.some(attack=>attack.bonus==='spell')))&&!Number.isFinite(caster.spellAttack))throw Error('Set this character’s spell attack bonus first.');
  if(rule.weaponAttack){const weapon=options.weapon;if(!weapon||weapon.normalRange||!Number.isFinite(weapon.bonus))throw Error('Choose a melee weapon for '+rule.name+'.');}
  if(rule.castSeconds&&battle.round)throw Error(rule.name+' takes too long to cast during combat.');
+ if(hut){
+  if(!map?.key)throw Error('Choose a place on the map to cast Tiny Hut.');
+  const cells=[...shapeCells({shape:'circle',radius:10},caster,caster,map)].filter(key=>{
+   const [x,y]=key.split(':').map(Number);
+   return mapFloor(map,x,y,battle) && lineClear(battle,caster,{x,y},map,{ignoreShelter:true});
+  });
+  const shelter=makeShelter(battle,caster,map,rule,cells);
+  spendCast(battle,caster,rule.level,slot,rule.timing,usage,options.slotPool);
+  advanceTime(battle,rule.castSeconds+(ritual?600:0));
+  breakInvisibility(battle,caster);
+  shelter.createdElapsed=battle.elapsed;
+  shelter.expires=battle.elapsed+hutDuration;
+  battle.spellZones=[...(battle.spellZones??[]).filter(zone=>!zone.shelter || zone.caster!==caster.id),shelter];
+  log(battle,caster.name+' casts '+rule.name+(ritual?' as a ritual.':'.')+' The hut shelters the creatures inside when it appears.');
+  return;
+ }
  if(!transferring&&!reaction&&!rule.subtleWithoutMaterial&&tryCounterspell(battle,caster,rule,effectiveSlot,map,random)){
   spendCast(battle,caster,rule.level,slot,rule.timing,usage,options.slotPool);
   spendMetamagic(battle,caster,options.metamagic,log,effectiveSlot);
@@ -647,7 +668,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
    const cells=aimed?shapeCells(sized,caster,square,map,{...options,area:block.area}):null;
    // Cones, lines and auras start at the caster; the caster is not in their own area.
    // An area spreads from its origin; with several points, any burst that reaches the creature counts (once).
-   const reaches=actor=>(points ?? [originatesAtCaster(rule)?caster:square]).some(origin=>lineClear(battle,origin,actor,map)&&
+   const reaches=actor=>(points ?? [originatesAtCaster(rule)?caster:square]).some(origin=>lineClear(battle,origin,actor,map,spellPath)&&
     (!points||touches(actor,shapeCells(sized,caster,origin,map,{area:block.area}))));
    const affected=aimed?battle.actors.filter(actor=>occupies(actor)&&(actor.sceneKey ?? map?.key)===map?.key&&touches(actor,cells)&&reaches(actor)&&!(originatesAtCaster(rule)&&actor.id===caster.id)):rule.shape==='self'?[caster]:[];
    applyBlock(ctx,affected,stormBolt(ctx,block),{entryKey:'area'+(volleyIndex)});
@@ -865,7 +886,7 @@ export function syncZoneStatuses(battle,random=Math.random){
  }
  dropOrphanZoneStatuses(battle);
 }
-export function expireCustomZones(battle){const before=battle.spellZones?.length??0;battle.spellZones=(battle.spellZones??[]).filter(zone=>{if(!zone.custom)return true;upgradeZone(zone);if(!battle.round&&zone.endRound!=null&&(battle.elapsed??0)>=(zone.createdElapsed??0)+6)return false;if(zone.expires!=null&&zone.expires<=(battle.elapsed??0))return false;if(zone.endRound!=null && (battle.round>zone.endRound || battle.actors.find(actor=>actor.id===zone.caster)?.dead && battle.round===zone.endRound && battle.turn>battle.order.indexOf(zone.caster)))return false;return true;});if(before!==battle.spellZones.length)dropOrphanZoneStatuses(battle);}
+export function expireCustomZones(battle){const before=battle.spellZones?.length??0;expireShelters(battle);battle.spellZones=(battle.spellZones??[]).filter(zone=>{if(!zone.custom)return true;upgradeZone(zone);if(!battle.round&&zone.endRound!=null&&(battle.elapsed??0)>=(zone.createdElapsed??0)+6)return false;if(zone.expires!=null&&zone.expires<=(battle.elapsed??0))return false;if(zone.endRound!=null && (battle.round>zone.endRound || battle.actors.find(actor=>actor.id===zone.caster)?.dead && battle.round===zone.endRound && battle.turn>battle.order.indexOf(zone.caster)))return false;return true;});if(before!==battle.spellZones.length)dropOrphanZoneStatuses(battle);}
 function zoneContext(battle,zone,caster,random){return {battle,caster,rule:zone.rule,slot:zone.slot,dc:zone.dc,level:zone.level??caster.level??1,ability:zone.ability??caster.spellAbility,random,saves:new Map(),options:{alchemicalSavant:zone.alchemicalSavant}};}
 function runZoneBlock(battle,zone,caster,actor,index,label,random,map){
  const block=zone.rule.effects[index];
@@ -883,6 +904,7 @@ function zoneTriggers(battle,actor,phase,from,random,{onlyZone}){
   const caster=zone.environment ? {id:null,name:zone.name,...zone.square,side:'neutral'} :
    battle.actors.find(actor=>actor.id===zone.caster);
   if(!caster || zone.environment && actor.sceneKey && actor.sceneKey!==zone.environment.sceneKey)continue;
+  if(!zone.environment && !zone.shelter && shelterBlocksPath(battle,adventureBoard(battle),zone.square??caster,actor,{spellRank:zone.slot}))continue;
   if(zone.environment?.partyId && actor.side==='party' && actorPartyId(actor)!==zone.environment.partyId)continue;
   for(const [i,block] of zone.rule.effects.entries()){
    const trigger=block.trigger??'cast',stepping=phase==='enter'&&trigger==='step';
@@ -902,6 +924,7 @@ function zoneTriggers(battle,actor,phase,from,random,{onlyZone}){
 // Auras follow their caster.  Creatures newly inside trigger the aura's `enter` blocks.
 export function refreshFollowZones(battle,mover,map,random=Math.random){
  if(!map)return;
+ expireShelters(battle);
  for(const zone of battle.spellZones??[]){
   if(!zone.custom||!zone.follow||zone.caster!==mover.id||!occupies(mover))continue;
   upgradeZone(zone);

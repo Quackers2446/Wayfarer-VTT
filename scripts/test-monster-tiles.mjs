@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {ANIMATED_COLUMNS, ANIMATED_SHEET, COLUMNS, HOVERING, SHEET, TILE, monsterSprites, monsterTile, setMonsterSprites} from '../dist/pixel/monster-tiles.mjs';
+import {
+  ANIMATED_COLUMNS, ANIMATED_SHEET, COLUMNS, DELVE_SHEET, HOVERING, SHEET, TILE,
+  delveMonsterName, isMonsterAtlasSprite, monsterSprites, monsterTile, setMonsterSprites
+} from '../dist/pixel/monster-tiles.mjs';
 
 // The sheet holds exactly the sprites the list names, in cells of one size.
 const png = readFileSync(new URL('../dist/assets/pixel/crawl.png', import.meta.url));
@@ -9,6 +12,15 @@ assert.equal(png.readUInt32BE(20), Math.ceil(SHEET.length / COLUMNS) * TILE);
 const animated = readFileSync(new URL('../dist/assets/pixel/fantasymonsters.png', import.meta.url));
 assert.equal(animated.readUInt32BE(16), ANIMATED_COLUMNS * TILE);
 assert.equal(animated.readUInt32BE(20), ANIMATED_SHEET.length * 2 * TILE);
+const delve = readFileSync(new URL('../dist/assets/pixel/delvemonsters.png', import.meta.url));
+assert.equal(delve.readUInt32BE(16), ANIMATED_COLUMNS * TILE);
+assert.equal(delve.readUInt32BE(20), DELVE_SHEET.length * 2 * TILE);
+assert.equal(new Set(DELVE_SHEET.map(([name])=>delveMonsterName(name))).size, DELVE_SHEET.length);
+for (const [statName] of DELVE_SHEET) {
+  const base = delveMonsterName(statName);
+  assert.equal(monsterTile({name:'Renamed creature', statName, side:'hostile'}), base);
+  assert.ok(isMonsterAtlasSprite(base));
+}
 const stockTiles = readFileSync(new URL('../dist/assets/pixel/tiles.txt', import.meta.url), 'utf8');
 for (const [name, sprite] of [['Goblin','goblin'],['Skeleton','skelet'],['Orc','orc_warrior'],['Ogre','ogre']]) {
   assert.equal(monsterTile({name,side:'hostile'}),sprite);
@@ -36,7 +48,8 @@ assert.equal((await import('../dist/pixel/monster-tiles.mjs?no-storage')).monste
 const drow = {name: 'Drow', statName: 'Drow', side: 'hostile'};
 assert.equal(monsterTile(drow), 'crawl_deep_elf_fighter');
 assert.equal(monsterTile({...drow, name: 'Scout'}), 'crawl_deep_elf_fighter', 'the stat block decides');
-assert.equal(monsterTile({name: 'Kuo-toa', side: 'hostile'}), null, 'no honest sprite, so the token stays');
+assert.equal(monsterTile({name: 'Kuo-toa', side: 'hostile'}), 'delve_kuo_toa');
+assert.equal(monsterTile({name: 'Kuo-toa Whip', side: 'hostile'}), 'delve_kuo_toa_whip');
 // A chosen look is never redrawn.
 for (const custom of [{tokenImage: 'abc'}, {pixelArt: {}}, {pixelSprite: 'custom'}, {pixelSprite: 'portrait'}, {hubId: 'barkeep'}]) {
   assert.equal(monsterTile({...drow, ...custom}), null, JSON.stringify(custom));
@@ -53,4 +66,6 @@ for (const [statName,sprite] of [
   assert.equal(monsterTile({name:'Renamed creature',statName,side:'hostile'}),sprite);
 }
 assert.ok(HOVERING.has('fantasy_bat'));
+assert.ok(HOVERING.has('delve_flameskull'));
+assert.ok(HOVERING.has('delve_grell'));
 assert.equal(monsterTile({name:'Gelatinous Cube',side:'hostile'}),null,'The ooze art has its own silhouette');

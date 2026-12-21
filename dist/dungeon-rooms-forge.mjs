@@ -198,14 +198,18 @@ export const forgeRooms=[
  * `size` marks the ones that fill four squares, and `lordOnly` ones are never met as rank and file.
  */
 export const forgeMonsters=[
-  {name:'Kobold',cr:.125,ranged:true},{name:'Winged Kobold',cr:.25,boss:'The Dragon’s Herald',ranged:true},{name:'Flying Sword',cr:.25},
-  {name:'Magma Mephit',cr:.5},{name:'Magmin',cr:.5},
-  {name:'Duergar',cr:1,boss:'The Forge-Thane'},{name:'Fire Snake',cr:1,boss:'The Coil Below'},{name:'Animated Armor',cr:1},
-  {name:'Azer',cr:2,boss:'The Last Smith'},{name:'Gargoyle',cr:2},
-  {name:'Hell Hound',cr:3,boss:'Cinder'},
+  {name:'Kobold',cr:.125,ranged:true},{name:'Cultist',cr:.125},{name:'Winged Kobold',cr:.25,boss:'The Dragon’s Herald',ranged:true},
+  {name:'Flying Sword',cr:.25},{name:'Steam Mephit',cr:.25},{name:'Smoke Mephit',cr:.25},{name:'Magma Mephit',cr:.5},{name:'Magmin',cr:.5},
+  {name:'Duergar',cr:1,boss:'The Forge-Thane',ranged:true},{name:'Fire Snake',cr:1,boss:'The Coil Below'},{name:'Animated Armor',cr:1},{name:'Imp',cr:1},
+  {name:'Azer',cr:2,boss:'The Last Smith'},{name:'Gargoyle',cr:2},{name:'Spined Devil',cr:2,boss:'The Cinder Courier',ranged:true},
+  {name:'Hell Hound',cr:3,boss:'Cinder'},{name:'Bearded Devil',cr:3,boss:'The Furnace Bailiff'},
   {name:'Helmed Horror',cr:4,boss:'The Empty Helm'},
-  {name:'Salamander',cr:5,size:'L',boss:'The Slag Lord'},
+  {name:'Salamander',cr:5,size:'L',boss:'The Slag Lord'},{name:'Fire Elemental',cr:5,size:'L',boss:'The Runaway Furnace'},
+  {name:'Barbed Devil',cr:5,boss:'The Iron Collector',ranged:true},{name:'Galeb Duhr',cr:6,boss:'The Slag Sentinel'},
+  {name:'Wyvern',cr:6,size:'L',boss:'The Furnace Drake'},
+  {name:'Chain Devil',cr:8,boss:'The Chainmaster',lordOnly:true},
   {name:'Young Red Dragon',cr:10,size:'L',boss:'Old Smoulder',lordOnly:true},
+  {name:'Efreeti',cr:11,size:'L',boss:'The Lord of the Crucible',lordOnly:true},
 ];
 /** What sleeps on the hoard: the first whose floor is at most `upTo` levels deep. */
 export const forgeSleepers=[
@@ -225,9 +229,11 @@ export const forge={id:'forge',name:'Dragon’s Forge',rooms:forgeRooms,monsters
   landmark:{kind:'chimney',line:'Far off, a great chimney still breathes red. The master of this forge will be under it.'},
   scenes:[
     {for:['Kobold','Winged Kobold'],pieces:['stool','dicetable','stool'],line:'Kobolds are squabbling over dice and somebody’s left boot.'},
-    {for:['Kobold','Winged Kobold','Duergar'],pieces:['stool','cookfire','stool'],line:'Supper is on: a spit, a sooty pot and an argument about salt.'},
+    {for:['Kobold','Winged Kobold','Duergar','Cultist'],pieces:['stool','cookfire','stool'],line:'Supper is on: a spit, a sooty pot and an argument about salt.'},
     {for:['Duergar','Kobold'],pieces:['cage','anvil'],captive:true,line:'A prisoner is caged beside the anvil, made to watch their own shackles being forged.'},
-    {for:['Azer','Animated Armor','Helmed Horror','Flying Sword','Duergar'],pieces:['anvil','coal'],line:'Work goes on at the anvil, as though the forge never closed.'},
-    {for:['Hell Hound','Fire Snake','Salamander','Gargoyle'],pieces:['bones','bones'],line:'They are gnawing on what is left of the last delvers.'},
-    {for:['Magma Mephit','Magmin'],pieces:['coal','coal'],line:'Little fire things are bathing in the hot coals and shrieking.'},
+    {for:['Azer','Animated Armor','Helmed Horror','Flying Sword','Duergar','Galeb Duhr'],pieces:['anvil','coal'],line:'Work goes on at the anvil, as though the forge never closed.'},
+    {for:['Hell Hound','Fire Snake','Salamander','Gargoyle','Wyvern'],pieces:['bones','bones'],line:'They are gnawing on what is left of the last delvers.'},
+    {for:['Magma Mephit','Magmin','Fire Elemental'],pieces:['coal','coal'],line:'Glowing coals spill across the floor from an overturned trough.'},
+    {for:['Steam Mephit','Smoke Mephit'],pieces:['trough','coal'],line:'The quenching trough hisses. Small shapes dart in and out of the vapor.'},
+    {for:['Imp','Spined Devil','Bearded Devil','Barbed Devil'],pieces:['stool','dicetable','stool'],line:'A clutch of fiends is dividing the last crew’s possessions, one piece at a time.'},
   ]};

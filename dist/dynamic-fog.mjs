@@ -167,6 +167,7 @@ function actorVision(battle,map,actor,segments,position) {
   const origin=position ? {...actor,...position} : actor;
   // Grid-based spell obscuration still needs integer cells.
   const rulesActor=position ? {...actor,x:Math.round(position.x),y:Math.round(position.y)} : actor;
+  const hasShelter=battle.spellZones?.some(zone=>zone.shelter && lightingZoneActive(battle,map,zone));
   const zones=(battle.spellZones??[]).filter(z=>lightingZoneActive(battle,map,z) && zoneBlocksVision(z) && (z.name!=='Darkness' || !(actor.astralVisage || hasFeature(actor,"Devil's Sight"))));
   const inZone=zones.some(z=>z.cells.includes(keyAt(rulesActor.x,rulesActor.y)));
   const {x:ox,y:oy}=origin;
@@ -182,7 +183,7 @@ function actorVision(battle,map,actor,segments,position) {
       while(edge<crossings.length && crossings[edge]<=x+.5) edge++;
       // The fractional raycast already checks physical walls for the presentation frame.
       if((crossings.length-edge)%2 && mapFloor(map,x,y,battle) &&
-        (position && !zones.length
+        (position && !zones.length && !hasShelter
           ? !authored || perceivedLight(battle,map,rulesActor,{x,y},readLight)!=='dark'
           : canSee(battle,rulesActor,{x,y},map,{readLight}))) visible.add(keyAt(x,y));
     }

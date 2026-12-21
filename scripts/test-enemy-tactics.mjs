@@ -4,7 +4,8 @@ import {addCondition,makeActor,newBattle,startInitiative,endTurn,currentActor} f
 import {runEnemyTurns} from '../dist/enemy-turn.mjs';
 import {cunning,rankTargets} from '../dist/enemy-tactics.mjs';
 import {map} from './spell-test-kit.mjs';
-import {addDoor,addWall} from '../dist/map-walls.mjs';
+import {addDoor,addWall,doorAdjacentCells,mapFloor} from '../dist/map-walls.mjs';
+import {delveMap} from '../dist/delve.mjs';
 
 const blade={name:'Sword',bonus:6,damage:'1d8+2',type:'slashing',reach:5};
 const bow={name:'Bow',bonus:6,damage:'1d6+2',type:'piercing',normalRange:80,longRange:320};
@@ -109,10 +110,12 @@ for (const extra of [{ability:{str:4,int:0}},{ability:{str:4,int:-4}}]) {
   const wall={manual:true,walls:[],doors:[]};
   addWall(wall,6,0,6,5);addWall(wall,6,6,6,25);
   const door=addDoor(wall,6,5,6,6,'closed','Door');
-  const run=(foe,state='closed')=>{
+  const run=(foe,state='closed',barricade=false,offset=0)=>{
     const w=structuredClone(wall);w.doors[0].state=state;
+    for(const segment of [...w.walls,...w.doors]){segment.x1+=offset;segment.x2+=offset;}
     const prey=hero('prey',9,5),hunter=foe;
     const battle={...newBattle(),actors:[prey,hunter],wallData:w};
+    if(barricade)battle.rest={barricades:{[map.key+':party-1']:[door.id]}};
     startInitiative(battle,()=>.5,null,map);
     while (currentActor(battle)?.side==='party') endTurn(battle,()=>.5,currentActor(battle));
     runEnemyTurns(battle,map,()=>.5);
@@ -122,10 +125,40 @@ for (const extra of [{ability:{str:4,int:0}},{ability:{str:4,int:-4}}]) {
   assert.equal(thinker.w.doors[0].state,'open','it opened the door');
   assert.ok(thinker.hunter.x>=6,'and went through it: '+thinker.hunter.x);
   assert.ok(thinker.battle.log.some(line=>/throws open/.test(line)));
+  assert.ok(thinker.battle.actionEvents.some(event=>event.kind==='door'&&event.doorId===door.id&&event.opening),
+    'a monster opening a door publishes the same material cue as a player');
   const beast=run(orc('b',3,5,{ability:{int:-4}}));
   assert.equal(beast.w.doors[0].state,'closed','a beast cannot work a latch');
   const locked=run(orc('l',3,5,{ability:{int:0}}),'locked');
   assert.equal(locked.w.doors[0].state,'locked','nor does it break a locked one');
+  const barricaded=run(orc('barricade',3,5),'closed',true);
+  assert.equal(barricaded.w.doors[0].state,'closed','monsters respect a party’s camp barricade');
+  const traced=run(orc('traced',3,5),'closed',false,.2);
+  assert.equal(traced.w.doors[0].state,'open');
+  assert.ok(traced.hunter.x>=6,'A door traced between grid lines still supports pursuit.');
+}
+
+// Generated doors sit on the room edge. The AI can open a floor-plan door and follow a hero into the hall.
+{
+  const floor=delveMap({plan:{theme:'keep',seed:8,step:0,id:'door-test'},levels:[5]});
+  const entry=floor.pixel.doors.find(door=>!door.barred);
+  const door=floor.wallData.doors.find(door=>door.id===entry.id);
+  const [dx,dy]={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]}[entry.side];
+  const inside=({x,y})=>(x+.5-door.x1)*dx+(y+.5-door.y1)*dy<0;
+  const cells=doorAdjacentCells(door);
+  const pair=cells.filter(inside).flatMap(from=>cells.filter(to=>!inside(to)&&Math.abs(from.x-to.x)+Math.abs(from.y-to.y)===1)
+    .map(to=>({from,hall:{x:2*to.x-from.x,y:2*to.y-from.y}}))).find(({hall})=>mapFloor(floor,hall.x,hall.y));
+  assert(pair,'The generated doorway connects to two traversable hallway squares.');
+  const hunter=orc('pursuer',pair.from.x,pair.from.y);
+  const prey=hero('prey',pair.hall.x,pair.hall.y);
+  const battle={...newBattle(),actors:[prey,hunter]};
+  startInitiative(battle,()=>.5,null,floor);
+  while(currentActor(battle)?.side==='party')endTurn(battle,()=>.5,currentActor(battle));
+  runEnemyTurns(battle,floor,()=>.5);
+  assert.equal(battle.wallData.doors.find(entry=>entry.id===door.id).state,'open');
+  assert.equal(door.state,'closed','Opening a door only updates this battle.');
+  assert.equal(inside(hunter),false,'The pursuer crossed into the hall.');
+  assert.equal(attacksBy(battle,'pursuer')[0]?.targetActor,prey.id);
 }
 
 console.log('test-enemy-tactics: ok');

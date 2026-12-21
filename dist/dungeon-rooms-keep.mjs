@@ -160,12 +160,18 @@ export const keepRooms=[
 
 /**
  * Who lives here. Names are Monster Manual stat blocks; `boss` is the title one bears when it leads the last room.
- * Kept to creatures the game already carries.
+ * The garrison, the dead it guards, and the creatures that moved in afterward.
  */
 export const keepMonsters=[
-  {name:'Skeleton',cr:.25,boss:'The Old Steward',ranged:true},{name:'Zombie',cr:.25},{name:'Flying Sword',cr:.25},{name:'Shadow',cr:.5},
-  {name:'Ghoul',cr:1,boss:'The Glutton'},{name:'Animated Armor',cr:1,boss:'The Empty Knight'},
-  {name:'Wight',cr:3,boss:'The Warden'},{name:'Mummy',cr:3,boss:'The Chamberlain'},{name:'Vampire Spawn',cr:5,boss:'The Pale Heir'},
+  {name:'Giant Rat',cr:.125},{name:'Swarm of Rats',cr:.25},{name:'Giant Bat',cr:.25,size:'L'},
+  {name:'Skeleton',cr:.25,boss:'The Old Steward',ranged:true},{name:'Zombie',cr:.25},{name:'Flying Sword',cr:.25},
+  {name:'Gray Ooze',cr:.5},{name:'Shadow',cr:.5},
+  {name:'Specter',cr:1},{name:'Ghoul',cr:1,boss:'The Glutton'},{name:'Animated Armor',cr:1,boss:'The Empty Knight'},
+  {name:'Ghast',cr:2,boss:'The Crypt-Eater'},{name:'Ogre Zombie',cr:2,size:'L'},
+  {name:'Minotaur Skeleton',cr:2,size:'L',boss:'The Bone Marshal'},
+  {name:'Wight',cr:3,boss:'The Warden',ranged:true},{name:'Mummy',cr:3,boss:'The Chamberlain'},
+  {name:'Flameskull',cr:4,boss:'The Ash Archivist',ranged:true},{name:'Ghost',cr:4,boss:'The Unquiet Count'},
+  {name:'Flesh Golem',cr:5},{name:'Vampire Spawn',cr:5,boss:'The Pale Heir'},{name:'Wraith',cr:5,boss:'The Last Castellan'},
 ];
 export const keep={id:'keep',name:"The Count's Keep",rooms:keepRooms,monsters:keepMonsters,
   // What stands against the walls, and in which rooms: each set is there for a reason.
@@ -178,9 +184,12 @@ export const keep={id:'keep',name:"The Count's Keep",rooms:keepRooms,monsters:ke
   landmark:{kind:'statue',line:'Far off, a blue lantern burns above the stonework: the founder’s statue. Whatever rules here now sits under it.'},
   // What a band is doing when the party walks in on it, by who is in it.
   scenes:[
+    {for:['Giant Rat','Swarm of Rats'],pieces:['bones','crate'],line:'Something rustles through splintered crates, pulling scraps into the cracks.'},
+    {for:['Giant Bat'],pieces:['bones','bones'],line:'Discarded bones litter the floor beneath a stirring mass in the rafters.'},
+    {for:['Gray Ooze'],pieces:['bones','rack'],line:'The bottom of the weapon rack has dissolved. Something is eating its way up.'},
     {for:['Skeleton','Zombie'],pieces:['stool','dicetable','stool'],line:'The dead sit round a table, still dealing from a deck that rotted long ago.'},
-    {for:['Ghoul','Zombie'],pieces:['bones','bones'],line:'Something is crouched over a meal. It was somebody, once.'},
-    {for:['Animated Armor','Flying Sword','Skeleton'],pieces:['rack','rack'],line:'They are still running the garrison’s drill, long after the garrison.'},
-    {for:['Wight','Mummy','Vampire Spawn','Shadow'],pieces:['candles','coffin','candles'],line:'They are holding vigil over one of their own.'},
+    {for:['Ghoul','Ghast','Zombie','Ogre Zombie'],pieces:['bones','bones'],line:'Something is crouched over a meal. It was somebody, once.'},
+    {for:['Animated Armor','Flying Sword','Skeleton','Minotaur Skeleton','Flesh Golem'],pieces:['rack','rack'],line:'They are still running the garrison’s drill, long after the garrison.'},
+    {for:['Wight','Mummy','Vampire Spawn','Shadow','Specter','Ghost','Wraith','Flameskull'],pieces:['candles','coffin','candles'],line:'They are holding vigil over one of their own.'},
     {for:['Wight','Vampire Spawn','Ghoul','Skeleton'],pieces:['cage','candles'],captive:true,line:'There is someone alive in a cage, and the dead are taking turns at the bars.'},
   ]};

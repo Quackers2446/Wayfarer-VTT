@@ -1,13 +1,31 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {loadRules} from '../dist/rules-library.mjs';
-import {makeActor,newBattle,startInitiative,rollStrike,rollDice,movementGroup,moveToken,moveLeft,condition} from '../dist/combat.mjs';
+import {changeAltitude,exploreToken,jumpToken,makeActor,newBattle,startInitiative,rollStrike,rollDice,movementGroup,moveToken,moveLeft,condition} from '../dist/combat.mjs';
 import {withActionEvent} from '../dist/action-events.mjs';
 import {diceNotation,visualDice} from '../dist/dice-theatre.mjs';
 import {createTokenMotion} from '../dist/token-motion.mjs';
-import {movementEvent,cueDuration} from '../dist/combat-cues.mjs';
+import {movementEvent,cueDuration,showsInActivity} from '../dist/combat-cues.mjs';
 globalThis.fetch=async path=>new Response(await readFile(new URL('../dist/'+path,import.meta.url)));await loadRules();
 const map={cols:20,rows:12,size:70,width:1400,height:840,offsetX:0,offsetY:0,regions:[]};
+
+{
+ const scout=makeActor({name:'Scout',side:'party',hp:20,x:1,y:1,strength:14,flySpeed:30,initiative:20});
+ const exploration={...newBattle(),actors:[scout]};
+ exploreToken(exploration,scout,2,1,map);
+ jumpToken(exploration,scout,3,1,map);
+ changeAltitude(exploration,scout,5,map);
+ assert.deepEqual(exploration.log,[]);
+ assert.deepEqual(exploration.actionEvents.map(event=>event.kind),['move','jump','move']);
+ assert.ok(exploration.actionEvents.every(event=>!showsInActivity(event)));
+ assert.equal(showsInActivity({...exploration.actionEvents[0],rolls:[{label:'Trap save'}]}),true);
+ exploration.actors.push(makeActor({name:'Foe',hp:20,x:10,y:1}));
+ startInitiative(exploration,()=>.5);
+ moveToken(exploration,scout,4,1,map);
+ assert.match(exploration.log.at(-1),/Scout moves 5 ft/);
+ assert.equal(showsInActivity(exploration.actionEvents.at(-1)),true);
+}
+
 function setup({ally=true,weapon='Rapier',bonus=10,asleep=false}={}) {
  const rogue=makeActor({name:'Rogue',side:'party',hp:50,maxHp:50,x:4,y:5,initiative:100,swings:2,classRules:{edition:'2014',traits:['Sneak Attack'],sneakDice:3},attacks:[{name:weapon,bonus,damage:'1d8+4',reach:5}]});
  const target=makeActor({name:'Enemy',hp:1000,maxHp:1000,x:5,y:5,ac:5,conditions:asleep?[{name:'Paralyzed',expires:9999}]:[]});
@@ -65,7 +83,8 @@ assert.deepEqual(monsterMotion.positions.get(secondFoe.id),{x:3,y:1});
 let labeledTime=time,labelFrameCount=0,labelFrame;
 globalThis.requestAnimationFrame=callback=>{labelFrameCount++;labelFrame=callback;return labelFrameCount;};
 let labelPaints=0;
-const labeled=createTokenMotion(()=>labelPaints++,()=>labeledTime,()=>false);
+const contacts=[];
+const labeled=createTokenMotion((steps=[])=>{labelPaints++;contacts.push(...steps);},()=>labeledTime,()=>false);
 const walker=makeActor({name:'Walker',side:'party',hp:20,x:0,y:0}),walkBattle={actors:[walker],actionEvents:[]};
 labeled.sync('labels',walkBattle);
 Object.assign(walker,{x:2,y:0});
@@ -76,5 +95,13 @@ assert.equal(labelFrame,undefined,'a visible distance label does not request mor
 assert.equal(labeled.moving(walker.id),false);
 assert.equal(labeled.labels.size,1,'the movement label stays while its timer runs');
 assert.equal(labelPaints,labelFrameCount,'the board paints once per slide frame, not once per remaining label frame');
+assert.equal(contacts.length,2,'the two squares produce two contacts along the walking animation');
+assert.equal(contacts[0].actor,walker.id);
+assert.ok(contacts[0].point.x>0 && contacts[0].point.x<1 && contacts[1].point.x>1);
+walker.x=5;
+walkBattle.actionEvents.push({id:2,actor:walker.id,kind:'jump',action:'Jumped 15 ft',path:[{x:5,y:0}]});
+labeled.sync('labels',walkBattle);
+while(labelFrame){const callback=labelFrame;labelFrame=undefined;labeledTime+=50;callback(labeledTime);}
+assert.equal(contacts.length,2,'a jump plays no walking contacts');
 assert.equal(cueDuration({kind:'move'}),0);assert.ok(cueDuration({outcome:'Hit',side:'party'})>cueDuration({outcome:'Hit',side:'hostile'}));assert.ok(movementEvent({action:'Moved 10 ft'}));
 console.log('Sneak Attack adjacency and once-per-turn costs, natural-twenty crits, all die types, shared movement budgets, path animation, rapid retargeting and message priorities verified.');

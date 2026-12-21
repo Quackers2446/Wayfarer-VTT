@@ -6,6 +6,7 @@ import {withActionEvent} from './action-events.mjs';
 import {actorPartyId} from './parties.mjs';
 import {parleyPassage} from './adventure-parley-data.mjs';
 import {equipmentDisadvantage,equippedInfusion} from './equipment.mjs';
+import {outsideCampFoe,shelterBlocksPath} from './camp-shelter.mjs';
 
 export const usesAdventureStealth=map=>adventureScene(map)?.stealth===true;
 const onScene=(actor,map)=>actor && (actor.sceneKey ?? map.key)===map.key;
@@ -29,6 +30,8 @@ function revealed(actor) {
 function visualContact(battle,map,enemy,actor,partyId,readLight) {
   return insideCone(enemy,actor,profile(enemy,partyId,map)) && canSee(battle,enemy,revealed(actor),map,{readLight});
 }
+
+export const sentryVisualContact = (battle,map,enemy,actor) => visualContact(battle,map,enemy,actor,actorPartyId(actor));
 
 export function hideFromEnemies(battle,actor,map,random=Math.random) {
   if (!actorIsUp(actor) || !occupies(actor) || incapacitated(actor)) throw Error('Choose a character who can hide.');
@@ -60,11 +63,13 @@ export function hideAction(battle,actor,map,random=Math.random) {
 }
 
 /** Evaluate nearby threats against a stored Hide result. No step rolls. */
-export function observeExplorationStep(battle,map,actor,{ignore=null}={}) {
+export function observeExplorationStep(battle,map,actor,{ignore=null,foes=null,hearing=true}={}) {
   if (!usesAdventureStealth(map) || battle.round || actor?.side!=='party' || !onScene(actor,map) ||
       !actorIsUp(actor) || !occupies(actor)) return null;
   const partyId=actorPartyId(actor), hidden=condition(actor,'Hidden');
   for (const enemy of threats(battle,map)) {
+    if (foes && !foes.has(enemy.id)) continue;
+    if (outsideCampFoe(battle,map,actor,enemy) || shelterBlocksPath(battle,map,actor,enemy)) continue;
     if (parleyPassage(battle,map,partyId,enemy) || ignore &&
       (enemy.name===ignore.npc || enemy.statName===ignore.npc || enemy.origin===ignore.region ||
         ignore.guardOrigins?.includes(enemy.origin))) continue;
@@ -72,7 +77,7 @@ export function observeExplorationStep(battle,map,actor,{ignore=null}={}) {
     if (distanceFt(enemy,actor)>view.range) continue;
     const prior=enemy.awareness?.[partyId];
     const visible=visualContact(battle,map,enemy,actor,partyId);
-    const heard=distanceFt(enemy,actor)<=10 && !condition(enemy,'Deafened');
+    const heard=hearing && distanceFt(enemy,actor)<=10 && !condition(enemy,'Deafened');
     if (!visible && !heard) continue;
     const passive=(enemy.passivePerception ?? (10+(enemy.skillBonuses?.perception ?? enemy.ability?.wis ?? 0))) -
       (visible ? sightPerceptionPenalty(battle,map,enemy,actor) : 0);

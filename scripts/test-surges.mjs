@@ -81,7 +81,9 @@ for(const key of ['forge','underdark','keep']){
   assert.equal(battle.round,2);
   assert.ok(aria.hp<hp,key+': whoever stayed is hurt');
   if(key==='underdark')assert.ok(aria.conditions?.some(entry=>entry.name==='Poisoned'),'and poisoned by the spores');
-  assert.equal(brom.hp,brom.maxHp,'the other patch is not hit yet');
+  const eruption=battle.actionEvents.findLast(event=>event.kind==='hazard' && event.actor?.startsWith('surge:'));
+  assert.ok(eruption?.impacts?.some(impact=>impact.actor===aria.id),'the active patch hit Aria');
+  assert.ok(!eruption.impacts.some(impact=>impact.actor===brom.id),'the other patch is not hit yet');
   assert.ok(battle.hazardTelegraphs.every(entry=>entry.resolveRound===3),'the next patch glows');
   assert.deepEqual(battle.hazardTelegraphs[0].cells,surge.patches[1]);
 }

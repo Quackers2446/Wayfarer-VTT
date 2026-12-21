@@ -50,6 +50,7 @@ import {RECKLESS, brutalCriticalDice, hasClassTrait, isRaging, rageDamageBonus, 
 import {dismissSummons, pruneDismissed} from "./summons.mjs";
 import {expireWildShapeAid,revertWildShape,wildShapeCastReason} from "./wild-shape.mjs";
 import {actorPartyId,isCombatFoe,isPvpCombat,sameParty} from "./parties.mjs";
+import {expireShelters,insideShelter,shelterBlocksEntry,shelterBlocksPath,waitingCamp} from './camp-shelter.mjs';
 import {parleyPassage} from './adventure-parley-data.mjs';
 import {channelMagicOrigin,companionInitiativeOwner,deliverChannelMagic,dismissHomunculiOnDeath,evasionApplies,ownInitiativeAlly} from "./class-companions.mjs";
 import {dismissLoreholdCompanion,hasLoreholdStrike,loreholdHealing,loreholdSageDamage,loreholdSaveBonus,
@@ -292,6 +293,18 @@ export function joinNearbyCombat(battle,board,actor,random=Math.random) {
     withinCombatReach(battle,board,actor,other));
   if (!foe) return false;
   joinInitiative(battle,actor,random);
+  return true;
+}
+
+export function triggerCampAmbush(battle,board,actor,random=Math.random) {
+  if (battle.round || actor?.side!=='party' || !actorIsUp(actor) || !occupies(actor)) return false;
+  const waiting=waitingCamp(battle,board,actor);
+  if (!waiting || insideShelter(waiting.ambush,actor) || !waiting.foes.some(foe=>withinCombatReach(battle,board,actor,foe))) return false;
+  const party=battle.actors.filter(ally=>sameParty(ally,actor) && waiting.foes.some(foe=>withinCombatReach(battle,board,ally,foe)));
+  delete battle.rest.ambushes[waiting.key];
+  log(battle,'The creatures waiting outside camp move to attack.');
+  recordAction(battle,actor,{action:'Camp ambush',kind:'rest',messages:[battle.log.at(-1)]});
+  startInitiative(battle,random,new Set([...party,...waiting.foes].map(entry=>entry.id)),board);
   return true;
 }
 
@@ -939,12 +952,13 @@ export function placeToken(battle, actor, x, y, board) {
   actor.y = y;
   syncAbsoluteAltitude(battle, actor);
   clampAltitude(battle, board, actor);
+  expireShelters(battle);
 }
 
 // `over` asks about a square only passed above, as in a leap: a chasm stops whoever would stand on it, not them.
 function footprintClear(battle,actor,x,y,board,over=false) {
   const cells=actorCells({...actor,x,y});
-  return cells.every(c=>c.x>=0 && c.y>=0 && c.x<board.cols && c.y<board.rows && mapFloor(board,c.x,c.y,battle) && battle.terrain[keyAt(c.x,c.y)]!=='wall' &&
+  return !shelterBlocksEntry(battle,board,actor,x,y) && cells.every(c=>c.x>=0 && c.y>=0 && c.x<board.cols && c.y<board.rows && mapFloor(board,c.x,c.y,battle) && battle.terrain[keyAt(c.x,c.y)]!=='wall' &&
     (over || battle.terrain[keyAt(c.x,c.y)]!=='chasm' || canFly(actor)) &&
     !battle.spellZones?.some(zone=>zone.blocksMovement&&zone.cells?.includes(keyAt(c.x,c.y))) &&
     (c.x===x || !crossesMapWall(board,{x:c.x-1,y:c.y},c,battle)) && (c.y===y || !crossesMapWall(board,{x:c.x,y:c.y-1},c,battle)));
@@ -1300,14 +1314,12 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
     if (battle.actors.some((other) => other.id !== actor.id && !isRidingPair(actor,other) && occupies(other) && overlaps({...actor,...step},other))) continue;
     interrupted = dispatchAdventureEvent('onEnterZone',battle,board,{actor,previous:previousSquare,random}) || interrupted;
     const tripped=fireAdventureTraps(battle,board,actor,previousSquare,random).length;
-    const stop=!actorIsUp(actor) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped ||
+    const stop=!actorIsUp(actor) || triggerCampAmbush(battle,board,actor,random) || runAdventureHooks('step',battle,board,{actor,random}).length || tripped ||
       stopAt?.(actor,previousSquare);
     if (joinNearbyCombat(battle,board,actor,random) || stop) { interrupted = true; break; }
   }
   if (distance) {
-    // Keep move events for token motion; only spam the activity log in combat.
-    if (battle.round) log(battle,actor.name+" moves "+distance+" ft.");
-    recordAction(battle,actor,{action:"Moved "+distance+" ft",kind:"move",distance,from,path:travelled,...(interrupted ? {interrupted:true} : {})});
+    recordAction(battle,actor,{action:"Moved "+distance+" ft",kind:"move",explorationMovement:true,distance,from,path:travelled,...(interrupted ? {interrupted:true} : {})});
   }
 }
 
@@ -1531,6 +1543,7 @@ function applyJumpLanding(battle, actor, landAbs) {
 function applyJumpFall(battle, actor, board, from, path) {
   const height = jumpFallHeight(board, from, path, battle);
   const land = jumpLandAltitude(board, from, path, battle);
+  const announceLanding = height > 0 || !exploringMovement(battle,actor);
   let outcome = null;
   if (height > 0) {
     log(battle, actor.name + " leaps past a drop edge and falls " + height + " ft.");
@@ -1538,12 +1551,12 @@ function applyJumpFall(battle, actor, board, from, path) {
   }
   if (Number.isFinite(land) && !actor.dead) {
     applyJumpLanding(battle, actor, land);
-    log(battle, actor.name + " lands at " + land + " ft.");
+    if (announceLanding) log(battle, actor.name + " lands at " + land + " ft.");
   } else if (!actor.dead && deckAt(battle, actor.x, actor.y) != null) {
     // Jump onto a pass-under deck with no authored land altitude still mounts the bridge.
     const deck = deckAt(battle, actor.x, actor.y);
     bindStandingSurface(battle, actor, deck, { preferDeck: true });
-    log(battle, actor.name + " lands on the deck at " + deck + " ft.");
+    if (announceLanding) log(battle, actor.name + " lands on the deck at " + deck + " ft.");
   }
   return outcome;
 }
@@ -1579,8 +1592,7 @@ export function jumpToken(battle, actor, x, y, board) {
       fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
     });
     customZoneTriggers(battle, actor, "enter", from); refreshFollowZones(battle, actor, board);
-    log(battle, actor.name + " jumps " + leap.distance + " ft.");
-    recordAction(battle, actor, { action: "Jumped " + leap.distance + " ft", kind: "jump", distance: leap.distance, from, path: [{x, y}] });
+    recordAction(battle, actor, { action: "Jumped " + leap.distance + " ft", kind: "jump", explorationMovement:true, distance: leap.distance, from, path: [{x, y}] });
   }
   if (exploring && actorIsUp(actor)) {
     applyJumpFall(battle, actor, board, from, [leap.step]);
@@ -1588,7 +1600,7 @@ export function jumpToken(battle, actor, x, y, board) {
       const random=scopedRollRandom();
       dispatchAdventureEvent("onEnterZone",battle,board,{actor,previous:from,random});
       fireAdventureTraps(battle,board,actor,from,random);
-      if (actorIsUp(actor)) runAdventureHooks('step',battle,board,{actor,random});
+      if (actorIsUp(actor) && !triggerCampAmbush(battle,board,actor,random)) runAdventureHooks('step',battle,board,{actor,random});
       joinNearbyCombat(battle,board,actor,random);
     }
   }
@@ -2019,6 +2031,7 @@ export function fallingDamage(battle,actor,height,{slowFall=true,inMotion=false}
 export function changeAltitude(battle, actor, nextAltitudeFt, board, {force = false} = {}) {
   if (!actorIsUp(actor)) error("Choose a conscious creature.");
   if (battle.movement || battle.classReaction) error("Resolve the pending reaction first.");
+  const exploring=actor.side==='party' && exploringMovement(battle,actor);
   syncAbsoluteAltitude(battle, actor);
   const result = setAltitudeFt(battle, board, actor, nextAltitudeFt, {
     force,
@@ -2036,10 +2049,13 @@ export function changeAltitude(battle, actor, nextAltitudeFt, board, {force = fa
     fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
   });
   if (result.cost) {
-    log(battle, actor.name + (result.to > result.from ? " climbs " : " descends ") + result.cost + " ft · now " + result.to + " ft up");
-    recordAction(battle, actor, { action: "Altitude " + result.to + " ft", kind: "move", distance: result.cost });
+    if (!exploring) log(battle, actor.name + (result.to > result.from ? " climbs " : " descends ") + result.cost + " ft · now " + result.to + " ft up");
+    recordAction(battle, actor, { action: "Altitude " + result.to + " ft", kind: "move", distance: result.cost, ...(exploring && {explorationMovement:true}) });
   }
-  if (result.cost) runAdventureHooks('altitude',battle,board,{actor});
+  if (result.cost) {
+    expireShelters(battle);
+    if (!triggerCampAmbush(battle,board,actor)) runAdventureHooks('altitude',battle,board,{actor});
+  }
   return result;
 }
 
@@ -2318,8 +2334,10 @@ export function attackMode(battle, attacker, target, options, ranged, distance) 
   };
 }
 
-export function lineClear(battle, from, to, board, {vision = false} = {}) {
-  if(tokenSize(from)>1 || tokenSize(to)>1) return actorCells(from).some(a=>actorCells(to).some(b=>lineClear(battle,a,b,board,{vision})));
+export function lineClear(battle, from, to, board, {vision = false,ignoreShelter=false,spellRank} = {}) {
+  if(tokenSize(from)>1 || tokenSize(to)>1) return actorCells(from).some(a=>actorCells(to).some(b=>lineClear(battle,
+    {...a,absoluteAltitudeFt:from.absoluteAltitudeFt??from.altitudeFt},{...b,absoluteAltitudeFt:to.absoluteAltitudeFt??to.altitudeFt},board,{vision,ignoreShelter,spellRank})));
+  if (!ignoreShelter && shelterBlocksPath(battle,board,from,to,{vision,spellRank})) return false;
   if (!vision && zoneAlongLine(battle,from,to,zone=>zone.rule?.blocksSpellPath &&
     (zone.sceneKey ?? board?.key)===(board?.key ?? zone.sceneKey))) return false;
   if (vision || mapWalls(board,battle)) return mapLineClear(board,from,to,(x,y) => battle.terrain[keyAt(x,y)] === "wall",vision,battle);
@@ -3284,6 +3302,7 @@ function deflectMirrorImage(battle,target,random) {
 }
 
 export function checkSpellTethers(battle,map) {
+  expireShelters(battle);
   for (const caster of battle.actors) {
     if (caster.concentration?.bolt &&
         (!boltTarget(battle,caster,map) || canTakeTurn(battle,caster) && turnView(battle,caster).action && turnView(battle,caster).action !== "witch-bolt")) {
@@ -3322,10 +3341,11 @@ export function wakeCreature(battle,actor,target) {
 }
 
 function areaDamage(battle,caster,source,square,effect,map,dice,random,options={}) {
-  const area = spellCells(battle,caster,square,effect,map);
+  const area = spellCells(battle,caster,square,effect,map,options.spellRank);
   const roll = rollDice(dice+"d"+effect.faces,{random,selectRerolls:options.empoweredRerolls});
   log(battle,effect.name+" damage roll — "+roll.breakdown+" = "+roll.total+".");
-  for (const creature of battle.actors.filter((actor) => occupies(actor) && touchesArea(actor,area))) {
+  for (const creature of battle.actors.filter((actor) => occupies(actor) && touchesArea(actor,area) &&
+      !shelterBlocksPath(battle,map,effect.cone?caster:square,actor,options))) {
     const save = spellSave(battle,source,creature,effect,{map,heightenedTarget:options.heightenedTarget},random);
     const {scale,note} = saveDamageOutcome(creature,effect.save,save,true);
     recordDamage(battle,creature,Math.floor(roll.total*scale),effect.type,note || "failed save",false,random,caster,{magical:true,spell:true,spellLevel:effect.level,map});
@@ -3447,7 +3467,7 @@ function castSpellNow(battle,caster,target,spell,slotLevel,options,random) {
     const departure = spell.stormPower==="jump" ? {...caster} : null;
     const jumpUses = departure ? caster.resources?.[usage?.resource]?.current : null;
     return withActionEvent(battle,caster,{action:runtime?.exhale?"Exhale Dragon’s Breath":spell.name,kind:"spell",target:target?.name,targetActor:target?.id,
-      spellLevel:usage ? spell.level : slotLevel,spellReference:spell.reference || spell.key,school:spell.school,
+      spellLevel:usage || options.ritual ? spell.level : slotLevel,spellReference:spell.reference || spell.key,school:spell.school,
       areaEffect:Boolean(runtime?.area||runtime?.cone||shaped?.shape==='radius'||shaped?.shape==='sphere'),
       ...spellVisualEvent(visual,origin,target,{square:runtime?.self?null:options.square,end:wallEnd,length,diameter,targets}),
       ...(Number.isFinite(shotFeet)?{attackDistance:shotFeet}:{}),
@@ -3491,6 +3511,7 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
   if (baseEffect.exhale && !options.metamagic) return exhaleBreath(battle,caster,options,random);
   const effect = prepareMetamagic(caster,spell,baseEffect,slotLevel,battle,options.metamagic,options);
   const {level = 0, heal:healing} = effect;
+  const spellPath={spellRank:usage?.rank ?? slotLevel};
   const timing = effect.bonus ? "bonus" : "action";
   checkCast(battle,caster,level,slotLevel,timing,usage,options.slotPool);
   const tier = 1 + [5,11,17].filter((threshold) => caster.level >= threshold).length;
@@ -3510,7 +3531,8 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
       if (!distanceFt(caster,square)) error("Choose the direction of the cone.");
     } else {
       if (distanceFt(caster,square) > effect.range) error("The selected square is out of range.");
-      if (effect.teleport ? !canSee(battle,caster,square,options.map) : !lineClear(battle,caster,square,options.map)) {
+      if (effect.teleport ? !canSee(battle,caster,square,options.map) || shelterBlocksPath(battle,options.map,caster,square,spellPath)
+        : !lineClear(battle,caster,square,options.map,spellPath)) {
         error("The spell cannot reach that square.");
       }
     }
@@ -3523,7 +3545,7 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
       if ((effect.attack || effect.save || effect.missiles) && charmedBy(caster,creature)) error("This character is charmed by "+creature.name+".");
       const origin = options.delivery ?? caster;
       if (!effect.self && distanceFt(origin,creature) > effect.range) error(creature.name+" is out of range.");
-      if (!effect.self && ((!options.delivery && options.cover === "full") || !lineClear(battle,origin,creature,options.map))) error("Full cover blocks the spell.");
+      if (!effect.self && ((!options.delivery && options.cover === "full") || !lineClear(battle,origin,creature,options.map,spellPath))) error("Full cover blocks the spell.");
       if (effect.sight && !canSee(battle,origin,creature,options.map)) error("You must be able to see " + creature.name + ".");
       if (healing && ["undead","construct"].includes(creature.creatureType)) error("This spell cannot heal that target.");
     }
@@ -3603,7 +3625,7 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
   } else if (effect.area || effect.cone) {
     if (effect.sleep) {
       const area = spellCells(battle,caster,square,effect,options.map);
-      const caught = battle.actors.filter((actor) => occupies(actor) && touchesArea(actor,area));
+      const caught = battle.actors.filter((actor) => occupies(actor) && touchesArea(actor,area) && !shelterBlocksPath(battle,options.map,square,actor,spellPath));
       const roll = rollDice((5+2*(slotLevel-level))+"d8",{random});
       let pool = roll.total;
       log(battle,spell.name+" HP pool — "+roll.breakdown+" = "+pool+".");
@@ -3614,7 +3636,7 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
         addCondition(battle,creature,"Asleep",60);
       }
     } else {
-      areaDamage(battle,caster,caster,square,{...effect,name:spell.name},options.map,(effect.dice ?? 8)+slotLevel-level,random,options);
+      areaDamage(battle,caster,caster,square,{...effect,name:spell.name},options.map,(effect.dice ?? 8)+slotLevel-level,random,{...options,...spellPath});
     }
   } else if (healing) {
     const modifier = caster.spellAbility + savantRollBonus(options.alchemicalSavant,null,true);

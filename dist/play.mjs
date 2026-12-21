@@ -42,6 +42,8 @@ import {verdantCharges} from './vernalbloom-combat.mjs';
 import './custom-select.mjs';
 import {loadRestEncounters,restTableChoices,restPolicy,restRiskSummary,restBlocked,restTiming,takeDungeonRest} from './dungeon-rests.mjs';
 import {campMembers,canWatch,interruptedCamp,rationCount,sceneRestStatus,toggleBarricade,unbarDoor} from './rest-manager.mjs';
+import {tinyHutRitual} from './camp-shelter.mjs';
+import {canListenAtDoor,doorwayEncounter,listenAtDoor} from './door-scouting.mjs';
 import {applyShopReceipt,tradeWithQuartermaster} from './shop-economy.mjs';
 import {formatPrice,shopLedger,updateShopQuantity} from './shop-ui.mjs';
 import {levelUpOffered} from './campaign-progression.mjs';
@@ -55,12 +57,13 @@ import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualRea
 import { resetSceneBoard } from "./board-reset.mjs";
 import { clientFloorBattle, commitHubFloorState, commitRoomState, compactRoomSnapshot, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
 import {hubExpeditionsForParty,sameDelveRoster} from "./hub-expeditions.mjs";
-import {alignUndermountainGrid,isDungeonOpening,isEntryWell,sameUndermountainGrid} from "./adventure-library/wdmm/dungeon-level.mjs";
+import {alignUndermountainGrid,isDungeonOpening,isEntryWell,sameUndermountainGrid,SLANTED_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {alignUndermountainFallback,loadUndermountainArtwork} from "./undermountain-artwork.mjs";
 import {prepareUndermountainSentries} from "./undermountain-opening.mjs";
 import { blackjackActive, blackjackHands, prepareTavernGame, tavernGameState } from "./tavern-games.mjs";
 import { ROULETTE_DURATION } from "./tavern-games-view.mjs";
-import { playSound, stopSound } from "./audio-engine.mjs";
+import { playAneirin, playSound, sceneSoundtrack, setSoundtrack, stopSound } from "./audio-engine.mjs";
+import {doorCue,doorFoley,foleyLevel,FOOTSTEPS} from "./foley.mjs";
 import { applyReturnedTavernSupplies, hasTavernConversation, performTavernChoice, tavernContact, tavernConversation, tavernJournal, tavernSupplyFingerprint, tavernWallet } from "./tavern-life.mjs";
 import { collectWellAscent, enterSavedTavern, ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubDepartureActions, hubPartyQuest, tavernDoor, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, tavernEntrance, TAVERN_ENTRANCES, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
 import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
@@ -160,7 +163,6 @@ import { delveLootBlock, delveReceipt, delveResult, delveWon, extractionStatus, 
 import { chestChances } from "./delve-loot.mjs";
 import { createChestReveals } from "./chest-reveal.mjs";
 import { driftwoodMap, hubName, isDriftwood } from "./driftwood-tavern.mjs";
-import { playLute } from "./lute.mjs";
 import {
   listRooms, deleteRoom, artworkURL, createSession, inviteURL, joinDelve, joinPanel, readSession, recentSession, rememberedHubSession, rememberedUsername, sessionCode, sessionHash,
   retryRoomRequest, syncSessionPlayers, tablePanel, writeSession
@@ -178,7 +180,7 @@ import {
   actorIsUp, advanceTime, applyDamage, armorClass, breathTypes, canEndTurn, castSpell, checkSpellTethers, condition, currentActor, d20, deathSave, finishDeathSaveTurn, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
   endConcentration, endInitiative, endTurn, fallingDamage, helpAttack, hasFeature, incapacitated, joinInitiative, joinNearbyCombat, keyAt, moveLeft,
   approachForInteract, approachForStrike, approachSpot, canSee, canMoveThisTurn, exploreToken, exploringMovement, heal, jumpReachFt, jumpToken, jumpLandingCells, jumpReason, JUMP_MOVE_COST, lineClear, log, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
-  rollStrike, sneakAttackStatus, slotRank, spellCells, spellHasAutomation, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
+  rollStrike, sneakAttackStatus, slotRank, spellCells, spellHasAutomation, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, triggerCampAmbush, turnAction, wakeCreature,
   canFly, changeAltitude, clampAltitude, settleAltitude, syncAbsoluteAltitude,
 } from "./combat.mjs";
 import {
@@ -498,7 +500,51 @@ function drawAnimationFrame() {
     });
   }
 }
-const tokenMotion = createTokenMotion(paintAnimationFrame);
+let stepVariant=0;
+const tokenMotion = createTokenMotion(steps=>{
+  paintAnimationFrame();
+  if(steps?.length)playFootsteps(steps);
+});
+
+function playFootsteps(steps){
+  if(!context?.game||document.hidden)return;
+  const listener=viewerSceneActor();
+  if(!occupiesListeningPosition(listener))return;
+  const here=tokenMotion.positions.get(listener.id)??listener;
+  const view=animatedBoard?.drawingMap.key===map.key?animatedBoard.options:null;
+  for(const {actor:id,point} of steps){
+    const actor=battle.actors.find(entry=>entry.id===id);
+    if(!actor||!onViewerFloor(actor)||altitudeOf(actor)>0||isSpectralSummon(actor))continue;
+    const own=id===listener.id,ally=sameParty(actor,listener),hidden=condition(actor,'Hidden')||condition(actor,'Invisible');
+    const x=Math.round(point.x),y=Math.round(point.y),sight=view?.fog?.visible;
+    if(!own&&(!view?.visible?.has(id)||!ally&&(hidden||sight&&!sight.has(keyAt(x,y)))))continue;
+    const volume=foleyLevel(here,point,6)*(hidden ? .19 : own ? .56 : .36);
+    if(volume<.025)continue;
+    const water=battle.terrain?.[keyAt(x,y)]==='water'||
+      map.module==='WDMM'&&regionAt(map,...cellCenter(map,{x,y}))?.id===SLANTED_AREA;
+    const timber=map.module==='YPHub'&&map.key!==YP_CELLAR&&map.key!==YP_ROOF&&!isYpOutdoorCell(map,x,y);
+    const clips=FOOTSTEPS[water?'water':timber?'wood':'stone'];
+    void playSound(clips[stepVariant++%clips.length],{volume,rate:.94+Math.random()*.12});
+  }
+}
+
+function occupiesListeningPosition(actor){
+  return actor&&onViewerFloor(actor)&&occupies(actor)&&!condition(actor,'Deafened');
+}
+
+function playDoorFoley(event,state,sight){
+  if(event.kind!=='door'||document.hidden||event.sceneKey&&event.sceneKey!==map.key)return;
+  const listener=viewerSceneActor();
+  if(!occupiesListeningPosition(listener))return;
+  const source=state.actors.find(actor=>actor.id===event.actor);
+  if(event.quiet&&(!source||source.id!==listener.id&&!sameParty(source,listener)))return;
+  const door=event.doorId&&getWallData(map,state)?.doors?.find(entry=>entry.id===event.doorId);
+  const point=door?{x:(door.x1+door.x2)/2-.5,y:(door.y1+door.y2)/2-.5}:event;
+  if(sight&&!(door?doorInVision(door,sight):sight.has(keyAt(event.x,event.y))))return;
+  const from=tokenMotion.positions.get(listener.id)??listener;
+  const volume=foleyLevel(from,point,event.quiet?3:8)*(event.quiet ? .25 : .8);
+  if(volume>.025)void playSound(doorCue(event),{volume,rate:event.opening===false?.93:1});
+}
 let queuedMove = null;
 const controllerKey = "wayfarer-player-v1";
 let controller = globalThis.crypto.randomUUID();
@@ -3189,7 +3235,8 @@ async function attemptRest(long,panel) {
       const {watchId,spendRation,confirmed}=request;
       outcome=await takeDungeonRest(battle,map,long,{leaderId:leader.id,watchId:watchId||undefined,spendRation,confirmed});
       const label=long?'Long rest':'Short rest';
-      if (outcome.completed) status=label+' complete.'+(long?'':' Spend hit dice to heal.');
+      if (outcome.completed) status=label+' complete.'+(long?'':' Spend hit dice to heal.')+
+        (outcome.waitingSpotted?' Your watch spotted creatures waiting outside Tiny Hut.':'');
       else status=label+' interrupted. '+(interruptedCamp(battle,map,leader)
         ? 'Resume at this camp after the encounter.' : 'Start a new rest after the encounter.');
     },{remaining:0});
@@ -3256,12 +3303,13 @@ function restPanel(){
  const waiting=!site.safe&&choices.loading?'Loading encounter tables…':'';
  const selection=!site.safe&&choices.policies.length&&!policy?'Choose the encounter table for this camp.':'';
  const busy=restPending?'Resolving the rest…':table?.writing?'Saving the party action…':'';
- const needsConfirm=site.policy==='securedRequired'&&!site.safe;
+ const needsConfirm=site.policy==='securedRequired'&&!site.safe&&!site.shelter;
  if (!needsConfirm) draft.confirmed=false;
  const blocked=permission||site.blocked||waiting||selection||busy;
  const camp=interruptedCamp(battle,map,actor);
  const party=actor?campMembers(battle,map,actor):[];
  const watchers=party.filter(canWatch);
+ const ritual=tinyHutRitual(actor);
  const rations=actor?rationCount(actor):0;
  if (draft.watchId && !watchers.some(member=>member.id===draft.watchId)) draft.watchId='';
  if (!rations) draft.spendRation=false;
@@ -3275,14 +3323,15 @@ function restPanel(){
   const {resuming,duration,checks}=restTiming(battle,map,actor,long,{site,policy:site.safe?null:policy});
   const time=duration ? restTimeLabel(duration)+(resuming?' left':'') : 'Ready to finish';
   const action=resuming ? `${duration?'Resume':'Finish'} ${label.toLowerCase()}` : label;
-  const available=!(blocked||restBlocked(battle,long,{map,leader:actor}));
+  const unavailable=restBlocked(battle,long,{map,leader:actor,site});
+  const available=!(blocked||unavailable);
   return `<section class="rest-choice"><div class="rest-choice-heading"><h3>${label}</h3><span>${time}</span></div>
     <p>${long?'Recover HP, spell slots, class resources and half your hit dice. Restores both short rests.':'Spend hit dice to heal, and recover short-rest resources.'}</p>
     ${!long?`<small>${restsLeft} of 2 short rests left</small>`:''}
-    ${checks?`<small>Up to ${checks} encounter ${checks===1?'check':'checks'}</small>`:''}
+    ${unavailable?`<small>${escape(unavailable)}</small>`:checks?`<small>${checks} possible encounter ${checks===1?'check':'checks'}</small>`:''}
     <button type="button" class="game-button rest-start" data-play="${long?'long-rest':'short-rest'}" data-rest-available="${available}"${!available||needsConfirm&&!draft.confirmed?' disabled':''}>${action}</button></section>`;
  };
- const report=permission||waiting||selection||busy||(!site.blocked&&restBlocked(battle,true,{map,leader:actor}))||status;
+ const report=permission||waiting||selection||busy||status;
  return `<header class="rest-panel-heading"><h2>Rest the party</h2><button type="button" class="game-button" data-play="game-rest" aria-label="Close rest panel">${icon('close',16)}</button></header>
  <div class="rest-panel-body" data-camp="${escape(draft.scope)}">
    ${camp?`<section class="rest-site" data-interrupted><h3>${camp.long?'Long':'Short'} rest interrupted</h3>
@@ -3290,15 +3339,17 @@ function restPanel(){
      ${!camp.atCamp?`<p>Return to camp at column ${camp.x+1}, row ${camp.y+1} to resume. Resting here starts a new camp.</p>`:''}
    </section>`:''}
    <section class="rest-site"${needsConfirm?' data-unsecured':''}>
-     <h3>${site.blocked?'Rest unavailable':site.safe?'Safe camp':needsConfirm?'Unsecured camp':'Camp conditions'}</h3>
-     <p id="rest-site-note">${escape(site.blocked||(needsConfirm?'A wandering encounter can interrupt recovery.':site.reason||restRiskSummary(policy)))}</p>
-     ${policy&&!site.safe&&needsConfirm?`<details class="rest-risk-details"><summary>Encounter rules</summary><p>${escape(restRiskSummary(policy))}${policy.minArea?` Applies from area ${escape(policy.minArea)} onward.`:''}</p></details>`:''}
+     <h3>${site.blocked?'Rest unavailable':site.shelter?'Sheltered camp':site.safe?'Safe camp':needsConfirm?'Unsecured camp':'Camp conditions'}</h3>
+     <p id="rest-site-note">${escape(site.blocked||(needsConfirm&&policy?.delve?restRiskSummary(policy):site.reason||restRiskSummary(policy)))}</p>
+     ${site.shelter?`<p>Tiny Hut lasts ${escape(restTimeLabel(site.shelter.expires-(battle.elapsed??0)))} more.</p>`:''}
+     ${policy&&!site.safe&&(site.shelter||needsConfirm&&!policy.delve)?`<details class="rest-risk-details"><summary>Encounter rules</summary><p>${escape(restRiskSummary(policy,{shelter:Boolean(site.shelter)}))}${policy.minArea?` Applies from area ${escape(policy.minArea)} onward.`:''}</p></details>`:''}
      ${needsConfirm?`<label class="rest-check rest-confirmation" for="rest-confirm"><input id="rest-confirm" type="checkbox" aria-describedby="rest-site-note"${draft.confirmed?' checked':''}><span>Confirm unsecured rest</span></label>`:''}
+     ${ritual&&!site.blocked&&!battle.round&&!permission&&canWatch(actor)?`<div class="play-action-row">${actionButton('Cast Tiny Hut as a ritual · 11 min','rest-tiny-hut',{disabled:Boolean(busy)})}</div>${site.shelter?'':'<p>Gather within 10 ft of the caster before casting.</p>'}`:''}
    </section>
    ${!site.safe&&choices.policies.length&&(choices.policies.length>1||!policy)?field('Encounter table','rest-table',[
      ...(!policy?[option('','Choose a table',true)]:[]),...choices.policies.map(p=>option(p.id,p.caption,p.id===policy?.id)),
    ]):''}
-   ${doors.length?`<section class="rest-prep"><h3>Secure the camp</h3><p>Barricade every adjacent door to rest safely.</p><div class="play-action-row">${doors.map(door=>actionButton((battle.rest?.barricades?.[map.key+':'+actorPartyId(actor)]??[]).includes(door.id)?'Unbar '+(door.label||'door'):'Barricade '+(door.label||'door'),'rest-barricade',{id:door.id,disabled:restPending})).join('')}</div></section>`:''}
+   ${doors.length?`<section class="rest-prep"><h3>Secure the camp</h3><p>${isDelve(map)?'Barricade the doors to this room to rest safely.':'Barricade every adjacent door to rest safely.'}</p><div class="play-action-row">${doors.map(door=>actionButton((battle.rest?.barricades?.[map.key+':'+actorPartyId(actor)]??[]).includes(door.id)?'Unbar '+(door.label||'door'):'Barricade '+(door.label||'door'),'rest-barricade',{id:door.id,disabled:restPending})).join('')}</div></section>`:''}
    ${watchers.length||rations?`<div class="rest-prep">${watchers.length?field('Keep watch','rest-watch',[option('','No watch',!draft.watchId),...watchers.map(member=>option(member.id,member.name,member.id===draft.watchId))]):''}
    ${rations?`<label class="rest-check" for="rest-ration"><input id="rest-ration" type="checkbox"${draft.spendRation?' checked':''}><span>Spend one ration <small>${rations} carried</small></span></label>`:''}</div>`:''}
    ${actor?.side==='party'?hitDicePanel(actor):''}
@@ -4292,6 +4343,7 @@ function redraw({ soft = false } = {}) {
   const active = document.activeElement?.id;
   if (context.game && table?.state) document.title = (table.state.room?.name || map.title) + ' · Wayfarer';
   if (context.sessionRoute && !table?.state) {
+    setSoundtrack(null);
     // Dark full-bleed wait — a light paper card flashbangs when the room loads quickly.
     if (table?.needsUsername && !table.joining) {
       dropArrival();
@@ -4358,6 +4410,9 @@ function redraw({ soft = false } = {}) {
     const selected = battle.actors.find(actor=>actor.id===selectedId);
     if (!canControl(selected) || !canTakeTurn(battle,selected)) selectedId=myReady[0].id;
   }
+  const listener=battle.actors.find(entry=>entry.id===selectedId&&canControl(entry)&&
+    (entry.sceneKey??map.key)===map.key);
+  setSoundtrack(context.game?sceneSoundtrack(map,battle,listener):null,table?.id??null);
   const hotbarActorNow = selectedActor();
   if (context.game && hotbarActor !== hotbarActorNow?.id) {
     hotbarActor = hotbarActorNow?.id ?? ''; hotbarTab = 'all'; hotbarFilter = ''; hotbarSearch = ''; hotbarSelection = ''; hotbarTools = false;
@@ -4582,6 +4637,7 @@ function redraw({ soft = false } = {}) {
     onReveal: event => {
       healthPresentation.reveal(event);
       for(const entry of event.partyEvents??[event]){
+        playDoorFoley(entry,committedBattle,framedSight);
         boardEffects.reveal(entry,effectVisible,sourcePoint(entry),frame);
       }
       scheduleBoardPaint();
@@ -4713,6 +4769,7 @@ function tableTools() {
   ];
   const display = actionButton("Dice animations: " + (combatCues.diceEnabled ? "On" : "Off"), "dice-effects") +
     '<p class="party-help">Spell visuals by <a href="https://jb2a.com/" target="_blank" rel="noopener">JB2A — Jules &amp; Ben</a> · <a href="/assets/animations/credits.json" target="_blank" rel="noopener">CC BY-NC-SA 4.0 / credits</a></p>' +
+    '<p class="party-help"><a href="/assets/pixel/credits.json" target="_blank" rel="noopener">Pixel art credits</a></p>' +
     (canToggleFog()
       ? actionButton("Fog of War: " + ((battle.fogEnabled ?? fogOfWarEnabled) ? "On" : "Off"), "toggle-fog") +
         '<p class="party-help">Admin only — turn fog off for testing. Players always see fog.</p>'
@@ -4970,6 +5027,7 @@ function adventureObserver(actor) {
 }
 
 function detectNearby(actor,{moved=false}={}) {
+  if (triggerCampAmbush(battle,map,actor)) return true;
   // Creeping up on a sleeper is a check before it is a sighting.
   if (isDelve(map)) { creep(battle,map,actor); if (tellOfSleepers()) return true; }
   if (usesAdventureStealth(map)) {
@@ -5132,8 +5190,10 @@ function checkGameCell(x, y, region, token) {
   if (!actor) throw new Error("Choose a party member to move.");
   const outsideCombat = battle.round && exploringMovement(battle,actor);
   if (category === "jump") {
+    const previousLog=battle.log.at(-1);
     jumpToken(battle, actor, x, y, map);
-    status = outsideCombat && !exploringMovement(battle,actor) ? actor.name + " joins initiative." : battle.log.at(-1) ?? "";
+    if (outsideCombat && !exploringMovement(battle,actor)) status=actor.name + " joins initiative.";
+    else if (battle.log.at(-1)!==previousLog) status=battle.log.at(-1);
     const ledge=takeLedgeResult(battle);
     if (ledge) presentLedgeResult(ledge);
     else if (!battle.round && !presentAdventureApproach(actor)) detectNearby(actor,{moved:true});
@@ -6310,7 +6370,7 @@ export function showPlay(data) {
   context = data;
   if (!data?.game) { restOpen=false; restDraft=undefined; }
   if (data?.game && combatCues.diceEnabled) warmDiceRenderer();
-  if (!data?.game) {syncRecoveryPolicy(null);clearTimeout(lightTimer);lightTimer=null;boardEffects.sync(null,null);} document.title = defaultPageTitle;
+  if (!data?.game) {syncRecoveryPolicy(null);clearTimeout(lightTimer);lightTimer=null;boardEffects.sync(null,null);setSoundtrack(null);} document.title = defaultPageTitle;
   if (!data?.game) turnNudge.update(null);
   if (!data?.game) { pendingCombatVictory=null; tokenMotion.reset(); queuedMove = null; wallEditor.setMode(""); }
   if (!data?.game) focusedGameMap = null;
@@ -7402,6 +7462,16 @@ document.addEventListener("click", async (event) => {
     void attemptRest(play==='long-rest',button.closest('.rest-flyout'));
     return;
   }
+  if (play === 'rest-tiny-hut') {
+    void interact(()=>{
+      const actor=selectedActor(),spell=tinyHutRitual(actor);
+      requireControl(actor);
+      if (!spell) throw Error('Select a character who can cast Tiny Hut as a ritual.');
+      castSpell(battle,actor,null,spell,0,{map,ritual:true});
+      status=battle.log.at(-1);
+    },{remaining:0});
+    return;
+  }
   if (play === 'try-again') {
     if (map.module !== "training") return;
     void interact(async () => {
@@ -7546,6 +7616,25 @@ document.addEventListener("click", async (event) => {
   if (play === 'feature-select') { featureTargetId = id; redraw(); return; }
   if (play === 'door-toggle') {
     performDoorToggle(id);
+    return;
+  }
+  if (play === 'door-open-quietly') {
+    performDoorToggle(id,null,{quiet:true});
+    return;
+  }
+  if (play === 'door-listen') {
+    const scope=combatPresentationScope();
+    let heardMovement=false;
+    void interact(()=>{
+      const actor=selectedActor();
+      requireControl(actor);
+      const door=nearbyInteractableDoors(actor).find(entry=>entry.id===id);
+      status=listenAtDoor(battle,map,actor,door,Math.random,()=>{heardMovement=true;});
+    }).then(saved=>{
+      if(saved!==false&&heardMovement&&context?.game&&!document.hidden&&scope===combatPresentationScope()){
+        void playSound('door-listen',{volume:.34});
+      }
+    });
     return;
   }
   if (play === 'feature-investigate' || play === 'feature-use') {
@@ -7763,7 +7852,7 @@ document.addEventListener("click", async (event) => {
     },{remaining:readyVote?6:0,retryMove:readyVote?retryReady:undefined,
       cosmetic:talk.place==="delve-board",
       command:readyVote&&table?createActionCommand("delve-ready",talk.actorId,{vote:id,step:check.step}):undefined}).then(saved => {
-      if (saved !== false && id === "request-song") void playLute();
+      if (saved !== false && id === "request-song" && tavernTalk === talk) playAneirin();
       if (saved === false && !waiting && tavernTalk === talk) {
         talk.reply = status;
         redraw();
@@ -9097,11 +9186,14 @@ function approachThenAct(actor, inReach, job) {
   return false;
 }
 
-function applyDoorToggle(doorId, actor, previousState) {
+function applyDoorToggle(doorId, actor, previousState, {quiet=false}={}) {
   const wallData = getWallData(map, battle);
   const target = wallData?.doors?.find((door) => door.id === doorId);
   if (!target || target.state === "window") throw new Error("That door is gone.");
   if (actor && !doorWithinReach(actor,target,5)) throw new Error("Move within reach of the door.");
+  if (quiet && (battle.round || target.state!=='closed' || !condition(actor,'Hidden'))) {
+    throw new Error('Hide beside a closed, unlocked door to open it quietly.');
+  }
   if (barredAgainst(target,actor)) throw new Error("It is barred from the other side.");
   if (fogActive()) {
     const sight = displayVision();
@@ -9125,13 +9217,21 @@ function applyDoorToggle(doorId, actor, previousState) {
     unbarDoor(battle,map,doorId);
     if (!authored) runAdventureHooks('doorOpened',battle,map,{actor,door});
   }
-  if(actor) recordAction(battle,actor,{action:(door.state==="open" ? "Open " : "Close ")+(target.label || "door"),kind:"door"});
+  if(actor) recordAction(battle,actor,{...doorFoley(map,{...target,state:previousState},door.state==='open',quiet),
+    action:(quiet?'Quietly open ':door.state==='open'?'Open ':'Close ')+(target.label || 'door')});
   const verb = door.state === "open" ? "opened" : door.state === "locked" ? "locked" : "closed";
   status = battle.round ? `Door ${verb} · free (no action).` : `Door ${verb}.`;
+  if (actor && door.state==='open' && !battle.round) {
+    if(quiet)status='Door opened quietly.';
+    const sighting=doorwayEncounter(battle,map,actor,door,{quiet,
+      ignore:holdingParley(battle,map,actorPartyId(actor),table ? onlinePlayerIds(table.players) : null),
+      skip:enemy=>ambushHoldingFire(battle,enemy)});
+    if(sighting)beginCombat(sighting.actor,sighting.enemy,true);
+  }
 }
 
 /** Click / Use door: approach into 5 ft when needed (same pattern as strike), then toggle for free. */
-function performDoorToggle(doorId, knownDoor = null) {
+function performDoorToggle(doorId, knownDoor = null, {quiet=false}={}) {
   const wallData = getWallData(map, battle);
   const target = knownDoor || wallData?.doors?.find((door) => door.id === doorId);
   if (!target) {
@@ -9151,9 +9251,9 @@ function performDoorToggle(doorId, knownDoor = null) {
         throw new Error("Choose a conscious character on the board.");
       }
       const inReach = (who) => doorWithinReach(who,door,5);
-      if (approachThenAct(actor, inReach, { kind: "door", doorId, previousState })) return;
+      if (!quiet && approachThenAct(actor, inReach, { kind: "door", doorId, previousState })) return;
     }
-    applyDoorToggle(doorId, actor, previousState);
+    applyDoorToggle(doorId, actor, previousState,{quiet});
   }, { cosmetic: !context?.game });
 }
 
@@ -9685,7 +9785,10 @@ function featureExplorationPanel(actor, mode) {
   const doorButtons = doors.map((door) => {
     const verb = door.state === "open" ? "Close" : door.state === "locked" && door.bar ? "Unbar" : "Open";
     const free = battle.round ? " · free" : "";
-    return `<button type="button" class="game-button" data-play="door-toggle" data-id="${escape(door.id)}">${escape(door.label || "Door")} · ${verb}${free}</button>`;
+    const id=escape(door.id);
+    const controls=(!battle.round && canListenAtDoor(door)) ? `<button type="button" class="game-button" data-play="door-listen" data-id="${id}">Listen</button>
+      ${door.state==='closed' && !barredAgainst(door,actor)?`<button type="button" class="game-button" data-play="door-open-quietly" data-id="${id}"${condition(actor,'Hidden')?'':' disabled title="Hide before opening quietly"'}>Open quietly</button>`:''}`:'';
+    return `<div class="play-action-row"><button type="button" class="game-button" data-play="door-toggle" data-id="${id}">${escape(door.label || 'Door')} · ${verb}${free}</button>${controls}</div>`;
   }).join("");
   if (!candidates.length && !doors.length) {
     return `<p>${mode === 'investigate'
@@ -9695,7 +9798,7 @@ function featureExplorationPanel(actor, mode) {
   const stateLabel = (state) => state === 'hinted' ? 'noticed' : state === 'revealed' ? 'known' : state === 'triggered' ? 'used' : state;
   const list = `<div class="world-objects">${candidates.map((feature) =>
     `<button type="button" class="game-button" data-play="feature-select" data-id="${escape(feature.id)}" aria-pressed="${feature.id === featureTargetId}">${escape(feature.name)} · ${escape(stateLabel(feature.state))}</button>`
-  ).join('')}${doorButtons}</div>`;
+  ).join('')}${doorButtons}</div>${!battle.round && doors.some(door=>door.state==='closed') && !condition(actor,'Hidden')?'<p class="play-hint">Hide before opening quietly. Companions in view can still be spotted.</p>':''}`;
   if (!card) {
     return list + (doors.length && battle.round
       ? '<p class="play-hint">Opening or closing a door does not cost an action.</p>'

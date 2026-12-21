@@ -4,7 +4,7 @@ import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {TOKEN_POSES,composePixelArt,pixelArtKey} from '../pixel-art.mjs';
 import {PARTY_DRAWINGS} from '../pixel-party.mjs';
 import {HEROES,HERO_COLUMNS,HERO_TILE,isHeroSprite} from '../hero-sprites.mjs';
-import {SHEET as MONSTERS,ANIMATED_SHEET,ANIMATED_COLUMNS,COLUMNS,TILE,animatedMonsterName,spriteName} from './monster-tiles.mjs';
+import {SHEET as MONSTERS,ANIMATED_SHEET,DELVE_SHEET,ANIMATED_COLUMNS,COLUMNS,TILE,animatedMonsterName,delveMonsterName,spriteName} from './monster-tiles.mjs';
 
 export const ART=16;
 // Sprites from the party sheet, with where each holds and hangs things.
@@ -22,12 +22,13 @@ let loading;
 export const load=()=>loading??=loadTiles().catch(error=>{loading=null;throw error;});
 async function loadTiles(){
   const root=new URL('../assets/pixel/',import.meta.url);
-  const [list,image,party,monsters,animated,heroes,peddler]=await Promise.all([
+  const [list,image,party,monsters,animated,delveMonsters,heroes,peddler]=await Promise.all([
     fetch(new URL('tiles.txt',root)).then(response=>{if(!response.ok)throw Error('The tileset is missing');return response.text();}),
     picture(new URL('dungeon.png',root)),
     picture(new URL('partysprites.png',root)).catch(()=>null),
     picture(new URL('crawl.png',root)).catch(()=>null),
     picture(new URL('fantasymonsters.png',root)).catch(()=>null),
+    picture(new URL('delvemonsters.png',root)).catch(()=>null),
     picture(new URL('heroes.png',root)).catch(()=>null),
     picture(new URL('peddler.png',root)).catch(()=>null),
   ]);
@@ -35,6 +36,12 @@ async function loadTiles(){
   if(animated)ANIMATED_SHEET.forEach((name,index)=>{
     for(const [row,action] of ['idle','run'].entries())for(let frame=0;frame<ANIMATED_COLUMNS;frame++){
       tiles.set(animatedMonsterName(name)+'_'+action+'_anim_f'+frame,[frame*TILE,(index*2+row)*TILE,TILE,TILE,animated]);
+    }
+  });
+  if(delveMonsters)DELVE_SHEET.forEach(([name,idle=ANIMATED_COLUMNS,run=ANIMATED_COLUMNS],index)=>{
+    const base=delveMonsterName(name);
+    for(const [row,[action,count]] of [['idle',idle],['run',run]].entries())for(let frame=0;frame<count;frame++){
+      tiles.set(base+'_'+action+'_anim_f'+frame,[frame*TILE,(index*2+row)*TILE,TILE,TILE,delveMonsters]);
     }
   });
   // Each hero has a row of standing frames and a row of running ones.

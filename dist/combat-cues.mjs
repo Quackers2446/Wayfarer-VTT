@@ -13,6 +13,8 @@ import {createZoneVisuals} from './zone-visuals.mjs';
 import {boardProjection} from './board-views.mjs';
 
 export const movementEvent=event=>(event.kind==='move'||event.kind==='jump'||event.kind==='forced-move') || /^Moved /.test(event.action ?? '');
+export const showsInActivity=event=>!event.explorationMovement ||
+  Boolean(event.outcome || event.messages?.length || event.rolls?.length || event.saves?.length || event.healthChanges?.length);
 export const cueDuration=event=>event.healthChanges?.some(change=>!change.before.dead && change.after.dead) ? (event.healthChanges.some(change=>change.side==='party' && change.after.dead)?6500:4800) : movementEvent(event) ? 0 : event.outcome ? event.side==='party' ? event.outcome==='Critical hit' ? 5000 : 4200 : 3200 : event.rolls?.length ? event.side==='party' ? 3600 : 2600 : 1800;
 
 /** Backlog depth → stagger / motion soft-gate / cue & FX compression. Depth 1 stays readable; deeper stacks overlap hard. */
@@ -202,6 +204,7 @@ export function createCombatCues({skipDice = false} = {}) {
     const scroller=feed.closest('.game-event-body');
     const following=scroller && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<24;
     for (const event of events) {
+      if (!showsInActivity(event)) continue;
       const visible=visibleEvent(event,view.sight,view.fogEnabled);
       if(!visible) continue;
       if(movementEvent(event)) for(const line of feed.children) if(line.dataset.kind==='move' && line.dataset.actor===event.actor) line.remove();

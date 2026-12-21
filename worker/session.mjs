@@ -254,7 +254,13 @@ function validRoom(room) {
 }
 
 const optionalRange=(o,k,min,max)=>o[k]==null || Number.isFinite(o[k]) && o[k]>=min && o[k]<=max;
-function validRest(rest){return rest==null||record(rest)&&(rest.shortUsed==null||Number.isInteger(rest.shortUsed)&&rest.shortUsed>=0&&rest.shortUsed<=2)&&(rest.encounterProgress==null||record(rest.encounterProgress)&&Object.keys(rest.encounterProgress).length<=200&&Object.values(rest.encounterProgress).every(n=>Number.isFinite(n)&&n>=0&&n<1e9))&&(rest.tableChoices==null||record(rest.tableChoices)&&Object.keys(rest.tableChoices).length<=200&&Object.values(rest.tableChoices).every(id=>typeof id==='string'&&id.length<=300));}
+function validCampAmbushes(ambushes){
+  return ambushes==null || record(ambushes) && Object.keys(ambushes).length<=200 && Object.entries(ambushes).every(([key,entry])=>
+    key.length<=300 && record(entry) && Array.isArray(entry.foes) && entry.foes.length<=40 && entry.foes.every(id=>typeof id==='string' && id.length<=200) &&
+    Array.isArray(entry.cells) && entry.cells.length<=25 && entry.cells.every(cell=>typeof cell==='string' && /^\d{1,6}:\d{1,6}$/.test(cell)) &&
+    record(entry.shelter) && Number.isFinite(entry.shelter.altitude));
+}
+function validRest(rest){return rest==null||record(rest)&&(rest.shortUsed==null||Number.isInteger(rest.shortUsed)&&rest.shortUsed>=0&&rest.shortUsed<=2)&&(rest.encounterProgress==null||record(rest.encounterProgress)&&Object.keys(rest.encounterProgress).length<=200&&Object.values(rest.encounterProgress).every(n=>Number.isFinite(n)&&n>=0&&n<1e9))&&(rest.tableChoices==null||record(rest.tableChoices)&&Object.keys(rest.tableChoices).length<=200&&Object.values(rest.tableChoices).every(id=>typeof id==='string'&&id.length<=300))&&validCampAmbushes(rest.ambushes);}
 function validVision(v){return v==null || record(v) && (v.enabled==null || typeof v.enabled==='boolean') && optionalRange(v,'range',0,300) && optionalRange(v,'angle',1,360) && optionalRange(v,'facing',0,360);}
 function validWalls(v){return v==null || record(v) && (v.sceneLighting==null || validAdventureLighting(v.sceneLighting)) && (v.encounterDraft==null || validEncounterDraft(v.encounterDraft)) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret','window'].includes(s.state))));}
 function validFogSettings(v){return v==null || record(v) && ['sharedVision','remember','blockMovement'].every(k=>v[k]==null || typeof v[k]==='boolean') && optionalRange(v,'opacity',0,1) && optionalRange(v,'exploredOpacity',0,1) && optionalRange(v,'softness',0,5);}

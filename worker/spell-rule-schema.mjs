@@ -80,7 +80,7 @@ function legacyRuleProblems(rule){
 export const spellShapes=['creature','self','point','circle','cube','cone','line','wall','ring','aura','movable'];
 export const reactionTriggers=['hit','damage','damaged','falling','spellCast','magicMissile','attackSuccess','save','checkSuccess'];
 export const blockKinds=['damage','healing','effect','teleport','summon','dispel','sleep','revive','special'];
-export const specialNames=['polymorph','wish','time-stop','antimagic'];
+export const specialNames=['polymorph','wish','time-stop','antimagic','tiny-hut'];
 export const blockTriggers=['cast','enter','start','end','ram','step','beam'];
 export const blockTargets=['targets','self','source'];
 export const blockAffects=['all','enemies','allies','others'];

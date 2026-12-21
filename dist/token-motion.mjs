@@ -18,7 +18,7 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
     const point={x:a.x+(b.x-a.x)*fraction,y:a.y+(b.y-a.y)*fraction};
     // A leap rises and falls in squares; the board draws the token that far above its shadow.
     if(track.height) point.lift=4*track.height*progress*(1-progress);
-    return {point,index};
+    return {point,index,distance};
   }
   function release(id,time=now()) {
     const track=tracks.get(id);
@@ -29,12 +29,19 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
   }
   function tick(time) {
     frame=undefined;
+    const steps=[];
     for(const [id,track] of tracks) {
       if(track.started===Infinity && time>=track.heldUntil) release(id,time);
-      positions.set(id,sample(track,time).point);
+      const {point,distance}=sample(track,time);
+      positions.set(id,point);
+      if(time>=track.started && distance>=track.nextStep){
+        steps.push({actor:id,point});
+        // Skip missed contacts when a tab catches up, rather than playing them all at once.
+        track.nextStep+=1+Math.floor(distance-track.nextStep);
+      }
       if(time>=track.started+track.duration) tracks.delete(id);
     }
-    onFrame();
+    onFrame(steps);
     if(tracks.size) frame=requestAnimationFrame(tick);
   }
   // A movement label is static once painted. Keep one timer for its expiry instead of
@@ -72,6 +79,7 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
         actor.x!=null && actor.y!=null && last.has(actor.id) && !same(last.get(actor.id),actor)).map(actor=>actor.id));
       const order=[...new Set(fresh.filter(event=>movingMonsters.has(event.actor)).map(event=>event.actor))];
       const delay=new Map(order.map((id,index)=>[id,Math.min(index*140,420)]));
+      const instantSteps=[];
       for(const actor of battle.actors) {
         if(actor.x==null || actor.y==null) continue;live.add(actor.id);
         const previous=last.get(actor.id),destination={x:actor.x,y:actor.y};
@@ -83,6 +91,7 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
           else if(!actor.concentration?.teleport) points.push(destination);
           if(!same(points.at(-1),destination)) points.push(destination);
           const route=points.filter((p,i)=>!i || !same(p,points[i-1]));
+          const walking=moves.at(-1)?.action?.startsWith('Moved ') && !actor.draggedBy && actor.hp>0 && !actor.dead;
           // Dragged corpses also slide so they visibly trail behind the mover.
           if((moves.length && actor.hp>0 && !actor.dead || actor.draggedBy) && !reduced() && route.length>1) {
             const lengths=[0];
@@ -95,11 +104,16 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
             const duration=Math.round(leaping ? 380+Math.min(12,length)*45 : base);
             const held=Boolean(battle.round) && actor.side==='hostile' && moves.length>0;
             const started=held ? Infinity : time+(old ? 0 : delay.get(actor.id)??0);
+            const nextContact=Number.isFinite(old?.nextStep)?Math.max(.08,old.nextStep-current.distance):.62;
             tracks.set(actor.id,{points:route,started,duration,lengths,length,easing:leaping ? 0 : old?.duration ? .18 : .48,
+              nextStep:walking?Math.min(length*.75,nextContact):Infinity,
               ...(held ? {heldUntil:time+HELD_FOR} : {}),
               ...(leaping ? {height:Math.min(1.8,.5+length*.2)} : {})});
             positions.set(actor.id,route[0]);
-          } else {tracks.delete(actor.id);positions.set(actor.id,destination);}
+          } else {
+            tracks.delete(actor.id);positions.set(actor.id,destination);
+            if(walking)instantSteps.push({actor:actor.id,point:destination});
+          }
           if(moves.length) {
             const distance=moves.reduce((n,e)=>n+(e.distance ?? (Number(/Moved (\d+)/.exec(e.action)?.[1]) || 0)),0);
             const track=tracks.get(actor.id);
@@ -114,6 +128,7 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
       cursor=latest;
       armLabels();
       if(tracks.size && frame===undefined) frame=requestAnimationFrame(tick);
+      if(instantSteps.length)onFrame(instantSteps);
     },
   };
 }

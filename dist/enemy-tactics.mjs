@@ -3,9 +3,12 @@
 // hidden ones are left alone, and attackers spread out instead of piling onto one hero.
 import {actorIsUp, approachPath, condition, distanceFt, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, lineClear, log, moveLeft, moveToken, occupies, previewMovement, speedOf, swingsOf, threatensOpportunity, turnAction} from './combat.mjs';
 import {athletics, escapeBonus, shove} from './maneuvers.mjs';
-import {jumpFallHeight} from './map-walls.mjs';
+import {doorAdjacentCells,doorSideAt,getWallData,jumpFallHeight,setDoorState} from './map-walls.mjs';
 import {sizeRank} from './actor-space.mjs';
 import {canFly, groundUnder} from './elevation.mjs';
+import {campDoorBarricaded} from './rest-manager.mjs';
+import {recordAction} from './action-events.mjs';
+import {doorFoley} from './foley.mjs';
 
 /** 'instinct' (beasts, oozes), 'basic', or 'tactician' (people-smart, Intelligence 8+). */
 export function cunning(actor) {
@@ -120,37 +123,26 @@ export function tryLeap(battle, map, actor, canAttackFrom, walkCanAttack) {
   return true;
 }
 
-/** The squares on both sides of a door, where someone can stand to open it. */
-function doorSides(door) {
-  const cells = [];
-  if (door.y1 === door.y2) {
-    for (let x = Math.min(door.x1,door.x2); x < Math.max(door.x1,door.x2); x++) cells.push({x, y: door.y1-1, side: 'a'}, {x, y: door.y1, side: 'b'});
-  } else {
-    for (let y = Math.min(door.y1,door.y2); y < Math.max(door.y1,door.y2); y++) cells.push({x: door.x1-1, y, side: 'a'}, {x: door.x1, y, side: 'b'});
-  }
-  return cells;
-}
-
 /**
- * Anything with hands and wits can open a shut door: when no way to a target is open, walk to the nearest shut
- * (not locked or barred) door that leads closer, open it for free, and carry on through it. Beasts cannot.
+ * Creatures that can work a latch approach a regular closed door when it blocks pursuit.
  * Returns true when the creature spent its movement on the door.
  */
 export function tryOpenDoor(battle, map, actor, targets, canAttackFrom) {
-  const wallData = battle.wallData;
+  const wallData = getWallData(map,battle);
   if (cunning(actor) === 'instinct' || !wallData?.doors?.length || !moveLeft(battle,actor) || !targets.length) return false;
   if (approachPath(battle,actor,map,canAttackFrom,{budget:Infinity})?.cost) return false;
   const nearest = cell => Math.min(...targets.map(target => distanceFt(cell,target)));
   const options = [];
   for (const door of wallData.doors) {
-    if (door.state !== 'closed' || door.bar || door.blocksMovement === false || String(door.id).startsWith('adventure:')) continue;
-    const sides = doorSides(door);
-    // Open it from the side we are nearer, and only if the far side leads toward someone.
-    const here = sides.filter(cell => cell.side === 'a'), there = sides.filter(cell => cell.side === 'b');
-    const near = Math.min(...here.map(cell => distanceFt(actor,cell))) <= Math.min(...there.map(cell => distanceFt(actor,cell))) ? here : there;
-    const far = near === here ? there : here;
-    if (nearest(far[0]) >= nearest(near[0])) continue;
-    options.push({door, near, score: Math.min(...near.map(cell => distanceFt(actor,cell))) + nearest(far[0])});
+    if (door.state !== 'closed' || door.bar || door.blocksMovement === false || String(door.id).startsWith('adventure:') ||
+        campDoorBarricaded(battle,map,door.id)) continue;
+    const side=cell=>doorSideAt(door,cell);
+    const cells=doorAdjacentCells(door), from=side(actor);
+    const near=cells.filter(cell=>side(cell)===from), far=cells.filter(cell=>side(cell)!==from);
+    if (!near.length || !far.length) continue;
+    const beyond=Math.min(...far.map(nearest));
+    if (beyond >= Math.min(...near.map(nearest))) continue;
+    options.push({door, near, score: Math.min(...near.map(cell => distanceFt(actor,cell))) + beyond});
   }
   options.sort((a,b) => a.score - b.score);
   for (const {door, near} of options) {
@@ -165,9 +157,11 @@ export function tryOpenDoor(battle, map, actor, targets, canAttackFrom) {
       moveToken(battle,actor,step.x,step.y,map);
       if (battle.movement || !near.some(cell => cell.x === actor.x && cell.y === actor.y)) return true;
     }
-    door.state = 'open';
+    battle.wallData ??= structuredClone(map.wallData ?? wallData);
+    if (!setDoorState(battle.wallData,door.id,'open')) continue;
     battle.wallRevision = (battle.wallRevision ?? 0) + 1;
     log(battle, actor.name + ' throws open the ' + (door.label?.toLowerCase() ?? 'door') + '.');
+    recordAction(battle,actor,{...doorFoley(map,door,true),action:'Open '+(door.label??'door')});
     return true;
   }
   return false;

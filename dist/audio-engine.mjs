@@ -1,11 +1,51 @@
 import {escape} from './format.mjs';
 import {subscribeActionEvents} from './action-events.mjs';
+import {DRIFTWOOD} from './hub-expeditions.mjs';
+import {FOLEY_CLIPS} from './foley.mjs';
 
 const storageKey='wayfarer-audio-v1';
-const defaults={master:.7,sfx:.45,voice:1,muted:false};
-const allowed=new Set(['dice-a','dice-b','dice-c','swing','hit','parry','critical','arcane','flame','frost','thunder','door','lock','coins','turn','card','chip','wheel']);
-const channels=['master','sfx','voice'];
-const titles={master:'Master',sfx:'SFX',voice:'Voice'};
+const defaults={master:.7,sfx:.45,music:.35,voice:1,muted:false};
+const allowed=new Set(['dice-a','dice-b','dice-c','swing','hit','parry','critical','arcane','flame','frost','thunder','door','lock','coins','turn','card','chip','wheel',...FOLEY_CLIPS]);
+const channels=['master','sfx','music','voice'];
+const titles={master:'Master',sfx:'SFX',music:'Music',voice:'Voice'};
+const tabletopAudio=(file,title)=>Object.freeze({
+  file,title,author:'Tim / Tabletop Audio',source:'https://tabletopaudio.com/',
+  license:'CC BY-NC-ND 4.0',licenseUrl:'https://creativecommons.org/licenses/by-nc-nd/4.0/',
+});
+const incompetech=(file,title,isrc)=>Object.freeze({
+  file,title,author:'Kevin MacLeod (incompetech.com)',
+  source:'https://incompetech.com/music/royalty-free/index.html?isrc='+isrc,
+  license:'CC BY 4.0',licenseUrl:'https://creativecommons.org/licenses/by/4.0/',
+});
+export const BIOME_SOUNDTRACKS=Object.freeze({
+  keep:tabletopAudio('delve-keep.mp3','Barovian Castle'),
+  underdark:tabletopAudio('delve-underdark.mp3','The Underdark'),
+  forge:tabletopAudio('delve-forge.mp3','Forge of Fury'),
+});
+const BIOME_COMBAT=Object.freeze({
+  keep:incompetech('delve-keep-combat.mp3','Clash Defiant','USUAN1600003'),
+  underdark:incompetech('delve-underdark-combat.mp3','The Descent','USUAN1200094'),
+  forge:incompetech('delve-forge-combat.mp3','Volatile Reaction','USUAN1400039'),
+});
+const UNDERMOUNTAIN=incompetech('undermountain-ambient.mp3','Darkest Child','USUAN1100783');
+const UNDERMOUNTAIN_COMBAT=incompetech('undermountain-combat.mp3','Crusade','USUAN1100884');
+const DRIFTWOOD_MUSIC=incompetech('driftwood-tavern.mp3','Folk Round','USUAN1100357');
+const YAWNING_PORTAL_MUSIC=incompetech('yawning-portal.mp3','The Britons','USUAN2600004');
+const ANEIRIN=incompetech('aneirin.mp3','Sardana','USUAN1400055');
+
+/** The listener's current scene and initiative determine their local music. */
+export function sceneSoundtrack(map,battle,listener){
+  if(map?.module==='YPHub')return map.key===DRIFTWOOD?DRIFTWOOD_MUSIC:YAWNING_PORTAL_MUSIC;
+  const order=battle?.order??[];
+  const fighting=battle?.round&&(listener?order.includes(listener.id):battle.actors?.some(actor=>
+    actor.side==='party'&&(!actor.sceneKey||actor.sceneKey===map?.key)&&order.includes(actor.id)));
+  if(map?.module==='WDMM')return fighting?UNDERMOUNTAIN_COMBAT:UNDERMOUNTAIN;
+  if(map?.module==='Delve'){
+    const theme=map.pixel?.theme;
+    if(Object.hasOwn(BIOME_SOUNDTRACKS,theme))return fighting?BIOME_COMBAT[theme]:BIOME_SOUNDTRACKS[theme];
+  }
+  return null;
+}
 const clamp=value=>Math.max(0,Math.min(1,value));
 let settings={...defaults};
 try {
@@ -15,13 +55,116 @@ try {
 } catch {}
 const listeners=new Set();
 export const voiceVolume=()=>settings.muted?0:settings.master*settings.voice;
+export const musicVolume=()=>settings.muted?0:clamp(settings.master*settings.music);
 export function subscribeVolume(callback){listeners.add(callback);return ()=>listeners.delete(callback);}
 let context,master,sfx;
 const buffers=new Map();
 let voices=0,lastClatter=0,clatters=0,lastDie=0;
+let lastFootstep=-Infinity;
 const lastPlayed=new Map();
+let musicTrack=null,musicAudio=null,musicDesired=false,musicFade=0;
+let sceneTrack=null,musicScope=null;
+const musicPositions=new Map();
+export const soundtrackInfo=()=>musicTrack;
+
+function creditMarkup(track=musicTrack){
+  if(!track)return '';
+  const license=track.licenseUrl?`<a href="${escape(track.licenseUrl)}" target="_blank" rel="noopener">${escape(track.license)}</a>`:escape(track.license);
+  return `<p class="audio-credit" data-audio-credit>Music: <strong>${escape(track.title)}</strong> · <a href="${escape(track.source)}" target="_blank" rel="noopener">${escape(track.author)}</a> · ${license}</p>`;
+}
+function refreshCreditNodes(){
+  if(!globalThis.document)return;
+  for(const host of document.querySelectorAll('.audio-controls')){
+    const existing=host.querySelector('[data-audio-credit]');
+    if(musicTrack){
+      if(existing)existing.outerHTML=creditMarkup();
+      else host.querySelector('[data-audio-credits]').insertAdjacentHTML('beforebegin',creditMarkup());
+    }else existing?.remove();
+  }
+}
+function stopMusicAudio(el=musicAudio){
+  if(musicFade){cancelAnimationFrame(musicFade);musicFade=0;}
+  if(!el)return;
+  el.onended=el.onerror=null;
+  try{el.pause?.();}catch{}
+  try{
+    if(el.removeAttribute){el.removeAttribute('src');el.load();}
+    else el.src='';
+  }catch{}
+}
+function syncMusicPlayback({ramp=false}={}){
+  const el=musicAudio;
+  if(!el)return;
+  const target=musicVolume();
+  if(target<=0){
+    if(musicFade){cancelAnimationFrame(musicFade);musicFade=0;}
+    el.volume=0;
+    musicDesired=false;
+    try{el.pause?.();}catch{}
+    return;
+  }
+  if(ramp&&typeof requestAnimationFrame==='function'){
+    if(musicFade)cancelAnimationFrame(musicFade);
+    const started=performance.now(),duration=900;
+    el.volume=0;
+    const step=now=>{
+      if(musicAudio!==el){musicFade=0;return;}
+      const currentTarget=musicVolume();
+      const progress=Math.min(1,Math.max(0,(now-started)/duration));
+      el.volume=currentTarget*progress;
+      if(progress<1&&currentTarget>0)musicFade=requestAnimationFrame(step);
+      else musicFade=0;
+    };
+    musicFade=requestAnimationFrame(step);
+  }else{
+    if(musicFade){cancelAnimationFrame(musicFade);musicFade=0;}
+    el.volume=target;
+  }
+  if(el.paused){
+    musicDesired=true;
+    try{
+      const attempt=el.play?.();
+      if(attempt?.then)attempt.then(()=>{if(musicAudio===el)musicDesired=false;},()=>{});
+      else musicDesired=false;
+    }catch{}
+  }
+}
+export function setSoundtrack(biomeOrTrack,scope=null){
+  const next=typeof biomeOrTrack==='string'?BIOME_SOUNDTRACKS[biomeOrTrack]??null:biomeOrTrack??null;
+  const sameScope=musicScope===scope;
+  if(sameScope&&next?.file===sceneTrack?.file)return;
+  sceneTrack=next;musicScope=scope;
+  switchMusic(next,{remember:sameScope&&Boolean(next)});
+}
+function switchMusic(next,{once=false,remember=true}={}){
+  if(!remember)musicPositions.clear();
+  else if(musicAudio?.loop&&musicAudio.currentTime>0)musicPositions.set(musicTrack.file,musicAudio.currentTime);
+  musicTrack=next;
+  stopMusicAudio(musicAudio);
+  musicAudio=null;
+  musicDesired=false;
+  refreshCreditNodes();
+  if(!next||typeof globalThis.Audio!=='function')return;
+  const el=new globalThis.Audio(new URL('assets/audio/'+next.file,import.meta.url).href);
+  el.loop=!once;
+  el.preload='auto';
+  el.volume=0;
+  if(once){
+    const finish=()=>{if(musicAudio===el)switchMusic(sceneTrack);};
+    el.onended=finish;
+    el.onerror=finish;
+  }else if(musicPositions.has(next.file)){
+    el.currentTime=musicPositions.get(next.file);
+  }
+  musicAudio=el;
+  syncMusicPlayback({ramp:true});
+}
+export function playAneirin(){
+  if(sceneTrack===DRIFTWOOD_MUSIC)switchMusic(ANEIRIN,{once:true});
+}
 
 function updateGains(){
+  syncMusicPlayback();
   if(!context)return;
   master.gain.setTargetAtTime(settings.muted?0:settings.master,context.currentTime,.025);
   sfx.gain.setTargetAtTime(settings.sfx,context.currentTime,.025);
@@ -38,7 +181,7 @@ export function setAudioVolume(channel,value){
 export function audioControls(){
   return `<div class="audio-controls"><label><input type="checkbox" data-audio-channel="muted"${settings.muted?' checked':''}> Mute all audio</label>${
     channels.map(channel=>`<label><span>${escape(titles[channel])}</span><input type="range" min="0" max="100" value="${Math.round(settings[channel]*100)}" data-audio-channel="${channel}"></label>`).join('')
-  }</div>`;
+  }${creditMarkup()}<p class="audio-credit" data-audio-credits><a href="/assets/audio/credits.json" target="_blank" rel="noopener">Audio credits</a></p></div>`;
 }
 function buffer(name){
   if(!buffers.has(name))buffers.set(name,fetch(new URL('assets/audio/'+name+'.wav',import.meta.url))
@@ -65,6 +208,10 @@ export async function playSound(name,{volume=1,rate=1}={}){
   if(!context||context.state!=='running'||settings.muted||!settings.master||!settings.sfx||voices>=6||!allowed.has(name))return;
   // Several creatures resolving at once get one cue, not a stack of the same one.
   const now=performance.now();
+  if(name.startsWith('step-')){
+    if(voices>=3||now-lastFootstep<120)return;
+    lastFootstep=now;
+  }
   if(!name.startsWith('dice-')&&name!=='card'&&name!=='chip'&&now-(lastPlayed.get(name)??-Infinity)<220)return;
   lastPlayed.set(name,now);
   voices++;
@@ -85,20 +232,6 @@ const playing=new Set();
 export function stopSound(name){
   for(const entry of playing)if(entry.name===name){try{entry.source.stop();}catch{}playing.delete(entry);}
 }
-
-let tune=null;
-/** Play something made on the spot (`render` returns an AudioBuffer). One at a time; obeys mute. */
-export async function playTune(render,{volume=1}={}){
-  await unlock();
-  if(!context||context.state!=='running'||settings.muted||!settings.master||!settings.sfx)return;
-  tune?.stop();
-  const source=context.createBufferSource(),gain=context.createGain();
-  source.buffer=render(context);gain.gain.value=volume;
-  source.connect(gain).connect(sfx);
-  source.onended=()=>{source.disconnect();gain.disconnect();if(tune===source)tune=null;};
-  tune=source;source.start();
-}
-export const stopTune=()=>tune?.stop();
 
 // One distinct click per bounce, loud on the throw and softer as the dice settle.
 // Simultaneous hits merge into one so a handful of dice never turns into a rattle.
@@ -121,13 +254,16 @@ export function actionSounds(event,phase){
     const type=event.type??event.impacts?.find(impact=>impact.type)?.type;
     return [({fire:'flame',cold:'frost',thunder:'thunder',lightning:'thunder',necromancy:'frost',N:'frost',evocation:'flame',V:'flame',abjuration:'arcane',A:'arcane',T:'arcane'})[type??event.school]??'arcane'];
   }
-  return ({door:['door'],lockpick:['lock'],loot:['coins'],trade:['coins']})[event.kind]??[];
+  return ({lockpick:['lock'],loot:['coins'],trade:['coins']})[event.kind]??[];
 }
 subscribeActionEvents((event,phase)=>{
   for(const sound of actionSounds(event,phase))void playSound(sound);
 });
 if(globalThis.document){
-  for(const type of ['pointerdown','keydown'])document.addEventListener(type,()=>{if(!context||context.state==='suspended')void unlock();},{passive:true,capture:true});
+  for(const type of ['pointerdown','keydown'])document.addEventListener(type,()=>{
+    if(!context||context.state==='suspended')void unlock();
+    if(musicDesired&&musicAudio?.paused&&musicVolume()>0)syncMusicPlayback();
+  },{passive:true,capture:true});
   document.addEventListener('input',event=>{
     const channel=event.target.dataset?.audioChannel;
     if(!channel)return;

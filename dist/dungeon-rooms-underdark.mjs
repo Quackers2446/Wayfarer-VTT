@@ -182,12 +182,17 @@ export const underdarkRooms=[
  * and `size` marks the ones that fill four squares.
  */
 export const underdarkMonsters=[
+  {name:'Stirge',cr:.125},{name:'Violet Fungus',cr:.25},{name:'Goblin',cr:.25,ranged:true},
   {name:'Troglodyte',cr:.25},{name:'Kuo-toa',cr:.25,boss:'The Wet Prophet'},{name:'Drow',cr:.25,ranged:true},{name:'Giant Wolf Spider',cr:.25},
-  {name:'Myconid Adult',cr:.5,boss:'The Elder Cap'},{name:'Darkmantle',cr:.5},
-  {name:'Giant Spider',cr:1,size:'L',boss:'The Silk Mother'},{name:'Quaggoth Spore Servant',cr:1,boss:'The Hollow One'},{name:'Duergar',cr:1,ranged:true},
+  {name:'Rust Monster',cr:.5},{name:'Myconid Adult',cr:.5,boss:'The Elder Cap'},{name:'Darkmantle',cr:.5},
+  {name:'Giant Spider',cr:1,size:'L',boss:'The Silk Mother'},{name:'Quaggoth Spore Servant',cr:1,boss:'The Hollow One'},
+  {name:'Kuo-toa Whip',cr:1,boss:'The Netkeeper'},{name:'Duergar',cr:1,ranged:true},
   {name:'Grick',cr:2},{name:'Gibbering Mouther',cr:2},{name:'Quaggoth',cr:2,boss:'The White Chief'},
-  {name:'Hook Horror',cr:3,size:'L',boss:'The Knocker'},{name:'Grell',cr:3},
-  {name:'Umber Hulk',cr:5,size:'L',boss:'The Burrower'},{name:'Drider',cr:6,size:'L',boss:'The Cast-Out'},
+  {name:'Carrion Crawler',cr:2,size:'L'},{name:'Ochre Jelly',cr:2,size:'L'},{name:'Myconid Sovereign',cr:2,size:'L',boss:'The Root Speaker'},
+  {name:'Hook Horror',cr:3,size:'L',boss:'The Knocker'},{name:'Grell',cr:3},{name:'Phase Spider',cr:3,size:'L',boss:'The Pale Weaver'},
+  {name:'Chuul',cr:4,size:'L',boss:'The Pool Warden'},
+  {name:'Umber Hulk',cr:5,size:'L',boss:'The Burrower'},{name:'Drow Elite Warrior',cr:5,boss:'The Blade Below',ranged:true},
+  {name:'Drider',cr:6,size:'L',boss:'The Cast-Out',ranged:true},{name:'Grick Alpha',cr:7,size:'L',boss:'The Rift Hunter'},
 ];
 export const underdark={id:'underdark',name:'The Underdark',rooms:underdarkRooms,monsters:underdarkMonsters,
   props:{fire:'glowcap',pillar:'stalagmite',column:'spire',cover:'mushrooms',shrine:'crystals',hazard:'spores'},
@@ -200,11 +205,13 @@ export const underdark={id:'underdark',name:'The Underdark',rooms:underdarkRooms
   landmark:{kind:'spire',line:'Far off in the dark a great crystal glimmers. Whatever rules down here keeps close to it.'},
   scenes:[
     {for:['Drow'],pieces:['cage','candles'],captive:true,line:'The drow have a prisoner caged, and are putting questions to them, not gently.'},
-    {for:['Drow','Duergar'],pieces:['stool','dicetable','stool'],line:'They are gambling for a dead delver’s kit.'},
+    {for:['Drow','Drow Elite Warrior','Duergar','Goblin'],pieces:['stool','dicetable','stool'],line:'They are gambling for a dead delver’s kit.'},
     {for:['Duergar'],pieces:['stool','cookfire','stool'],line:'They sit round a low fire, grumbling over supper.'},
     {for:['Troglodyte','Quaggoth','Quaggoth Spore Servant'],pieces:['cookfire','bones'],line:'They are cooking something with too many legs.'},
-    {for:['Kuo-toa'],pieces:['cage','candles'],captive:true,line:'The kuo-toa croak a hymn round a cage. The offering inside is still arguing.'},
-    {for:['Giant Spider','Giant Wolf Spider','Drider'],pieces:['cocoon','bones'],captive:true,line:'Spiders are stocking a larder. One of the bundles is still kicking.'},
-    {for:['Myconid Adult'],pieces:['mushrooms','mushrooms'],line:'The myconids stand in a ring, sharing one slow dream.'},
-    {for:['Grick','Hook Horror','Umber Hulk','Grell','Gibbering Mouther','Darkmantle'],pieces:['bones','bones'],line:'You catch them feeding.'},
+    {for:['Kuo-toa','Kuo-toa Whip'],pieces:['cage','candles'],captive:true,line:'The kuo-toa croak a hymn round a cage. The offering inside is still arguing.'},
+    {for:['Giant Spider','Giant Wolf Spider','Phase Spider','Drider'],pieces:['cocoon','bones'],captive:true,line:'Spiders are stocking a larder. One of the bundles is still kicking.'},
+    {for:['Myconid Adult','Myconid Sovereign'],pieces:['mushrooms','mushrooms'],line:'The myconids stand in a ring, sharing one slow dream.'},
+    {for:['Violet Fungus','Ochre Jelly'],pieces:['bones','bones'],line:'A bloated growth spreads over a scattered pile of gear.'},
+    {for:['Rust Monster'],pieces:['ore','rubble'],line:'You hear metal crumbling. Someone left a good set of armor here once.'},
+    {for:['Grick','Grick Alpha','Chuul','Stirge','Carrion Crawler','Hook Horror','Umber Hulk','Grell','Gibbering Mouther','Darkmantle'],pieces:['bones','bones'],line:'You catch them feeding.'},
   ]};

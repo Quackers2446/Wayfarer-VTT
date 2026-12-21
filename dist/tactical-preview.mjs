@@ -125,8 +125,8 @@ export function createCoverReader(battle,map,segments=blockingSegments(battle,ma
     const a={x:x+.12,y:y+.12},b={x:x+.88,y:y+.88},topRight={x:b.x,y:a.y},bottomLeft={x:a.x,y:b.y};
     return {x,y,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
   });
-  return (from,to)=>{
-    if (!lineClear(battle,from,to,map)) return 'total';
+  return (from,to,path)=>{
+    if (!lineClear(battle,from,to,map,path)) return 'total';
     const size=tokenSize(to),offset=tokenSize(from)/2;
     const start={x:from.x+offset,y:from.y+offset};
     // Nobody hides behind the thing they are standing on.
@@ -150,8 +150,8 @@ export function createCoverReader(battle,map,segments=blockingSegments(battle,ma
   };
 }
 
-export function tacticalCover(battle,map,from,to,segments,visible) {
-  return createCoverReader(battle,map,segments,visible)(from,to);
+export function tacticalCover(battle,map,from,to,segments,visible,path) {
+  return createCoverReader(battle,map,segments,visible)(from,to,path);
 }
 
 export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
@@ -205,12 +205,13 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   if (weapon) weapon=weaponProperties(martialArtsWeapon(actor,weapon));
   const type=weapon || def?.attack ? 'attack' : ability ? 'save' : null;
   const spellHit=custom && spell ? spellDamage(actor,target,def,rank ?? spell.level) : null;
+  const spellPath=spell?{spellRank:rank || spell.level}:undefined;
   // Magic Missile and the like need no roll, but the damage is still worth showing.
-  if (!type) return spellHit && !area && distanceFt(actor,target) <= (def.range ?? Infinity) && lineClear(battle,actor,target,map)
+  if (!type) return spellHit && !area && distanceFt(actor,target) <= (def.range ?? Infinity) && lineClear(battle,actor,target,map,spellPath)
     ? {damage:spellHit,pills:damagePills(spellHit,target)} : null;
   const delivery=!area && spell && channelMagicOrigin(battle,actor,target,spell,map);
   const origin=delivery || actor;
-  const tier=tacticalCover(battle,map,origin,target,undefined,visible);
+  const tier=tacticalCover(battle,map,origin,target,undefined,visible,spellPath);
   const coverApplies=!delivery && (type==='attack' || ability==='dex' && !def.ignoresCover);
   const manual=cover==='full' ? 'total' : cover==='2' ? 'half' : cover==='5' ? 'threeQuarters' : 'none';
   const bonusCover=coverApplies ? Number(cover)||0 : 0;

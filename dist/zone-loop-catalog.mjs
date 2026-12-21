@@ -42,6 +42,9 @@ export const zoneLoopReuse = [
   clip('zone-loop-globe-of-invulnerability', ['globe of invulnerability'], {
     diameter: 4, url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400.webm',
   }),
+  clip('zone-loop-tiny-hut', ['leomunds tiny hut','tiny hut'], {
+    diameter:4, url:'/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400.webm',
+  }),
   clip('zone-loop-wall-of-force-ring', ['wall of force'], {
     diameter: 4, url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400.webm',
   }),

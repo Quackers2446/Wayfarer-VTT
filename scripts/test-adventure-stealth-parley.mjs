@@ -4,7 +4,7 @@ import {registerAdventureScene} from '../dist/adventure-library/index.mjs';
 import {editEncounterPin} from '../dist/encounter-draft.mjs';
 import {adventureFeatures} from '../dist/adventure-props.mjs';
 import {applyDamage,condition,exploreToken,makeActor,newBattle,startInitiative} from '../dist/combat.mjs';
-import {getWallData} from '../dist/map-walls.mjs';
+import {addDoor,getWallData,setDoorState} from '../dist/map-walls.mjs';
 import {alertedEnemyIds,hideAction,observeExplorationStep,scopedSightCones} from '../dist/stealth-engine.mjs';
 import {beginParley,chooseParley,nearbyParleys,renderParley,sceneParley} from '../dist/parley-engine.mjs';
 import {parleyScope,validParleyRecord} from '../dist/adventure-parley-data.mjs';
@@ -46,6 +46,19 @@ guard.vision.facing=270;
 assert.equal(observeExplorationStep(edge,map,hero),null);
 assert.equal(guard.awareness['party-1'].state,'suspicious');
 assert.equal(observeExplorationStep(edge,map,hero),guard);
+
+{
+  const explorer=actor('stationary','party',6,5);
+  const watch=actor('door-watch','hostile',3,5,{vision:{angle:90,facing:180,range:35}});
+  const state={...newBattle(),actors:[explorer,watch],wallData:wallData()};
+  const door=addDoor(state.wallData,6,5,6,6,'closed','Door');
+  assert.equal(observeExplorationStep(state,map,explorer),null,'A closed door breaks the sentry’s line of sight.');
+  setDoorState(state.wallData,door.id,'open');
+  assert.equal(observeExplorationStep(state,map,explorer),null,'A sentry looking away still misses the explorer when the door opens.');
+  watch.vision.facing=0;
+  assert.equal(observeExplorationStep(state,map,explorer),watch,'An open door gives a facing sentry sight of a stationary explorer.');
+  assert.deepEqual([explorer.x,explorer.y],[6,5]);
+}
 
 guard.vision.facing=0;
 delete guard.awareness;

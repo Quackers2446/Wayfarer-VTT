@@ -103,7 +103,7 @@ export function visibleZoneCells(zone, view, at = zoneAnchor(zone, view)) {
   const anchor = {...at,x:Math.round(at.x),y:Math.round(at.y)};
   const cells = zone.actor ? actorCells(anchor).map(cellKey) : zone.cells?.length ? zone.cells :
     (zone.end ? lineSquares(anchor,zone.end) : [anchor]).map(cellKey);
-  const obscures = !zone.actor && zoneBlocksVision(zone) && !isCenterlineVisionZone(zone);
+  const obscures = zone.shelter || !zone.actor && zoneBlocksVision(zone) && !isCenterlineVisionZone(zone);
   return cells.filter(key=>{
     if (sight.has(key)) return true;
     if (!obscures || !view.map || !view.battle) return false;
@@ -111,7 +111,7 @@ export function visibleZoneCells(zone, view, at = zoneAnchor(zone, view)) {
     // Dense clouds hide their own cells from sight. Show the near edge, where it borders sight with a clear path.
     return mapFloor(view.map,x,y,view.battle) && adjacent.some(([dx,dy])=>{
       const from = {x:x+dx,y:y+dy};
-      return sight.has(cellKey(from)) && lineClear(view.battle,from,{x,y},view.map,{vision:true});
+      return sight.has(cellKey(from)) && lineClear(view.battle,from,{x,y},view.map,{vision:true,ignoreShelter:Boolean(zone.shelter)});
     });
   });
 }

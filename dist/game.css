@@ -5094,6 +5094,8 @@ body:has(.game-notices) .story-toast-hud {
 .audio-controls label { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
 .audio-controls label:has([type="checkbox"]) { justify-content: flex-start; }
 .audio-controls input[type="range"] { width: 52%; accent-color: var(--game-gold); }
+.audio-credit { margin: .25rem 0 0; font-size: .78rem; line-height: 1.35; opacity: .82; }
+.audio-credit a { color: inherit; text-decoration: underline; }
 
 .party-member-row {
   display: flex;

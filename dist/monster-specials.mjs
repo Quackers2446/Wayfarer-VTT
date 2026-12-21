@@ -42,7 +42,7 @@ const MONSTERS = {
   ]},
   'ghoul|mm': {hits: {Claws: {save: 'con', dc: 10, condition: 'Paralyzed', seconds: 60, repeat: true,
     // Elves (marked on a hero by their immunity to magical sleep) and the undead shrug off ghoul claws.
-    spares: target => target.sleepImmune || /elf|undead/i.test(target.creatureType ?? '')}}},
+    sparesElvesAndUndead: true}}},
   'giant spider|mm': {actions: [{name: 'Web', recharge: 5, range: 30, attack: 5, condition: 'Restrained', escape: {ability: 'str', dc: 12}}]},
   'gibbering mouther|mm': {
     auras: [{name: 'Gibbering', range: 20, save: 'wis', dc: 10, addles: true},
@@ -203,7 +203,8 @@ export function monsterHit(battle, attacker, target, weapon, {critical, dealt, a
       escape: {ability: 'str', dc: hit.attach}, ...(engulfs ? {mods: conditionTable.Blinded.mods} : {})},
       attacker.name + ' clings to ' + target.name + (engulfs ? '’s head, blinding them' : '') + '. Break free (Strength DC ' + hit.attach + ').');
   }
-  if (!hit.save || hit.spares?.(target)) return;
+  const sparesElvesAndUndead=hit.sparesElvesAndUndead ?? known(attacker)?.hits?.[weapon.name]?.sparesElvesAndUndead;
+  if (!hit.save || sparesElvesAndUndead && (target.sleepImmune || /elf|undead/i.test(target.creatureType ?? ''))) return;
   const save = savingThrow(target, hit.save, {battle, dc: hit.dc, map, random, frighten: hit.condition === 'Frightened'});
   log(battle, target.name + ' ' + hit.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + hit.dc + (save.saved ? ', succeeds.' : ', fails.'));
   if (save.saved) return;

@@ -55,7 +55,7 @@ const audioDirectory=new URL('assets/audio/',dist);
 const audio=JSON.parse(await readFile(new URL('credits.json',audioDirectory),'utf8'));
 const audioCredits=new Set();
 for(const clip of audio.clips){
-  if(!/^assets\/audio\/[a-z-]+\.wav$/.test(clip.file)||audioCredits.has(clip.file)||!clip.author||!clip.license||!clip.source)throw Error('Invalid audio credit.');
+  if(!/^assets\/audio\/[a-z-]+\.(?:wav|mp3)$/.test(clip.file)||audioCredits.has(clip.file)||!clip.author||!clip.license||!clip.source)throw Error('Invalid audio credit.');
   audioCredits.add(clip.file);
   const hash=createHash('sha256').update(await readFile(new URL(clip.file,dist))).digest('hex');
   if(hash!==clip.sha256)throw Error('Audio differs from its credited source: '+clip.file);

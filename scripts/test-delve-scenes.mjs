@@ -15,9 +15,21 @@ const hero=name=>makeActor({id:name,name,side:'party',level:3,hp:60,maxHp:60,ac:
 const near=(a,b)=>Math.max(Math.abs(a.x-b.x),Math.abs(a.z-b.z));
 
 for(const [key,theme] of Object.entries(THEMES)){
-  let captives=0,columns=0,dozers=0;
+  let captives=0,columns=0,dozers=0,fights=0,repeats=0;
+  const species=new Set(),bosses=new Set();
   for(let seed=1;seed<=120;seed++){
     const floor=generateFloor({theme,seed,levels:[3,3,3,3]}),label=key+' '+seed;
+    const rosters=new Set();
+    for(const foe of floor.foes){
+      species.add(foe.name);
+      if(foe.leader)bosses.add(foe.name);
+    }
+    for(const fight of floor.fights){
+      const roster=[...new Set(floor.foes.filter(foe=>foe.room===fight.room).map(foe=>foe.name))].sort().join(',');
+      if(rosters.has(roster))repeats++;
+      rosters.add(roster);
+      fights++;
+    }
     const loops=floor.doors.filter(door=>door.loop);
     assert.ok(loops.length>=1&&loops.length<=2,label+': there is a way round');
     assert.ok(loops.filter(door=>door.barred).length<=1&&!loops[0].barred,label+': the first way round stands open');
@@ -37,6 +49,8 @@ for(const [key,theme] of Object.entries(THEMES)){
     for(const foe of floor.foes)assert.ok(floor.foes.every(other=>other===foe||other.x!==foe.x||other.z!==foe.z),label);
   }
   assert.ok(captives&&columns&&dozers,key+' has prisoners, columns and dozers: '+[captives,columns,dozers]);
+  assert.ok(species.size>=12 && bosses.size>=2,key+' varies regular creatures and bosses at the same level');
+  assert.ok(repeats<fights*.1,key+' rarely repeats the same monster mix within a floor');
 }
 
 /** The first seed whose floor will do, opened as a game holds it. */
@@ -107,8 +121,10 @@ const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile
       if(clear(floor,column.x-dx,column.z-dz)&&clear(floor,column.x+dx,column.z+dz)&&!floor.foes.some(foe=>foe.x===column.x-dx&&foe.z===column.z-dz)){push={column,dx,dz};return true;}
     return false;
   });
-  const {column,dx,dz}=push,foe=battle.actors.find(actor=>actor.side==='hostile'&&!/shadow/i.test(actor.name));
-  Object.assign(foe,{x:column.x+dx,y:column.z+dz,hp:40,maxHp:40});
+  const {column,dx,dz}=push;
+  const foe=makeActor({id:'falling-column-target',name:'Guard',side:'hostile',x:column.x+dx,y:column.z+dz,
+    sceneKey:map.key,hp:40,maxHp:40});
+  battle.actors.push(foe);
   Object.assign(aria,{x:column.x-dx,y:column.z-dz});
   const result=smash(battle,map,aria,{x:column.x,y:column.z},null,()=>0);
   assert.ok(result.hurt.includes(foe.id)&&!result.hurt.includes(aria.id));

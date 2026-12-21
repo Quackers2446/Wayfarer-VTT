@@ -11,10 +11,10 @@ const THRESHOLDS=[[25,50,75,100],[50,100,150,200],[75,150,225,400],[125,250,375,
   [300,600,900,1400],[350,750,1100,1700],[450,900,1400,2100],[550,1100,1600,2400],[600,1200,1900,2800],
   [800,1600,2400,3600],[1000,2000,3000,4500],[1100,2200,3400,5100],[1250,2500,3800,5700],[1400,2800,4300,6400],
   [1600,3200,4800,7200],[2000,3900,5900,8800],[2100,4200,6300,9500],[2400,4900,7300,10900],[2800,5700,8500,12700]];
-const CR_XP={0.125:25,0.25:50,0.5:100,1:200,2:450,3:700,4:1100,5:1800,6:2300,7:2900,8:3900,9:5000,10:5900};
+const CR_XP={0.125:25,0.25:50,0.5:100,1:200,2:450,3:700,4:1100,5:1800,6:2300,7:2900,8:3900,9:5000,10:5900,11:7200};
 const MULTIPLIERS=[.5,1,1.5,2,2.5,3,4,5];
 /** Raise this whenever the same seed would build a different floor. A saved run keeps its floor, not just its seed. */
-export const GENERATOR_VERSION=8;
+export const GENERATOR_VERSION=9;
 // Rock between neighbouring rooms' slots: a two-wide passage with a square of wall on each side.
 const GAP=4,SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 const SIDE={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};
@@ -199,13 +199,11 @@ function deploy(group,spots,order=()=>spots){
 }
 
 // ---------- who is waiting ----------
-function muster(node,theme,rng,{levels,step}){
+function muster(node,theme,rng,{levels,step,seen}){
   const bars=thresholds(levels,step),size=levels.length;
   const level=Math.max(1,Math.round(levels.reduce((a,b)=>a+b,0)/size)+step);
   const target=node.type==='boss'?bars.deadly:node.type==='elite'?bars.hard:bars.medium+(bars.hard-bars.medium)*rng.next()*.5;
   const cap=Math.max(.25,level+(node.type==='boss'?2:1));
-  const roster=theme.monsters.filter(monster=>monster.cr<=cap && !monster.lordOnly);
-  const front=roster.filter(monster=>!monster.ranged),back=roster.filter(monster=>monster.ranged);
   const most=Math.min(8,size*2);
   // A boss room always has its lord: a party too weak for any of them meets the least.
   const lords=node.type==='boss'?theme.monsters.filter(monster=>monster.boss):[];
@@ -213,16 +211,20 @@ function muster(node,theme,rng,{levels,step}){
   const outmatched=lords.length>0&&!leaders.length;
   if(outmatched){const least=Math.min(...lords.map(monster=>monster.cr));leaders=lords.filter(monster=>monster.cr===least);}
   const strongest=Math.max(0,...leaders.map(monster=>monster.cr));
+  // Choose among similarly strong bosses before filling the room to its budget.
+  const leader=leaders.length?rng.pick(leaders.filter(monster=>CR_XP[monster.cr]>=CR_XP[strongest]*.6)):null;
+  const roster=theme.monsters.filter(monster=>!monster.lordOnly && monster.cr<=Math.min(cap,leader?.cr??cap) && monster!==leader);
+  const front=roster.filter(monster=>!monster.ranged),back=roster.filter(monster=>monster.ranged);
   let best=null;
   for(let attempt=0;attempt<300;attempt++){
-    const leader=leaders.length?rng.pick(leaders.filter(monster=>monster.cr===strongest)):null;
-    const count=outmatched?1:1+rng.int(most),group=leader?[leader]:[rng.pick(roster)];
+    const count=outmatched||!roster.length?1:1+rng.int(most),group=leader?[leader]:[rng.pick(roster)];
     // A band is mostly one or two kinds, not a zoo, and often one of the two fights from the back.
     const mixed=front.length&&back.length&&rng.next()<.7;
     const kinds=mixed?[rng.pick(front),rng.pick(back)]:[rng.pick(roster),rng.pick(roster)];
     while(group.length<count)group.push(mixed?kinds[group.length%2]:rng.pick(kinds));
     const worth=adjustedXP(group.map(monster=>monster.cr),size);
-    const score=Math.abs(worth-target)/target+(worth>target*1.15?1+worth/target:0)+(group.length>6?.1*(group.length-6):0)+(group.length<2?.2:0);
+    const repeats=group.reduce((total,monster)=>total+Math.min(seen.get(monster.name)??0,2),0)/group.length;
+    const score=Math.abs(worth-target)/target+(worth>target*1.15?1+worth/target:0)+(group.length>6?.1*(group.length-6):0)+(group.length<2?.2:0)+repeats*.09;
     if(!best||score<best.score)best={score,group,worth};
   }
   return {target:Math.round(target),worth:best.worth,group:best.group.sort((a,b)=>b.cr-a.cr)};
@@ -308,7 +310,7 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
   }
   const highest=spot=>(height.get(spot.x+','+spot.z)??0)/5;
 
-  const foes=[],fights=[],count=new Map(),scenes={},captives=[];
+  const foes=[],fights=[],count=new Map(),seen=new Map(),scenes={},captives=[];
   for(const node of nodes){
     const spots=standing(node,grid,doors.flatMap(door=>door.cells));
     if(node.type==='boss'){
@@ -322,7 +324,8 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
       grid[prize.z][prize.x]='C';chests.push({room:node.index,x:prize.x,z:prize.z,boss:true});
     }
     if(!['fight','elite','boss'].includes(node.type))continue;
-    const fight=muster(node,theme,rng,{levels,step});
+    const fight=muster(node,theme,rng,{levels,step,seen});
+    for(const name of new Set(fight.group.map(monster=>monster.name)))seen.set(name,(seen.get(name)??0)+1);
     fights.push({room:node.index,target:fight.target,worth:fight.worth});
     // What they are busy with when the party finds them. A lord waits for no one.
     const scene=node.type==='boss'?null:stage(node,fight.group,{theme,grid,doors,props,chests,rng,captive:!captives.length});

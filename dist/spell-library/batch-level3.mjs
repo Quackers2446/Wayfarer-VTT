@@ -3,6 +3,9 @@
 import {spell, dmg, damage, healing, condition, status, summon, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
+  ...[{source:'PHB',edition:'2014'},{source:'XPHB',edition:'2024'}].flatMap(edition=>
+    ["Leomund's Tiny Hut",'Tiny Hut'].map(name=>spell(name,3,{...edition,shape:'self',range:0,castSeconds:60,duration:28800,
+      effects:[{kind:'special',trigger:'cast',area:'footprint',special:'tiny-hut'}]}))),
   spell('Conjure Animals',3,{shape:'point',range:60,sight:true,concentration:true,duration:3600,
     effects:[summon({profile:'conjured-animals',name:'Conjured Animals',hp:11,ac:13,speed:40,attacks:[]})]}),
   spell('Call Lightning',3,{shape:'circle',radius:5,range:60,sight:true,concentration:true,duration:600,sustain:'call-lightning',
