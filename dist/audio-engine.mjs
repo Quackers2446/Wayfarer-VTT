@@ -3,7 +3,7 @@ import {subscribeActionEvents} from './action-events.mjs';
 
 const storageKey='wayfarer-audio-v1';
 const defaults={master:.7,sfx:.45,voice:1,muted:false};
-const allowed=new Set(['dice-a','dice-b','dice-c','swing','hit','parry','critical','arcane','flame','frost','thunder','door','lock','coins','turn']);
+const allowed=new Set(['dice-a','dice-b','dice-c','swing','hit','parry','critical','arcane','flame','frost','thunder','door','lock','coins','turn','card','chip','wheel']);
 const channels=['master','sfx','voice'];
 const titles={master:'Master',sfx:'SFX',voice:'Voice'};
 const clamp=value=>Math.max(0,Math.min(1,value));
@@ -65,7 +65,7 @@ export async function playSound(name,{volume=1,rate=1}={}){
   if(!context||context.state!=='running'||settings.muted||!settings.master||!settings.sfx||voices>=6||!allowed.has(name))return;
   // Several creatures resolving at once get one cue, not a stack of the same one.
   const now=performance.now();
-  if(!name.startsWith('dice-')&&now-(lastPlayed.get(name)??-Infinity)<220)return;
+  if(!name.startsWith('dice-')&&name!=='card'&&name!=='chip'&&now-(lastPlayed.get(name)??-Infinity)<220)return;
   lastPlayed.set(name,now);
   voices++;
   try{
@@ -74,9 +74,16 @@ export async function playSound(name,{volume=1,rate=1}={}){
     const source=context.createBufferSource(),gain=context.createGain();
     source.buffer=clip;source.playbackRate.value=rate;gain.gain.value=volume;
     source.connect(gain).connect(sfx);
+    playing.add({name,source});
     await new Promise(resolve=>{source.onended=resolve;source.start();});
+    for(const entry of playing)if(entry.source===source)playing.delete(entry);
     source.disconnect();gain.disconnect();
   }finally{voices--;}
+}
+const playing=new Set();
+/** Cut a long cue short, such as the roulette wheel when its table is closed. */
+export function stopSound(name){
+  for(const entry of playing)if(entry.name===name){try{entry.source.stop();}catch{}playing.delete(entry);}
 }
 
 let tune=null;

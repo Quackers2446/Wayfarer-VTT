@@ -18,6 +18,7 @@ import {adventureFeatures,strikeAdventureProp,toggleAdventureDoor} from "./adven
 import {stormElements} from "./thundersmith-play.mjs";
 import {applyThundersmith,stormWeapons,syncStormArmory} from "./thundersmith-rules.mjs";
 import {syncItemSpells} from "./weapon-effects.mjs";
+import {frostCharges} from './staff-of-frost.mjs';
 import {projectLevelOntoActor,remainingAfterIncrease} from "./character-level-up.mjs";
 import {answerPlayerInspiration,executePlayerRoll,hasRemoteInspiration,playerRollRecipe,startPlayerInspiration} from "./player-inspiration.mjs";
 import {advanceEnemyInspiration} from "./enemy-inspiration.mjs";
@@ -27,7 +28,7 @@ import {createInspirationReplay} from "./inspiration-roll.mjs";
 import {reactionManeuvers,weaponManeuvers} from "./class-core.mjs";
 import {metamagicChoices,transmutableTypes} from "./metamagic.mjs";
 import { canWithdrawDefeatedParty, fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "./party-recovery.mjs";
-import {applyEconomy,applyReturnedTavernHealth,applyRoomInventory,applyRoomVitals,healingItems,recordTavernReturnHealth} from './character-sync.mjs';
+import {applyEconomy,applyReturnedTavernHealth,applyReturnedTavernResources,applyRoomInventory,applyRoomVitals,healingItems,recordTavernReturnHealth,recordTavernReturnResources} from './character-sync.mjs';
 import {addGold} from './coin-purse.mjs';
 import {COIN_UNITS, TRADE_REACH_FT, cancelTrade, dropItems, itemKey, normalizeBundle, pruneTrades, setTradeAccepted, setTradeOffer, startTrade, tradeBlocker, tradeFor, tradePartner} from './item-exchange.mjs';
 import {upgradeOpenedRoom, upgradeRoomState, upgradeUndermountainOpening} from './room-upgrades.mjs';
@@ -45,7 +46,7 @@ import {applyShopReceipt,tradeWithQuartermaster} from './shop-economy.mjs';
 import {formatPrice,shopLedger,updateShopQuantity} from './shop-ui.mjs';
 import {levelUpOffered} from './campaign-progression.mjs';
 import {chronicleCard,chroniclePending,compileSessionChronicle,noteEncounterClear} from './session-recap.mjs';
-import {heldScroll,inventoryKey,itemIdentity,manageMagicItem,scrollSpells} from './magic-inventory.mjs';
+import {heldScroll,inventoryKey,inventoryQuantity,isIdentifyScroll,itemIdentity,manageMagicItem,scrollSpells} from './magic-inventory.mjs';
 import { loadSpellRules, setSpellRuleContext, customSpellRule } from './spell-rule-store.mjs';
 import { customSpellCells, moveCustomSphere, fireZoneBeam, sizedRule, chaosTypes, sustainCustomSpell } from './custom-spells.mjs';
 import { directional, needsEndpoint } from './spell-shapes.mjs';
@@ -59,6 +60,7 @@ import {alignUndermountainFallback,loadUndermountainArtwork} from "./undermounta
 import {prepareUndermountainSentries} from "./undermountain-opening.mjs";
 import { blackjackActive, blackjackHands, prepareTavernGame, tavernGameState } from "./tavern-games.mjs";
 import { ROULETTE_DURATION } from "./tavern-games-view.mjs";
+import { playSound, stopSound } from "./audio-engine.mjs";
 import { applyReturnedTavernSupplies, hasTavernConversation, performTavernChoice, tavernContact, tavernConversation, tavernJournal, tavernSupplyFingerprint, tavernWallet } from "./tavern-life.mjs";
 import { collectWellAscent, enterSavedTavern, ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubDepartureActions, hubPartyQuest, tavernDoor, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, tavernEntrance, TAVERN_ENTRANCES, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
 import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
@@ -77,7 +79,7 @@ import {
   seedGoblinAmbush,
 } from "./goblin-ambush.mjs";
 import { prepareMonsterRewards } from "./encounter-rewards.mjs";
-import { withinReach, takeLoot, joinLootRoll, resolveLootRolls, lootSource, LOOT_ROLL_MS, lootContents, carryBody, dragBody, dropBody, placeBody, syncRewardSheets, bodyWeight, initializeTreasure, openChest, releaseRevivedBodies, searchRegion, investigateFeature, useFeature, featureCardModel, applyPassiveFeatureHints, triggerFeaturesAt, recordFeatureDiscovery } from "./world-interactions.mjs";
+import { withinReach, withinChestReach, takeLoot, joinLootRoll, resolveLootRolls, lootSource, LOOT_ROLL_MS, lootContents, carryBody, dragBody, dropBody, placeBody, syncRewardSheets, bodyWeight, initializeTreasure, openChest, releaseRevivedBodies, searchRegion, investigateFeature, useFeature, featureCardModel, applyPassiveFeatureHints, triggerFeaturesAt, recordFeatureDiscovery } from "./world-interactions.mjs";
 import { featuresInRegion, visibleFeaturePips, setFeatureState, syncMarkerForFeature, featureProximityEvents, inferPresentAs } from "./room-features.mjs";
 import { createFloatingPanels } from "./floating-panels.mjs";
 import { createWallEditor } from './wall-editor.mjs';
@@ -151,16 +153,16 @@ import { cleanPixelPalette, validPixelSprite } from "./character-sprites.mjs";
 import { cleanPixelArt } from "./pixel-art-schema.mjs";
 import { drawnTokenArtwork } from "./pixel-art-token.mjs";
 import { arriving, doorMarkup, dropArrival, openArrival, showArrival } from "./arrival.mjs";
-import { delveCheck, delveDeparture, delvePlan, isDelve, seedDelve } from "./delve.mjs";
+import { cancelDelveCall, delveCall, delveCheck, delveDeparture, delvePlan, isDelve, seedDelve, setDelveReady } from "./delve.mjs";
 import { besideSleeper, creep, slumbers } from "./sleepers.mjs";
-import { BREAKABLE, breakableAt, fixtureCard, gather, smash, useFixture } from "./delve-objects.mjs";
-import { delveLootBlock, delveReceipt, delveResult, delveWon, finishDelve, saveDelveResult } from "./delve-result.mjs";
+import { BREAKABLE, breakableAt, burningBrazierAt, coldBrazierAt, fixtureCard, gather, kick, kindle, smash, useFixture } from "./delve-objects.mjs";
+import { delveLootBlock, delveReceipt, delveResult, delveWon, extractionStatus, finishDelve, saveDelveResult } from "./delve-result.mjs";
 import { chestChances } from "./delve-loot.mjs";
 import { createChestReveals } from "./chest-reveal.mjs";
 import { driftwoodMap, hubName, isDriftwood } from "./driftwood-tavern.mjs";
 import { playLute } from "./lute.mjs";
 import {
-  listRooms, deleteRoom, artworkURL, createSession, inviteURL, joinPanel, readSession, recentSession, rememberedHubSession, rememberedUsername, sessionCode, sessionHash,
+  listRooms, deleteRoom, artworkURL, createSession, inviteURL, joinDelve, joinPanel, readSession, recentSession, rememberedHubSession, rememberedUsername, sessionCode, sessionHash,
   retryRoomRequest, syncSessionPlayers, tablePanel, writeSession
 } from "./multiplayer.mjs";
 import { connectSessionLive } from "./session-live.mjs";
@@ -176,8 +178,8 @@ import {
   actorIsUp, advanceTime, applyDamage, armorClass, breathTypes, canEndTurn, castSpell, checkSpellTethers, condition, currentActor, d20, deathSave, finishDeathSaveTurn, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
   endConcentration, endInitiative, endTurn, fallingDamage, helpAttack, hasFeature, incapacitated, joinInitiative, joinNearbyCombat, keyAt, moveLeft,
   approachForInteract, approachForStrike, approachSpot, canSee, canMoveThisTurn, exploreToken, exploringMovement, heal, jumpReachFt, jumpToken, jumpLandingCells, jumpReason, JUMP_MOVE_COST, lineClear, log, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
-  rollStrike, sneakAttackStatus, slotRank, spellCells, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
-  canFly, changeAltitude, clampAltitude, syncAbsoluteAltitude,
+  rollStrike, sneakAttackStatus, slotRank, spellCells, spellHasAutomation, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, turnAction, wakeCreature,
+  canFly, changeAltitude, clampAltitude, settleAltitude, syncAbsoluteAltitude,
 } from "./combat.mjs";
 import {
   altitudeOf,
@@ -861,7 +863,11 @@ async function syncHubFromCampaign(hubId, campaignId, campaignState, campaignRev
     if (campaignState.room?.adventure === "Delve") {
       let recorded = false;
       for (const partyId of campaignState.room.expeditionPartyIds ?? [DEFAULT_PARTY_ID]) {
-        if (saveDelveResult(hubState.battle,partyId,campaignId,delveResult(campaignState.battle))) recorded=true;
+        if (saveDelveResult(hubState.battle,partyId,campaignId,delveResult(campaignState.battle))) {
+          const rests=campaignState.battle.rest;
+          ((hubState.battle.rest??={}).shortUsedByParty??={})[partyId]=rests?.shortUsedByParty?.[partyId] ?? rests?.shortUsed ?? 0;
+          recorded=true;
+        }
       }
       if (delveResult(campaignState.battle) && !recorded) return;
     }
@@ -911,6 +917,7 @@ async function syncHubFromCampaign(hubId, campaignId, campaignState, campaignRev
       if (campaignState.room?.hubSession === hubId || campaignState.battle.controllers?.[member.id] === controller &&
           hubState.battle.controllers?.[member.id] === controller) {
         recordTavernReturnHealth(hubMember,member,campaignId,campaignRevision);
+        recordTavernReturnResources(hubMember,member,campaignId,campaignRevision);
       }
       // Keep purchases made by players already back at the tavern when others return later.
       if (hubMember.tavernCheckpoint?.campaignId === campaignId &&
@@ -973,6 +980,7 @@ async function replenishExpedition(snapshot, hubBattle, hubId, campaignId) {
         changed = true;
       }
       if (!state.battle.round && hubActor && applyReturnedTavernHealth(actor,hubActor,campaignId)) changed = true;
+      if (!state.battle.round && hubActor && applyReturnedTavernResources(actor,hubActor,campaignId)) changed = true;
       if (state.room?.adventure === "WDMM" && hubActor && actor.undermountainAscent) {
         delete actor.undermountainAscent;
         changed = true;
@@ -1012,10 +1020,19 @@ async function openCampaignFromHub({destinationMap, plan}) {
   if (existing) {
     if (destinationMap.module==="Delve" && delveResult(existing.state.battle)) {
       await syncHubFromCampaign(hubId,plan.id,existing.state,existing.revision);
+      dropArrival();
       status=delveReceipt(delveResult(existing.state.battle)).title;
       return true;
     }
-    if (destinationMap.module!=="Delve") await replenishExpedition(existing,battle,hubId,plan.id);
+    if (destinationMap.module==="Delve") {
+      const town=hub.state.battle;
+      const arrivals=town.actors.filter(actor=>plan.partyIds.includes(actorPartyId(actor)) && plan.staying?.includes(actor.id) && town.controllers?.[actor.id]===controller &&
+        !existing.state.battle.actors.some(member=>member.id===actor.id));
+      if (arrivals.length) {
+        for (const actor of arrivals) await retryRoomRequest(()=>copyRoomToken(hubId,plan.id,{...actor}));
+        await retryRoomRequest(()=>joinDelve(plan.id,controller));
+      }
+    } else await replenishExpedition(existing,battle,hubId,plan.id);
     await retryRoomRequest(()=>syncSessionPlayers(plan.id,controller,username));
     if (table!==hub) return false;
     rememberedHubSession(hubId);
@@ -1379,7 +1396,7 @@ function scheduleEconomySync(connection) {
 function identifyMethod(actor) {
   const spell=actor.spells?.find(row=>row.reference?.toLowerCase()==='phb|identify');
   const wizard=Boolean(actor.classRules?.levels?.Wizard);
-  const scroll=actor.items?.find(item=>item.scroll?.reference==='phb|identify'&&!item.unidentified&&(item.quantity??1)>0);
+  const scroll=actor.items?.find(item=>!item.unidentified && inventoryQuantity(item)>0 && isIdentifyScroll(item));
   if(spell&&wizard)return {seconds:660};
   if(spell&&spell.prepared!==false){
     const rank=Object.keys(actor.slots??{}).find(rank=>Number(rank)>=1&&actor.slots[rank].current>0);
@@ -1389,14 +1406,17 @@ function identifyMethod(actor) {
   return null;
 }
 
-function manageRoomItem(actor, text) {
+function manageRoomItem(actor, text, {scrollKey} = {}) {
   requireControl(actor);
   if(!actorIsUp(actor)||incapacitated(actor)||battle.round)throw Error('Manage magic equipment outside combat with a conscious character.');
   const splitAt=text.lastIndexOf(':');
   const key=text.slice(0,splitAt),action=text.slice(splitAt+1);
   const afterRest=actor.campRecovery?.sceneKey===map.key&&actor.campRecovery?.partyId===actorPartyId(actor);
   const atSage=Boolean(tavernContact(battle,map,actor,'obaya'));
-  const method=action==='identify'&&!afterRest&&!atSage?identifyMethod(actor):null;
+  const scroll=scrollKey && heldScroll(actor,scrollKey);
+  if (scrollKey && (!isIdentifyScroll(scroll) || action!=='identify')) throw Error('That Identify scroll is no longer available.');
+  if (scroll && (actor.wildShape || handsOccupied(actor))) throw Error('Free your hands to read the scroll.');
+  const method=scroll ? {seconds:60,scroll} : action==='identify'&&!afterRest&&!atSage?identifyMethod(actor):null;
   const item=manageMagicItem(actor,key,action,{atSage,afterRest,castIdentify:Boolean(method)});
   if(method){
     if(method.rank)actor.slots[method.rank].current--;
@@ -3058,9 +3078,9 @@ function choices(actor) {
     ...weapons.map((weapon) => ({
       mode: "weapon", name: weapon.name, data: weapon, usable: Number.isFinite(weapon.bonus) && Boolean(diceTerms(weapon.damage)),
     })),
-    ...[...actor.spells,...replicaSpells(actor),...scrollSpells(actor)].map((spell) => ({
-      mode: "spell", name: spell.castUsage?.replica ? spell.name+' · '+spell.grantedBy : spell.castUsage?.scroll ? spell.name+' · Scroll' : spell.name, data: spell,
-      usable: spell.prepared !== false && !spell.customUse && (spell.edition === "2014" || Boolean(customSpellRule(spell.reference || spell.key))) && Boolean(supportedSpell(spell.reference || spell.key)),
+    ...[...actor.spells,...replicaSpells(actor),...scrollSpells(actor,{includeIdentify:context?.game})].map((spell) => ({
+      mode: "spell", name: spell.castUsage?.replica ? spell.name+' · '+spell.grantedBy : spell.name, data: spell,
+      usable: spell.prepared !== false && spellHasAutomation(spell,battle.spellRules),
       manual: spell.prepared !== false && !spell.customUse && Boolean(spell.reference) &&
         spell.edition === "2014" && (["action", "bonus", "reaction"].includes(spell.timing) ||
           spell.importedWorkbook && spell.castSeconds>0),
@@ -3368,9 +3388,14 @@ function gameOptions(actor) {
   if (hotbarTools) return '<div class="hotbar-selected-heading"><strong>Checks' + (!battle.round ? ' & resting' : '') + '</strong>' + actionButton('Close', 'hotbar-cancel') + '</div>' + hotbarUtilities(actor);
   const entry = hotbarEntries(actor).find(entry => entry.id === hotbarSelection);
   if (!entry || entry.mode === 'move') return pendingSquare ? '<div class="play-action-row">' + actionButton('Move here', 'commit-move', { primary: true }) + actionButton('Cancel', 'hotbar-cancel') + '</div>' : '';
-  return `<div class="hotbar-selected-heading"><span>${icon(entry.symbol, 23)}<strong>${escape(entry.name)}</strong></span>
-    <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel selected action">${icon('close', 15)}</button></div>` +
-    playOptions(actor);
+  const heading=`<div class="hotbar-selected-heading"><span>${icon(entry.symbol, 23)}<strong>${escape(entry.name)}</strong></span>
+    <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel selected action">${icon('close', 15)}</button></div>`;
+  if (entry.data?.castUsage?.identify) {
+    const targets=actor.items.filter(item=>item.unidentified && inventoryQuantity(item)>0);
+    return heading + '<p>Choose an item to identify.</p><div class="play-action-row">' + targets.map(item=>
+      actionButton(itemIdentity(item),'identify-from-scroll',{id:inventoryKey(item),disabled:Boolean(entry.reason)})).join('') + '</div>';
+  }
+  return heading + playOptions(actor);
 }
 
 function playOptions(actor) {
@@ -3417,7 +3442,12 @@ function playOptions(actor) {
   if(context.game&&category==='spell-zone')return '<p>Choose a destination or creature to ram. Uses a bonus action, with no additional spell slot.</p>';
   if(context.game&&category==='recall-familiar')return '<p>Choose an open space within 30 feet.</p>';
   if(context.game&&category==='familiar-help')return '<p>Choose an enemy within 5 feet.</p>';
-  if(context.game&&category==='maneuver')return '<p>'+(pendingManeuver==='mount'?'Choose a mount beside you.':'Choose a creature within 5 feet.')+'</p>';
+  if(context.game&&category==='maneuver'){
+    // One action, with its variants chosen here: how to shove, or which weapon to hold.
+    const entry=hotbarEntries(actor).find(entry=>entry.id===hotbarSelection),options=entry?.options??[];
+    const picks=options.length?'<div class="item-action-choices">'+options.map(option=>actionButton(option.label,'maneuver-pick',{id:option.id,primary:entry.aimed&&pendingManeuver===option.id})).join('')+'</div>':'';
+    return picks+'<p>'+(options.length&&!entry.aimed?'Choose which attack to hold.':pendingManeuver==='mount'?'Choose a mount beside you.':pendingManeuver.startsWith('talk')?'Choose a creature within 30 feet to talk to.':'Choose a creature within 5 feet.')+'</p>';
+  }
   if(context.game&&category==='sustain-spell'){
     const action=spellSustainActions[actor.concentration?.sustain?.mode];
     return action?.aim==='creature' ? '<p>Choose a creature within melee reach.</p>' : '<p>Choose a point on the map.</p>';
@@ -3541,9 +3571,11 @@ function playOptions(actor) {
       ...secondary.map(entry=>option(entry.id,entry.name,entry.id===secondarySpellTarget))]) : ""}
     ${chaotic ? field("Preferred damage type","spell-chaos-type",[option("","First eligible roll",!chaosSpellType),
       ...chaosTypes.map(type=>option(type,type,type===chaosSpellType))]) : ""}
-    ${choice?.mode === "spell" && choice.data.level ? field(usage?.replica ? "Charges" : "Spell slot", "cast-slot", slotOptions.length ?
+    ${choice?.mode === "spell" && choice.data.level ? field(usage?.scroll ? "Spell scroll" : usage?.replica || usage?.resource && usage.itemOnly ? "Charges" : "Spell slot", "cast-slot", slotOptions.length ?
               slotOptions.map(([level, pool]) => option(level, pool.replica ? pool.cost+(pool.cost===1 ? " charge" : " charges")+" · level "+level :
-                pool.feature ? (choice.data.grantedBy ?? "Feature") + " · " + (usage.atWill ? "at will" : usage.cost ? usage.cost + " " + featurePool.name + " · " + pool.current + " left" : pool.current + " left") :
+                pool.feature ? (choice.data.grantedBy ?? "Feature") + " · " + (usage.atWill ? "at will" :
+                  usage.resource===frostCharges ? `${usage.cost} ${usage.cost===1?'charge':'charges'} · ${pool.current} left` :
+                  usage.cost ? usage.cost + " " + featurePool.name + " · " + pool.current + " left" : pool.current + " left") :
                 (pool.slotLevel ? "Pact Magic · level " + pool.slotLevel : "Level " + level) + " · " + pool.current + " left", level === castSlot)) : [option("", "No available slot or feature use")]) : ""}
     ${effect?.breath ? field("Damage type", "breath-type", breathTypes.map((type) =>
                   option(type, type.charAt(0).toUpperCase() + type.slice(1), type === breathType))) : ""}
@@ -4061,7 +4093,15 @@ function trackBlackjackCards(talk, hand) {
   const active = blackjackActive(hand);
   const revealDealer = Boolean(talk.blackjackActive && !active && (hand.dealer?.length ?? 0) > 1);
   talk.blackjackActive = active;
-  if (dealt.length || revealDealer) talk.cardAnimation = {dealt,revealDealer};
+  if (dealt.length || revealDealer) {
+    talk.cardAnimation = {dealt,revealDealer};
+    // One flick of the cards for each card laid down, in step with the deal animation.
+    if (talk.cardSounds) {
+      talk.cardSounds = false;
+      const flicks = dealt.length + (revealDealer ? 1 : 0);
+      for (let index = 0; index < flicks; index++) setTimeout(() => void playSound("card",{rate:.94+Math.random()*.14,volume:.8}),index*110);
+    }
+  }
   return talk.cardAnimation ?? null;
 }
 
@@ -4070,7 +4110,33 @@ function delveBoardScope() {
   return state ? {actors:[
     ...battle.actors,
     ...state.battle.actors.filter(actor=>!battle.actors.some(local=>local.id===actor.id)),
-  ],focus:state.currentMap?.key,shared:true} : undefined;
+  ],focus:state.currentMap?.key,shared:true,online:onlinePlayerIds(table.players)} : undefined;
+}
+
+/** The ready check for a delve, put in front of every player in the party whoever started it. */
+let delveSnoozed = "";
+function delveExitView() {
+  if (!isDelve(map)) return null;
+  const receipt=delveReceipt(delveResult(battle));
+  if (receipt) return {label:"Return to Driftwood",notice:receipt.title,ended:true};
+  const canVote=actor=>isPlayerCharacter(actor) && actorIsUp(actor) &&
+    (!table || battle.controllers?.[actor.id]===controller);
+  const selected=selectedActor();
+  const actor=canVote(selected) ? selected : battle.actors.find(canVote);
+  if (!actor) return null;
+  const {status,votes,holder,waiting}=extractionStatus(battle,map,actor,table ? onlinePlayerIds(table.players) : undefined);
+  const cleared=status==="cleared";
+  return {actor,label:cleared ? "Extract to Driftwood" : "Give up delve",status,voted:votes.includes(holder),
+    notice:votes.length ? (cleared ? "Extract to Driftwood?" : "Give up the delve?") : "",
+    waiting:[...waiting.values()].join(", ")};
+}
+
+function delveCallCard() {
+  if (!isYpHub(map)) return null;
+  const chosen = selectedActor();
+  const actor = chosen && ownsForTravel(chosen) ? chosen : battle.actors.find(other => other.side === "party" && ownsForTravel(other));
+  const call = actor && delveCall(battle, actor, delveBoardScope());
+  return call && call.key !== delveSnoozed ? call : null;
 }
 
 function tavernTalkModel(actor) {
@@ -4110,8 +4176,8 @@ function playTavernGame(play,id) {
   const model = tavernTalkModel(player)?.games;
   if (!model || model.pendingAction || (model.elapsed != null && model.elapsed < ROULETTE_DURATION) || table?.writing) return;
   if (play === "tavern-game-tab") talk.tab = id;
-  if (play === "tavern-stake") talk.stake = Number(id);
-  if (play === "tavern-bet") talk.bet = /^\d+$/.test(id) ? Number(id) : id;
+  if (play === "tavern-stake") { talk.stake = Number(id); void playSound("chip",{rate:.95+Math.random()*.1}); }
+  if (play === "tavern-bet") { talk.bet = /^\d+$/.test(id) ? Number(id) : id; void playSound("chip",{rate:.9+Math.random()*.2}); }
   if (play !== "tavern-game") { redraw(); return; }
   const connection=table, floor=map.key, {stake,bet}=talk;
   const sameRoom=()=>context?.game && table===connection && map?.key===floor;
@@ -4123,6 +4189,8 @@ function playTavernGame(play,id) {
   talk.pendingGame = true;
   const wheel = id === "spin";
   if (wheel) talk.pendingSpin = {balance:Math.max(0,model.balance-stake*10)};
+  else talk.cardSounds = true;
+  void playSound("chip");
   redraw({soft:true});
   let result;
   void interact(() => {
@@ -4139,15 +4207,20 @@ function playTavernGame(play,id) {
     talk.pendingSpin = false;
     if (!saved) talk.reply = sameRoom() && !action.matches(battle,playerInRoom())
       ? "Your hand or purse changed. Review the table before playing again." : status;
+    if (!saved) talk.cardSounds = false;
     if (wheel && saved) {
       const time = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : ROULETTE_DURATION;
       if (time) {
         talk.spin = {id:result.id,started:performance.now()};
+        void playSound("wheel");
         setTimeout(() => {
-          if (tavernTalk === talk && talk.spin?.id === result.id) redraw();
+          if (tavernTalk === talk && talk.spin?.id === result.id) {
+            if (result.payout) void playSound("coins");
+            redraw();
+          }
         },time+50);
-      }
-    }
+      } else if (result.payout) void playSound("coins");
+    } else if (saved && !wheel && result?.outcome && result.payout > (result.totalStake ?? result.stake)) void playSound("coins");
     redraw();
   });
 }
@@ -4290,8 +4363,9 @@ function redraw({ soft = false } = {}) {
     hotbarActor = hotbarActorNow?.id ?? ''; hotbarTab = 'all'; hotbarFilter = ''; hotbarSearch = ''; hotbarSelection = ''; hotbarTools = false;
   }
   const barEntries = context.game ? hotbarEntries(hotbarActorNow) : [];
+  if (hotbarTab === 'scroll' && !barEntries.some(entry=>entry.tab==='scroll')) { hotbarTab='all'; hotbarSearch=''; }
   const selectedEntry = barEntries.find(entry => entry.id === hotbarSelection);
-  if (selectedEntry?.index != null) { combatChoice=String(selectedEntry.index);if(!selectedEntry.controlZone||!['spell-zone-choice','spell-zone'].includes(category))category=selectedEntry.mode; }
+  if (selectedEntry?.index != null) { combatChoice=String(selectedEntry.index);if(!selectedEntry.controlZone||!['spell-zone-choice','spell-zone'].includes(category))category=selectedEntry.data?.castUsage?.identify ? 'identify-scroll' : selectedEntry.mode; }
   if (selectedEntry?.mode === 'feature') { featureChoice = selectedEntry.actionId; category = 'feature'; }
   if (selectedEntry?.mode === 'dominate') category = 'dominate';
   if (hotbarSelection && !selectedEntry) { hotbarSelection = ''; category = 'move'; resetActionSelection(); }
@@ -4391,6 +4465,8 @@ function redraw({ soft = false } = {}) {
     darkness: context.game ? darknessCard() : null,
     stuck: context.game ? stuckCard() : null,
     fixture: context.game && map.pixel ? delveCard() : null,
+    delveCall: context.game ? delveCallCard() : null,
+    delveExit: delveExitView(),
     monsterSprites: context.game && (map.pixel || useDungeonView) ? monsterSprites() : null,
     dungeonView: canUseDungeonView ? useDungeonView : null,
     compact, actionsSheetOpen: showActionsSheet, aiming, aimMessage,
@@ -4907,6 +4983,7 @@ function detectNearby(actor,{moved=false}={}) {
 
 function checkGameCell(x, y, region, token) {
   const actor = selectedActor();
+  if (category==='identify-scroll') return;
   if(category==='spell-zone'&&controlledZone){requireControl(actor);moveCustomSphere(battle,actor,controlledZone,{x,y},map);status=battle.log.at(-1);return;}
   if(category==='maneuver'){
     requireControl(actor);
@@ -4975,6 +5052,12 @@ function checkGameCell(x, y, region, token) {
   const effect = choice?.mode === "spell" && choice.usable ? supportedSpell(choice.data.reference || choice.data.key) : null;
   pathPreview = null;
   previewMessage = "";
+  const kindling = token ? null : kindleClick(x, y);
+  if (kindling) {
+    (kindling.kick ? kick : kindle)(battle, map, kindling.actor, { x, y });
+    status = battle.log.at(-1);
+    return;
+  }
   const smashing = token ? null : smashClick(x, y);
   if (smashing) {
     const { hurt } = smash(battle, map, smashing.actor, { x, y }, smashing.weapon);
@@ -5593,7 +5676,7 @@ function followOpenedHubExpedition(connection,previous,next) {
   if (table!==connection || !previous || connection.followingExpedition || connection.openingExpedition) return;
   const owned = next.actors.filter(actor=>isPlayerCharacter(actor) && !actor.dead && next.controllers?.[actor.id]===controller);
   owned.sort((a,b)=>Number(b.id===selectedId)-Number(a.id===selectedId));
-  const plan = owned.flatMap(actor=>hubExpeditionsForParty(next,actorPartyId(actor))).find(entry=>
+  const plan = owned.flatMap(actor=>hubExpeditionsForParty(next,actorPartyId(actor)).filter(entry=>!entry.staying?.includes(actor.id))).find(entry=>
     entry?.openedAt && !Object.values(previous.story?.hubExpeditions ?? {}).some(old=>old.id===entry.id && old.openedAt));
   if (!plan) return;
   connection.followingExpedition=true;
@@ -6644,7 +6727,7 @@ function interactCell(x, y, region, { step = false } = {}) {
   const originX = mover?.x, originY = mover?.y;
   // Command id + immutable intent are fixed before interact()'s retry recursion.
   // Breaking something is not a walk, so it carries no move command.
-  const command = table && !smashClick(x, y) ? commandForBoardClick(mover, x, y, { step }) : undefined;
+  const command = table && !smashClick(x, y) && !kindleClick(x, y) ? commandForBoardClick(mover, x, y, { step }) : undefined;
   return interact(() => {
     // Direction keys take one adjacent step; never pathfind around a blocked edge.
     if (step && previewMovement(battle, selectedActor(), x, y, map)?.path.length !== 1) return;
@@ -6828,6 +6911,7 @@ function aimBannerCopy(actor, entry) {
     return "";
   }
   const name = entry.name.replace(/^Cunning Action · /, "");
+  if (category === 'identify-scroll') return 'Identify: choose an item in Actions.';
   if (category === "spell") {
     const several=entry.data && customSpellRule(entry.data.reference || entry.data.key)?.points;
     if (spellSquare && several) return `${name}: ${aimPoints().length} of ${several.count} squares — tap more, or cast.`;
@@ -7068,6 +7152,37 @@ document.addEventListener("click", async (event) => {
     if (document.activeElement === button) menu.querySelector("summary").focus({preventScroll:true});
     menu.open = false;
   }
+  if (play === "delve-exit" || play === "delve-exit-cancel") {
+    const view=delveExitView(), connection=table, sceneKey=map.key;
+    const cancel=play==="delve-exit-cancel";
+    if (!view || cancel && (!view.notice || view.ended)) return;
+    if (!cancel && !view.notice && view.status==="withdrawn" &&
+        !confirm("Give up this delve and return to Driftwood? The party keeps its current HP and collected loot.")) return;
+    const canRetry=()=>{
+      if (table!==connection || map.key!==sceneKey) return false;
+      const current=delveExitView();
+      if (!current) return false;
+      return cancel ? Boolean(current.notice && current.status===view.status) : current.ended || current.status===view.status;
+    };
+    void interact(async () => {
+      pendingHubReturn=false;
+      if (!canRetry()) throw new Error("The delve has changed. Review the return option and try again.");
+      if (cancel) {
+        delete battle.story.delveRun.extraction;
+        status="The party keeps delving.";
+        return;
+      }
+      const current=delveExitView();
+      const result=current.ended ? {travelExpedition:driftwoodMap} : runHubAction("delve-withdraw",battle,map,current.actor,{
+        online:table ? onlinePlayerIds(table.players) : undefined,
+      });
+      if (result.status) status=result.status;
+      if (!result.travelExpedition) return;
+      if (table) pendingHubReturn=true;
+      else await completeExpeditionTravel(result);
+    },{cosmetic:true,retryMove:canRetry});
+    return;
+  }
   if (play === "room-inspiration-use" || play === "room-inspiration-keep") {
     const pending = pendingRoomInspiration();
     if (!pending || pending.id !== id) return;
@@ -7163,7 +7278,7 @@ document.addEventListener("click", async (event) => {
   }
   if (play === 'hotbar-tab' || play === 'hotbar-filter') {
     resetActionSelection(); category = 'move'; tool = 'move';
-    if (play === 'hotbar-tab') { hotbarTab = id; hotbarFilter = ''; }
+    if (play === 'hotbar-tab') { hotbarTab = id; hotbarFilter = ''; if (id==='scroll') hotbarSearch=''; }
     else {
       hotbarFilter = toggleHotbarFilter(hotbarFilter, id);
       hotbarTab = parseHotbarFilters(hotbarFilter).some(part => /^(slot|pact):/.test(part)) ? 'spell' : 'all';
@@ -7173,6 +7288,16 @@ document.addEventListener("click", async (event) => {
       if (first) { hotbarSelection = first.id; combatChoice = String(first.index); category = 'weapon'; }
     }
     redraw(); return;
+  }
+  if (play === 'identify-from-scroll') {
+    const actor=selectedActor(), entry=hotbarEntries(actor).find(item=>item.id===hotbarSelection);
+    if (!entry?.data.castUsage?.identify || entry.reason) return;
+    const scrollKey=entry.data.castUsage.scroll;
+    void interact(() => {
+      manageRoomItem(battle.actors.find(item=>item.id===actor.id),id+':identify',{scrollKey});
+      resetActionSelection(); category='move';
+    }).then(saved=>{ if(saved)publishRoomItems(actor.id); });
+    return;
   }
   if (play === 'hotbar-select') {
     const entry = hotbarEntries().find(entry => entry.id === id);
@@ -7228,12 +7353,12 @@ document.addEventListener("click", async (event) => {
       }, { cosmetic: entry.mode === 'passive' });
     } else {
       hotbarSelection = entry.id;
-      if (entry.index != null) { combatChoice = String(entry.index); category = entry.mode; }
+      if (entry.index != null) { combatChoice = String(entry.index); category = entry.data?.castUsage?.identify ? 'identify-scroll' : entry.mode; }
       if (entry.mode === 'feature') { featureChoice = entry.actionId; category = 'feature'; }
       if (entry.mode === 'dominate') category = 'dominate';
       if(entry.actionId==='control-spell-zone'){controlledZone=entry.zoneId;category='spell-zone';}
       if(['sustain-spell','recall-familiar','familiar-help'].includes(entry.actionId))category=entry.actionId;
-      if(entry.actionId?.startsWith('maneuver:')){category='maneuver';pendingManeuver=entry.actionId.slice(9);}
+      if(entry.actionId?.startsWith('maneuver:')){category='maneuver';pendingManeuver=entry.options&&entry.aimed?entry.options[0].id:entry.actionId.slice(9);}
       if(entry.actionId==='zone-beam'){controlledZone=entry.zoneId;category='zone-beam';}
       if(entry.mode==='spell'){spellSquare=null;spellEnd=null;spellWallForm='wall';const rule=customSpellRule(entry.data.reference||entry.data.key);spellHotSide=rule?.shape==='ring'||spellWallForm==='ring'?'inside':'left';}
       if(entry.controlZone){controlledZone=entry.controlZone;category='spell-zone-choice';}
@@ -7315,6 +7440,19 @@ document.addEventListener("click", async (event) => {
   if (play === 'edit-walls') {
     if (isYpHub(map)) return;
     toolsOpen = false; tool = 'move'; resetActionSelection(); wallEditor.setMode('draw'); redraw(); return;
+  }
+  if(play==='maneuver-pick'){
+    const entry=hotbarEntries(selectedActor()).find(entry=>entry.id===hotbarSelection);
+    if(entry?.aimed){pendingManeuver=id;redraw();return;}
+    void interact(()=>{
+      const actor=selectedActor();
+      requireControl(actor);
+      useManeuver(battle,actor,id,null,map);
+      status=battle.log.at(-1)??'';
+      resetActionSelection();
+      category='move';
+    });
+    return;
   }
   if(play==='sphere-control'){category='spell-zone';redraw();return;}
   if(play==='sphere-recast'){category='spell';controlledZone=null;spellSquare=null;redraw();return;}
@@ -7430,7 +7568,7 @@ document.addEventListener("click", async (event) => {
       const actor = selectedActor(); requireControl(actor);
       const roll = battle.lootRolls?.find(entry => entry.id === id), source = roll && lootSource(battle, roll.sourceId);
       if (!source) throw new Error("That has already been handed out.");
-      const inReach = who => withinReach(battle, who, source, map);
+      const inReach = who => worldReach(who, source);
       if (approachThenAct(actor, inReach, { kind: play, rollId: id, targetId: source.id, targetType: source.side ? 'body' : 'treasure' })) return;
       joinLootRoll(battle, actor, id, map);
       status = battle.log.at(-1);
@@ -7445,7 +7583,7 @@ document.addEventListener("click", async (event) => {
       const needsReach = ['world-open', 'world-loot', 'world-loot-item', 'world-carry', 'world-drag', 'world-help'].includes(play);
       const lootIndex = play === 'world-loot-item' ? Number(button.dataset.index) : null;
       if (needsReach) {
-        const inReach = (who) => withinReach(battle, who, source, map)
+        const inReach = (who) => worldReach(who, source)
           || (source.carriedBy === who.id || source.draggedBy === who.id);
         if (approachThenAct(actor, inReach, { kind: play, targetId: source.id, targetType: objectTarget?.type, index: lootIndex })) return;
       }
@@ -7474,7 +7612,7 @@ document.addEventListener("click", async (event) => {
     playTavernGame(play,id);
     return;
   }
-  if (play === "tavern-close") { tavernTalk = null; shopOpen = false; redraw(); return; }
+  if (play === "tavern-close") { stopSound("wheel"); tavernTalk = null; shopOpen = false; redraw(); return; }
   if (play === "shop-close") { closeQuartermaster(); return; }
   if (play === "shop-mode") {
     if (id !== shopMode && (id === "buy" || id === "sell")) {
@@ -7522,6 +7660,32 @@ document.addEventListener("click", async (event) => {
       delveNotice(actor.name, before);
     });
   }
+  if (play === "delve-snooze") { delveSnoozed = button.dataset.id; redraw({soft:true}); return; }
+  if (play === "delve-cancel" || play === "delve-vote") {
+    const chosen = selectedActor();
+    const who = chosen && ownsForTravel(chosen) ? chosen : battle.actors.find(other => other.side === "party" && ownsForTravel(other));
+    if (!who) return;
+    const actorId = who.id, vote = button.dataset.id;
+    const check = delveCheck(battle, who, delveBoardScope()), planBefore = delvePlan(battle, actorPartyId(who))?.id;
+    const sameCheck = () => {
+      const latest = delveCheck(battle, battle.actors.find(other => other.id === actorId), delveBoardScope());
+      return check.step === latest.step && check.theme === latest.theme && sameDelveRoster(check.roster, latest.roster) &&
+        delvePlan(battle, actorPartyId(who))?.id === planBefore;
+    };
+    void interact(async () => {
+      const actor = battle.actors.find(other => other.id === actorId);
+      requireControl(actor);
+      if (play === "delve-cancel") { cancelDelveCall(battle, actor); status = "You called off the delve."; return; }
+      const plan = setDelveReady(battle, actor, vote === "delve-ready", Math.random, delveBoardScope());
+      status = plan ? "Everyone is ready. The floor opens." : "";
+      if (!plan) return;
+      const destinationMap = delveDeparture(battle, actor, plan);
+      if (table) pendingHubDepart = { destinationMap, plan };
+      else await completeExpeditionTravel({ travelExpedition: destinationMap });
+    }, { remaining: 6, retryMove: sameCheck, cosmetic: true,
+      command: play === "delve-vote" && table ? createActionCommand("delve-ready", actorId, { vote, step: check.step }) : undefined });
+    return;
+  }
   if (play === "monster-style") { setMonsterSprites(!monsterSprites()); redraw(); return; }
   if (play === "dungeon-view" && hasDungeonView(map)) { setDungeonView(!dungeonView); redraw(); return; }
   if (play === "turn-alerts") {
@@ -7568,10 +7732,11 @@ document.addEventListener("click", async (event) => {
     let waiting = false;
     const readyVote = talk.place==="delve-board" && ["delve-ready","delve-unready"].includes(id);
     const check = readyVote && delveCheck(battle,selectedActor(),delveBoardScope());
+    const planAtClick = delvePlan(battle,actorPartyId(selectedActor()))?.id;
     const retryReady = () => {
       const actor=selectedActor();
       if (!actor || !tavernTalkModel(actor)?.choices.some(choice=>choice.id===id) ||
-          delvePlan(battle,actorPartyId(actor))) return false;
+          delvePlan(battle,actorPartyId(actor))?.id!==planAtClick) return false;
       const latest=delveCheck(battle,actor,delveBoardScope());
       return check.step===latest.step && check.theme===latest.theme && sameDelveRoster(check.roster,latest.roster);
     };
@@ -8163,7 +8328,8 @@ function refreshMovementPreview(request,sight) {
   const mode=Boolean(battle.round),verb=jumping?'Jump':'Move';
   // Beside a pot the click breaks it, so say that instead of offering a walk.
   const breaking=!jumping && smashClick(x,y) ? BREAKABLE[breakableAt(battle,map,x,y).kind] : null;
-  const smashable=breaking ? breaking.name.toLowerCase() : '', smashVerb=breaking?.topple ? 'Topple' : 'Break';
+  const kindleHere=!jumping && !breaking ? kindleClick(x,y) : null, lighting=kindleHere ? (kindleHere.kick ? 'burning brazier' : 'cold brazier') : '';
+  const smashable=breaking ? breaking.name.toLowerCase() : lighting, smashVerb=breaking?.topple ? 'Topple' : kindleHere?.kick ? 'Kick over' : lighting ? 'Light' : 'Break';
   const route=!smashable && canControl(actor) && known && (actor.x!==x || actor.y!==y)
     ? moveCache.read([battle,map,sight],JSON.stringify([actor.id,x,y,jumping]),()=>{
       const end=perfBegin('tacticalMove');
@@ -8379,7 +8545,7 @@ document.addEventListener('keydown', event => {
   }
   if (!context?.game || !root() || event.altKey || event.ctrlKey || event.metaKey || event.repeat ||
     event.target.closest?.('input,select,textarea,[contenteditable="true"],.game-event-slot,.game-top-menu,.game-voice-channel') || document.querySelector('dialog[open]')) return;
-  if (event.key === 'Escape' && tavernTalk) { event.preventDefault(); tavernTalk = null; redraw(); return; }
+  if (event.key === 'Escape' && tavernTalk) { event.preventDefault(); stopSound("wheel"); tavernTalk = null; redraw(); return; }
   if (event.key === 'Escape' && (hotbarSelection || hotbarTools || pendingSquare || touchAim || pingPoint)) { event.preventDefault(); resetActionSelection(); category = 'move'; tool = 'move'; redraw(); return; }
   if (!/^\d$/.test(event.key)) return;
   const tile = root().querySelector('[data-hotbar-shortcut="' + event.key + '"]');
@@ -8836,6 +9002,17 @@ function delveCard() {
   return fixtureDismissed === card.seat ? null : card;
 }
 
+/** Whether a click on this square lights a cold brazier or kicks over a burning one: standing beside it, with no weapon chosen. */
+function kindleClick(x, y) {
+  if (!context?.game || !isDelve(map)) return null;
+  const cold = coldBrazierAt(battle, map, x, y);
+  if (!cold && !burningBrazierAt(battle, map, x, y)) return null;
+  const actor = selectedActor();
+  if (!actor || !canControl(actor) || (fogActive() && !displayVision().has(keyAt(x, y)))) return null;
+  if (category === "weapon" || distanceFt(actor, { x, y }) > 5) return null;
+  return { actor, kick: !cold };
+}
+
 /** Whether a click on this square breaks what stands there, and with what. */
 function smashClick(x, y) {
   if (!context?.game || !isDelve(map) || !breakableAt(battle, map, x, y)) return null;
@@ -8903,6 +9080,7 @@ function pickTalkMark(mark) {
 }
 
 function approachThenAct(actor, inReach, job) {
+  if (actor) settleAltitude(battle, actor);
   if (!actor || inReach(actor)) return false;
   const outsideCombat = battle.round && exploringMovement(battle,actor);
   const moved = approachForInteract(battle, actor, map, inReach);
@@ -9019,7 +9197,7 @@ function resumePendingInteract() {
       objectTarget = { type: job.targetType || "treasure", id: job.targetId };
       const source = worldObject();
       if (!source) throw new Error("That is no longer here.");
-      if (!withinReach(battle, actor, source, map) && source.carriedBy !== actor.id && source.draggedBy !== actor.id) {
+      if (!worldReach(actor, source) && source.carriedBy !== actor.id && source.draggedBy !== actor.id) {
         throw new Error("Still out of reach.");
       }
       if (job.kind === "world-open") openChest(battle, actor, source, map);
@@ -9468,9 +9646,11 @@ function closeDistantInteraction() {
   if (interactionPosition === null) { interactionPosition = position; return; }
   if (position === interactionPosition && source) return;
   interactionPosition = position;
-  if (actor && source && (source.carriedBy === actor.id || source.draggedBy === actor.id || withinReach(battle, actor, source, map))) return;
+  if (actor && source && (source.carriedBy === actor.id || source.draggedBy === actor.id || worldReach(actor, source))) return;
   objectTarget = null; bodyPlacement = ''; resetActionSelection(); category = 'move'; tool = 'move';
 }
+/** A chest or pile of treasure can be reached from any square beside it. */
+function worldReach(who, source) { return source?.type === 'treasure' ? withinChestReach(battle, who, source, map) : withinReach(battle, who, source, map); }
 function worldObject() { return objectTarget?.type === 'body' ? battle.actors.find(body => body.id === objectTarget.id) : battle.markers?.find(marker => marker.id === objectTarget?.id); }
 function nearbyInteractableDoors(actor) {
   if (!actor || actor.x == null) return [];

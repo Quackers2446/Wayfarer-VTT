@@ -3,12 +3,13 @@ import {classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {TOKEN_POSES,composePixelArt,pixelArtKey} from '../pixel-art.mjs';
 import {PARTY_DRAWINGS} from '../pixel-party.mjs';
+import {HEROES,HERO_COLUMNS,HERO_TILE,isHeroSprite} from '../hero-sprites.mjs';
 import {SHEET as MONSTERS,ANIMATED_SHEET,ANIMATED_COLUMNS,COLUMNS,TILE,animatedMonsterName,spriteName} from './monster-tiles.mjs';
 
 export const ART=16;
 // Sprites from the party sheet, with where each holds and hangs things.
 // They are drawn side-on, so a held weapon is raked forward to keep it off the face.
-const SHEET={pebbly:{hand:[20,23],belt:[9,22],rake:.8,shield:'spiral',breath:2.5},meelit:{hand:[20,23],belt:[9,22],rake:.8}};
+const SHEET={pebbly:{hand:[20,23],belt:[9,22],rake:.8,shield:'spiral',breath:2.5},meelit:{hand:[23,24],belt:[12,23],rake:.8}};
 const tiles=new Map();
 const picture=url=>new Promise((resolve,reject)=>{
   const next=new Image();
@@ -21,12 +22,14 @@ let loading;
 export const load=()=>loading??=loadTiles().catch(error=>{loading=null;throw error;});
 async function loadTiles(){
   const root=new URL('../assets/pixel/',import.meta.url);
-  const [list,image,party,monsters,animated]=await Promise.all([
+  const [list,image,party,monsters,animated,heroes,peddler]=await Promise.all([
     fetch(new URL('tiles.txt',root)).then(response=>{if(!response.ok)throw Error('The tileset is missing');return response.text();}),
     picture(new URL('dungeon.png',root)),
     picture(new URL('partysprites.png',root)).catch(()=>null),
     picture(new URL('crawl.png',root)).catch(()=>null),
     picture(new URL('fantasymonsters.png',root)).catch(()=>null),
+    picture(new URL('heroes.png',root)).catch(()=>null),
+    picture(new URL('peddler.png',root)).catch(()=>null),
   ]);
   if(monsters)MONSTERS.forEach((tile,i)=>tiles.set(spriteName(tile)+'_idle_anim_f0',[i%COLUMNS*TILE,Math.floor(i/COLUMNS)*TILE,TILE,TILE,monsters]));
   if(animated)ANIMATED_SHEET.forEach((name,index)=>{
@@ -34,6 +37,14 @@ async function loadTiles(){
       tiles.set(animatedMonsterName(name)+'_'+action+'_anim_f'+frame,[frame*TILE,(index*2+row)*TILE,TILE,TILE,animated]);
     }
   });
+  // Each hero has a row of standing frames and a row of running ones.
+  if(heroes)HEROES.forEach(({base},index)=>{
+    for(const [row,action] of ['idle','run'].entries())for(let frame=0;frame<HERO_COLUMNS;frame++){
+      tiles.set(base+'_'+action+'_anim_f'+frame,[frame*HERO_TILE,(index*2+row)*HERO_TILE,HERO_TILE,HERO_TILE,heroes]);
+    }
+  });
+  // The peddler on a delve floor: one gnome, four standing frames.
+  if(peddler)for(let frame=0;frame<HERO_COLUMNS;frame++)tiles.set('npc_peddler_idle_anim_f'+frame,[frame*HERO_TILE,0,HERO_TILE,HERO_TILE,peddler]);
   for(const line of list.split('\n')){
     const [name,...box]=line.trim().split(/\s+/);
     if(box.length===4)tiles.set(name,[...box.map(Number),image]);
@@ -71,7 +82,7 @@ export const hasFrame=name=>tiles.has(name);
 /** Whether this sprite was drawn dot by dot, and so has a swing of its own. */
 export const isDrawing=base=>drawnAnchors.has(base+'_hit_anim_f0');
 /** Whether this sprite has more dots to a square than the board does, and needs the finer render. */
-export const isFine=base=>isDrawing(base)||Object.hasOwn(SHEET,base);
+export const isFine=base=>isDrawing(base)||Object.hasOwn(SHEET,base)||isHeroSprite(base);
 // Where a sprite holds and hangs things; the tileset's own are all shaped alike.
 export function anchorsFor(base,name){
   if(drawnAnchors.has(name))return drawnAnchors.get(name);
@@ -113,7 +124,7 @@ export function frame(base,running,time){
   for(const stem of [running?base+'_run_anim_f':'',base+'_idle_anim_f',base+'_anim_f'].filter(Boolean)){
     const found=[0,1,2,3,10].map(i=>stem+i).filter(name=>tiles.has(name));
     // An idle that is only a breath is played slower than one with more going on.
-    if(found.length)return found[Math.floor(time*(running?7:SHEET[base]?.breath??5))%found.length];
+    if(found.length)return found[Math.floor(time*(running?7:SHEET[base]?.breath??(isHeroSprite(base)?2.5:5)))%found.length];
   }
   return base;
 }
@@ -192,6 +203,8 @@ const PEOPLE={
   aneirin:{base:'elf_m',lute:true,swap:{ee8e2e:'d99a2b',facb3e:'ffe488','314152':'3b2a57','4ba747':'2f9c95','3d734f':'226d70'}},
   gundren:{base:'dwarf_m',swap:{da4e38:'6b3a1f',e46e33:'93582c','7b8994':'8a6a45','775c55':'4e3a2c'}},
   eldeth:{base:'dwarf_f',swap:{dc4a7b:'7d8aa0','9f294e':'4a5468',facb3e:'e8a24a',ee8e2e:'b8692a'}},
+  // The dealer: slicked-back dark hair, a crimson waistcoat with gold trim, and a hand of cards.
+  rook:{base:'elf_m',human:true,cards:true,swap:{ee8e2e:'1c1a22',facb3e:'4a4452','314152':'15131a','4ba747':'a8323b','3d734f':'e0b552'}},
   sarith:{base:'elf_m',swap:{ee8e2e:'aab2c6',facb3e:'eef1fa',fccba3:'6a5a80',e2b694:'51446a','314152':'1d1a26','4ba747':'3a3448','3d734f':'2a2536','5698cc':'e0607a'}},
 };
 export const person=actor=>PEOPLE[actor.hubId];
@@ -207,6 +220,12 @@ export function dress(c,look,w,h){
     if(to)for(let k=0;k<3;k++)data[i+k]=parseInt(to.slice(k*2,k*2+2),16);
   }
   c.putImageData(image,0,0);
+  if(look.cards){
+    // Three cards fanned in the off hand.
+    const x=w-8,y=h-10;
+    for(const [dx,dy,pip] of [[0,2,'#1c1a22'],[2,1,'#a8323b'],[4,0,'#1c1a22']]){box(c,INK,x+dx,y+dy,4,6);box(c,'#f4ecd8',x+dx+1,y+dy+1,2,4);box(c,pip,x+dx+1,y+dy+2,2,2);}
+    return;
+  }
   if(!look.lute)return;
   const x=w-9,y=h-9;
   box(c,INK,x,y,7,7);box(c,'#b0673a',x+1,y+1,5,5);box(c,'#d99155',x+1,y+1,2,2);box(c,INK,x+3,y+3,2,2);

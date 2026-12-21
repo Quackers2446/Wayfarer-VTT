@@ -5,7 +5,12 @@ import { syncRewardSheets } from "./world-interactions.mjs";
 export const ROULETTE_WHEEL = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
 const red = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
 export const rouletteColor = number => number === 0 ? "green" : red.has(number) ? "red" : "black";
-export const TAVERN_STAKES = [1,2,5,10]; // Silver pieces.
+// Wagers in silver pieces: silver, then gold (10 sp), then platinum (100 sp) in steps.
+export const TAVERN_STAKES = [1,2,5,10,50,100,250,500];
+/** A wager as its biggest whole coin: 1 sp, 5 gp, 1 pp. */
+export function stakeLabel(silver) {
+  return silver % 100 === 0 ? silver / 100 + " pp" : silver % 10 === 0 ? silver / 10 + " gp" : silver + " sp";
+}
 export const ROULETTE_OUTSIDE = {
   red:"Red", black:"Black", odd:"Odd", even:"Even", low:"1–18", high:"19–36",
   first:"1st dozen", second:"2nd dozen", third:"3rd dozen",

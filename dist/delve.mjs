@@ -33,14 +33,25 @@ export const delveMembers=(battle,actor)=>delvePartyMembers(battle.actors,actorP
 export const delvePlan=(battle,partyId)=>battle.story?.hubExpeditions?.[hubExpeditionKey(DELVE,partyId)]??null;
 export const delveState=(battle,partyId)=>battle.story?.delve?.[partyId]??{step:0,ready:[]};
 
+export function delveStayingChoices(battle,actor,{actors=battle.actors,online,shared}={}) {
+  const holder=battle.controllers?.[actor.id];
+  if (!shared || !holder || !online) return [];
+  const partyId=actorPartyId(actor), staying=delveState(battle,partyId).staying ?? [];
+  return delvePartyMembers(actors,partyId).filter(member=>{
+    const player=battle.controllers?.[member.id];
+    return staying.includes(member.id) || Boolean(player && player!==holder && !online.has(player));
+  }).map(member=>({id:member.id,name:member.name,staying:staying.includes(member.id)}));
+}
+
 /** Who still has to say yes. Characters nobody has claimed come along without a vote. */
-export function delveCheck(battle,actor,{actors=battle.actors,focus=DRIFTWOOD}={}){
+export function delveCheck(battle,actor,{actors=battle.actors,focus=DRIFTWOOD,staying:plannedStaying}={}){
   const partyId=actorPartyId(actor),state=delveState(battle,partyId);
-  const members=delvePartyMembers(actors,partyId);
-  const roster=delveRoster({...battle,actors},partyId,focus);
+  const all=delvePartyMembers(actors,partyId), excluded=plannedStaying ?? state.staying ?? [];
+  const staying=all.filter(member=>excluded.includes(member.id)),members=all.filter(member=>!excluded.includes(member.id));
+  const roster=delveRoster({...battle,actors},partyId,focus,excluded);
   const ready=sameDelveRoster(state.roster,roster)?state.ready:[];
   const away=new Set(roster.filter(entry=>entry.scene!==DRIFTWOOD).map(entry=>entry.id));
-  return {members,roster,ready,away:members.filter(member=>away.has(member.id)),step:state.step,theme:themeOf(state.theme).id};
+  return {members,staying,roster,ready,away:members.filter(member=>away.has(member.id)),step:state.step,theme:themeOf(state.theme).id};
 }
 
 export function delveWaiting(battle,actor,scope){
@@ -55,16 +66,64 @@ function stateFor(battle,partyId){
   return battle.story.delve[partyId]??={step:0,ready:[]};
 }
 
+/** A ready check nobody has answered in this long is dropped. */
+const CALL_MS=10*60*1000;
+/** Whoever picks a destination or difficulty, or readies first, puts a question to the whole party. */
+function call(state,actor){
+  state.proposalSeq=(state.proposalSeq??0)+1;
+  state.proposal={id:state.proposalSeq,by:actor.name,at:Date.now()};
+}
+
 /** A new difficulty asks everyone again. */
 export function setDelveStep(battle,actor,step){
   if(!DIFFICULTIES.some(entry=>entry.step===step))throw Error('Choose a difficulty from the board.');
-  Object.assign(stateFor(battle,actorPartyId(actor)),{step,ready:[]});
+  const state=stateFor(battle,actorPartyId(actor));
+  Object.assign(state,{step,ready:[]});
+  call(state,actor);
 }
 
 /** So does a new destination. */
 export function setDelveTheme(battle,actor,theme){
   if(!Object.hasOwn(THEMES,theme))throw Error('Choose a destination from the board.');
-  Object.assign(stateFor(battle,actorPartyId(actor)),{theme,ready:[]});
+  const state=stateFor(battle,actorPartyId(actor));
+  Object.assign(state,{theme,ready:[]});
+  call(state,actor);
+}
+
+/** Nobody wants to go after all. */
+export function cancelDelveCall(battle,actor){
+  Object.assign(stateFor(battle,actorPartyId(actor)),{ready:[],staying:[],proposal:null});
+}
+
+export function setDelveStaying(battle,actor,id,stay,scope) {
+  if (!delveStayingChoices(battle,actor,scope).some(member=>member.id===id && member.staying!==stay)) {
+    throw Error('Only a disconnected party member can be left behind.');
+  }
+  const state=stateFor(battle,actorPartyId(actor)),staying=(state.staying ?? []).filter(member=>member!==id);
+  if(stay)staying.push(id);
+  Object.assign(state,{staying,ready:[]});
+  call(state,actor);
+}
+
+/**
+ * The ready check as every member of the party sees it, or null when nobody has asked: where to,
+ * how hard, and who has said yes. `mine` are the characters this player answers for.
+ */
+export function delveCall(battle,actor,scope){
+  const partyId=actorPartyId(actor),state=delveState(battle,partyId),proposal=state.proposal;
+  if(!proposal||Date.now()-proposal.at>CALL_MS)return null;
+  const check=delveCheck(battle,actor,scope),waiting=new Set(delveWaiting(battle,actor,scope).map(member=>member.id));
+  const levels=check.roster.map(entry=>entry.level),holder=battle.controllers?.[actor.id];
+  const mine=check.members.filter(member=>battle.controllers?.[member.id]===holder);
+  const away=new Set(check.away.map(member=>member.id));
+  return {key:partyId+':'+proposal.id,by:proposal.by,place:themeOf(check.theme).name,step:check.step,
+    difficulty:DIFFICULTIES.find(entry=>entry.step===check.step).name,
+    level:Math.max(1,Math.round(levels.reduce((sum,level)=>sum+level,0)/(levels.length||1))+check.step),
+    people:[...check.members.map(member=>({id:member.id,name:member.name,
+      state:away.has(member.id)?'away':check.ready.includes(member.id)?'ready':waiting.has(member.id)?'waiting':'along'})),
+      ...check.staying.map(member=>({id:member.id,name:member.name,state:'staying'}))],
+    ready:mine.length>0&&mine.every(member=>check.ready.includes(member.id)),
+    canVote:!check.away.length&&check.members.some(member=>member.id===actor.id)&&!(scope?.shared&&!holder)};
 }
 
 /**
@@ -73,7 +132,6 @@ export function setDelveTheme(battle,actor,theme){
  */
 export function setDelveReady(battle,actor,ready,random=Math.random,scope){
   const partyId=actorPartyId(actor),state=stateFor(battle,partyId);
-  if(delvePlan(battle,partyId))throw Error('Your party already has an open delve.');
   const check=delveCheck(battle,actor,scope);
   if(check.away.length)throw Error('Gather the whole party at Driftwood before readying.');
   if(!check.roster.some(member=>member.id===actor.id))throw Error('Choose a character in this party.');
@@ -83,11 +141,13 @@ export function setDelveReady(battle,actor,ready,random=Math.random,scope){
   state.roster=check.roster;
   state.ready=check.ready.filter(id=>!mine.includes(id));
   if(!ready)return null;
+  if(!state.proposal)call(state,actor);
   state.ready.push(...mine);
   if(delveWaiting(battle,actor,scope).length)return null;
-  const plan={mode:'separate',id:crypto.randomUUID(),partyIds:[partyId],roster:check.roster,step:state.step,theme:check.theme,seed:1+Math.floor(random()*999999)};
+  const plan={mode:'separate',id:crypto.randomUUID(),partyIds:[partyId],roster:check.roster,step:state.step,theme:check.theme,seed:1+Math.floor(random()*999999),
+    ...(check.staying.length && {staying:check.staying.map(member=>member.id)})};
   (battle.story.hubExpeditions??={})[hubExpeditionKey(DELVE,partyId)]=plan;
-  state.ready=[];
+  state.ready=[];state.staying=[];state.proposal=null;
   // Lord Henry comes and goes: decided now, seen when the party gets back.
   (battle.story.driftwood??={}).henry=random()<.5;
   return plan;
@@ -124,16 +184,20 @@ export async function seedDelve(map,battle,monsters){
       // What it carried, and what can be cut from it once it is dead.
       loot:[...(actor.loot??[]),...monsterLoot(name,{cr,leader,random:seeded(floor.seed*101+i)})]});
   }));
+  // A mimic waits inside its chest until somebody opens the lid.
+  const lurkers=await Promise.all(floor.chests.map(chest=>chest.mimic&&monsters['mimic|mm']?
+    creatureActor({name:'Mimic',source:'MM',side:'hostile',data:monsters['mimic|mm']}).then(actor=>Object.assign(actor,{id:floor.id+':mimic-'+chest.id,sceneKey:map.key})):null));
   if(battle.sceneReady)return;
   floor.foes.forEach((foe,i)=>{if(foe.asleep)putToSleep(battle,foes[i]);});
   battle.actors=[...battle.actors.filter(actor=>actor.side==='party'),...foes];
   battle.actors.filter(actor=>actor.side==='party'&&actorIsUp(actor)).forEach((actor,i)=>{
     const spot=floor.start[i];
-    if(spot)Object.assign(actor,{x:spot[0],y:spot[1],sceneKey:map.key});
+    // Whatever height they carried from the last floor stays behind with it.
+    if(spot){for(const key of ['altitudeFt','absoluteAltitudeFt','onDeck'])delete actor[key];Object.assign(actor,{x:spot[0],y:spot[1],sceneKey:map.key});}
   });
   Object.assign(battle,{
     terrain:floorTerrain(floor),
-    markers:chestMarkers(floor,battle.actors.filter(actor=>actor.side==='party')),
+    markers:chestMarkers(floor,battle.actors.filter(actor=>actor.side==='party')).map((marker,i)=>lurkers[i]?{...marker,mimic:lurkers[i]}:marker),
     features:[],worldLootVersion:1,wallData:structuredClone(map.wallData),wallRevision:1,sceneReady:true,fogEnabled:true,fogDefaultApplied:true,
   });
   hazards(battle,map);
@@ -147,22 +211,25 @@ export async function seedDelve(map,battle,monsters){
 // What grows down there gives off its own light; everything else is black.
 const GLOWS={glowcap:{bright:10,dim:20},crystals:{bright:10,dim:20}},SEAM={bright:5,dim:15};
 
-/** The Underdark has no daylight. Darkvision, a torch or a lit patch of fungus is all there is to see by. */
+/**
+ * The Underdark has no daylight: darkvision, a torch or a lit patch of fungus is all there is to see by.
+ * Elsewhere a few rooms are kept black, with braziers waiting to be lit.
+ */
 function darkness(battle,map){
-  const floor=map.pixel;
-  if(floor.theme!=='underdark')return;
+  const floor=map.pixel,under=floor.theme==='underdark',gloom=floor.gloom??[];
+  if(!under&&!gloom.length)return;
   const at=({x,z},glow)=>({point:normalizedMapPoint(map,x+.5,z+.5),...glow});
-  battle.wallData.sceneLighting={mode:'authored',ambient:'dark',regions:{},sources:[
+  battle.wallData.sceneLighting=under?{mode:'authored',ambient:'dark',regions:{},sources:[
     ...floor.props.filter(prop=>GLOWS[prop.kind]).map(prop=>at(prop,GLOWS[prop.kind])),
     ...floor.sconces.map(seam=>at(seam,SEAM)),
   // A room keeps at most 32 standing lights; the fungus and crystals come first.
-  ].slice(0,32)};
+  ].slice(0,32)}:{mode:'authored',ambient:'bright',regions:Object.fromEntries(gloom.map(room=>['room-'+room,'dark'])),sources:[]};
   // Nobody is sent down blind: a hero who needs light and has none is handed torches.
   for(const actor of battle.actors.filter(actor=>actor.side==='party'&&actorIsUp(actor))){
     if(darkvisionRange(actor)>0||actor.items?.some(item=>isTorchItem(item)||isLanternItem(item)))continue;
     (actor.items??=[]).push({name:'Torch',reference:'phb|torch',quantity:3,weight:1,valueCp:1});
     actor.rewardsRevision=(actor.rewardsRevision??0)+1;
-    log(battle,'Mme Roseanne presses three torches into '+actor.name+'’s hands. It is black down there.');
+    log(battle,'Mme Roseanne presses three torches into '+actor.name+'’s hands. '+(under?'It is black down there.':'Some rooms down there are kept dark.'));
   }
 }
 

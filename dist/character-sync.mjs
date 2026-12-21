@@ -322,8 +322,56 @@ export function applyReturnedTavernHealth(campaignActor, hubActor, campaignId) {
   return true;
 }
 
-/** Reset room-local resources for a fresh room, carrying injuries from the tavern when requested. */
-export function freshRoomVitals(actor, {preserveHealth = false} = {}) {
+function expeditionUses(actor) {
+  const pools=entries=>Object.fromEntries(Object.entries(entries ?? {}).filter(([,pool])=>Number.isFinite(pool?.current))
+    .sort(([a],[b])=>a.localeCompare(b)));
+  return {slots:pools(actor.slots),resources:pools(actor.resources),hitDiceSpent:actor.hitDiceSpent ?? {},luckSpent:actor.luckSpent ?? 0};
+}
+
+function applyExpeditionUses(actor, uses) {
+  for (const field of ['slots','resources']) {
+    actor[field] ??= {};
+    for (const [id,pool] of Object.entries(uses[field])) {
+      if (actor[field][id]) actor[field][id].current=Math.max(0,Math.min(pool.current,actor[field][id].maximum ?? Infinity));
+      else if (field==='resources') actor.resources[id]=structuredClone(pool);
+    }
+  }
+  actor.hitDiceSpent=structuredClone(uses.hitDiceSpent);
+  actor.luckSpent=uses.luckSpent;
+}
+
+function expeditionUseKey(actor,uses=expeditionUses(actor)) {
+  const counts=pools=>Object.entries(pools).map(([id,pool])=>[id,pool.current]);
+  return JSON.stringify([counts(uses.slots),counts(uses.resources),uses.hitDiceSpent,uses.luckSpent,actor.tavernResourceVisit ?? null]);
+}
+
+export function recordTavernReturnResources(hubActor,campaignActor,campaignId,revision) {
+  if (hubActor.dead || campaignActor.dead) return false;
+  const uses=expeditionUses(campaignActor),key=expeditionUseKey(campaignActor,uses),previous=hubActor.tavernResourceCheckpoint;
+  if (previous?.campaignId===campaignId) {
+    if (previous.revision>revision) return false;
+    if (previous.key===key) {
+      if (Number.isInteger(revision) && (!Number.isInteger(previous.revision) || previous.revision<revision)) previous.revision=revision;
+      return false;
+    }
+  }
+  applyExpeditionUses(hubActor,uses);
+  hubActor.tavernResourceCheckpoint={campaignId,revision,key};
+  return true;
+}
+
+export function applyReturnedTavernResources(campaignActor,hubActor,campaignId) {
+  const checkpoint=hubActor.tavernResourceCheckpoint;
+  if (campaignActor.dead || hubActor.dead || checkpoint?.campaignId!==campaignId || checkpoint.key!==expeditionUseKey(campaignActor)) return false;
+  const uses=expeditionUses(hubActor);
+  if (checkpoint.key===expeditionUseKey(campaignActor,uses)) return false;
+  applyExpeditionUses(campaignActor,uses);
+  campaignActor.tavernResourceVisit=crypto.randomUUID();
+  return true;
+}
+
+/** Clear transient combat state, optionally retaining injuries and spent resources. */
+export function freshRoomVitals(actor, {preserveHealth = false,preserveResources = false} = {}) {
   const health = preserveHealth ? expeditionHealth(actor) : null;
   if (actor.aid) { actor.maxHp -= actor.aid; delete actor.aid; }
   actor.hp = actor.maxHp;
@@ -335,10 +383,14 @@ export function freshRoomVitals(actor, {preserveHealth = false} = {}) {
   actor.reactionUsed = false;
   actor.conditions = [];
   delete actor.concentration;
-  for (const slot of Object.values(actor.slots ?? {})) if (Number.isFinite(slot.maximum)) slot.current = slot.maximum;
-  for (const pool of Object.values(actor.resources ?? {})) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
+  if (!preserveResources) {
+    for (const slot of Object.values(actor.slots ?? {})) if (Number.isFinite(slot.maximum)) slot.current = slot.maximum;
+    for (const pool of Object.values(actor.resources ?? {})) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
+  }
   if (health) applyExpeditionHealth(actor, health);
   delete actor.tavernHealthCheckpoint;
   delete actor.tavernHealthVisit;
+  delete actor.tavernResourceCheckpoint;
+  delete actor.tavernResourceVisit;
   return actor;
 }

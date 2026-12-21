@@ -10,6 +10,8 @@ import {alchemicalSavant,efaLevel,savantRollBonus} from './artificer-rules.mjs';
 import {finishReplicaCast,replicaSpellItem,replicaSpellUse,updateEfaItems} from './efa-artificer.mjs';
 import {clearLostSpirits,hawkAdvantage,spiritCheck,tryChronalShift,unicornHealing} from './subclass-play.mjs';
 import {hasWandOfFear,wandResource} from './wand-of-fear.mjs';
+import {frostCharges,holdsStaffOfFrost} from './staff-of-frost.mjs';
+import {ruleKey} from './spell-rule-schema.mjs';
 import {flashOfGenius,infusedHitReaction,mindSharpener,rememberWindingPath,resistKnockdown,strengthArmorBonus} from './artificer-play.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {darknessTouchesLight,lightingZoneActive,perceivedLight,sceneLighting,settleLightingZone} from './adventure-lighting.mjs';
@@ -63,15 +65,17 @@ import {
   clampAltitude,
   deckAt,
   groundUnder,
+  hasHighGround,
   lowerGroundAt,
   resolveElevationAfterMove,
   setAltitude as setAltitudeFt,
+  settleAltitude,
   syncAbsoluteAltitude,
   walkSurfaceAt,
   WALK_STEP_FT,
 } from "./elevation.mjs";
 export {modsOf, canReact, autoFailsSave, conditionTable};
-export {canFly, clampAltitude, syncAbsoluteAltitude} from "./elevation.mjs";
+export {canFly, clampAltitude, settleAltitude, syncAbsoluteAltitude} from "./elevation.mjs";
 
 const storedDamageTypes = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 const error = (message) => {throw new Error(message);};
@@ -1063,7 +1067,8 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   if (blockers.has(destination)) error("Another token occupies that square.");
   // Spend the fewest feet first. At equal cost, favor cardinal steps and fewer bends.
   const compare=(a,b)=>a.cost-b.cost||a.diagonals-b.diagonals||a.bends-b.bends;
-  const startAbs=absoluteAltitude(battle,actor);
+  // A cached height can outlive the floor it was earned on (a dais, the last level); on foot, the ground under us is the truth.
+  const startAbs=Number(actor.altitudeFt)>0 ? absoluteAltitude(battle,actor) : groundUnder(battle,actor);
   const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs,onDeck:actorOnDeck(actor)};
   const known = new Map([[origin,start]]);
   const pending = [start];
@@ -1211,6 +1216,7 @@ export function approachSpot(battle, actor, map, inReach) {
 export function approachForInteract(battle, actor, map, inReach) {
   if (!occupies(actor)) error("Choose a character on the board.");
   if (typeof inReach !== "function") error("Missing reach check.");
+  settleAltitude(battle, actor);
   if (inReach(actor)) return false;
 
   const exploration = exploringMovement(battle,actor);
@@ -1757,6 +1763,7 @@ const immuneTo = (actor,type,properties,mods) => damageTrait(actor.immune,type,p
 function afterResistance(actor,type,amount,properties,mods) {
   if (type && (damageTrait(actor.resist,type,properties) || mods.resist.includes(type) || mods.resistAll ||
       type==='fire' && actor.submerged ||
+      type==='cold' && actor.side==='party' && holdsStaffOfFrost(actor) ||
       condition(actor,'Gaseous Form') && !properties.magical && !properties.spell ||
       equippedInfusion(actor,'Resistant Armor')?.element===type)) amount = Math.floor(amount/2);
   if (type && (damageTrait(actor.vulnerable,type,properties) || mods.vulnerable.includes(type))) amount *= 2;
@@ -1770,6 +1777,8 @@ export function damageAfterDefences(actor,type,amount,properties={}) {
 }
 
 export function applyDamage(battle, actor, rawDamage, type, critical = false, random = Math.random, source, properties = {}) {
+  // Whatever rides on a knock-out blow (a smite, a rider, a poisoned edge) is held back with it.
+  if (properties.nonlethal === undefined && properties.sameHit && source?.nonlethal) properties = {...properties, nonlethal: true};
   const wasDead = actor.dead;
   if (modsOf(actor).banished) {
     log(battle,actor.name+" is on another plane and can’t be harmed.");
@@ -2295,6 +2304,7 @@ export function attackMode(battle, attacker, target, options, ranged, distance) 
     autoCrit: distance <= 5 && (theirs.autoCritNear || target.hp === 0 && !target.dead),
     advantage: Boolean(options.mode === "advantage" || attacker.steadyAim || target.helped?.side === attacker.side ||
       condition(attacker,"Invisible") || incapacitated(target) || condition(target,"Stunned") || target.hp === 0 ||
+      hasHighGround(battle,attacker,target) ||
       own.attackAdv || theirs.attackedAdv || distance <= 5 && theirs.attackedNearAdv || distance > 5 && theirs.attackedFarAdv ||
       (obscured && !canSee(battle,target,attacker,options.map)) ||
       ((target.prone || target.hp === 0) && distance <= 5) ||
@@ -2653,6 +2663,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   mode.disadvantage ||= water.disadvantage;
   if (!mode.disadvantage && protect(battle,attacker,target)) mode.disadvantage=true;
   mode.advantage ||= hawkAdvantage(battle,attacker,target,mode.advantage);
+  if (mode.advantage && !mode.disadvantage && hasHighGround(battle,attacker,target)) log(battle,attacker.name+" has the high ground over "+target.name+".");
   // Nimble Dodge: a mousefolk spends their reaction to hamper an opportunity attack.
   if (options.opportunity && !mode.disadvantage && target.speciesTraits?.includes('Nimble Dodge') && canReact(target) &&
       canSee(battle,target,attacker,options.map)) {
@@ -2966,6 +2977,14 @@ const spellEffects = nativeSpellDefinitions;
 
 export const breathTypes = ["acid","cold","fire","lightning","poison"];
 export const supportedSpell = (key,rules) => customSpellEffect(key,rules) ?? (Object.hasOwn(spellEffects,String(key).split('|').at(-1)) ? spellEffects[String(key).split('|').at(-1)] : undefined);
+export function spellHasAutomation(spell,rules) {
+  if (spell.customUse || spell.castUsage?.ritual) return false;
+  const key=spell.reference || (spell.source ? spell.source.toLowerCase()+'|'+ruleKey(spell.name) : spell.key || ruleKey(spell.name));
+  const edition=spell.edition ?? (spell.source==='XPHB'?'2024':'2014');
+  const effect=supportedSpell(key,rules),definition=effect?.definition;
+  if (!effect || (definition?.level ?? effect.level ?? 0)!==(spell.level ?? 0)) return false;
+  return effect.custom ? definition.edition===edition : edition==='2014';
+}
 export const spellTargetCount = (effect,casterLevel,rank) => effect.custom ? scaledTargets(effect.definition,casterLevel,rank) : effect.moreTargets ? 1+Math.max(0,rank-effect.level) :
   effect.missiles ? 2+rank : effect.beams ? 1+[5,11,17].filter((limit) => casterLevel >= limit).length : effect.aid ? 3 : 1;
 
@@ -3059,6 +3078,10 @@ function requireSpellItem(caster,spell,slotLevel) {
   }
   const itemOwner=spell.castUsage?.itemOnly;
   const itemId = spell.castUsage?.itemId;
+  if(itemOwner===frostCharges){
+    if(slotLevel!==0 || !holdsStaffOfFrost(caster)) error("Hold the Staff of Frost to cast this spell.");
+    return;
+  }
   if(itemOwner && (slotLevel!==0 || !(itemId ? carriesSpellItem(caster,itemId) :
       itemOwner==='vernalbloom' ? hasVernalbloom(caster) : itemOwner===wandResource ? hasWandOfFear(caster) : hasHestiasFury(caster)))) {
     error("Cast this spell through "+(spell.grantedBy ?? (itemOwner==='vernalbloom' ? vernalbloomName : hestiaName))+".");

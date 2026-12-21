@@ -3,6 +3,7 @@ import {itemSpellGrants,weaponDamageRiders} from "./weapon-effects.mjs";
 import {hestiaSpells} from './hestias-fury.mjs';
 import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
 import {hasWandOfFear,wandPool,wandSpells} from './wand-of-fear.mjs';
+import {applyStaffOfFrost,frostCharges} from './staff-of-frost.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
 import {equipmentArmorClass,grantedDarkvision,legacyEquipment} from "./equipment.mjs";
 import {gearBonus} from "./magic-inventory.mjs";
@@ -568,6 +569,7 @@ export function enrichCharacter(record) {
     for (const [key,value] of Object.entries(pool)) value.current=stored?.[key] ?? value.current;
     character.resources = {...character.resources,...pool};
   }
+  applyStaffOfFrost(character,record.sheetEdits?.resources?.[frostCharges]);
   // Aarakocra Wind Caller: the sheet's free Gust of Wind returns on a long rest.
   if (/aarakocra/i.test(character.species ?? '')) character.spells=character.spells.map(spell=>
     spell.name==='Gust of Wind' && spell.castUsage ? {...spell,castUsage:{...spell.castUsage,rest:'long'}} : spell);

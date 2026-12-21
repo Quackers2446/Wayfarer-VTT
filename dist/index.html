@@ -6,6 +6,22 @@
   <meta name="theme-color" content="#192720">
   <meta name="description" content="Import 5e character sheets, organize your party, and choose your next adventure.">
   <title>Wayfarer · 5e Campaign Desk</title>
+  <script>
+    // Paint the player's chosen display theme before anything else, so the loading door is in it too.
+    try {
+      var saved = JSON.parse(localStorage.getItem("wayfarer-theme-v1") || "null"), c = saved && saved.colors, root = document.documentElement;
+      if (c) {
+        var hex = /^#[0-9a-f]{6}$/i;
+        ["ground", "panel", "line", "text", "muted", "accent"].forEach(function (name) {
+          if (hex.test(c[name])) root.style.setProperty("--theme-" + name, c[name]);
+        });
+        if (hex.test(c.ground)) root.style.setProperty("--deep", c.ground), root.style.setProperty("--darker", c.ground);
+        if (hex.test(c.panel)) root.style.setProperty("--green", c.panel);
+        if (hex.test(c.accent)) root.style.setProperty("--gold", c.accent);
+        if (saved.id) root.dataset.theme = saved.id;
+      }
+    } catch (error) {}
+  </script>
   <link rel="icon" href="assets/wayfarer.svg" type="image/svg+xml">
   <link rel="preload" href="assets/spectral-semibold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/hero-toa.webp" as="image">

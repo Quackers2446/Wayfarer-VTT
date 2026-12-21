@@ -1,4 +1,5 @@
 // A floor drawn as pixel-art isometric: walls, furniture, doors, lamps and the camera.
+import {cardBackCell,cardCell} from '../card-faces.mjs';
 import * as THREE from './vendor/three.module.js';
 import {mergeGeometries} from './vendor/BufferGeometryUtils.js';
 import * as art from './art.mjs';
@@ -6,6 +7,7 @@ import {BREAKABLE} from '../delve-objects.mjs';
 import {forgetWalls,growth,roughWalls,terrainMaterials} from './terrain.mjs';
 import {buildDiorama,inside,LOW as PAINTED_LOW,PARTITION,PLAN_HEIGHT,PLAN_WIDTH,TALL} from './diorama.mjs';
 import {fitFloor} from './authored-floor.mjs';
+import {paintRoundRug} from './rugs.mjs';
 
 export {THREE,art};
 /** Rendered pixels to one square; a 16-wide sprite is two thirds of a square. */
@@ -145,6 +147,25 @@ const planks=(base,light,dark)=>c=>{
     c.fillStyle=light;c.fillRect((row*13+6)%32,row*8,9,1);c.fillStyle=dark;c.fillRect((row*11+12)%30,row*8+3,2,1);
   }
 };
+// Narrow boards, each its own length and shade, with the joints staggered row to row.
+const floorboards=(base,light,dark)=>c=>{
+  const mix=(a,b,t)=>'#'+[1,3,5].map(i=>Math.round(parseInt(a.slice(i,i+2),16)*(1-t)+parseInt(b.slice(i,i+2),16)*t).toString(16).padStart(2,'0')).join('');
+  const pick=(a,b)=>{let n=Math.imul(a+3,374761393)^Math.imul(b+7,668265263);n=Math.imul(n^n>>>13,1274126177);return((n^n>>>16)>>>0)/4294967296;};
+  for(let row=0;row<8;row++){
+    const start=Math.floor(pick(row,1)*11),y=row*4;
+    for(let piece=0;piece<3;piece++){
+      const x=start+piece*11,length=piece===2?10:11,tone=pick(row,piece+5);
+      c.fillStyle=tone<.3?mix(base,light,.4):tone>.72?mix(base,dark,.28):base;
+      for(let i=0;i<length;i++)c.fillRect((x+i)%32,y,1,3);
+      c.fillStyle=dark;c.fillRect(x%32,y,1,3);
+      c.fillStyle=mix(base,light,.55);for(let i=1;i<length-1;i++)c.fillRect((x+i)%32,y,1,1);
+      // A line of grain, and now and then a knot.
+      c.fillStyle=mix(base,dark,.35);c.fillRect((x+2+Math.floor(pick(row,piece+9)*4))%32,y+1,3,1);
+      if(pick(row*3,piece)<.16){c.fillStyle=dark;c.fillRect((x+5)%32,y+1,1,1);}
+    }
+    c.fillStyle=dark;c.fillRect(0,y+3,32,1);
+  }
+};
 const timbered=c=>{
   c.fillStyle='#b99a72';c.fillRect(0,0,32,32);
   c.fillStyle='#a8875f';for(const [x,y] of [[6,6],[20,10],[26,22],[11,19],[17,27]])c.fillRect(x,y,3,1);
@@ -177,7 +198,7 @@ function materials(style){
   };
   if(style!=='tavern')return made;
   return {...made,
-    floor:stone(planks('#9a6b42','#b98a5a','#5b3a22'),32,1,{color:0xfff0dc,vertexColors:true}),
+    floor:stone(floorboards('#9a6b42','#b98a5a','#4a2e1b'),32,1,{color:0xfff0dc,vertexColors:true}),
     wall:stone(timbered,32,1.2),
     cap:stone(planks('#6b4529','#83593a','#3d2617'),32,1),
   };
@@ -216,6 +237,10 @@ function shared(){
     red:plain(0x9c3230),blue:plain(0x3a6ea6),green:plain(0x4f8a4a),
     velvet:plain(0x9a3b36),moss:plain(0x53703c),cushion:plain(0xe0a94a),leaf:plain(0x5d8f42),clay:plain(0xb0603a),
     bread:plain(0xd29a54),cream:plain(0xe8d8b4),night:new THREE.MeshBasicMaterial({color:0x2b4677}),
+    brass:new THREE.MeshLambertMaterial({color:0xc9923a,emissive:0x2e1c06}),glow:new THREE.MeshBasicMaterial({color:0xffc66e}),
+    cloth:plain(0xece0c4),wine:plain(0x5a1634),cheese:plain(0xe8c24a),ham:plain(0xa4503a),glass:new THREE.MeshLambertMaterial({color:0x4fa59a,emissive:0x12403c}),
+    felt:plain(0x1f6a48),chipWhite:plain(0xe9e1cf),chipRed:plain(0xb73a42),chipGreen:plain(0x2a8a5d),chipBlack:plain(0x2a2827),
+    foam:plain(0xf4eedc),ale:new THREE.MeshLambertMaterial({color:0xc98a2c,emissive:0x2a1804}),
     ember:new THREE.MeshBasicMaterial({color:0xd8480c}),copper:plain(0xa86a38),steel:plain(0x9aa0a8),water:plain(0x2f5a78),coal:plain(0x1b1619),
     deep:plain(0x221c1f),abyss:new THREE.MeshBasicMaterial({color:0x03030a}),stem:plain(0xc9c0ac),root:plain(0x6d5a62),
     capTeal:new THREE.MeshLambertMaterial({color:0x5fd0c0,emissive:0x1d6a60}),capViolet:new THREE.MeshLambertMaterial({color:0xa77ad8,emissive:0x3c2468}),
@@ -251,8 +276,10 @@ function tinted(geometry,shade,wash){
 
 // ---------- flames and lamps ----------
 let licks=null,glow=null;
-const flames=[],sources=[],standees=[];
-const tileTextures=new Map(),springs=[],trapTiles=new Map();
+/** Braziers that start cold, by square: the fire to show and the lamp to switch on. */
+const braziers=new Map();
+const flames=[],sources=[],standees=[],spinners=[];
+const tileTextures=new Map(),springs=[],idlers=[],trapTiles=new Map();
 const SPIKE_FRAMES=['floor_spikes_anim_f0','floor_spikes_anim_f1','floor_spikes_anim_f2','floor_spikes_anim_f3'];
 const SPIKE_MOTION=[1,2,3,3,3,2,1,0];
 let trapsSynced=false;
@@ -319,6 +346,10 @@ function assignLamps(){
 
 // ---------- the floor itself ----------
 let floor=null,groups=[],shown=[],cells=[];
+/** Raised ground: each square's height in feet, and how tall a step looks. A five-foot rise is a little over a third of a square. */
+let heights=new Map();
+const STEP=.36,rise=(x,z)=>(heights.get(Math.floor(x)+':'+Math.floor(z))??0)/5*STEP;
+export const raisedHeights=()=>[...new Set(heights.values())].sort((a,b)=>b-a).map(ft=>ft/5*STEP);
 let painting=null,paintedOutline=[],paintedWalls=null;
 const walls=new THREE.Group(),cut=new Set();
 const authoredCells=new Set(),authoredFloors=new Map();
@@ -396,8 +427,10 @@ function layFloor(){
     const tiles=[],lines=[];
     for(const [x,z] of list){
       if(drop(x,z)){pit(x,z,groups[id],drop);continue;}
-      tiles.push(tinted(block(1,.2,1,x+.5,-.2,z+.5,3),between(.82,1.05)));
-      lines.push(x,.008,z,x+1,.008,z, x+1,.008,z,x+1,.008,z+1, x+1,.008,z+1,x,.008,z+1, x,.008,z+1,x,.008,z);
+      // Raised ground is a taller block, so its sides show as the step.
+      const up=rise(x,z),top=.008+up;
+      tiles.push(tinted(block(1,.2+up,1,x+.5,-.2,z+.5,3),up?between(.98,1.12):between(.82,1.05)));
+      lines.push(x,top,z,x+1,top,z, x+1,top,z,x+1,top,z+1, x+1,top,z+1,x,top,z+1, x,top,z+1,x,top,z);
     }
     if(!tiles.length)continue;
     mesh(mergeGeometries(tiles),mat.floor,groups[id],{cast:false});
@@ -832,20 +865,44 @@ function placed(parts,[dx,dz],x,z,material,parent){
   for(const part of parts)part.dispose();
   return mesh(geometry.rotateY(Math.atan2(dx,dz)).translate(x,0,z),material,parent);
 }
-/** Supper things on a table top of the given height. */
-function setTable(x,z,y,g){
-  const at=()=>[x+between(-.22,.22),z+between(-.2,.2)];
-  const roll=rand();
-  if(roll<.55)candles(x+between(-.1,.1),z,y,2,.06);
-  for(let i=0;i<(roll<.3?1:2);i++){
-    const [px,pz]=at();
-    mesh(new THREE.CylinderGeometry(.055,.05,.12,7).translate(px,y+.06,pz),mat.gold,g,{cast:false});
-  }
-  if(roll>.35){
-    const [px,pz]=at();
-    mesh(new THREE.CylinderGeometry(.11,.08,.06,8).translate(px,y+.03,pz),mat.cream,g,{cast:false});
-    mesh(box(.14,.08,.09,px,y+.04,pz),mat.bread,g,{cast:false});
-  }
+/** A tankard: dark wood with a head of foam, or empty. */
+function tankard(g,px,y,pz,full=true){
+  mesh(new THREE.CylinderGeometry(.045,.04,.1,7).translate(px,y+.05,pz),mat.darkWood,g,{cast:false});
+  mesh(new THREE.CylinderGeometry(.047,.047,.012,7).translate(px,y+.1,pz),full?mat.foam:mat.iron,g,{cast:false});
+  mesh(new THREE.TorusGeometry(.03,.007,4,6).rotateY(Math.PI/2).translate(px+.05,y+.055,pz),mat.iron,g,{cast:false});
+}
+/** A plate with something good on it. */
+function platter(g,px,y,pz,food){
+  mesh(new THREE.CylinderGeometry(.12,.1,.02,10).translate(px,y+.01,pz),mat.cream,g,{cast:false});
+  if(food==='bread')for(const dx of [-.04,.05])mesh(new THREE.SphereGeometry(.05,6,4).scale(1.3,.8,1).translate(px+dx,y+.05,pz+dx*.4),mat.bread,g,{cast:false});
+  else if(food==='cheese')mesh(new THREE.CylinderGeometry(.07,.07,.05,3).translate(px,y+.045,pz),mat.cheese,g,{cast:false});
+  else if(food==='roast'){
+    mesh(new THREE.SphereGeometry(.07,7,5).scale(1.4,.8,1).translate(px,y+.07,pz),mat.ham,g,{cast:false});
+    mesh(new THREE.CylinderGeometry(.015,.015,.1,5).rotateZ(Math.PI/2).translate(px+.1,y+.07,pz),mat.bone,g,{cast:false});
+  }else for(const [dx,dz] of [[-.04,0],[.04,.02],[0,-.04]])mesh(new THREE.SphereGeometry(.035,6,4).translate(px+dx,y+.05,pz+dz),mat.red,g,{cast:false});
+}
+/** A wine bottle and two goblets. */
+function wineSet(g,px,y,pz){
+  mesh(new THREE.CylinderGeometry(.04,.045,.2,7).translate(px,y+.1,pz),mat.wine,g,{cast:false});
+  mesh(new THREE.CylinderGeometry(.015,.025,.09,6).translate(px,y+.24,pz),mat.wine,g,{cast:false});
+  for(const dx of [.11,.17])mesh(new THREE.CylinderGeometry(.03,.012,.07,6).translate(px+dx,y+.04,pz+.04),mat.glass,g,{cast:false});
+}
+/** Supper things on a table top of the given height: a cloth, a light, and something to eat and drink. */
+function setTable(x,z,y,g,{area,cloth,wide=.46,deep=.4}={}){
+  const roll=rand(),at=(spread=.7)=>[x+between(-wide,wide)*spread,z+between(-deep,deep)*spread];
+  if(cloth)mesh(box(cloth.w,.012,cloth.d,x,y-.005,z),cloth.colour??mat.cloth,g,{cast:false});
+  // A hanging-lantern glow in glass, or a pair of candles.
+  if(roll<.5){
+    const [px,pz]=at(.3);
+    mesh(mergeGeometries([box(.1,.025,.1,px,y,pz),box(.025,.14,.025,px-.04,y,pz-.04),box(.025,.14,.025,px+.04,y,pz+.04)]),mat.brass,g,{cast:false});
+    mesh(box(.08,.12,.08,px,y+.015,pz),mat.glow,g,{cast:false});
+    flame(g,px,y+.1,pz,.2);
+    if(area!=null)lamp(area,px,y+.6,pz,{power:4,reach:4.5});
+  }else candles(x+between(-.1,.1),z,y,2,.06);
+  const dishes=['bread','cheese','roast','fruit'];
+  const [ax,az]=at();platter(g,ax,y,az,dishes[Math.floor(rand()*dishes.length)]);
+  const [bx,bz]=at();
+  if(roll>.75)wineSet(g,bx,y,bz);else{tankard(g,bx,y,bz,rand()<.7);if(rand()<.6)tankard(g,bx+.1,y,bz+.06,rand()<.5);}
 }
 /** A flat sprite that keeps facing the camera: statues and the like. */
 function standee(parent,name,x,y,z){
@@ -870,13 +927,77 @@ function sceneryTile(parent,name,x,y,z,{ground=false,scale=1,cast=false}={}){
 }
 /** Which way a thing with its back to a wall faces: out into the room. */
 const awayFrom=prop=>[0-(prop?.dx??0),0-(prop?.dz??-1)];
+// ---------- the card corner ----------
+const cardSheet=new Image();
+cardSheet.src=new URL('../assets/pixel/cards.png',import.meta.url).href;
+/** One card of the CC0 pixel deck (or its back), painted on a small texture as soon as the sheet has loaded. */
+function cardMaterial(card){
+  const [column,row]=card==='back'?cardBackCell('red'):cardCell(card);
+  const canvas=document.createElement('canvas');canvas.width=56;canvas.height=80;
+  const texture=new THREE.CanvasTexture(canvas);
+  texture.colorSpace=THREE.SRGBColorSpace;
+  const paint=()=>{
+    const c=canvas.getContext('2d');c.imageSmoothingEnabled=false;
+    c.drawImage(cardSheet,column*56,row*80,56,80,0,0,56,80);texture.needsUpdate=true;
+  };
+  if(cardSheet.complete&&cardSheet.naturalWidth)paint();else cardSheet.addEventListener('load',paint,{once:true});
+  return new THREE.MeshLambertMaterial({map:texture});
+}
+/** A card lying face up on a table, upright for the players on the north side: its top edge points south (+z). */
+function cardOnTable(g,card,x,y,z,turn=0,size=.2){
+  const item=mesh(new THREE.PlaneGeometry(size,size*80/56).rotateX(-Math.PI/2),cardMaterial(card),g,{cast:false});
+  item.position.set(x,y,z);item.rotation.y=turn+Math.PI;
+  return item;
+}
+const CHIPS=['chipWhite','chipRed','chipGreen','chipBlack'];
+/** A short stack of chips. */
+function chipStack(g,x,y,z,count,kind=CHIPS[Math.floor(rand()*CHIPS.length)]){
+  for(let i=0;i<count;i++)mesh(new THREE.CylinderGeometry(.052,.052,.02,10).translate(x,y+.01+i*.021,z),mat[kind],g,{cast:false});
+}
+/** A banker's lamp: a brass stem under a green glass shade, giving the table its warm pool of light. */
+function bankersLamp(g,area,x,y,z){
+  mesh(mergeGeometries([new THREE.CylinderGeometry(.05,.06,.02,8).translate(x,y+.01,z),new THREE.CylinderGeometry(.01,.01,.17,5).translate(x,y+.095,z)]),mat.brass,g,{cast:false});
+  mesh(new THREE.CylinderGeometry(.045,.1,.07,8).translate(x,y+.2,z),mat.capTeal,g,{cast:false});
+  mesh(new THREE.CylinderGeometry(.09,.09,.01,8).translate(x,y+.162,z),mat.glow,g,{cast:false});
+  if(area!=null)lamp(area,x,y+.45,z,{color:0xffd49a,power:6,reach:5});
+}
+const feltTexture=draw=>{
+  const texture=painted(draw,48,40);
+  return new THREE.MeshLambertMaterial({map:texture,transparent:true,depthWrite:false});
+};
+/** The wheel seen from above: pockets, a wooden cone, spokes and a brass hub. */
+function wheelTexture(){
+  return painted(c=>{
+    const mid=32,wedge=Math.PI*2/37;
+    c.fillStyle='#4a2d18';c.beginPath();c.arc(mid,mid,32,0,Math.PI*2);c.fill();
+    c.fillStyle='#d8a85a';c.beginPath();c.arc(mid,mid,29,0,Math.PI*2);c.fill();
+    for(let i=0;i<37;i++){
+      c.fillStyle=i===0?'#1f8059':i%2?'#a8323b':'#1e1c19';
+      c.beginPath();c.moveTo(mid,mid);c.arc(mid,mid,27,i*wedge,(i+1)*wedge+.02);c.closePath();c.fill();
+    }
+    c.fillStyle='#8a5a31';c.beginPath();c.arc(mid,mid,16,0,Math.PI*2);c.fill();
+    c.fillStyle='#d8a85a';c.beginPath();c.arc(mid,mid,15,0,Math.PI*2);c.fill();
+    c.fillStyle='#6b4326';c.beginPath();c.arc(mid,mid,13,0,Math.PI*2);c.fill();
+    c.fillStyle='#d8a85a';c.fillRect(mid-1,mid-13,2,26);c.fillRect(mid-13,mid-1,26,2);
+    c.fillStyle='#f6e2a0';c.beginPath();c.arc(mid,mid,4,0,Math.PI*2);c.fill();
+  },64);
+}
+
 const FURNITURE={
-  brazier(x,z,area){
+  brazier(x,z,area,prop){
     const g=groupAt(x,z);
     const legs=[0,1,2].map(i=>new THREE.CylinderGeometry(.03,.03,.74,5).rotateZ(.2).translate(.2,.34,0).rotateY(i*Math.PI*2/3));
     mesh(mergeGeometries([...legs,new THREE.CylinderGeometry(.33,.17,.22,10).translate(0,.74,0)]).translate(x,0,z),mat.iron,g);
-    for(const [dx,dz] of [[0,0],[.1,.07],[-.1,.04]])flame(g,x+dx,.98+rand()*.07,z+dz,.5);
+    // The fire sits in its own group, so a cold brazier can be lit later.
+    const fire=new THREE.Group();g.add(fire);
+    for(const [dx,dz] of [[0,0],[.1,.07],[-.1,.04]])flame(fire,x+dx,.98+rand()*.07,z+dz,.5);
     lamp(area,x,1.35,z,{power:11,shadow:true});
+    if(prop){
+      const source=sources.at(-1);
+      braziers.set(prop.x+':'+prop.z,{fire,source,cold:Boolean(prop.cold)});
+      // Cold coals, and a lamp that stays out until it is lit.
+      if(prop.cold){mesh(new THREE.CylinderGeometry(.28,.2,.04,10).translate(x,.84,z),mat.iron,g);source.hidden=true;fire.visible=false;}
+    }
   },
   pillar(x,z){
     const g=groupAt(x,z);
@@ -1057,9 +1178,42 @@ const FURNITURE={
     const g=groupAt(x,z);
     mesh(block(.78,.72,1,x,0,z,1.2),mat.darkWood,g);
     mesh(block(.94,.1,1,x,.72,z,1.2),mat.wood,g);
-    const roll=rand();
-    if(roll<.35)mesh(new THREE.CylinderGeometry(.08,.07,.17,7).translate(x+between(-.15,.15),.9,z+between(-.25,.25)),mat.gold,g);
-    else if(roll<.6)candles(x,z,.82,1,.1);
+    // Brass along the top edge and a rail to rest a boot on, down the side the drinkers stand.
+    mesh(box(.04,.035,1,x+.46,.8,z),mat.brass,g,{cast:false});
+    mesh(new THREE.CylinderGeometry(.022,.022,1,6).rotateX(Math.PI/2).translate(x+.46,.13,z),mat.brass,g,{cast:false});
+    for(const dz of [-.4,.4])mesh(box(.04,.13,.04,x+.46,0,z+dz),mat.brass,g,{cast:false});
+    // Panels on the front.
+    mesh(box(.02,.34,.8,x+.4,.2,z),mat.carved,g,{cast:false});
+    mesh(box(.02,.04,.8,x+.401,.36,z),mat.brass,g,{cast:false});
+    // What stands on it depends on the square: a bar is never bare.
+    const top=.82,spot=((Math.round(z)%5)+5)%5;
+    if(spot===0){for(const [dx,dz] of [[-.15,-.2],[.05,-.12],[-.1,.15],[.12,.2]])tankard(g,x+dx,top,z+dz,dz>0);}
+    else if(spot===1){
+      mesh(box(.5,.02,.34,x,top,z),mat.wood,g,{cast:false});
+      mesh(new THREE.CylinderGeometry(.11,.11,.07,10).translate(x-.1,top+.055,z),mat.cheese,g,{cast:false});
+      for(const dz of [-.1,.08])mesh(new THREE.SphereGeometry(.06,6,4).scale(1.3,.8,1).translate(x+.14,top+.07,z+dz),mat.bread,g,{cast:false});
+    }
+    else if(spot===2){
+      // Beer taps on a brass tower, with a drip tray.
+      mesh(mergeGeometries([box(.12,.3,.5,x-.12,top,z),...[-.14,0,.14].map(dz=>box(.03,.05,.1,x-.03,top+.17,z+dz))]),mat.brass,g,{cast:false});
+      mesh(box(.2,.015,.46,x+.05,top,z),mat.iron,g,{cast:false});
+      for(const dz of [-.16,.16])tankard(g,x+.12,top,z+dz,false);
+    }
+    else if(spot===3){
+      // The ledger, open, with a quill and a little pile of coins.
+      mesh(mergeGeometries([box(.26,.03,.32,x-.1,top,z),box(.24,.01,.14,x-.1,top+.03,z-.08)]),mat.cream,g,{cast:false});
+      mesh(box(.28,.012,.34,x-.1,top-.012,z),mat.red,g,{cast:false});
+      mesh(new THREE.CylinderGeometry(.012,.004,.22,4).rotateZ(1.2).translate(x+.1,top+.04,z+.12),mat.bone,g,{cast:false});
+      for(let i=0;i<4;i++)mesh(new THREE.CylinderGeometry(.03,.03,.012,7).translate(x+.12,top+.007+i*.012,z-.12),mat.gold,g,{cast:false});
+    }
+    else{
+      // Bottles, and a lantern left burning.
+      for(const [dx,dz,c] of [[-.18,-.18,mat.red],[-.08,-.28,mat.green],[-.2,-.04,mat.wine]])
+        mesh(new THREE.CylinderGeometry(.04,.045,.22,6).translate(x+dx,top+.11,z+dz),c,g,{cast:false});
+      mesh(mergeGeometries([box(.12,.02,.12,x+.1,top,z+.12),box(.12,.02,.12,x+.1,top+.2,z+.12)]),mat.iron,g,{cast:false});
+      mesh(box(.1,.18,.1,x+.1,top+.02,z+.12),mat.glow,g,{cast:false});
+      flame(g,x+.1,top+.12,z+.12,.2);
+    }
   },
   casks(x,z){
     const g=groupAt(x,z);
@@ -1113,22 +1267,103 @@ const FURNITURE={
     placed([box(.8,.05,.15,0,.56,-.29)],facing,x,z,mat.cushion,g);
     placed([box(.26,.24,.11,between(-.2,.2),.36,-.17)],facing,x,z,rand()<.5?mat.cushion:mat.moss,g);
   },
-  roundtable(x,z){
+  roundtable(x,z,area){
     const g=groupAt(x,z);
     mesh(mergeGeometries([new THREE.CylinderGeometry(.46,.46,.08,12).translate(x,.54,z),new THREE.CylinderGeometry(.09,.11,.5,8).translate(x,.25,z),
       new THREE.CylinderGeometry(.25,.28,.05,10).translate(x,.025,z)]),mat.wood,g);
-    setTable(x,z,.58,g);
+    // A cloth with a drape, over the top.
+    mesh(new THREE.CylinderGeometry(.5,.52,.02,14).translate(x,.585,z),rand()<.5?mat.red:mat.cloth,g,{cast:false});
+    setTable(x,z,.6,g,{area,wide:.4,deep:.36});
   },
-  longtable(x,z){
+  longtable(x,z,area){
     const g=groupAt(x,z);
     mesh(mergeGeometries([box(1.01,.08,.76,x,.5,z),...[-1,1].map(b=>box(.1,.5,.1,x,0,z+b*.28))]),mat.darkWood,g);
-    mesh(box(1.01,.02,.34,x,.575,z),mat.cream,g,{cast:false});
-    setTable(x,z,.59,g);
+    mesh(box(1.01,.02,.4,x,.575,z),mat.cream,g,{cast:false});
+    mesh(box(1.01,.022,.12,x,.585,z),mat.velvet,g,{cast:false});
+    setTable(x,z,.6,g,{area,wide:.42,deep:.3});
   },
-  lowtable(x,z){
-    const g=groupAt(x,z);
-    mesh(mergeGeometries([box(.7,.07,.56,x,.26,z),...[-1,1].flatMap(a=>[-1,1].map(b=>box(.07,.26,.07,x+a*.28,0,z+b*.22)))]),mat.darkWood,g);
-    setTable(x,z,.33,g);
+  lowtable(x,z,area,prop){
+    const g=groupAt(x,z),[l,r]=prop?.join?.x??[false,false],[u,d]=prop?.join?.z??[false,false];
+    // Neighbouring squares of low table are one long table: it runs to the edge where another follows.
+    const x0=x-(l?.5:.44),x1=x+(r?.5:.44),z0=z-(u?.5:.36),z1=z+(d?.5:.36),cx=(x0+x1)/2,cz=(z0+z1)/2,w=x1-x0,dp=z1-z0;
+    mesh(box(w,.07,dp,cx,.27,cz),mat.darkWood,g);
+    mesh(box(w-.1,.014,dp-.1,cx,.34,cz),mat.copper,g,{cast:false});
+    mesh(box(w+(l||r?0:-.04),.018,.22,cx,.345,cz),mat.velvet,g,{cast:false});
+    for(const [ex,ez,free] of [[x0+.07,z0+.07,!l&&!u],[x1-.07,z0+.07,!r&&!u],[x0+.07,z1-.07,!l&&!d],[x1-.07,z1-.07,!r&&!d]])
+      if(free)mesh(box(.08,.27,.08,ex,0,ez),mat.darkWood,g);
+    // A bowl of fruit, a candle, a jug: whatever this square of it holds.
+    const turn=(Math.round(x)+Math.round(z)*2)%3;
+    if(turn===0){platter(g,x,.36,z,'fruit');tankard(g,x+.22,.36,z+.05);}
+    else if(turn===1){candles(x,z,.36,3,.08);platter(g,x+.2,.36,z-.03,'bread');}
+    else{wineSet(g,x-.12,.36,z);platter(g,x+.2,.36,z+.02,'cheese');}
+    if(area!=null&&!l)lamp(area,x,1,z,{power:5,reach:5});
+  },
+  // Blackjack: a felt table, players along the north side and the dealer opposite.
+  cardtable(x,z,area,prop){
+    const g=groupAt(x,z),[l,r]=prop?.join?.x??[false,false],middle=l&&r;
+    const x0=x-(l?.5:.46),x1=x+(r?.5:.46),w=x1-x0,cx=(x0+x1)/2,d=.9;
+    mesh(box(w-.1,.5,d-.2,cx,0,z),mat.darkWood,g);
+    mesh(box(w,.06,d,cx,.5,z),mat.wood,g);
+    mesh(box(w-.12,.012,d-.12,cx,.56,z),mat.felt,g,{cast:false});
+    mesh(box(w,.05,.1,cx,.56,z-d/2+.05),mat.velvet,g,{cast:false});
+    mesh(box(w-.04,.01,.015,cx,.565,z+d/2-.04),mat.brass,g,{cast:false});
+    // Gilt lines of the betting arc and a ring where each player puts their stake.
+    const lines=feltTexture(c=>{
+      c.strokeStyle='#e6c987';c.lineWidth=1;c.beginPath();c.arc(24,-14,38,.35,Math.PI-.35);c.stroke();
+      c.beginPath();c.arc(24,22,6,0,Math.PI*2);c.stroke();
+      c.fillStyle='#e6c987';c.fillRect(22,10,4,1);
+    });
+    const plane=mesh(new THREE.PlaneGeometry(w-.14,d-.14).rotateX(-Math.PI/2),lines,g,{cast:false});
+    plane.position.set(cx,.5735,z);plane.renderOrder=1;
+    // Chips and cards, as if a hand were in progress.
+    if(rand()<.85)chipStack(g,x-.02,.57,z-.17,1+Math.floor(rand()*4));
+    if(rand()<.5)chipStack(g,x+.2,.57,z-.2,1+Math.floor(rand()*3));
+    if(middle){
+      cardOnTable(g,'K♠',x-.1,.575,z+.2,.12+rand()*.1,.19);
+      cardOnTable(g,'back',x+.1,.5755,z+.2,-.1,.19);
+    }
+    for(const [card,dx] of [[['7♥','10♣','9♦','Q♥','A♣','5♠'][Math.floor(rand()*6)],-.07],[['8♠','J♦','6♣','4♥','K♣','3♦'][Math.floor(rand()*6)],.05]])
+      if(rand()<.8)cardOnTable(g,card,x+dx*1.6,.575+dx*.01,z-.02,(rand()-.5)*.5,.19);
+    if(!r)bankersLamp(g,area,x+.28,.57,z+.22);
+    if(middle)mesh(new THREE.CylinderGeometry(.015,.015,.14,5).translate(x-.3,.64,z+.33),mat.iron,g,{cast:false});
+  },
+  // Roulette: a wheel in the middle and a betting layout either side, along the east wall.
+  roulette(x,z,area,prop){
+    const g=groupAt(x,z),[u,d]=prop?.join?.z??[false,false],wheel=u&&d;
+    const z0=z-(u?.5:.46),z1=z+(d?.5:.46),dp=z1-z0,cz=(z0+z1)/2,wide=.9;
+    mesh(box(wide-.2,.5,dp-.1,x,0,cz),mat.darkWood,g);
+    mesh(box(wide,.06,dp,x,.5,cz),mat.wood,g);
+    mesh(box(wide-.12,.012,dp-.1,x,.56,cz),mat.felt,g,{cast:false});
+    mesh(box(.1,.05,dp,x-wide/2+.05,.56,cz),mat.velvet,g,{cast:false});
+    if(wheel){
+      mesh(mergeGeometries([new THREE.CylinderGeometry(.4,.43,.1,20).translate(x,.57,z),new THREE.CylinderGeometry(.1,.14,.06,10).translate(x,.55,z)]),mat.darkWood,g);
+      mesh(new THREE.TorusGeometry(.4,.018,5,24).rotateX(Math.PI/2).translate(x,.625,z),mat.brass,g,{cast:false});
+      const rotor=mesh(new THREE.CircleGeometry(.34,28).rotateX(-Math.PI/2),new THREE.MeshLambertMaterial({map:wheelTexture(),emissive:0x1a1208}),g,{cast:false});
+      rotor.position.set(x,.628,z);
+      spinners.push({item:rotor,speed:.9});
+      mesh(new THREE.CylinderGeometry(.012,.012,.1,5).translate(x,.66,z),mat.brass,g,{cast:false});
+      mesh(new THREE.SphereGeometry(.05,8,6).translate(x,.71,z),mat.gold,g,{cast:false});
+      mesh(new THREE.SphereGeometry(.017,6,5).translate(x-.22,.635,z+.08),mat.cream,g,{cast:false});
+      lamp(area,x-.1,1.25,z,{color:0xffd49a,power:7,reach:5.5});
+    }else{
+      const top=!u;
+      const layout=feltTexture(c=>{
+        c.fillStyle='#164733';c.fillRect(0,0,48,40);
+        for(let row=0;row<4;row++)for(let col=0;col<3;col++){
+          const n=row*3+col+(top?1:13),red=[1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36].includes(n);
+          c.fillStyle=top&&n===1?'#a8323b':red?'#a8323b':'#1e1c19';
+          c.fillRect(6+col*12,2+row*9,11,8);
+        }
+        c.strokeStyle='#e6c987';c.strokeRect(5.5,1.5,37,36);
+        c.fillStyle='#e6c987';for(const gy of [11,20,29])c.fillRect(6,gy,36,1);
+        for(const gx of [18,30])c.fillRect(gx,2,1,35);
+      });
+      const plane=mesh(new THREE.PlaneGeometry(.78,dp-.12).rotateX(-Math.PI/2).rotateY(Math.PI/2),layout,g,{cast:false});
+      plane.position.set(x+.02,.5735,cz);plane.renderOrder=1;
+      chipStack(g,x-.1,.57,cz-.15+(top?0:.1),1+Math.floor(rand()*5));
+      chipStack(g,x+.12,.57,cz+.12,1+Math.floor(rand()*3));
+      if(top)tankard(g,x+.3,.56,z-.3,true);else platter(g,x+.28,.56,cz+.25,'fruit');
+    }
   },
   firewood(x,z){
     const g=groupAt(x,z);
@@ -1285,9 +1520,10 @@ const FURNITURE={
     mesh(block(.6,.04,.44,x,0,z+.14,1),mat.velvet,g);
     for(const [dx,paint] of [[-.18,mat.red],[0,mat.green],[.18,mat.gold]])
       mesh(new THREE.CylinderGeometry(.05,.065,.16,7).translate(x+dx,.12,z+.24),paint,g);
-    mesh(new THREE.ConeGeometry(.3,.8,9).translate(x,.4,z-.16),mat.moss,g);
-    mesh(new THREE.SphereGeometry(.14,8,6).translate(x,.84,z-.14),mat.cushion,g);
-    mesh(new THREE.ConeGeometry(.2,.32,9).translate(x,1.03,z-.18),mat.darkWood,g);
+    // A little gnome with a staff, breathing behind his wares.
+    const frames=[0,1,2,3].map(i=>'npc_peddler_idle_anim_f'+i);
+    const tile=sceneryTile(g,frames[0],x,-.03,z-.16,{scale:.8,cast:true});
+    idlers.push({tile,frames,phase:rand()*4});
     mesh(block(.3,.4,.24,x+.28,0,z-.24,1),mat.wood,g);
     candles(x-.32,z+.05,0,1,.02);
     lamp(area,x,1.5,z+.4,{color:0xffd27a,power:6,reach:6});
@@ -1322,7 +1558,7 @@ const chestLids=new Map();
 // Body, lid, bands and clasp of each grade of chest, so its worth shows from across the room.
 const CHESTS={wooden:['wood','darkWood','iron','iron'],iron:['iron','iron','carved','carved'],gilded:['gold','gold','red','red'],lord:['wood','darkWood','gold','gold']};
 function chest({id,x,z,boss,grade=boss?'lord':'wooden'}){
-  const g=new THREE.Group();g.position.set(x+.5,0,z+.5);g.userData.chest=id;g.scale.setScalar(boss?1.25:1);
+  const g=new THREE.Group();g.position.set(x+.5,rise(x,z),z+.5);g.userData.chest=id;g.scale.setScalar(boss?1.25:1);
   groupAt(x,z).add(g);
   const [body,cover,trim,clasp]=CHESTS[grade].map(name=>mat[name]);
   mesh(block(.62,.3,.44,0,0,0),body,g);
@@ -1361,6 +1597,58 @@ const DECOR={
     face(mergeGeometries([-.34,.34].map(x=>box(.14,.72,.06,x,.56,.07))),mat.velvet);
     face(box(.86,.05,.08,0,1.27,.06),mat.gold);
   },
+  // A fishing net hung to dry, with its glass floats.
+  net(face){
+    face(box(.92,.04,.05,0,1.0,.03),mat.darkWood);
+    const rope=[];
+    for(let i=0;i<6;i++)rope.push(box(.9,.012,.012,0,.4+i*.1,.05));
+    for(let i=0;i<10;i++)rope.push(box(.012,.62,.012,-.4+i*.09,.4,.05));
+    face(mergeGeometries(rope),mat.bone);
+    face(mergeGeometries([-.34,-.12,.12,.34].map(dx=>new THREE.SphereGeometry(.06,8,6).translate(dx,.5+Math.abs(dx),.07))),mat.glass);
+    face(new THREE.SphereGeometry(.05,7,5).scale(1.4,.8,.8).translate(.1,.55,.07),mat.clay);
+  },
+  // Herbs, chillies and a ham hung from the beams.
+  herbs(face){
+    face(box(.9,.045,.06,0,1.18,.04),mat.darkWood);
+    for(const [dx,length,colour] of [[-.3,.34,mat.leaf],[-.12,.3,mat.red],[.06,.36,mat.gold],[.24,.3,mat.leaf]]){
+      face(box(.012,.14,.012,dx,1.05,.05),mat.bone);
+      face(new THREE.CylinderGeometry(.02,.07,length,6).translate(dx,1.04-length/2,.06),colour);
+    }
+    face(new THREE.SphereGeometry(.13,8,6).scale(.9,1.3,.9).translate(.38,.78,.08),mat.ham);
+    face(box(.012,.3,.012,.38,1.04,.06),mat.bone);
+  },
+  // A ship's wheel off some wreck, for the name over the door.
+  wheel(face){
+    face(new THREE.TorusGeometry(.3,.028,6,18).translate(0,.85,.06),mat.wood);
+    face(new THREE.TorusGeometry(.17,.016,5,14).translate(0,.85,.06),mat.darkWood);
+    face(mergeGeometries([0,1,2,3].map(i=>box(.6,.03,.03,0,0,0).rotateZ(i*Math.PI/4).translate(0,.85,.06))),mat.darkWood);
+    face(mergeGeometries([0,1,2,3,4,5,6,7].map(i=>new THREE.SphereGeometry(.035,6,5).translate(Math.cos(i*Math.PI/4)*.36,.85+Math.sin(i*Math.PI/4)*.36,.06))),mat.brass);
+    face(new THREE.CylinderGeometry(.06,.06,.06,8).rotateX(Math.PI/2).translate(0,.85,.07),mat.brass);
+  },
+  // A round shield with two swords crossed behind it.
+  shield(face){
+    for(const turn of [.75,-.75])face(box(.7,.04,.025,0,0,0).rotateZ(turn).translate(0,.85,.05),mat.steel);
+    face(new THREE.CylinderGeometry(.22,.22,.05,14).rotateX(Math.PI/2).translate(0,.85,.08),mat.red);
+    face(new THREE.TorusGeometry(.22,.02,5,14).translate(0,.85,.1),mat.brass);
+    face(mergeGeometries([box(.06,.4,.02,0,.65,.11),box(.4,.06,.02,0,.82,.11)]),mat.cream);
+    face(new THREE.SphereGeometry(.05,7,5).translate(0,.85,.12),mat.brass);
+  },
+  // A hung sign for the card corner: four aces fanned on a dark board.
+  cardsign(face){
+    face(box(.9,.5,.04,0,.5,.02),mat.darkWood);
+    face(box(.84,.02,.045,0,.99,.02),mat.brass);
+    for(const [card,turn,dx] of [['A♥',.36,-.27],['A♠',.12,-.09],['A♦',-.12,.09],['A♣',-.36,.27]]){
+      face(new THREE.PlaneGeometry(.16,.224).rotateZ(turn).translate(dx,.75-Math.abs(dx)*.12,.06),cardMaterial(card));
+    }
+    face(new THREE.CylinderGeometry(.04,.04,.015,10).rotateX(Math.PI/2).translate(0,.62,.07),mat.gold);
+  },
+  // A lantern on a bracket, burning.
+  lantern(face){
+    face(mergeGeometries([box(.04,.04,.28,0,1.1,.12),box(.04,.3,.04,0,.82,.24)]),mat.iron);
+    face(mergeGeometries([box(.14,.025,.14,0,.8,.24),box(.14,.025,.14,0,.99,.24)]),mat.iron);
+    face(box(.11,.18,.11,0,.82,.24),mat.glow);
+    face(new THREE.ConeGeometry(.1,.08,4).translate(0,1.04,.24),mat.iron);
+  },
   painting(face){
     face(box(.62,.48,.05,0,.66,.025),mat.gold);
     face(box(.5,.36,.02,0,.72,.055),mat.night);
@@ -1375,15 +1663,11 @@ function decor({kind,x,z,dx,dz}){
   sconceGroups.push({source:{area,wall:(x+dx)+','+(z+dz)},group});
 }
 const TONES={red:['#7c2a2c','#b4493c','#e0b45a'],green:['#35543a','#5d7f4c','#d8c07a'],blue:['#2c3f6b','#48639a','#d8b466'],ochre:['#8a5a28','#b9823a','#e8cf8c']};
-/** A woven rug: a border, a band inside it and a diamond in the middle; round ones are rings. */
-function rug({x,z,w,d,tone,round},order=0){
+/** A woven rug: a border, a band inside it and a diamond in the middle; round ones are each their own handmade thing. */
+function rug({x,z,w,d,tone,round,design},order=0){
   const [ground,field,thread]=TONES[tone],width=w*16,depth=d*16;
   const texture=painted(c=>{
-    if(round){
-      const ring=(colour,r)=>{c.fillStyle=colour;c.beginPath();c.ellipse(width/2,depth/2,r,r*depth/width,0,0,Math.PI*2);c.fill();};
-      [[ground,.48],[thread,.43],[field,.39],[ground,.24],[thread,.12],[field,.08]].forEach(([colour,r])=>ring(colour,r*width));
-      return;
-    }
+    if(round){paintRoundRug(c,width,depth,design,[ground,field,thread],x*31+z);return;}
     const fill=(colour,inset)=>{c.fillStyle=colour;c.fillRect(inset,inset,width-inset*2,depth-inset*2);};
     fill(ground,1);fill(thread,3);fill(ground,4);fill(field,7);
     c.fillStyle=thread;for(let i=2;i<width-2;i+=3){c.fillRect(i,0,1,1);c.fillRect(i,depth-1,1,1);}
@@ -1524,6 +1808,14 @@ export function setBroken(broken={}){
     }else if(!gone&&entry.litter){
       entry.litter.traverse(node=>node.geometry?.dispose());entry.litter.removeFromParent();entry.litter=null;
     }
+  }
+}
+/** Light the braziers that have been lit, and put out the ones that were kicked over. */
+export function setBraziers(lit={},kicked={}){
+  for(const [key,entry] of braziers){
+    const on=!kicked[key]&&(!entry.cold||Boolean(lit[key]));
+    if(on===entry.fire.visible)continue;
+    entry.fire.visible=on;entry.source.hidden=!on;sorted=0;shadowsDirty=true;
   }
 }
 /** A bright speck over each thing lying on the floor, so spills are not missed. */
@@ -1677,11 +1969,13 @@ function frame(now){
   }
   for(const f of flames){f.item.material.map=(f.set??licks)[Math.floor(t*9+f.phase)%3];f.item.scale.set(f.w,f.h,1);}
   for(const item of standees)item.rotation.y=view.azimuth;
+  for(const {item,speed} of spinners)item.rotation.y=t*speed;
   painting?.tick(t);
   mat?.lava?.map.offset.set(t*.025%1,Math.sin(t*.4)*.04);
   slideWalls(dt);
   const waterFrame=Math.floor(t*7)%3;
   for(const {tile,frames} of springs)if(tile.parent.visible)tile.material.map=tileTexture(frames[waterFrame]);
+  for(const {tile,frames,phase} of idlers)if(tile.parent.visible)tile.material.map=tileTexture(frames[Math.floor(t*2.5+phase)%frames.length]);
   for(const trap of trapTiles.values()){
     if(!trap.spikes||trap.started===null)continue;
     const index=Math.max(0,Math.floor((now-trap.started)/110));
@@ -1723,9 +2017,9 @@ function clear(){
   tracedWalls=[];tracedData=null;tracedRevision=null;tracedKeys='';
   for(const texture of tileTextures.values())texture.dispose();
   tileTextures.clear();trapTiles.clear();trapsSynced=false;
-  for(const list of [flames,sources,standees,sconceGroups,springs])list.length=0;
+  for(const list of [flames,sources,standees,sconceGroups,springs,idlers,spinners])list.length=0;
   chestLids.clear();cut.clear();carried.clear();
-  breakables.clear();captives.clear();levers.length=0;glints.clear();host=null;
+  breakables.clear();braziers.clear();captives.clear();levers.length=0;glints.clear();host=null;
   doors=[];
   for(const slot of pool){slot.source=null;slot.fade=0;slot.light.intensity=0;}
 }
@@ -1756,7 +2050,7 @@ export function furnitureUnder(raycaster){
 export const isPainted=()=>Boolean(floor?.painted);
 /** How far off the ground someone stands on a painted walkway or stage. */
 export function footing(x,z){
-  if(!painting)return 0;
+  if(!painting)return floor?rise(x,z):0;
   const [x0,z0,x1,z1]=floor.painted.bounds,[across,down]=floor.painted.plan.size??[PLAN_WIDTH,PLAN_HEIGHT];
   const u=(x-x0)/(x1-x0)*across,v=(z-z0)/(z1-z0)*down;
   return floor.painted.plan.raised?.find(([ax,ay,bx,by])=>u>=ax&&u<=bx&&v>=ay&&v<=by)?.[4]??0;
@@ -1777,6 +2071,7 @@ export async function build(next,{delveExit=false}={}){
   const picture=next.painted?await loadPicture(next.painted.asset):null;
   if(floor)clear();
   floor=next;seed=(floor.seed%2147483000)+11;
+  heights=new Map((floor.platforms??[]).flatMap(platform=>platform.cells.map(({x,z,ft})=>[x+':'+z,ft])));
   const style=floor.style==='tavern'?'tavern':floor.theme==='underdark'||floor.theme==='forge'?floor.theme:'keep';
   // The delve's floors are natural stone; taverns and drawn maps keep what they had.
   const look=floor.authored||floor.painted||style==='tavern'?null:floor.look??({underdark:'cave',forge:'forge'}[style]??'smooth');
@@ -1808,7 +2103,11 @@ export async function build(next,{delveExit=false}={}){
     }
     // A lever's symbol is written on its fixture.
     const fixture=floor.fixtures?.find(entry=>entry.x===prop.x&&entry.z===prop.z);
+    const group=groups[areaAt(prop.x,prop.z)],before=group?.children.length??0;
     FURNITURE[prop.kind]?.(prop.x+.5,prop.z+.5,areaAt(prop.x,prop.z),fixture?{...prop,...fixture}:prop);
+    // Whatever stands on raised ground stands on top of it.
+    const up=rise(prop.x,prop.z);
+    if(up){if(host)host.position.y+=up;else if(group)for(const child of group.children.slice(before))child.position.y+=up;}
     host=null;
   }
   if(floor.landmark)landmark(floor.landmark);

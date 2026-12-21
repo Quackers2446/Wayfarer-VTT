@@ -7,7 +7,8 @@ import {escape} from './format.mjs';
 /** Cards on a reel before the one it stops at, and after. */
 export const BEFORE=30;
 const AFTER=4,CARD=112,GAP=6;
-const INTRO=1100,SPIN=2400,STAGGER=700,LINGER=7000;
+// Each roll gets its own turn: the next reel only appears once the last has settled.
+const INTRO=1100,SPIN=2300,PAUSE=650,LINGER=7000;
 
 const rank=label=>Math.max(0,RARITIES.findIndex(([,name])=>name===label));
 /** The key of a rarity's colour, from the name written on an item. */
@@ -125,7 +126,7 @@ export function createChestReveals({play=playSound}={}){
     const reels=[...node.querySelectorAll('.chest-reel')].map((reel,i)=>{
       // Stop somewhere on the card, not always dead on its middle.
       const off=(random()-.5)*CARD*.7;
-      return {reel,strip:reel.firstElementChild,won:drawn[i],time:SPIN+i*STAGGER,off,end:BEFORE*(CARD+GAP)+CARD/2+off,passed:0,landed:false};
+      return {reel,strip:reel.firstElementChild,won:drawn[i],time:SPIN,start:i*(SPIN+PAUSE),off,end:BEFORE*(CARD+GAP)+CARD/2+off,passed:0,landed:false};
     });
     const place=(entry,at)=>{entry.strip.style.transform=`translateX(${entry.reel.clientWidth/2-at}px)`;};
 
@@ -142,7 +143,7 @@ export function createChestReveals({play=playSound}={}){
       if(state.done)return;
       state.done=true;
       cancelAnimationFrame(state.frame);
-      for(const entry of reels)land(entry,quiet);
+      for(const entry of reels){entry.reel.dataset.live='';land(entry,quiet);}
       node.classList.add('open','spinning','done');
       for(const value of node.querySelectorAll('[data-count]'))value.textContent=value.dataset.count;
       node.querySelector('.chest-skip').textContent='Continue';
@@ -156,7 +157,10 @@ export function createChestReveals({play=playSound}={}){
       const step=now=>{
         for(const entry of reels){
           if(entry.landed)continue;
-          const t=Math.min(1,(now-began)/entry.time),at=CARD/2+(entry.end-CARD/2)*(1-(1-t)**4);
+          const waited=now-began-entry.start;
+          if(waited<0)continue;
+          if(entry.reel.dataset.live==null)entry.reel.dataset.live='';
+          const t=Math.min(1,waited/entry.time),at=CARD/2+(entry.end-CARD/2)*(1-(1-t)**4);
           place(entry,at);
           // A click for each card that goes under the pointer.
           const passed=Math.floor(at/(CARD+GAP));

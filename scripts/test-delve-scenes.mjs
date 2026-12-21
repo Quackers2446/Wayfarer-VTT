@@ -107,7 +107,7 @@ const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile
       if(clear(floor,column.x-dx,column.z-dz)&&clear(floor,column.x+dx,column.z+dz)&&!floor.foes.some(foe=>foe.x===column.x-dx&&foe.z===column.z-dz)){push={column,dx,dz};return true;}
     return false;
   });
-  const {column,dx,dz}=push,foe=battle.actors.find(actor=>actor.side==='hostile');
+  const {column,dx,dz}=push,foe=battle.actors.find(actor=>actor.side==='hostile'&&!/shadow/i.test(actor.name));
   Object.assign(foe,{x:column.x+dx,y:column.z+dz,hp:40,maxHp:40});
   Object.assign(aria,{x:column.x-dx,y:column.z-dz});
   const result=smash(battle,map,aria,{x:column.x,y:column.z},null,()=>0);

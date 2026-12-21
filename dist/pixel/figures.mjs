@@ -122,7 +122,7 @@ function animate(figure,t){
   const name=strike?base+'_hit_anim_f0':art.frame(base,figure.walk>0,figure.down?0:t+figure.id.length*.37);
   const paletteKey=base+':'+(palette?.main??'')+':'+(palette?.accent??'');
   // Weapons are in hand in a fight and put away otherwise; the fallen drop them out of sight.
-  const gear=figure.down?null:figure.gear, inHand=Boolean(state?.battle.round||state?.options.armed);
+  const gear=figure.down||base.startsWith('hero_')?null:figure.gear, inHand=Boolean(state?.battle.round||state?.options.armed);
   const carried=gear?JSON.stringify(gear)+inHand+Boolean(figure.striking):'';
   const share=figureScale(figure.actor);
   if(name===figure.painted&&paletteKey===figure.paletteKey&&carried===figure.carried&&share===figure.share)return;
@@ -212,13 +212,18 @@ export function moveFigures(dt,t){
     const part=value=>Math.abs(value-Math.round(value-.5)-.5);
     // A live fight moves freely, so there are no steps to hop between.
     const hop=state.options.free?0:Math.sin(Math.min(1,Math.max(part(at.x-at.span/2+.5),part(at.z-at.span/2+.5)))*Math.PI)*.16;
+    // A figure that has only just appeared starts where it stands, not at the corner of the board.
+    if(!figure.placed){position.x=at.x;position.z=at.z;figure.placed=true;}
     const stepping=Math.abs(position.x-at.x)>1e-4||Math.abs(position.z-at.z)>1e-4;
     if(stepping){
       redrawShadows();
-      // Face the way it is going, as seen from the camera.
-      const side=(at.x-position.x)*Math.cos(view.azimuth)-(at.z-position.z)*Math.sin(view.azimuth);
-      if(Math.abs(side)>1e-4){figure.texture.repeat.x=side<0?-1:1;figure.texture.offset.x=side<0?1:0;}
+      figure.heading={x:at.x-position.x,z:at.z-position.z};
     }
+    // Which way they face belongs to the room, not the screen: it is read against the camera every frame,
+    // so a figure keeps looking at what it was looking at when the board is turned.
+    figure.heading??=figure.actor.hubFacing?{x:figure.actor.hubFacing[0],z:figure.actor.hubFacing[1]}:{x:Math.cos(view.azimuth),z:-Math.sin(view.azimuth)};
+    const side=figure.heading.x*Math.cos(view.azimuth)-figure.heading.z*Math.sin(view.azimuth);
+    if(Math.abs(side)>1e-4){figure.texture.repeat.x=side<0?-1:1;figure.texture.offset.x=side<0?1:0;}
     figure.walk=stepping?.15:Math.max(0,figure.walk-dt);
     figure.striking=Boolean(state.options.boardEffects?.striking?.(figure.actor.id));
     const token=figure.token?.group.visible?figure.token:null;

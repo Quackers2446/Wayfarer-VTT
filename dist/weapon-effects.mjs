@@ -1,6 +1,7 @@
 import {ruleKey,spellByKey} from './rules-library.mjs';
 import {customSpellRule} from './spell-rule-store.mjs';
 import {equippedInfusion} from './equipment.mjs';
+import {applyStaffOfFrost} from './staff-of-frost.mjs';
 
 export function weaponDamageRiders(attacker,weapon) {
   if (weapon.damageRiders?.length) return weapon.damageRiders;
@@ -35,6 +36,7 @@ export function itemSpellGrants(character) {
 }
 
 export function syncItemSpells(actor) {
+  if (actor.side==='party') applyStaffOfFrost(actor);
   if (!actor.items?.some(item=>item.spellGrants?.length) && !actor.spells?.some(spell=>spell.castUsage?.itemId)) return;
   const {spells,resources} = actor.wildShape ? {spells:[],resources:{}} : itemSpellGrants(actor);
   const previous = actor.spells ?? [];

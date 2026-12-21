@@ -2,6 +2,7 @@ import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 import {economyOf} from './character-sync.mjs';
 import {coinsFromCopper,copperBalance} from './coin-purse.mjs';
 import {hubExpeditionKey} from './hub-expeditions.mjs';
+import {endInitiative} from './combat.mjs';
 
 export function delveWon(battle,map){
   const floor=map?.module==='Delve' && map.pixel;
@@ -21,6 +22,11 @@ function haul(actor){
 
 export function recordDelveStart(battle,id){
   (battle.story??={}).delveRun={id,start:Object.fromEntries(battle.actors.filter(isPlayerCharacter).map(actor=>[actor.id,haul(actor)]))};
+}
+
+export function recordDelveArrival(battle,actor){
+  const start=battle.story?.delveRun?.start;
+  if (start && !Object.hasOwn(start,actor.id)) start[actor.id]=haul(actor);
 }
 
 export const delveResult = battle => battle.story?.delveRun?.result;
@@ -72,6 +78,12 @@ export function voteToExtract(battle,map,actor,online){
   if(online&&!holder)throw Error('Select a character you’ve claimed to confirm extraction.');
   waiting.delete(holder);
   if(!waiting.size){
+    if(battle.playerInspiration)throw Error('Finish the pending roll before leaving.');
+    if(battle.round){
+      battle.movement=null;
+      battle.classReaction=null;
+      endInitiative(battle);
+    }
     finishDelve(battle,map,status);
     return true;
   }

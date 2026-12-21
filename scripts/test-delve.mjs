@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {exploreToken,makeActor,newBattle,speedOf} from '../dist/combat.mjs';
 import {adventureFeatures} from '../dist/adventure-props.mjs';
 import {adventurePointCell} from '../dist/adventure-projection.mjs';
-import {DIFFICULTIES,delveCheck,delveDeparture,delveMap,delvePlan,delveState,delveWaiting,delveWon,isDelve,seedDelve,setDelveReady,setDelveStep} from '../dist/delve.mjs';
+import {DIFFICULTIES,cancelDelveCall,delveCall,delveCheck,delveDeparture,delveMap,delvePlan,delveState,delveWaiting,delveWon,isDelve,seedDelve,setDelveReady,setDelveStep} from '../dist/delve.mjs';
 import {delveReceipt,delveResult,finishDelve,saveDelveResult} from '../dist/delve-result.mjs';
 import {driftwoodMap,DELVE_BOARD,DRIFTWOOD_DOOR} from '../dist/driftwood-tavern.mjs';
 import {creatureActor,isBuiltinModule} from '../dist/encounters.mjs';
@@ -47,6 +47,7 @@ const table=()=>{
   for(const [x,z] of start)assert.ok(reached.has(x+','+z),'start square '+x+','+z+' is clear');
   assert.ok(reached.has(DRIFTWOOD_DOOR.x+','+DRIFTWOOD_DOOR.y));
   assert.ok(reached.has(DELVE_BOARD.x+','+(DELVE_BOARD.y+1)),'the delve board can be stood at');
+  assert.ok(reached.has(DELVE_BOARD.x+','+DELVE_BOARD.y),'and walked right up under');
   assert.ok(props.filter(prop=>['couch','armchair'].includes(prop.kind)).length>=6);
 }
 
@@ -177,7 +178,7 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.equal(setDelveReady(battle,cyn,true,Math.random,scope),null);
   const plan=setDelveReady(battle,aria,true,Math.random,scope);
   assert.deepEqual(delveDeparture(battle,aria,plan).levels,[3,3,3,7]);
-  assert.throws(()=>setDelveReady(battle,aria,true),/open delve/);
+  assert.equal(setDelveReady(battle,aria,true),null,'an open delve does not stop a new ready check');
   assert.equal(tavernConversation(battle,driftwoodMap,aria,'delve-board',scope).choices[0].id,'delve-rejoin');
   assert.equal(expeditionStateForParties({battle,currentMap:driftwoodMap},plan,'Delve').battle.actors.length,4);
   cyn.sceneKey='elsewhere';
@@ -193,6 +194,30 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.ok(hubActions(battle,map,aria).some(action=>action.id==='delve-return'));
   assert.equal(runHubAction('delve-return',battle,map,aria,{online:new Set(['ana'])}).travelExpedition.key,driftwoodMap.key);
   assert.equal(delveResult(battle).status,'withdrawn');
+}
+
+// Give up from deep in the dungeon during combat after both online players agree.
+{
+  const map=delveMap({plan:{id:'33333333-test',seed:4,step:0},levels:[3]}),battle=table();
+  await seedDelve(map,battle,monsters);
+  const [aria,,cyn,spare]=battle.actors;
+  const far=map.pixel.rooms.at(-1);
+  Object.assign(aria,{x:far.x,y:far.z,hp:8,currency:{gp:5}});
+  Object.assign(battle,{round:2,order:[aria.id,cyn.id],movement:{actor:aria.id},classReaction:{actor:cyn.id}});
+  const online=new Set(['ana','ben']);
+  assert.throws(()=>runHubAction('delve-withdraw',battle,map,spare,{online}),/claimed/);
+  assert.match(runHubAction('delve-withdraw',battle,map,aria,{online}).status,/Waiting for Cyn/);
+  assert.equal(delveResult(battle),undefined);
+  assert.equal(battle.round,2);
+  assert.equal(runHubAction('delve-withdraw',battle,map,cyn,{online}).travelExpedition.key,driftwoodMap.key);
+  assert.equal(delveResult(battle).status,'withdrawn');
+  assert.equal(delveResult(battle).members.find(member=>member.id===aria.id).copper,500);
+  assert.equal(aria.hp,8);
+  assert.deepEqual(aria.currency,{gp:5});
+  assert.equal(battle.round,0);
+  assert.equal(battle.movement,null);
+  assert.equal(battle.classReaction,null);
+  assert.equal(battle.story.delveRun.extraction,undefined);
 }
 
 // Win, claim the unlocked chest, and save a single outcome for the run.
@@ -269,4 +294,38 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.throws(()=>runHubAction('walk-portal',battle,portal,aria),/Move closer/);
   aria.hp=0;
   assert.throws(()=>runHubAction('walk-driftwood',battle,portal,aria),/Move closer/);
+}
+
+// Choosing where to go, or readying first, puts a ready check in front of the whole party.
+{
+  const battle=table(),[aria,,cyn]=battle.actors;
+  seedYpHubScene(driftwoodMap,battle);
+  assert.equal(delveCall(battle,cyn),null,'nobody has asked yet');
+  setDelveStep(battle,aria,1);
+  const asked=delveCall(battle,cyn);
+  assert.equal(asked.by,'Aria');
+  assert.equal(asked.difficulty,'Hard');
+  assert.ok(asked.people.every(person=>person.state!=='ready'));
+  setDelveReady(battle,cyn,true);
+  const answered=delveCall(battle,aria);
+  assert.equal(answered.key,asked.key,'readying does not ask again');
+  assert.ok(answered.people.some(person=>person.state==='ready'&&person.name==='Cyn'));
+  setDelveStep(battle,aria,2);
+  assert.notEqual(delveCall(battle,cyn).key,asked.key,'a new choice is a new question');
+  assert.ok(delveCall(battle,cyn).people.every(person=>person.state!=='ready'),'and everyone answers it again');
+  cancelDelveCall(battle,aria);
+  assert.equal(delveCall(battle,cyn),null);
+  // Whoever readies first asks, and the last to ready ends the question.
+  const solo=table();
+  seedYpHubScene(driftwoodMap,solo);
+  setDelveReady(solo,solo.actors[0],true);
+  assert.ok(delveCall(solo,solo.actors[2]));
+  setDelveReady(solo,solo.actors[2],true,()=>.3);
+  assert.equal(delveCall(solo,solo.actors[2]),null);
+  // A delve left open can be replaced.
+  const open=delvePlan(solo,'party-1');
+  setDelveReady(solo,solo.actors[0],true);
+  const fresh=setDelveReady(solo,solo.actors[2],true,()=>.7);
+  assert.ok(fresh&&fresh.id!==open.id);
+  assert.equal(delvePlan(solo,'party-1').id,fresh.id);
 }

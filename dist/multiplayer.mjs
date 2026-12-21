@@ -122,6 +122,10 @@ export const deleteRoom=(id,revision)=>request(`${api}/${id}`,{method:'DELETE',h
 
 export const readSession = (id, after) => request(`${api}/${id}${after == null ? "" : "?after=" + after}`);
 
+export const joinDelve = (id,controller) => request(`${api}/${id}/delve-join`,{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({controller}),
+});
+
 export function writeSession(id, revision, state, controller, command) {
   state=compactRoomSnapshot(state);
   const body = JSON.stringify(command

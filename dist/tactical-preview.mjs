@@ -1,3 +1,4 @@
+import {hasHighGround} from './elevation.mjs';
 import {sceneLighting,sceneLightReader,perceivedLight} from './adventure-lighting.mjs';
 import {damagePills,spellDamage,weaponDamagePreview} from './damage-preview.mjs';
 import {carriedLights} from './weapon-effects.mjs';
@@ -243,7 +244,7 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   if (source.inspirationArmed && source.inspiration?.faces) mods.push({name:'Bardic Inspiration',formula:'1d'+source.inspiration.faces});
   else if (source.inspiration?.faces) pills.push('Bardic Inspiration available');
   if (type==='save' && target.sliver) mods.push({name:'Mind Sliver',formula:'-1d4'});
-  if (modes.advantage) pills.push('Advantage'+(type==='attack' && target.prone && distance<=5 ? ' · Prone' : ''));
+  if (modes.advantage) pills.push('Advantage'+(type==='attack' && target.prone && distance<=5 ? ' · Prone' : type==='attack' && hasHighGround(battle,actor,target) ? ' · High ground' : ''));
   if (modes.disadvantage) pills.push('Disadvantage'+(type==='attack' && target.prone && distance>5 ? ' · Prone' : ''));
   pills.push(...mods.map(({name,formula})=>name+' '+(/^[+−–-]/.test(formula)?'':'+')+formula));
   if (def?.carefulTargets?.includes(target.id)) return {saveFailChance:0,pills:[...pills,'Careful Spell']};

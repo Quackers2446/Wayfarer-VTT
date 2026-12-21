@@ -35,7 +35,8 @@ export const spriteName=tile=>'crawl_'+tile;
 /** Drawn from above, so they lie on the floor; stood upright they seem to hang in the air. */
 export const SPRAWLED=new Set(['spider','wolf_spider','scorpion'].map(spriteName));
 export const HOVERING=new Set([animatedMonsterName('bat'),...['air_elemental','ghost','shadow_wraith'].map(spriteName)]);
-export const isMonsterAtlasSprite=base=>base.startsWith('crawl_')||base.startsWith('fantasy_');
+// Heroes (hero_…) are packed at the same 32 dots to a square.
+export const isMonsterAtlasSprite=base=>base.startsWith('crawl_')||base.startsWith('fantasy_')||base.startsWith('hero_');
 
 /** The sprite that may stand in for this creature's token, if there is one. */
 export function monsterTile(actor){

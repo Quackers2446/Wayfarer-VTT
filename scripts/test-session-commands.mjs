@@ -13,7 +13,8 @@ import {undermountainMap} from '../dist/adventure-library/wdmm/dungeon-level.mjs
 import { makeActor, moveToken, newBattle } from '../dist/combat.mjs';
 import { commitRoomState, compactRoomSnapshot, roomBattle, travelExpedition, travelRoom } from '../dist/room-state.mjs';
 import {DELVE_BOARD,driftwoodMap} from '../dist/driftwood-tavern.mjs';
-import {delveDeparture,delveMap,delvePlan,seedDelve,setDelveReady} from '../dist/delve.mjs';
+import {delveDeparture,delveMap,delvePlan,seedDelve,setDelveReady,setDelveStaying} from '../dist/delve.mjs';
+import {delveResult,finishDelve,voteToExtract} from '../dist/delve-result.mjs';
 import {expeditionStateForParties} from '../dist/hub-quests.mjs';
 import { arcaneLanding } from '../dist/adventure-library/wdmm/arcane-landing.mjs';
 import { gameScreen } from '../dist/game-screen.mjs';
@@ -553,6 +554,58 @@ console.log('Undermountain toll charges the saved party size exactly once and sh
   assert.ok(delvePlan((await (await api(path)).json()).state.battle,'party-1').openedAt);
 }
 console.log('Two ready votes rebase into one saved delve. A split party cannot deploy an outdated roster.');
+
+{
+  const hubId=crypto.randomUUID(),path='/api/sessions/'+hubId;
+  const battle={...newBattle(),actors:people.map(person=>makeActor({id:person.name,name:person.name,side:'party',level:3,
+    hp:18,maxHp:24,sceneKey:driftwoodMap.key,x:DELVE_BOARD.x,y:DELVE_BOARD.y+1,
+    slots:{1:{current:1,maximum:3}},resources:{ki:{name:'Ki',current:1,maximum:4,rest:'short'}}})),
+    controllers:Object.fromEntries(people.map(person=>[person.name,person.id]))};
+  const state=commitRoomState(null,driftwoodMap,battle);
+  state.room={name:'Driftwood Tavern',adventure:'YPHub',kind:'hub'};
+  sqlite.prepare('INSERT INTO game_sessions (id,map,state) VALUES (?,?,?)').run(hubId,JSON.stringify(driftwoodMap),JSON.stringify(state));
+  const now=Date.now();
+  for (const person of people) sqlite.prepare('INSERT INTO session_players (session_id,controller,username,username_key,joined_at,last_seen) VALUES (?,?,?,?,?,?)')
+    .run(hubId,person.id,person.name,person.name.toLowerCase(),now,now);
+  const [leader,late]=state.battle.actors;
+  const scope={shared:true,online:new Set([initiator.id])};
+  assert.equal(setDelveReady(state.battle,leader,true,Math.random,scope),null);
+  setDelveStaying(state.battle,leader,late.id,true,scope);
+  cookies.set('__Host-wayfarer-account',initiator.token);
+  const put=(revision)=>api(path,'PUT',{revision,state,controller:initiator.id});
+  assert.equal((await put(0)).status,400,'the Worker rejects leaving behind an online player');
+  sqlite.prepare('UPDATE session_players SET last_seen=? WHERE session_id=? AND controller=?').run(now-61000,hubId,companion.id);
+  assert.equal((await put(0)).status,200);
+  assert.deepEqual(state.battle.story.delve['party-1'].ready,[]);
+  const plan=setDelveReady(state.battle,leader,true,()=>.27,scope);
+  assert.deepEqual(plan.staying,[late.id]);
+  assert.equal((await put(1)).status,200);
+  const map=delveMap(delveDeparture(state.battle,leader,plan));
+  const moved=travelExpedition(expeditionStateForParties(state,plan,'Delve'),map);
+  const active=roomBattle(moved,map);
+  const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
+  await seedDelve(map,active,monsters);
+  const floor=commitRoomState(moved,map,active);
+  floor.room={name:map.title,adventure:'Delve',kind:'campaign',hubSession:hubId,expeditionPartyIds:plan.partyIds};
+  const created=await api('/api/sessions','POST',{controller:initiator.id,expeditionId:plan.id,map,state:floor});
+  assert.equal(created.status,201,await created.clone().text());
+  const delvePath='/api/sessions/'+plan.id;
+  const postJoin=controller=>api(delvePath+'/delve-join','POST',{controller});
+  assert.equal((await postJoin(initiator.id)).status,403);
+  cookies.set('__Host-wayfarer-account',companion.token);
+  const joined=await postJoin(companion.id);
+  assert.equal(joined.status,200,await joined.clone().text());
+  assert.deepEqual(await (await postJoin(companion.id)).json(),await joined.json(),'repeated joins do not duplicate the character');
+  const saved=await (await api(delvePath)).json();
+  const travelers=saved.state.battle.actors.filter(actor=>actor.side==='party');
+  assert.deepEqual(travelers.map(({id,hp,slots,resources})=>[id,hp,slots[1].current,resources.ki.current]),
+    [[leader.id,18,1,1],[late.id,18,1,1]]);
+  assert.ok(saved.state.battle.story.delveRun.start[late.id]);
+  assert.equal(voteToExtract(saved.state.battle,map,travelers[0],new Set([initiator.id])),true,'a disconnected traveler cannot block the return');
+  assert.equal(delveResult(saved.state.battle).status,'withdrawn');
+  assert.equal(finishDelve(saved.state.battle,map,'withdrawn').members.length,2);
+}
+console.log('Offline roster confirmation, late joins, resource carryover, and extraction with an offline player verified.');
 
 const movementRoom=crypto.randomUUID(), movementPath='/api/sessions/'+movementRoom;
 const walker=makeActor({id:'walker',name:'Walker',side:'party',hp:12,maxHp:12,x:2,y:2,

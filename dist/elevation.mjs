@@ -131,12 +131,27 @@ export function absoluteAltitude(battle, actor) {
   return groundUnder(battle, actor) + altitudeOf(actor);
 }
 
+/**
+ * High ground: a creature standing (not flying) at least 5 ft above a standing foe attacks with advantage.
+ * It comes from raised floor (daises, galleries, ledges), so flying never earns it.
+ */
+export function hasHighGround(battle, attacker, target) {
+  if (!battle || !occupies(attacker) || !occupies(target)) return false;
+  if (altitudeOf(attacker) > 0 || altitudeOf(target) > 0) return false;
+  return groundUnder(battle, attacker) - groundUnder(battle, target) >= WALK_STEP_FT;
+}
+
 /** Refresh cached absoluteAltitudeFt used by distance checks. */
 export function syncAbsoluteAltitude(battle, actor) {
   if (!actor) return 0;
   const absolute = groundUnder(battle, actor) + altitudeOf(actor);
   actor.absoluteAltitudeFt = absolute;
   return absolute;
+}
+
+/** On foot, the cached height is just the ground under the actor: drop one left over from another floor. */
+export function settleAltitude(battle, actor) {
+  if (actor && altitudeOf(actor) === 0) syncAbsoluteAltitude(battle, actor);
 }
 
 /** Ceiling in feet at a cell; Infinity when unlimited. */

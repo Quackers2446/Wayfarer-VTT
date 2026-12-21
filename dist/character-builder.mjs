@@ -1,6 +1,8 @@
 import {loadBuilderData,newBuilderDraft,buildCharacter,builderProblems,availableOrigins,builderId,abilities,title,plain,describeEquipment,abilityIncreaseStep} from './character-builder-rules.mjs';
 import {escape,signed} from './format.mjs';
 import {formatEntries,hasArchive,primeSpell,restoreArchive} from './rules-library.mjs';
+import {spellHasAutomation} from './combat.mjs';
+import {loadSpellRules} from './spell-rule-store.mjs';
 const draftKey='wayfarer-character-builder-v1',steps=['Identity','Origins & class','Ability scores','Training & features','Equipment','Spells','Review'];
 function normalizeDraft(saved){
  if(!saved?.baseScores)return newBuilderDraft();
@@ -39,7 +41,7 @@ function abilityInfoForChoice(choice,abilityInfo){
 function scoreSummaryHTML(context){
  return `<div class="builder-abilities builder-abilities-summary" aria-label="Current ability scores">${abilities.map(a=>{const score=context.character.abilities.find(x=>x.abbr===a.toUpperCase()).score;return `<div class="builder-ability"><strong>${a.toUpperCase()}</strong><span><b>${score}</b></span><small>Modifier ${signed(context.mod[a])}</small></div>`;}).join('')}</div>`;
 }
-function spellChoiceHTML(c){
+function spellChoiceHTML(c,rules){
   const selectedCount=c.selected.length,bad=c.selected.some(id=>c.options.some(o=>o.id===id&&o.disabled));
   const distinctLevels=[...new Set(c.options.map(o=>o.level??0))].sort((a,b)=>a-b);
   const currentTab=activeSpellTabs.has(c.id)&&distinctLevels.includes(activeSpellTabs.get(c.id))?activeSpellTabs.get(c.id):(distinctLevels[0]??0);
@@ -49,11 +51,13 @@ function spellChoiceHTML(c){
   const hasConcentration=c.options.some(o=>o.concentration),hasRitual=c.options.some(o=>o.ritual);
   const hasBonus=c.options.some(o=>o.castingCategory==='bonus'),hasAction=c.options.some(o=>o.castingCategory==='action'),hasReaction=c.options.some(o=>o.castingCategory==='reaction');
   const spellsInTab=c.options.filter(o=>(o.level??0)===currentTab);
+  const automation=new Set(spellsInTab.filter(spell=>spellHasAutomation({...spell,castUsage:c.castUsage},rules)).map(spell=>spell.id));
   const visibleSpells=spellsInTab.filter(o=>{
     for(const tag of activeFilters){
       if(tag.startsWith('school:')){if(schoolOf(o.school)!==tag.slice(7))return false;}
       else if(tag==='prop:concentration'){if(!o.concentration)return false;}
       else if(tag==='prop:ritual'){if(!o.ritual)return false;}
+      else if(tag==='prop:automated'){if(!automation.has(o.id))return false;}
       else if(tag.startsWith('time:')){if(o.castingCategory!==tag.slice(5))return false;}
     }
     return true;
@@ -82,6 +86,7 @@ function spellChoiceHTML(c){
       </div>
       <div class="builder-spell-tags-bar" role="group" aria-label="Filter tags">
         <span class="builder-filter-label">Filter:</span>
+        <button type="button" class="builder-filter-tag ${activeFilters.has('prop:automated')?'active':''}" data-spell-choice-id="${escape(c.id)}" data-spell-tag="prop:automated" aria-pressed="${activeFilters.has('prop:automated')}">In-game only</button>
         ${hasConcentration?`<button type="button" class="builder-filter-tag ${activeFilters.has('prop:concentration')?'active':''}" data-spell-choice-id="${escape(c.id)}" data-spell-tag="prop:concentration" aria-pressed="${activeFilters.has('prop:concentration')}">Concentration</button>`:''}
         ${hasRitual?`<button type="button" class="builder-filter-tag ${activeFilters.has('prop:ritual')?'active':''}" data-spell-choice-id="${escape(c.id)}" data-spell-tag="prop:ritual" aria-pressed="${activeFilters.has('prop:ritual')}">Ritual</button>`:''}
         ${hasBonus?`<button type="button" class="builder-filter-tag ${activeFilters.has('time:bonus')?'active':''}" data-spell-choice-id="${escape(c.id)}" data-spell-tag="time:bonus" aria-pressed="${activeFilters.has('time:bonus')}">Bonus Action</button>`:''}
@@ -103,6 +108,7 @@ function spellChoiceHTML(c){
                 ${isChecked?'<span class="builder-prepared-badge">Prepared ✓</span>':''}
               </div>
               <div class="builder-spell-tags">
+                ${automation.has(o.id)?'<span class="builder-spell-meta-badge automated">In-game cast</span>':'<span class="builder-spell-meta-badge manual">Manual ruling</span>'}
                 <span class="builder-spell-meta-badge school">${escape(sch)}</span>
                 <span class="builder-spell-meta-badge time">${escape(timeStr)}</span>
                 ${o.range?`<span class="builder-spell-meta-badge range">${escape(o.range)}</span>`:''}
@@ -123,8 +129,9 @@ function spellChoiceHTML(c){
     </div>
   </section>`;
 }
-function choicesHTML(choices,abilityInfo=[]){return choices.map(c=>{
-  if(['prepared','spells','spellbook','granted-spells'].includes(c.kind)&&c.options.some(o=>o.level!=null))return spellChoiceHTML(c);
+const isSpellChoice=c=>['prepared','spells','spellbook','granted-spells'].includes(c.kind)&&c.options.some(o=>o.level!=null);
+function choicesHTML(choices,abilityInfo=[]){const rules=choices.some(isSpellChoice)?loadSpellRules():undefined;return choices.map(c=>{
+  if(isSpellChoice(c))return spellChoiceHTML(c,rules);
   const selected=c.selected.length,bad=c.selected.some(id=>c.options.some(o=>o.id===id&&o.disabled));
   const increases=abilityInfoForChoice(c,abilityInfo);
   return `<section class="builder-choice" data-choice-id="${escape(c.id)}"><header><h3>${escape(c.label)}</h3><span class="builder-count ${bad?'needs-choice':''}">${selected} / ${c.count}${c.optional&&c.kind!=='prepared'?' optional':''}</span></header>${c.instruction?`<p>${escape(c.instruction)}</p>`:''}

@@ -35,8 +35,9 @@ export const batch = [
   spell('Sunbeam',6,{shape:'line',length:60,width:5,range:0,concentration:true,duration:60,sustain:'sunbeam',
     effects:[damage(dmg('6d8','radiant'),{save:'con',onSave:'half',disadvantagedTypes:['undead','ooze']}),
       status({name:'Blinded',until:'casterStart',duration:6,tableCondition:true},{save:'con',disadvantagedTypes:['undead','ooze']})]}),
-  spell('Cone of Cold', 5, {range: 0, shape: 'cone', length: 60,
-    effects: [damage(dmg('8d8', 'cold', {upcast: '1d8'}), {save: 'con', onSave: 'half'})]}),
+  ...[['PHB','2014'],['XPHB','2024']].map(([source,edition]) =>
+    spell('Cone of Cold', 5, {source, edition, range: 0, shape: 'cone', length: 60,
+      effects: [damage(dmg('8d8', 'cold', {upcast: '1d8'}), {save: 'con', onSave: 'half'})]})),
   spell('Flame Strike', 5, {range: 60, shape: 'circle', radius: 10,
     effects: [damage([dmg('4d6', 'fire', {upcast: '1d6'}), dmg('4d6', 'radiant')], {save: 'dex', onSave: 'half'})]}),
   spell('Cloudkill', 5, {range: 120, shape: 'circle', radius: 20, concentration: true, duration: 600, persistent: true, difficult: true, blocksVision: true,
@@ -60,12 +61,11 @@ export const batch = [
   spell('Synaptic Static', 5, {source: 'XGE', range: 120, shape: 'circle', radius: 20,
     effects: [damage(dmg('8d6', 'psychic'), {save: 'int', onSave: 'half'}),
       status({name: 'Synaptic Static', attack: 'dis', check: 'dis', rollModifiers: {save: '-1d6'}}, {save: 'int'})]}),
-  // PHB Wall of Ice (6th): solid panels, cast damage when it appears, blocks sight/movement/projectiles.
-  spell('Wall of Ice', 6, {range: 120, shape: 'wall', length: 100, width: 5, concentration: true, duration: 600, persistent: true,
-    blocksVision: true, blocksMovement: true, blocksRanged: true,
-    effects: [
-      {...damage(dmg('10d6', 'cold', {upcast: '2d6'}), {save: 'dex', onSave: 'half'}), trigger: 'cast'},
-    ]}),
+  // Solid panels block sight, movement and projectiles until the zone ends.
+  ...[['PHB','2014'],['XPHB','2024']].map(([source,edition]) =>
+    spell('Wall of Ice', 6, {source, edition, range: 120, shape: 'wall', length: 100, width: 5, concentration: true, duration: 600, persistent: true,
+      blocksVision: true, blocksMovement: true, blocksRanged: true,
+      effects: [damage(dmg('10d6', 'cold', {upcast: '2d6'}), {save: 'dex', onSave: 'half'})]})),
 
   // ── 6th level ──
   spell('Harm', 6, {range: 60, sight: true,

@@ -5,7 +5,7 @@ import {discoverAdventureProps,useAdventureProp} from "./adventure-props.mjs";
 import {previewingInspiration} from "./inspiration-roll.mjs";
 import {automaticRoom} from './scene-data.mjs';
 import {cellCenter, creatureActor, regionAt, regionCells} from './encounters.mjs';
-import {mapFloor} from './map-walls.mjs';
+import {mapFloor,crossesMapWall} from './map-walls.mjs';
 import {addInspiration,actorIsUp,canTakeTurn,incapacitated,distanceFt,lineClear,canStand,log,occupies,spendObjectAction,rollDice,applyDamage,d20,armorClass,placeToken,keyAt} from './combat.mjs';
 import {creatureSize,containsCell,actorCells} from './actor-space.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
@@ -18,11 +18,37 @@ import {equippedInfusion} from './equipment.mjs';
 import {flashOfGenius,strengthArmorBonus} from './artificer-play.mjs';
 import {spiritCheck,tryChronalShift} from './subclass-play.mjs';
 import {delveLootBlock} from './delve-result.mjs';
+import {addCondition} from './combat.mjs';
+import {syncCombatStates} from './maneuvers.mjs';
+import {engageEnemy} from './exploration.mjs';
+import {joinInitiative} from './combat.mjs';
+import {tell} from './delve-scenes.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
 function awake(battle,actor){if(!actorIsUp(actor)||incapacitated(actor))fail('Choose a conscious character.');if(battle.movement||battle.classReaction)fail('Resolve the pending reaction first.');if(battle.round&&!canTakeTurn(battle,actor))fail('Wait for this character’s turn.');}
 export function withinReach(battle,actor,object,map){return object && object.x!=null && object.y!=null && distanceFt(actor,object)<=5 && lineClear(battle,actor,object,map);}
+/**
+ * A chest opens from any square beside it: no more than a step away on the map, however the raised ground
+ * or a table corner confuses the line to it, so long as no wall or door stands between.
+ */
+export function withinChestReach(battle,actor,chest,map){
+  if(!chest||chest.x==null||chest.y==null||!actor||actor.x==null)return false;
+  if(withinReach(battle,actor,chest,map))return true;
+  return Math.max(Math.abs(actor.x-chest.x),Math.abs(actor.y-chest.y))<=1 && !crossesMapWall(map,actor,chest,battle);
+}
+/** The lid snaps shut on a hand: it was a mimic. It grabs the one who touched it, and the fight is on. */
+function springMimic(battle,actor,chest,map){
+  const mimic=chest.mimic;
+  battle.markers=(battle.markers??[]).filter(marker=>marker.id!==chest.id);
+  Object.assign(mimic,{x:chest.x,y:chest.y,sceneKey:actor.sceneKey??mimic.sceneKey});
+  battle.actors.push(mimic);
+  tell(battle,'Mimic!','The '+chest.name.toLowerCase()+' was a mimic. It grabs '+actor.name+' and will not let go.');
+  addCondition(battle,actor,'Grappled',86400,{source:mimic.id,grappler:mimic.id,escape:{contest:mimic.id,ability:'str'}});
+  syncCombatStates(battle);
+  if(battle.round)joinInitiative(battle,mimic);
+  else engageEnemy(battle,map,actor,mimic,true,Math.random,{surprise:false});
+}
 export function syncRewardSheets(battle){for(const actor of battle.actors.filter(a=>a.side==='party')){const sheet=battle.sheets?.[actor.id];if(sheet){if(actor.items)sheet.items=structuredClone(actor.items);if(actor.currency)sheet.currency=structuredClone(actor.currency);if(actor.xp!=null)sheet.xp=actor.xp;}}}
 export function grantInventoryItem(actor,item) {
  const key=inventoryKey(item),quantity=item.quantity ?? 1;
@@ -77,8 +103,9 @@ export const lootSource=(battle,id)=>battle.actors.find(actor=>actor.id===id) ??
 export function openChest(battle,actor,source,map){
  awake(battle,actor);if(!source?.sealed)fail('That is already open.');
  const blocked=delveLootBlock(battle,map,source);if(blocked)fail(blocked);
- if(!withinReach(battle,actor,source,map))fail('Move within 5 feet of the chest with a clear path.');
+ if(!withinChestReach(battle,actor,source,map))fail('Move next to the chest to open it.');
  return withActionEvent(battle,actor,{action:'Open '+source.name,kind:'loot',target:source.name},()=>{
+  if(source.mimic)return springMimic(battle,actor,source,map);
   delete source.sealed;
   source.openedBy=actor.name;
   const {items,currency}=lootContents(source);

@@ -17,6 +17,8 @@ function resolve(m,depth=0){if(!m||depth>12)return null;const parent=m._copy?res
 // Dragon's Forge: who lives in a delve floor that no printed rest table calls on.
 const forge=['magma mephit','fire snake','azer','hell hound','helmed horror','red dragon wyrmling','black dragon wyrmling','young red dragon'].map(name=>name+'|mm');
 for(const id of forge)required.add(id);
+// A chest in a delve's treasure rooms is now and then a mimic.
+required.add('mimic|mm');
 for(const id of required){const m=resolve(raw.get(id));if(!m?.hp?.average||!m.ac?.[0])continue;const keys=['name','source','size','hp','ac','speed','str','dex','con','int','wis','cha','save','cr','type','attachedItems','resist','immune','vulnerable','conditionImmune','senses','passive','tokenHref','hasToken','token','isNpc','restXpMultiplier'];const attacks=m.action?.flatMap(monsterAttack)??[];
  const breath=forge.includes(id)?monsterRechargeActions(m.action):[];
  monsters[id]={...Object.fromEntries(keys.filter(k=>m[k]!=null).map(k=>[k,m[k]])),...(breath.length&&{rechargeActions:breath}),attacks,multiattack:repeatedAttacks(m.action,attacks),// Only the traits the combat engine reads. Regeneration needs its wording for the amount and what stops it.

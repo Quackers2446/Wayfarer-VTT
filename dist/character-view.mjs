@@ -452,7 +452,7 @@ export function fillSheetResults(character, section) {
                 ${character.gameActorId && lightActionForItem(character, item) ? `<button type="button" class="button outline small" data-action="light-item" data-index="${item.originalIndex}" data-light="${escape(lightActionForItem(character, item))}" aria-label="Light ${escape(description.name)}" title="Light this">Light</button>` : ""}
                 ${character.gameActorId ? `<button type="button" class="button outline small" data-action="drop-item" data-index="${item.originalIndex}" aria-label="Drop ${escape(description.name)}" title="Drop on the ground">Drop</button>` : ""}
                 <button type="button" class="icon-button-small" data-action="edit-item" data-index="${item.originalIndex}" aria-label="Edit ${escape(description.name)}" title="Edit item">${icon("edit", 14)}</button>
-                <button type="button" class="icon-button-small delete-btn" data-action="delete-item" data-index="${item.originalIndex}" aria-label="Delete ${escape(description.name)}" title="Delete item">${icon("trash", 14)}</button>
+                <button type="button" class="icon-button-small delete-btn" data-action="delete-item" data-index="${item.originalIndex}" aria-label="Delete ${escape(description.name)}" title="Delete item">${icon("trash", 18)}</button>
               </span>
             </td>
           </tr>`;

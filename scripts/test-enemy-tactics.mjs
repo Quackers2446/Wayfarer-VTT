@@ -4,6 +4,7 @@ import {addCondition,makeActor,newBattle,startInitiative,endTurn,currentActor} f
 import {runEnemyTurns} from '../dist/enemy-turn.mjs';
 import {cunning,rankTargets} from '../dist/enemy-tactics.mjs';
 import {map} from './spell-test-kit.mjs';
+import {addDoor,addWall} from '../dist/map-walls.mjs';
 
 const blade={name:'Sword',bonus:6,damage:'1d8+2',type:'slashing',reach:5};
 const bow={name:'Bow',bonus:6,damage:'1d6+2',type:'piercing',normalRange:80,longRange:320};
@@ -101,6 +102,30 @@ for (const extra of [{ability:{str:4,int:0}},{ability:{str:4,int:-4}}]) {
   const battle=monstersAct([a,b,orc('first',5,5,{initiative:6}),orc('second',7,5)]);
   assert.equal(attacksBy(battle,'second')[0].targetActor,'a');
   assert.equal(battle.actors.find(actor=>actor.id==='second').x,7);
+}
+
+// A shut door is in the way, not a wall: a thinking foe opens it and comes through. A beast cannot, and a barred one stays shut.
+{
+  const wall={manual:true,walls:[],doors:[]};
+  addWall(wall,6,0,6,5);addWall(wall,6,6,6,25);
+  const door=addDoor(wall,6,5,6,6,'closed','Door');
+  const run=(foe,state='closed')=>{
+    const w=structuredClone(wall);w.doors[0].state=state;
+    const prey=hero('prey',9,5),hunter=foe;
+    const battle={...newBattle(),actors:[prey,hunter],wallData:w};
+    startInitiative(battle,()=>.5,null,map);
+    while (currentActor(battle)?.side==='party') endTurn(battle,()=>.5,currentActor(battle));
+    runEnemyTurns(battle,map,()=>.5);
+    return {battle,hunter,w};
+  };
+  const thinker=run(orc('o',3,5,{ability:{int:0}}));
+  assert.equal(thinker.w.doors[0].state,'open','it opened the door');
+  assert.ok(thinker.hunter.x>=6,'and went through it: '+thinker.hunter.x);
+  assert.ok(thinker.battle.log.some(line=>/throws open/.test(line)));
+  const beast=run(orc('b',3,5,{ability:{int:-4}}));
+  assert.equal(beast.w.doors[0].state,'closed','a beast cannot work a latch');
+  const locked=run(orc('l',3,5,{ability:{int:0}}),'locked');
+  assert.equal(locked.w.doors[0].state,'locked','nor does it break a locked one');
 }
 
 console.log('test-enemy-tactics: ok');

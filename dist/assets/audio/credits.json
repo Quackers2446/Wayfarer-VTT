@@ -104,6 +104,27 @@
       "author": "Wayfarer",
       "source": "scripts/build-audio.py",
       "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/card.wav",
+      "sha256": "d3ae017979a1281250bc3f357a00962eedc68f67b3e2495a221a4a2de58c2a14",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/chip.wav",
+      "sha256": "8c2a00c5ce5b0dd06aa23a0945fb0271e7fc8be82356cabc2cfeaff8c3dbf4b8",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "assets/audio/wheel.wav",
+      "sha256": "55f1080d727b7d98e11323e8f390483fb217122dcbb73f3b1a031629c47048c9",
+      "author": "Wayfarer",
+      "source": "scripts/build-audio.py",
+      "license": "CC0-1.0"
     }
   ]
 }

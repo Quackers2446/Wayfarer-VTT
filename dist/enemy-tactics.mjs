@@ -1,10 +1,11 @@
 // Judgement for monster turns. Everything here uses only what a fair DM would play on: what the
 // creature can see, who is visibly hurt or concentrating, and its own wits. Downed heroes and
 // hidden ones are left alone, and attackers spread out instead of piling onto one hero.
-import {actorIsUp, approachPath, condition, distanceFt, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, lineClear, log, moveLeft, occupies, previewMovement, swingsOf, threatensOpportunity} from './combat.mjs';
+import {actorIsUp, approachPath, condition, distanceFt, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, lineClear, log, moveLeft, moveToken, occupies, previewMovement, speedOf, swingsOf, threatensOpportunity, turnAction} from './combat.mjs';
 import {athletics, escapeBonus, shove} from './maneuvers.mjs';
 import {jumpFallHeight} from './map-walls.mjs';
 import {sizeRank} from './actor-space.mjs';
+import {canFly, groundUnder} from './elevation.mjs';
 
 /** 'instinct' (beasts, oozes), 'basic', or 'tactician' (people-smart, Intelligence 8+). */
 export function cunning(actor) {
@@ -73,6 +74,22 @@ export function freeWalk(battle, map, actor, canAttackFrom) {
   return end;
 }
 
+/** A foe standing at the edge of a drop of ten feet or more, with the shover on the far side of it. */
+const edgeOf = (battle, actor, foe) => {
+  const dx = Math.sign(foe.x-actor.x), dy = Math.sign(foe.y-actor.y), behind = {...foe, x: foe.x+dx, y: foe.y+dy};
+  return !canFly(foe) && groundUnder(battle,foe) - groundUnder(battle,behind) >= 10;
+};
+
+/** Shove somebody off a dais or gallery, if there is a good one beside us: a fall hurts and lays them flat. */
+export function tryShoveOff(battle, map, actor, targets, random) {
+  if (cunning(actor) !== 'tactician' || actor.ambushRole || battle.attacksMade || battle.action || swingsOf(actor) < 2) return false;
+  const target = targets.find(foe => actorIsUp(foe) && distanceFt(actor,foe) <= 5 && lineClear(battle,actor,foe,map) &&
+    sizeRank(foe) <= sizeRank(actor) && athletics(actor) >= escapeBonus(foe) && edgeOf(battle,actor,foe));
+  if (!target) return false;
+  shove(battle,actor,target,'push',map,random);
+  return true;
+}
+
 /** Knock a foe flat so the allies beside it swing with advantage. Uses one of several attacks. */
 export function tryShove(battle, map, actor, targets, random) {
   if (cunning(actor) !== 'tactician' || actor.ambushRole || battle.attacksMade || battle.action || swingsOf(actor) < 2) return false;
@@ -101,4 +118,57 @@ export function tryLeap(battle, map, actor, canAttackFrom, walkCanAttack) {
   jumpToken(battle,actor,options[0].x,options[0].y,map);
   log(battle,actor.name+' leaps to get at its prey.');
   return true;
+}
+
+/** The squares on both sides of a door, where someone can stand to open it. */
+function doorSides(door) {
+  const cells = [];
+  if (door.y1 === door.y2) {
+    for (let x = Math.min(door.x1,door.x2); x < Math.max(door.x1,door.x2); x++) cells.push({x, y: door.y1-1, side: 'a'}, {x, y: door.y1, side: 'b'});
+  } else {
+    for (let y = Math.min(door.y1,door.y2); y < Math.max(door.y1,door.y2); y++) cells.push({x: door.x1-1, y, side: 'a'}, {x: door.x1, y, side: 'b'});
+  }
+  return cells;
+}
+
+/**
+ * Anything with hands and wits can open a shut door: when no way to a target is open, walk to the nearest shut
+ * (not locked or barred) door that leads closer, open it for free, and carry on through it. Beasts cannot.
+ * Returns true when the creature spent its movement on the door.
+ */
+export function tryOpenDoor(battle, map, actor, targets, canAttackFrom) {
+  const wallData = battle.wallData;
+  if (cunning(actor) === 'instinct' || !wallData?.doors?.length || !moveLeft(battle,actor) || !targets.length) return false;
+  if (approachPath(battle,actor,map,canAttackFrom,{budget:Infinity})?.cost) return false;
+  const nearest = cell => Math.min(...targets.map(target => distanceFt(cell,target)));
+  const options = [];
+  for (const door of wallData.doors) {
+    if (door.state !== 'closed' || door.bar || door.blocksMovement === false || String(door.id).startsWith('adventure:')) continue;
+    const sides = doorSides(door);
+    // Open it from the side we are nearer, and only if the far side leads toward someone.
+    const here = sides.filter(cell => cell.side === 'a'), there = sides.filter(cell => cell.side === 'b');
+    const near = Math.min(...here.map(cell => distanceFt(actor,cell))) <= Math.min(...there.map(cell => distanceFt(actor,cell))) ? here : there;
+    const far = near === here ? there : here;
+    if (nearest(far[0]) >= nearest(near[0])) continue;
+    options.push({door, near, score: Math.min(...near.map(cell => distanceFt(actor,cell))) + nearest(far[0])});
+  }
+  options.sort((a,b) => a.score - b.score);
+  for (const {door, near} of options) {
+    const standing = near.some(cell => cell.x === actor.x && cell.y === actor.y);
+    if (!standing) {
+      const path = approachPath(battle,actor,map,cell => near.some(spot => spot.x === cell.x && spot.y === cell.y),{budget:Infinity});
+      if (!path?.cost) continue;
+      if (path.cost > moveLeft(battle,actor) && !battle.action && speedOf(actor) > 0) turnAction(battle,actor,'dash');
+      const step = path.path.slice().reverse().find(cell => cell.cost <= moveLeft(battle,actor) &&
+        !battle.actors.some(other => other.id !== actor.id && occupies(other) && other.x === cell.x && other.y === cell.y));
+      if (!step) continue;
+      moveToken(battle,actor,step.x,step.y,map);
+      if (battle.movement || !near.some(cell => cell.x === actor.x && cell.y === actor.y)) return true;
+    }
+    door.state = 'open';
+    battle.wallRevision = (battle.wallRevision ?? 0) + 1;
+    log(battle, actor.name + ' throws open the ' + (door.label?.toLowerCase() ?? 'door') + '.');
+    return true;
+  }
+  return false;
 }

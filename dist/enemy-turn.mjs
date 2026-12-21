@@ -1,4 +1,5 @@
 import {castBestSpell} from './monster-actions.mjs';
+import {runSurges} from './delve-surges.mjs';
 import {regeneratingDown} from './monster-traits.mjs';
 import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {isKennelWolf} from './kennel-wolves.mjs';
@@ -14,7 +15,7 @@ import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
 import {overlaps} from './actor-space.mjs';
 import {canStrike,clingingTo,monsterAction} from './monster-specials.mjs';
-import {crowding,freeWalk,noteTarget,noticed,rankTargets,roundStamp,tryLeap,tryShove} from './enemy-tactics.mjs';
+import {crowding,freeWalk,noteTarget,noticed,rankTargets,roundStamp,tryLeap,tryOpenDoor,tryShove,tryShoveOff} from './enemy-tactics.mjs';
 import {
   AI_ROLES, checkMorale, chooseEnemyTile, classifyEnemyRole, fleeTowardExit, offerEnemyHelp,
   pendingHazardTelegraphs, resolveHazardTelegraphs, rollEnemyRecharges, useRechargeAbility,
@@ -228,6 +229,9 @@ function enemyTurn(battle, map, actor, heroes, random) {
   if ((!battle.action || battle.action === 'special') && !attackTarget(battle, map, actor, targets, strikeWeapons, true)) {
     const canAttackFrom = cell => Boolean(attackTarget(battle,map,cell,targets,strikeWeapons,true));
     const walkCanAttack = () => Boolean(approachPath(battle,actor,map,canAttackFrom,{budget:moveLeft(battle,actor)}));
+    // Shut doors are in the way, not a wall: open one and go through it after them.
+    tryOpenDoor(battle,map,actor,targets,canAttackFrom);
+    if (battle.movement) return;
     if (!tryLeap(battle,map,actor,canAttackFrom,walkCanAttack)) {
       // With nothing to swing this turn, close in properly rather than holding a long shot.
       if (actor.ambushRole || actor.aiLegacyApproach || battle.action === 'special') approach(battle, map, actor, targets, strikeWeapons, preferredTargets);
@@ -240,7 +244,7 @@ function enemyTurn(battle, map, actor, heroes, random) {
     // Imported multiattack can restrict the weapons used for each strike.
     const routine = actor.multiattack?.[battle.attacksMade];
     const standingTargets = targets.filter(canAct);
-    if (tryShove(battle,map,actor,standingTargets,random)) continue;
+    if (tryShoveOff(battle,map,actor,standingTargets,random) || tryShove(battle,map,actor,standingTargets,random)) continue;
     let pool = standingTargets;
     if (routine?.ifHit) {
       // A follow-up only goes at the creature the last strike actually hurt.
@@ -310,6 +314,7 @@ export function runEnemyTurns(battle, map, random = Math.random) {
   const maximum = battle.order.length + battle.actors.length + 1;
   for (let step = 0; battle.round && step < maximum; step++) {
     resolveHazardTelegraphs(battle, map, random, {round: battle.round, turn: battle.turn});
+    runSurges(battle, map);
     if(battle.classReaction) break;
     const reaction = opportunity(battle);
     if (reaction) {

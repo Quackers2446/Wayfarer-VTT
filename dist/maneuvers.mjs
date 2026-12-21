@@ -9,6 +9,7 @@ import {sizeRank, actorCells, overlaps} from './actor-space.mjs';
 import {canReact, modsOf} from './conditions.mjs';
 import {equipmentDefenses} from './equipment.mjs';
 import {forcedMove} from './forced-movement.mjs';
+import {talkTargets,talkTo,TALK_OPTIONS} from './delve-talk.mjs';
 import {recordAction, withActionEvent} from './action-events.mjs';
 
 const error = message => {throw new Error(message);};
@@ -317,12 +318,19 @@ export function maneuverActions(battle, actor, {weapons = [], map} = {}) {
   const near = entry => entry !== actor && actorIsUp(entry) && occupies(entry) && distanceFt(actor, entry) <= 5;
   if (battle.round) {
     add('grapple', 'Grapple', 'Replaces one attack: Athletics against the target’s Athletics or Acrobatics. A grappled creature cannot move.', {target: true, timing: 'attack'});
-    add('shove-prone', 'Shove prone', 'Replaces one attack: knock a creature within 5 ft prone.', {target: true, timing: 'attack'});
-    add('shove-push', 'Shove away', 'Replaces one attack: push a creature within 5 ft another 5 ft.', {target: true, timing: 'attack'});
+    add('shove', 'Shove', 'Replaces one attack: knock a creature within 5 ft prone, or push it 5 ft away. Pushed off a ledge, it falls.', {target: true, timing: 'attack',
+      options: [{id: 'shove-prone', label: 'Knock prone'}, {id: 'shove-push', label: 'Push away'}]});
     add('help', 'Help', 'Distract an enemy within 5 ft: the next ally to attack it has advantage.', {target: true});
-    for (const weapon of weapons) if (!weapon.bonusAttack && !weapon.thrownAttack && Number.isFinite(weapon.bonus)) {
-      add('ready:' + weapon.name, 'Ready ' + weapon.name, 'Hold this attack for the next enemy that comes within its range, using your reaction.');
-    }
+    // One Ready action: with several weapons it asks which, once chosen.
+    const held = weapons.filter(weapon => !weapon.bonusAttack && !weapon.thrownAttack && Number.isFinite(weapon.bonus));
+    const text = 'Hold an attack for the next enemy that comes within its range, using your reaction.';
+    if (held.length === 1) add('ready:' + held[0].name, 'Ready Attack', text + ' (' + held[0].name + ')');
+    else if (held.length) add('ready', 'Ready Attack', text, {options: held.map(weapon => ({id: 'ready:' + weapon.name, label: weapon.name}))});
+  }
+  // The weak, the lone and the leaderless will hear you out: an action in a fight, free outside one.
+  if (map && talkTargets(battle, map, actor).length) {
+    add('talk', 'Talk', 'Talk a foe down instead of fighting it: Persuade to make it stand down, or Intimidate to send it running. Only the weak, the lone, and those whose lord has fallen will listen; it takes your action in a fight.',
+      {target: true, timing: 'action', options: TALK_OPTIONS});
   }
   if (grappling(battle, actor).length) add('release', 'Release grapple', 'Let go. This costs nothing.', {timing: 'free'});
   if (actor.mountedOn) add('dismount', 'Dismount', 'Climb down, spending half your speed.', {timing: 'move'});
@@ -337,7 +345,10 @@ export function maneuverActions(battle, actor, {weapons = [], map} = {}) {
 export function useManeuver(battle, actor, id, target, map, random = Math.random) {
   if (!actorIsUp(actor) || incapacitated(actor)) error('This character cannot act.');
   if (id === 'grapple') return grapple(battle, actor, target, random);
+  if (id === 'shove') id = 'shove-prone';
   if (id === 'shove-prone' || id === 'shove-push') return shove(battle, actor, target, id.slice(6), map, random);
+  if (id === 'talk') id = 'talk-persuade';
+  if (id === 'talk-persuade' || id === 'talk-intimidate') return talkTo(battle, map, actor, target, id.slice(5), random);
   if (id === 'release') return releaseGrapple(battle, actor);
   if (id === 'dismount') return dismount(battle, actor, map);
   if (id === 'mount') return mountUp(battle, actor, target);

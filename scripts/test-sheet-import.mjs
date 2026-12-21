@@ -173,3 +173,60 @@ function table(fight=true) {
   for (let turn=0;turn<6 && t.enemy.x===from;turn++) endTurn(t.state,()=>.05);
   assert.ok(t.enemy.x>from,'a creature starting its turn in the wind is pushed away');}
 console.log('Armor properties, thrown weapons, the wand, Divine Sense and the newly automated spells work in play.');
+
+const {frostCharges}=await import('../dist/staff-of-frost.mjs');
+const {syncItemSpells}=await import('../dist/weapon-effects.mjs');
+const {spellHasAutomation,damageAfterDefences}=await import('../dist/combat.mjs');
+const {buildActionBar}=await import('../dist/action-bar.mjs');
+const frostSheet=workbookHero('Frost Mage','Wizard',3,{
+  J63:'Item',J64:'Staff of Frost',I64:1,R32:'Staff of Frost',Y32:5,AC32:'1d6+2 Bludgeoning',
+  N118:'Ice Storm (4 charges)',M118:1,N123:'Cone of Cold (5 charges)',M123:1,N128:'Wall of Ice (4 charges)',M128:1,
+});
+for(const edition of ['2014','2024']){
+  const frost=partyActor({...frostSheet,rulesEditionOverride:edition});
+  Object.assign(frost,{x:3,y:10,sceneKey:map.key});
+  const hit=makeActor({id:'ice-target',name:'Target',x:7,y:10,sceneKey:map.key,hp:150,maxHp:150});
+  const state={...newBattle(),actors:[frost,hit]};
+  const staffSpells=frost.spells.filter(spell=>spell.castUsage?.itemOnly===frostCharges);
+  assert.deepEqual(staffSpells.map(spell=>spell.name),['Fog Cloud','Ice Storm','Cone of Cold','Wall of Ice']);
+  assert.ok(staffSpells.every(spell=>spell.edition===edition&&spellHasAutomation(spell,{})));
+  // Older saves can have plain spell rows alongside the staff's charge-based copies.
+  // The hotbar still needs to show a learned spell if an eligible slot exists, even if it is spent.
+  const legacyRows=staffSpells.map(({castUsage,grantedBy,...spell})=>spell);
+  const hotbar=()=>buildActionBar(frost,state,[...legacyRows,...staffSpells].map(data=>({mode:'spell',data,usable:true})))
+    .filter(entry=>entry.mode==='spell');
+  assert.deepEqual(hotbar().map(entry=>entry.index),[0,4,5,6,7]);
+  frost.slots[4]={maximum:1,current:0};
+  assert.deepEqual(hotbar().map(entry=>entry.index),[0,1,4,5,6,7]);
+  delete frost.slots[4];
+  const ice=staffSpells.find(spell=>spell.name==='Ice Storm'),cone=staffSpells.find(spell=>spell.name==='Cone of Cold'),wall=staffSpells.find(spell=>spell.name==='Wall of Ice');
+  const slots=structuredClone(frost.slots);
+  const cast=(spell,opts)=>castSpell(state,frost,null,spell,0,{map,...opts},()=>.15);
+  assert.equal(damageAfterDefences(frost,'cold',10),5);
+  cast(ice,{square:{x:7,y:10}});
+  assert.equal(frost.resources[frostCharges].current,6);
+  assert.ok(state.spellZones.some(zone=>zone.difficult));
+  cast(cone,{square:{x:10,y:10}});
+  assert.ok(hit.hp<150);
+  assert.equal(frost.resources[frostCharges].current,1);
+  assert.throws(()=>cast(wall,{square:{x:7,y:9},end:{x:7,y:11}}),/expended/);
+  assert.deepEqual(frost.slots,slots,'Staff casts leave class slots alone.');
+  restParty(state,true,{advance:false,random:()=>.15});
+  assert.equal(frost.resources[frostCharges].current,6,'The charge pool rolls its dawn recharge.');
+  frost.loadout={mainHand:null};
+  const entry=buildActionBar(frost,state,[{mode:'spell',name:wall.name,data:wall,usable:true}],{map})
+    .find(spell=>spell.data===wall);
+  assert.match(entry.reason,/Equip the Staff/);
+  assert.throws(()=>cast(wall,{square:{x:7,y:9},end:{x:7,y:11}}),/Hold the Staff/);
+  assert.equal(frost.resources[frostCharges].current,6);
+  delete frost.loadout;
+  syncItemSpells(frost);
+  assert.equal(frost.resources[frostCharges].current,6,'Reloading the item preserves the remaining charges.');
+  cast(wall,{square:{x:7,y:9},end:{x:7,y:11}});
+  assert.ok(state.spellZones.some(zone=>zone.name==='Wall of Ice'&&zone.blocksMovement));
+  assert.equal(frost.resources[frostCharges].current,2,'Wall of Ice costs four charges.');
+}
+assert.equal(spellHasAutomation({name:'Legend Lore',source:'PHB',edition:'2014',level:5},{}),false);
+assert.equal(spellHasAutomation({name:'Fireball',source:'XPHB',edition:'2024',level:3},{}),false);
+assert.equal(builtinRule('xphb|ice storm').effects[0].damage[0].formula,'2d10');
+console.log('The Staff of Frost powers use one charge pool in both editions.');

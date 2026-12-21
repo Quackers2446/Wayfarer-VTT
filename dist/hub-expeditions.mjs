@@ -9,8 +9,8 @@ export const delveLevel = actor => Math.max(1, Number(actor.level) ||
 export const delvePartyMembers = (actors, partyId) => actors.filter(actor =>
   isPlayerCharacter(actor) && !actor.dead && actorPartyId(actor) === partyId);
 
-export function delveRoster(battle, partyId, focus = DRIFTWOOD) {
-  return delvePartyMembers(battle.actors, partyId).map(actor => ({
+export function delveRoster(battle, partyId, focus = DRIFTWOOD, staying = []) {
+  return delvePartyMembers(battle.actors, partyId).filter(actor=>!staying.includes(actor.id)).map(actor => ({
     id: actor.id, level: delveLevel(actor), controller: battle.controllers?.[actor.id] ?? null,
     scene: actor.sceneKey ?? focus,
   })).sort((a, b) => a.id < b.id ? -1 : Number(a.id > b.id));

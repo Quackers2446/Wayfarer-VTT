@@ -1,3 +1,5 @@
+import {scrollCastingStats} from './magic-inventory.mjs';
+
 // What is in a delve's chests: a few rolls on a rarity table that grows richer with the dungeon's level
 // and with the chest's own grade.
 // One-use things (potions, scrolls) are the common finds; gear you keep is rare until the deep levels.
@@ -47,8 +49,6 @@ export const chestRolls=({grade='wooden',step=0}={})=>GRADES[grade].rolls+(grade
 
 const gp=amount=>amount*100;
 const potion=(name,formula,weight=1)=>({weight,item:{name,reference:'dmg|'+name.toLowerCase(),magic:true,formula}});
-// The DMG's save DC and attack bonus for a scroll of each spell level.
-const SCROLL_DC=[13,13,13,15,15,17,17,18,18,19],SCROLL_ATTACK=[5,5,5,7,7,9,9,10,10,11];
 // Spells the game can resolve by itself; a name ending in * is cast as a bonus action.
 export const SCROLL_SPELLS=[
   ['Fire Bolt','Ray of Frost','Sacred Flame'],
@@ -65,7 +65,7 @@ export const SCROLL_SPELLS=[
 function scroll(rank,entry){
   const name=entry.replace('*',''),level=rank===0?'cantrip':'level '+rank;
   return {name:'Spell Scroll of '+name,reference:'dmg|spell scroll of '+name.toLowerCase(),magic:true,
-    scroll:{name,rank,reference:'phb|'+name.toLowerCase(),timing:entry.endsWith('*')?'bonus':'action',dc:SCROLL_DC[rank],attack:SCROLL_ATTACK[rank]},
+    scroll:{name,rank,reference:'phb|'+name.toLowerCase(),timing:entry.endsWith('*')?'bonus':'action',...scrollCastingStats(rank)},
     detail:'One use · '+level};
 }
 const scrolls=(rank,weight)=>({weight,pick:pick=>scroll(rank,pick(SCROLL_SPELLS[rank]))});

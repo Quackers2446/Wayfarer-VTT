@@ -52,7 +52,7 @@ const icons = {
   sparkles: path("damage/radiant"),
   dice: path("dice/roll"),
   edit: path("util/build"),
-  trash: path("spell/consumed"),
+  trash: '<path fill-rule="evenodd" d="M38 13h24l4 8h21v9H13v-9h21l4-8ZM20 37h60l-5 50H25l-5-50Zm19 9h-7l3 31h7l-3-31Zm14 0h-7v31h7V46Zm15 0h-7l-3 31h7l3-31Z"/>',
   mic: path("spell/vocal"),
   micOff: path("condition/silenced"),
   headphones: path("game/social"),

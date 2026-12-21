@@ -1,4 +1,4 @@
-import {hubName} from './driftwood-tavern.mjs';
+import {driftwoodMap,hubName} from './driftwood-tavern.mjs';
 import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {cellAt, gridGeometry} from './map-grid.mjs';
 import {canStand, placeToken} from './combat.mjs';
@@ -113,7 +113,14 @@ export function roomBattle(state,map=state.currentMap){
  bindAdventureBoard(battle,map);
  return battle;
 }
+/** A saved room keeps its own copy of the tavern's plan: bring it up to the furniture the game has now. */
+function refreshTavern(state){
+  const stale=entry=>entry?.key===driftwoodMap.key && entry.pixel?.revision!==driftwoodMap.pixel.revision;
+  if(stale(state.currentMap))state.currentMap=clone(driftwoodMap);
+  for(const scene of Object.values(state.world?.maps??{}))if(stale(scene.map))scene.map=savedMap(clone(driftwoodMap));
+}
 export function normalizeRoomState(state,map){
+ refreshTavern(state);
  if(state.world?.version===1 && state.currentMap){
   // Ensure party actors carry sceneKey for per-player floors.
   for(const actor of state.battle?.actors ?? []){

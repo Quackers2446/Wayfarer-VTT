@@ -1,4 +1,5 @@
 import {sceneLighting,sceneLightReader} from './adventure-lighting.mjs';
+import {hasHighGround} from './elevation.mjs';
 import {actorCells, creatureSize, overlaps, tokenSize} from './actor-space.mjs';
 import {hazardMatchesEncounter, runAdventureHooks, writeSceneFlag} from './adventure-triggers.mjs';
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
@@ -289,6 +290,10 @@ function hazardPenalty(battle, cell) {
       /fire|spike|moonbeam|cloudkill|spirit guardians|wall of fire|sickening/i.test(zone.name || '');
     if (damaging || zone.difficult || zone.environment) penalty += damaging ? 12 : 4;
   }
+  // A square that is about to erupt: anyone with sense is somewhere else when it does.
+  for (const telegraph of battle.hazardTelegraphs ?? []) {
+    if (hazardMatchesEncounter(battle,telegraph) && telegraph.cells?.some((key) => keys.includes(key))) penalty += 14;
+  }
   for (const trap of battle.knownTraps ?? battle.features ?? []) {
     if (trap.kind !== 'trap' && trap.type !== 'trap') continue;
     if (trap.x === cell.x && trap.y === cell.y) penalty += 10;
@@ -382,6 +387,9 @@ export function scoreEnemyTile(battle, map, actor, cell, targets, weapons, role 
     let threat = 4 + targetPriority(target);
     if(readLight&&!canSee(battle,from,target,map,{readLight}))threat-=3;
     threat += packTacticsBonus(battle, actor, cell, target);
+    // Ground worth holding: an archer wants the gallery, and nobody wants to be shot from it.
+    if (hasHighGround(battle,from,target)) threat += role === AI_ROLES.artillery ? 3 : 2;
+    else if (hasHighGround(battle,target,from)) threat -= 1.5;
     if (role === AI_ROLES.artillery && distanceFt(from, target) >= 30) threat += 2;
     if (role === AI_ROLES.brute && distanceFt(from, target) <= 5) threat += 2;
     // Close on another opponent when the enemy can still attack this turn.

@@ -1,5 +1,5 @@
 import {enrichCharacter,loadCharacterRules} from './character-rules.mjs';
-import {loadRules,matchSpell,matchWeapon} from './rules-library.mjs';
+import {loadRules,matchSpell,matchWeapon,ruleKey,spellByKey} from './rules-library.mjs';
 import {sourceProficiencies,sourceAllowed,skillAbilities} from './class-choice-rules.mjs';
 import {mousefolkSpecies} from './mousefolk.mjs';
 import {builderHomebrewSpecies} from './homebrew-species.mjs?v=species-library';
@@ -142,7 +142,8 @@ export function buildCharacter(draft,db){
  for(const c of combined)if(['spells','spellbook','prepared','granted-spells'].includes(c.kind)){
    const rank=o=>(o.edition===draft.edition?10:0)+(['PHB','XPHB'].includes(o.source)?2:0),preferred=new Map();for(const o of c.options){const name=o.name.toLowerCase(),old=preferred.get(name);if(!old||rank(o)>rank(old))preferred.set(name,o);}
    c.options=[...preferred.values()].map(o=>{
-     const spell=matchSpell(o.name);
+     const reference=o.source?o.source.toLowerCase()+'|'+ruleKey(o.name):undefined;
+     const spell=(reference&&spellByKey(reference))??matchSpell(o.name);
      if(!spell)return o;
      const isConcentration=Boolean(spell?.duration?.some(d=>d.concentration)||o.duration?.some(d=>d.concentration));
      const isRitual=Boolean(o.meta?.ritual||spell?.meta?.ritual);
@@ -153,6 +154,8 @@ export function buildCharacter(draft,db){
      return {
        ...o,
        level:o.level??spell.level??0,
+       edition:o.edition??spell.edition,
+       reference,
        school:o.school||spell.school,
        time:spell.time,
        castingCategory,

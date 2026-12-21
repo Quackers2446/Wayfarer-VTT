@@ -4,6 +4,7 @@ import {TOKEN_PARTS, TOKEN_POSES, TOKEN_TEMPLATES, templateFor, composePixelArt,
 import {gearFor, composeToken} from './pixel-gear.mjs';
 import {paintDrawing} from './pixel/art.mjs';
 import {PARTY_DRAWINGS} from './pixel-party.mjs';
+import {currentLookDrawing} from './pixel-current-look.mjs';
 
 const CELL = 12;
 const draftKey = actor => 'wayfarer.tokenDraft.' + (actor.gameActorId?.replace(/^party:/, '') ?? actor.id);
@@ -50,6 +51,7 @@ export function pixelTokenEditorMarkup(actor) {
             <label class="token-color"><input type="checkbox" data-in-hand checked> In a fight</label></div>
         </fieldset>
         <div class="token-row token-start"><span>Start over from</span>
+          ${button('data-template="current" hidden', 'How I look now')}
           ${ownDrawing(actor) ? button('data-template="mine"', ownDrawing(actor).name) : ''}
           ${TOKEN_TEMPLATES.map(template => button(`data-template="${template.id}"`, template.name)).join('')}
           ${button('data-picture', 'A picture…')}<input type="file" accept="image/*" hidden data-file></div>
@@ -74,6 +76,14 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
   const mine = ownDrawing(actor);
   drawing = copy(draft ?? saved ?? mine?.drawing ?? templateFor(actor));
   color = Math.min(1, drawing.palette.length - 1);
+  // With nothing drawn yet, begin from how the hero looks now rather than from a stock figure.
+  let current;
+  currentLookDrawing(actor).then(look => {
+    current = look;
+    if (!look) return;
+    find('[data-template="current"]').hidden = false;
+    if (!draft && !saved && !mine && !past.length) { drawing = copy(look); color = Math.min(1, drawing.palette.length - 1); refresh(); }
+  });
   if (draft && JSON.stringify(draft) !== JSON.stringify(saved)) message.textContent = 'Picked up where you left off. This drawing is not saved yet.';
 
   const keepDraft = () => {
@@ -265,7 +275,7 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
       const guess = guessParts(drawing.pixels.join(''));
       Object.assign(drawing, {parts: [...guess.parts], hand: guess.hand, belt: guess.belt});
     });
-    else if (dataset.template) replace(dataset.template === 'mine' ? mine.drawing : TOKEN_TEMPLATES.find(template => template.id === dataset.template).make());
+    else if (dataset.template) replace(dataset.template === 'mine' ? mine.drawing : dataset.template === 'current' ? current : TOKEN_TEMPLATES.find(template => template.id === dataset.template).make());
     else if ('picture' in dataset) find('[data-file]').click();
     else if ('back' in dataset) onBack();
     else if ('save' in dataset) {

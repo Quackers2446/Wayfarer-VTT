@@ -21,8 +21,9 @@ export const batch = [
   spell('Witch Bolt', 1, {range: 30, attack: 'ranged', concentration: true, duration: 60, effects: [
     damage(dmg('1d12', 'lightning', {upcast: '1d12'}), {tether: {range: 30, formula: '1d12', type: 'lightning'}}),
   ]}),
-  spell('Fog Cloud', 1, {range: 120, shape: 'circle', radius: 20, scale: {radius: 20}, concentration: true, duration: 3600,
-    persistent: true, blocksVision: true, zoneName: 'Fog', effects: []}),
+  ...[['PHB','2014'],['XPHB','2024']].map(([source,edition]) =>
+    spell('Fog Cloud', 1, {source, edition, range: 120, shape: 'circle', radius: 20, scale: {radius: 20}, concentration: true, duration: 3600,
+      persistent: true, blocksVision: true, zoneName: 'Fog', effects: []})),
   spell('Sanctuary', 1, {timing: 'bonus', range: 30, duration: 60, targets: {base: 1, side: 'ally'},
     effects: [status({name: 'Sanctuary', attackedBy: 'dis'})]}),
 

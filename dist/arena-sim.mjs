@@ -4,7 +4,7 @@
 import {
   actorIsUp,advanceTime,attacksLeft,breakInvisibility,canStand,castSpell,checkCast,deathSave,distanceFt,drinkPotion,endConcentration,
   enterSquare,incapacitated,isSpectralSummon,lineClear,log,needsDeathSave,occupies,passActorRound,placeToken,resolveDeflection,
-  rollStrike,speedOf,spellTargetCount,spendCast,supportedSpell,sustainWitchBolt,swingsOf,turnAction,weaponTurnReason,
+  rollStrike,speedOf,spellHasAutomation,spellTargetCount,spendCast,supportedSpell,sustainWitchBolt,swingsOf,turnAction,weaponTurnReason,
 } from './combat.mjs';
 import {spendAmmo} from './survival.mjs';
 import {tokenSize} from './actor-space.mjs';
@@ -20,6 +20,7 @@ import {rageEntry} from './class-core.mjs';
 import {standingReach,takeStandingTurn} from './enemy-turn.mjs';
 import {classifyEnemyRole,AI_ROLES} from './enemy-ai-roles.mjs';
 import {regeneratingDown} from './monster-traits.mjs';
+import {frostCharges,holdsStaffOfFrost} from './staff-of-frost.mjs';
 
 /** Seconds that stand in for one six-second round: every cooldown is built from it. */
 export const ROUND=3;
@@ -53,9 +54,8 @@ function choices(battle,actor){
     ...[...actor.spells,...replicaSpells(actor),...scrollSpells(actor)].map(spell=>{
       const effect=supportedSpell(spell.reference||spell.key,battle.spellRules);
       const timing=effect?.definition?.timing ?? spell.timing ?? (effect?.reaction?'reaction':effect?.bonus?'bonus':'action');
-      const usable=spell.prepared!==false&&!spell.customUse&&!spell.castSeconds&&!effect?.definition?.castSeconds &&
-        (spell.edition==='2014'||effect?.custom&&spell.edition===effect.definition.edition) &&
-        (timing==='action'||timing==='bonus')&&Boolean(effect);
+      const usable=spell.prepared!==false&&!spell.castSeconds&&!effect?.definition?.castSeconds &&
+        (timing==='action'||timing==='bonus')&&spellHasAutomation(spell,battle.spellRules);
       return {mode:'spell',name:spell.name,data:{...spell,timing},usable};
     }),
     ...(actor.potions??[]).map(potion=>({mode:'potion',name:potion.name,data:potion,usable:potion.quantity>0})),
@@ -522,6 +522,7 @@ export function createArena({map,battle,heroId,random=Math.random}){
   function cast(entry,aim){
     const spell=entry.data,effect=supportedSpell(spell.reference||spell.key,battle.spellRules);
     if(!effect)throw Error(spell.name+' cannot be cast here.');
+    if(spell.castUsage?.itemOnly===frostCharges&&!holdsStaffOfFrost(hero))throw Error('Equip the Staff of Frost to cast '+spell.name+'.');
     const rule=effect.definition??customSpellRule(spell.reference||spell.key,battle.spellRules);
     const slot=slotFor(spell);
     if(!slot)throw Error(spell.castUsage?.itemOnly?'No uses remain for '+spell.name+'.':'No spell slot remains for '+spell.name+'.');

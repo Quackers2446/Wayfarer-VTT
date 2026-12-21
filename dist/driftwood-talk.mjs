@@ -60,6 +60,10 @@ export const driftwoodTalk = {
     opening: () => "Sarith Kzekarit has chosen the one seat the lamps don’t quite reach. He looks at you a long while before he looks away. “What.”",
     topics: {
       below: ["Ask about the Underdark", "“You want a story. It is not a story. It is a great deal of dark with things in it that are patient.”"],
+      patrol: ["Ask about his days on patrol", "“We marked the turns with chalk, low enough to find by touch. On the way back I’d count the marks to see how close we were to hot food. Some of those tunnels I can still walk in my sleep.”"],
+      spores: ["Ask what Zuggtmoy’s spores did to him", "Sarith sets his cup down. “Little white mushrooms started growing under my collar. At night I could hear singing through the stone. One morning I caught myself humming the tune.”"],
+      escape: ["Ask how he made it out", "“I remember the last stretch. Someone took my sleeve. There was a draft coming down the tunnel, warm enough that I could feel it on my face. I kept walking toward it.”"],
+      daylight: ["Ask what he’s grateful for up here", "“A door I can open from the inside. A hot cup between my hands.” He looks toward the window. “I still wake early enough to watch it get light. I’m glad I lived to see it.”"],
       here: ["Ask why he stays here", "“She did not ask what I was. She asked if I had eaten.” He turns the cup a quarter turn. “Also the roof does not drip.”"],
     },
   },

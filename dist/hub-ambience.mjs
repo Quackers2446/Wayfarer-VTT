@@ -21,7 +21,7 @@ export const HUB_TABLES = [
   {id: "table-east", x: 15, y: 17, floor: YP_FIRST, label: "Sit at the east table"},
   {id: "table-south", x: 19, y: 19, floor: YP_FIRST, label: "Sit near the hearth tables"},
   {id: "driftwood-west", x: 4, y: 8, floor: DRIFTWOOD, label: "Pull up a chair"},
-  {id: "driftwood-south", x: 11, y: 11, floor: DRIFTWOOD, label: "Sit by the door table"},
+  {id: "driftwood-south", x: 10, y: 8, floor: DRIFTWOOD, label: "Sit at the east table"},
 ];
 
 export const HUB_PATRONS = [
@@ -129,7 +129,7 @@ const CELLAR_PATRONS = [
 ];
 
 const DRIFTWOOD_PATRONS = [
-  {hubId:"roseanne",name:"Mme Roseanne",x:2,y:4,statName:"Noble",source:"MM",tokenArt:NOBLE,
+  {hubId:"roseanne",name:"Mme Roseanne",x:2,y:4,face:[1,0],statName:"Noble",source:"MM",tokenArt:NOBLE,
     lines:["Sit, sit. Nobody plans anything sensible on an empty stomach.", "I kept your chair. I keep everyone's chair.",
       "If the floor below wants you back, tell it you have a tab here first."],
     greet:["Welcome to the Driftwood, darling. I'm Sylvia Roseanne. Everyone who matters calls me Roseanne."]},
@@ -149,6 +149,10 @@ const DRIFTWOOD_PATRONS = [
     lines:["Gauntlgrym ale had more bite. Don't tell the elf.", "Keep your shield side to the unknown. Every time.",
       "I'll see my own halls again. Until then this one will do."],
     greet:["Feldrun. Sit, if you don't talk too much."]},
+  {hubId:"rook",name:"Rook Vell",x:12,y:13,face:[0,-1],statName:"Noble",source:"MM",tokenArt:NOBLE,
+    lines:["Twenty-one pays three to two. The wheel has one green zero.", "Mme Roseanne takes her cut in good manners, and I pay it.",
+      "A hot streak is only a cold one that hasn't met you yet."],
+    greet:["Cards or the wheel?"]},
   {hubId:"sarith",name:"Sarith Kzekarit",x:3,y:12,statName:"Drow",source:"MM",tokenArt:bestiaryTokenPath({name:"Drow",source:"MM"}),
     lines:["Too bright in here. I will not complain to her twice.", "You stamp when you walk. Below, that is how you die.",
       "...Did you hear something growing?"],
@@ -195,6 +199,7 @@ function ensurePatron(battle, map, spec) {
       x: spec.x,
       y: spec.y,
       hubId: spec.hubId,
+      hubFacing: spec.face,
       hubPatron: true,
       ambientLines: spec.lines,
       greetLines: spec.greet,
@@ -210,6 +215,7 @@ function ensurePatron(battle, map, spec) {
     if (patronName(actor) === spec.formerName) actor.name = spec.name;
     actor.sceneKey ??= map.key;
     actor.hubPatron = true;
+    if (spec.face) actor.hubFacing = spec.face;
     actor.ambientLines ??= spec.lines;
     actor.greetLines ??= spec.greet;
     actor.statName ??= spec.statName;

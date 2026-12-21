@@ -9,6 +9,10 @@ import {spendCopper,copperBalance} from './coin-purse.mjs';
 import {monsterParts} from './shop-stock.mjs';
 import {delveLevel} from './hub-expeditions.mjs';
 import {delveLootBlock} from './delve-result.mjs';
+import {addEnvironmentZone} from './custom-spells.mjs';
+import {environmentRule} from './adventure-schema.mjs';
+import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
+import {normalizedMapPoint} from './adventure-projection.mjs';
 
 const fail=message=>{throw Error(message);};
 const partNamed=new Map(monsterParts.map(offer=>[offer.item.name,offer]));
@@ -160,6 +164,75 @@ export function smash(battle,map,actor,square,weapon=null,random=Math.random){
   return {hurt};
 }
 
+// ---------- lighting braziers ----------
+/** The cold brazier on a square that nobody has lit yet, if there is one. */
+export const coldBrazierAt=(battle,map,x,y)=>map?.pixel?.props?.find(prop=>prop.kind==='brazier'&&prop.cold&&prop.x===x&&prop.z===y&&
+  !battle.lit?.[x+':'+y]&&!battle.kicked?.[x+':'+y])??null;
+/** A burning brazier that has not been knocked over: one that was lit, or one that never went out. */
+export const burningBrazierAt=(battle,map,x,y)=>map?.pixel?.props?.find(prop=>prop.kind==='brazier'&&prop.x===x&&prop.z===y&&
+  !battle.kicked?.[x+':'+y]&&(!prop.cold||battle.lit?.[x+':'+y]))??null;
+
+/**
+ * Light a brazier from beside it. Free out of a fight; in one it takes a bonus action.
+ * The room it stands in is no longer black, to everyone, until the flame is somehow put out.
+ */
+export function kindle(battle,map,actor,square){
+  const prop=coldBrazierAt(battle,map,square.x,square.y);
+  if(!prop)fail('There is nothing there to light.');
+  if(!actorIsUp(actor)||incapacitated(actor)||actor.dragging)fail('Choose a conscious character with a free hand.');
+  if(distanceFt(actor,{x:prop.x,y:prop.z})>5)fail('Stand beside it first.');
+  const turn=turnView(battle,actor);
+  if(battle.round){
+    if(!canTakeTurn(battle,actor)||battle.movement||battle.classReaction)fail('Wait for this character’s turn.');
+    if(turn.bonusUsed)fail('This character has used their bonus action.');
+  }
+  withActionEvent(battle,actor,{action:'Light brazier',kind:'ability'},()=>{
+    if(battle.round)turn.bonusUsed=true;
+    (battle.lit??={})[prop.x+':'+prop.z]=true;
+    const light={point:normalizedMapPoint(map,prop.x+.5,prop.z+.5),bright:20,dim:40};
+    battle.wallData=changeSceneLighting(battle,map,{sources:[...(sceneLighting(battle,map).sources??[]),light]});
+    battle.wallRevision=(battle.wallRevision??0)+1;
+    log(battle,actor.name+' lights the brazier, and the dark pulls back.');
+  });
+}
+
+/** Kick a burning brazier over, away from yourself: the coals spill across the squares beyond it, and its light goes out. */
+export function kick(battle,map,actor,square,random=Math.random){
+  const prop=burningBrazierAt(battle,map,square.x,square.y);
+  if(!prop)fail('There is no burning brazier there.');
+  if(!actorIsUp(actor)||incapacitated(actor)||actor.dragging)fail('Choose a conscious character.');
+  if(distanceFt(actor,{x:prop.x,y:prop.z})>5)fail('Stand beside it first.');
+  const turn=turnView(battle,actor);
+  if(battle.round){
+    if(!canTakeTurn(battle,actor)||battle.movement||battle.classReaction)fail('Wait for this character’s turn.');
+    if(turn.bonusUsed)fail('This character has used their bonus action.');
+  }
+  const key=prop.x+':'+prop.z,{cells}=fallOf(map,prop,actor);
+  withActionEvent(battle,actor,{action:'Kick over brazier',kind:'ability'},()=>{
+    if(battle.round)turn.bonusUsed=true;
+    (battle.kicked??={})[key]=true;
+    if(battle.lit?.[key])delete battle.lit[key];
+    // A brazier that lit a dark room takes its light with it.
+    const light=sceneLighting(battle,map),point=normalizedMapPoint(map,prop.x+.5,prop.z+.5);
+    if(light.sources?.some(source=>source.point?.[0]===point[0]&&source.point?.[1]===point[1])){
+      battle.wallData=changeSceneLighting(battle,map,{sources:light.sources.filter(source=>source.point?.[0]!==point[0]||source.point?.[1]!==point[1])});
+      battle.wallRevision=(battle.wallRevision??0)+1;
+    }
+    log(battle,actor.name+' kicks the brazier over. Burning coals scatter across the floor!');
+    const dice=levelOf(map)>=5?'3d6':'2d6',squares=cells.map(cell=>cell.x+':'+cell.y);
+    const scattered=squares.filter(square=>square!==key);
+    for(const caught of living(battle,map).filter(other=>scattered.some(square=>square===other.x+':'+other.y))){
+      const rolled=rollDice(dice,{random}),save=savingThrow(caught,'dex',{battle,random,dc:12,map,damaging:true});
+      recordDamage(battle,caught,save.saved?Math.floor(rolled.total/2):rolled.total,'fire','DEX save '+save.total+' vs DC 12'+(save.saved?', half':''),false,random);
+    }
+    // They go on burning for a minute: anyone who walks in is scorched.
+    const rule=environmentRule(map.pixel.id+'-coals-'+key,'Burning coals',[{kind:'damage',trigger:'enter',save:'dex',onSave:'half',damage:[{formula:'1d6',type:'fire'}]}]);
+    const zone=scattered.length&&addEnvironmentZone(battle,map,normalizedMapPoint(map,prop.x+.5,prop.z+.5),rule,12,{duration:60,tint:'#ff7a2a66'},{cells:scattered});
+    if(zone)zone.environment.fixedCells=true;
+    syncRewardSheets(battle);
+  });
+}
+
 // ---------- picking things up ----------
 /** Spills and carcasses still holding something, on the floor this map shows. */
 export function lootLying(battle,map){
@@ -186,7 +259,8 @@ const stateOf=(battle,id)=>battle.delveFixtures?.[id]??{};
 const touch=(battle,id)=>((battle.delveFixtures??={})[id]??={});
 export const puzzleSolved=(battle,room)=>Boolean(stateOf(battle,'puzzle-'+room).solved);
 const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers',captive:'Prisoner'};
-const coinsText=cp=>cp%100===0?cp/100+' gp':cp%10===0?cp/10+' sp':cp+' cp';
+/** Copper as the coins it is paid in: 125 is "1 gp 2 sp 5 cp". */
+export const coinsText=cp=>[[Math.floor(cp/100),'gp'],[Math.floor(cp%100/10),'sp'],[cp%10,'cp']].filter(([n])=>n).map(([n,unit])=>n+' '+unit).join(' ')||'0 cp';
 /** A peddler pays three quarters of what Mme Roseanne does. */
 const peddlerPrice=offer=>Math.floor(offer.sell*.75);
 

@@ -1,4 +1,5 @@
-import { DIFFICULTIES, THEMES, delveCheck, delvePlan, delveState, delveWaiting, setDelveReady, setDelveStep, setDelveTheme } from "./delve.mjs";
+import { DIFFICULTIES, THEMES, delveCheck, delvePlan, delveStayingChoices, delveState, delveWaiting, setDelveReady, setDelveStaying, setDelveStep, setDelveTheme } from "./delve.mjs";
+import {shortRestsLeft} from './class-actions.mjs';
 import { hubExpeditionKey, sameDelveRoster } from "./hub-expeditions.mjs";
 import { delveReceipt } from "./delve-result.mjs";
 import { driftwoodTalk, meelitGreeting } from "./driftwood-talk.mjs";
@@ -22,6 +23,7 @@ const contacts = Object.freeze({
   gundren: {role:"Master of Wave Echo Cave",floor:home},
   eldeth: {role:"Shield dwarf of Gauntlgrym",floor:home},
   sarith: {role:"Drow, a long way from home",floor:home},
+  rook: {role:"Dealer in the Driftwood’s card corner",floor:home},
   "delve-board": {role:"Where delves are planned",floor:home,feature:"delve-board"},
   durnan: {role:"Proprietor and former delver",floor:first},
   nella: {role:"Cook",floor:first},
@@ -175,10 +177,10 @@ export function tavernConversation(battle,map,actor,place,scope) {
   const {tally, bells} = state;
   const classes = actor.classRules?.levels ?? {};
   const trainedInForgeries = Boolean(classes.Rogue || actor.proficientSkills?.includes("investigation"));
-  let text, choices, receipt;
+  let text, choices, receipt, supplies;
   switch (place) {
     case "delve-board":
-      ({text, choices, receipt} = delveBoard(battle,actor,scope));
+      ({text, choices, receipt, supplies} = delveBoard(battle,actor,scope));
       break;
     case "roseanne":
     case "henry":
@@ -244,7 +246,9 @@ export function tavernConversation(battle,map,actor,place,scope) {
       break;
     }
     case "sable":
-      text = "Cards or the wheel? Silver on the felt, if you’re in. The house pays what it owes.";
+    case "rook":
+      text = place === "rook" ? "Cards or the wheel? Mme Roseanne lets me keep the corner so long as nobody bets the furniture. Silver on the felt, if you’re in."
+        : "Cards or the wheel? Silver on the felt, if you’re in. The house pays what it owes.";
       choices = [];
       break;
     case "cass":
@@ -315,22 +319,22 @@ export function tavernConversation(battle,map,actor,place,scope) {
       else if (item.attunement && item.attunedBy !== actor.id) choices.push(choice("attune:"+key,"Attune to "+item.name,"Uses one of three attunement slots"));
     }
   }
-  return {place,name:token.name,role:contacts[place].role,text,choices,receipt,casino:place==="sable"};
+  return {place,name:token.name,role:contacts[place].role,text,choices,receipt,supplies,casino:place==="sable"||place==="rook"};
 }
 
 const signed = step => step > 0 ? "+" + step : String(step);
 const levelsFrom = step => Math.abs(step) + (Math.abs(step) === 1 ? " level " : " levels ") + (step < 0 ? "below" : "above") + " your party";
 function delveBoard(battle,actor,scope) {
   const partyId = actorPartyId(actor), plan = delvePlan(battle,partyId);
-  const {members,roster,step,theme,ready,away} = delveCheck(battle,actor,scope);
+  const {members,staying,roster,step,theme,ready,away} = delveCheck(battle,actor,scope);
   // The names read mid-sentence: "the Underdark", "the Count's Keep".
   const where = id => THEMES[id].name.replace(/^The /,"the ");
   if (plan) {
-    if (plan.roster && !plan.openedAt && !sameDelveRoster(plan.roster,roster)) return {
+    const departing=delveCheck(battle,actor,{...scope,staying:plan.staying ?? []});
+    if (plan.roster && !plan.openedAt && !sameDelveRoster(plan.roster,departing.roster)) return {
       text: "The party changed before the floor opened. Start a fresh ready check for the current party.",
       choices: [choice("delve-reset","Reset ready check")],
     };
-    return {text:"Your party has an open delve in " + where(plan.theme ?? "keep").replace("'","’") + ".",choices:[choice("delve-rejoin","Resume delve")]};
   }
   const levels = roster.map(entry=>entry.level);
   const average = Math.round(levels.reduce((sum,level) => sum+level,0)/(levels.length || 1));
@@ -342,12 +346,15 @@ function delveBoard(battle,actor,scope) {
     underdark:"The Underdark: one floor of caverns, black but for the fungus. A torch shows you the way and shows them where you are. Chasms, webs, and spores that burst underfoot. ",
     forge:"Dragon’s Forge: one floor of dwarf-cut halls. Channels of lava, vents that spit fire, and a dragon asleep on a chest you can rob if you are quiet enough. ",
   }[theme];
-  let text = pitch
+  // A delve left open can be resumed, or replaced by readying for another.
+  const open = plan ? "Your party has an open delve in " + where(plan.theme ?? "keep").replace("'","’") + ". Or plan a new one, which replaces it. " : "";
+  let text = open + pitch
     + "Difficulty: " + difficulty.name + (step ? " (" + signed(step) + ")" : "") + ", built for a party of level "
     + Math.max(1,average+step) + " characters.";
   // Fifth level is where characters jump in power, so a floor built across it is a cliff.
   if (average < 5 && average + step >= 5) text += " Careful: fifth level is a big jump.";
   if (away.length) text += " Return to Driftwood before departing: " + away.map(name).join(", ") + ".";
+  if (staying.length) text += " Staying at the tavern: " + staying.map(name).join(", ") + ".";
   const needsClaim = scope?.shared && !battle.controllers?.[actor.id];
   if (needsClaim) text += " Claim a character to join the ready check.";
   if (ready.length && !away.length) {
@@ -356,19 +363,37 @@ function delveBoard(battle,actor,scope) {
     if (waiting.length) text += " Waiting for " + waiting.map(name).join(", ") + ".";
   }
   const readied = ready.includes(actor.id);
+  const held=battle.controllers?.[actor.id];
+  const joining=plan?.openedAt && plan.staying?.some(id=>id===actor.id || held && battle.controllers?.[id]===held);
+  const restCount=shortRestsLeft(battle,partyId);
+  const supplies={rests:`${restCount} / 2 short rests left`,members:members.map(member=>({name:member.name,
+    detail:[`${member.hp} / ${member.maxHp} HP`,
+      ...Object.entries(member.slots ?? {}).filter(([,pool])=>pool.maximum>0).map(([rank,pool])=>`Level ${rank} slots ${pool.current ?? 0}/${pool.maximum}`),
+      ...Object.entries(member.resources ?? {}).filter(([,pool])=>pool.maximum>0&&!pool.unlimited).map(([key,pool])=>`${pool.name ?? key} ${pool.current ?? 0}/${pool.maximum}`),
+    ].join(' · ')}))};
   const choices = [
-    ...(!away.length && !needsClaim ? [readied ? choice("delve-unready","Withdraw ready vote")
-      : choice("delve-ready",receipt && !ready.length ? "Ready for a new delve" : "Ready to delve","Each player readies the characters they control")] : []),
+    ...(plan && !needsClaim ? [choice("delve-rejoin",joining ? "Join active delve" : "Resume delve")] : []),
+    ...(!away.length && !needsClaim && members.some(member=>member.id===actor.id) ? [readied ? choice("delve-unready","Withdraw ready vote")
+      : choice("delve-ready",plan || receipt && !ready.length ? "Ready for a new delve" : "Ready to delve","Each player readies the characters they control")] : []),
+    ...delveStayingChoices(battle,actor,scope).map(member=>choice(
+      (member.staying ? 'delve-include:' : 'delve-stay:')+member.id,
+      member.staying ? `Include ${member.name} again` : `Leave ${member.name} at the tavern`,
+      member.staying ? 'Everyone confirms the updated roster' : "Disconnected · can join this delve later")),
     ...Object.keys(THEMES).filter(id => id !== theme).map(id =>
       choice("delve-theme:"+id,"Delve "+where(id).replace("'","’")+" instead")),
     ...DIFFICULTIES.filter(entry => entry.step !== step).map(entry =>
       choice("delve-step:"+entry.step,"Make it "+entry.name,entry.step ? levelsFrom(entry.step) : "Matched to your party")),
   ];
-  return {text,choices,receipt};
+  return {text,choices,receipt,supplies};
 }
 
 function runDelveChoice(battle,actor,id,random,scope) {
   if (id === "delve-rejoin") return "You head back down.";
+  if (id.startsWith('delve-stay:') || id.startsWith('delve-include:')) {
+    const stay=id.startsWith('delve-stay:');
+    setDelveStaying(battle,actor,id.slice(id.indexOf(':')+1),stay,scope);
+    return "Roster updated. Everyone must ready again.";
+  }
   if (id === "delve-reset") {
     delete battle.story.hubExpeditions[hubExpeditionKey("Delve",actorPartyId(actor))];
     return "The ready check has been reset.";

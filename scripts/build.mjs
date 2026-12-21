@@ -156,9 +156,13 @@ const bundledWorker = sessionCode
     "import {validRuleSet} from './spell-rule-schema.mjs';",
     spellRuleSchemaCode.replace(/export /g, "")
   );
-await writeFile(new URL("index.js",server),bundledWorker);
+const workerWithRoomModules = root => bundledWorker.replace(
+  /from '\.\.\/dist\/(delve-arrivals|delve-result|room-state)\.mjs';/g,
+  (_,name)=>`from '${root}${name}.mjs';`,
+);
+await writeFile(new URL("index.js",server),workerWithRoomModules("../client/"));
 await cp(new URL("session-commands.mjs",client),new URL("session-commands.mjs",server));
-await writeFile(new URL("_worker.js",client),bundledWorker);
+await writeFile(new URL("_worker.js",client),workerWithRoomModules("./"));
 await writeFile(new URL("wrangler.json",server),JSON.stringify({
   name:"wayfarer-vtt",main:"index.js",compatibility_date:"2026-05-25",
   assets:{directory:"../client",binding:"ASSETS",html_handling:"none"},

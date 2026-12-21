@@ -3,6 +3,7 @@ import {readFile} from "node:fs/promises";
 import {buildActionBar,filterActionBar,hotbarDetailModel,renderActionBar,renderActionResources,toggleHotbarFilter} from "../dist/action-bar.mjs";
 import {makeActor,newBattle} from "../dist/combat.mjs";
 import {loadRules} from "../dist/rules-library.mjs";
+import {scrollSpells} from "../dist/magic-inventory.mjs";
 
 const monk=makeActor({side:"party",name:"Monk",hp:50,swings:2,resources:{ki:{name:"Ki",current:9,maximum:9}},
   classRules:{edition:"2014",unarmoredMonk:true,traits:["Flurry of Blows","Martial Arts","Patient Defense","Stunning Strike"]}});
@@ -83,6 +84,28 @@ assert.equal(toggleHotbarFilter("slot:1,slot:3","slot:1"),"slot:3");
 assert.equal(toggleHotbarFilter("slot:1,slot:3","slot:3"),"slot:1");
 assert.ok(filterActionBar(entries,"spell","","missile").every(entry=>/missile/i.test(entry.name)));
 assert.ok(renderActionBar(entries,caster,{tab:"spell",query:""}).includes('id="hotbar-search"'));
+
+{
+  const reader=makeActor({name:'Reader',side:'party',hp:20,items:[
+    {name:'Spell Scroll of Magic Missile',quantity:2},
+    {name:'Spell Scroll of Identify',scroll:{name:'Identify',rank:1,reference:'phb|identify'}},
+    {name:'Spell Scroll of Bless',quantity:0},
+    {name:'Spell Scroll of Cure Wounds',unidentified:true},
+    {name:'Unidentified ring',unidentified:true},
+  ]});
+  const readingState={...newBattle(),actors:[reader]};
+  const readerEntries=()=>buildActionBar(reader,readingState,scrollSpells(reader,{includeIdentify:true})
+    .map(data=>({mode:'spell',name:data.name,data,usable:!data.castUsage.identify})));
+  const withScrolls=readerEntries();
+  const scrollTiles=filterActionBar(withScrolls,'scroll');
+  assert.deepEqual(scrollTiles.map(tile=>[tile.name,tile.quantity,tile.reason]),[['Magic Missile',2,''],['Identify',1,'']]);
+  assert.ok(!filterActionBar(withScrolls,'all').some(entry=>entry.tab==='scroll'));
+  assert.match(renderActionBar(withScrolls,reader,{tab:'scroll'}),/Spell Scrolls/);
+  assert.match(renderActionBar(withScrolls,reader,{tab:'scroll'}),/×2/);
+  reader.items[0].quantity=reader.items[1].quantity=0;
+  assert.doesNotMatch(renderActionBar(readerEntries(),reader,{tab:'scroll'}),/Spell Scrolls/);
+}
+
 caster.resources.pactMagic.current=0;
 entries=buildActionBar(caster,battle,spells);
 assert.match(find("spell:fireball").reason,/No spell slot/);

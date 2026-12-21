@@ -7,6 +7,7 @@ import {cleanPixelArt} from "./pixel-art-schema.mjs";
 import {darkvisionFromSenses} from './adventure-lighting.mjs';
 import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
+import {frostCharges} from './staff-of-frost.mjs';
 import {applyVernalbloom} from './vernalbloom.mjs';
 import {xpForCR,itemFromReference} from "./encounter-rewards.mjs";
 import {catalogWeapon,monkWeapon,weaponProperties} from './weapon-properties.mjs';
@@ -281,7 +282,7 @@ export function partyActor(record) {
       if (!resources[key]) resources[key] = structuredClone(feature.resource);
     }
   }
-  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy,reference,timing,stormPower,artificerSpell,importedWorkbook,castSeconds}) => {
+  const spells = character.spells.map(({name,level,prepared,source,castUsage,castingAbility,grantedBy,reference,timing,stormPower,artificerSpell,importedWorkbook,castSeconds,itemChargeCost}) => {
     const bare = name.split(" (")[0];
     const sourceCode = source == null ? "" : String(source);
     const homebrewSource = /^HB$/i.test(sourceCode) || /^hb\|/i.test(sourceCode);
@@ -305,7 +306,7 @@ export function partyActor(record) {
     return {name:spell?.name ?? bare, key:ruleKey(spell?.name ?? bare),
       edition:spell?.edition ?? "2014", level:spell?.level ?? level, note, customUse:customUse || Boolean(castUsage?.ritual), prepared,
       reference:reference ?? ruleReference, timing:timing ?? time?.unit,castUsage:castUsage ? {...castUsage,resource} : undefined,
-      ...(importedWorkbook ? {importedWorkbook,castSeconds:duration || undefined} : {}),
+      ...(importedWorkbook ? {importedWorkbook,castSeconds:duration || undefined,itemChargeCost} : {}),
       castingAbility,grantedBy,stormPower,artificerSpell,components:spell?.components,school:spell?.school};
   });
   const scores = Object.fromEntries(character.abilities.map(({abbr, score, modifier:mod}) => [abbr.toLowerCase(),mod ?? modifier(score)]));
@@ -353,8 +354,10 @@ export function partyActor(record) {
     skillBonuses:Object.fromEntries(character.skills.map((skill) => [ruleKey(skill.name),skill.bonus ?? skill.base])),
     proficientSkills:character.rulesDetails.skillTraining.map(ruleKey),
     creatureType:character.rulesDetails.creatureType ?? "humanoid",sleepImmune:!customSpecies && /\b(?:elf|half-elf|eladrin|shadar-kai|drow)\b/i.test(character.species ?? ""),
-    spells:[...new Map(spells.map(spell => [spell.stormPower ? spell.key+":"+spell.stormPower :
-      spell.castUsage?.itemId ? spell.key+":"+spell.castUsage.itemId : spell.key,spell])).values()],
+    spells:[...new Map(spells.map(spell => {
+      const origin=spell.stormPower ?? spell.castUsage?.itemId ?? (spell.castUsage?.itemOnly===frostCharges ? frostCharges : null);
+      return [origin ? spell.key+":"+origin : spell.key,spell];
+    })).values()],
     slots:{...Object.fromEntries(spells.filter(spell => spell.level && !spell.stormPower && !spell.castUsage?.itemOnly).map((spell) =>
       [spell.level,{current:null,maximum:null}])), ...structuredClone(character.spellSlots ?? {})},
     spellAbility, spellDC:character.spellDC, spellAttack:character.spellAttack, level:character.level,

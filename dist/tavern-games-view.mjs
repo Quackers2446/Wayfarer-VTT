@@ -1,5 +1,6 @@
 import { escape } from "./format.mjs";
-import { blackjackActive, blackjackCanSplit, blackjackHands, blackjackPair, blackjackValue, rouletteColor, ROULETTE_OUTSIDE, ROULETTE_WHEEL, TAVERN_STAKES } from "./tavern-games.mjs";
+import { CARD_SHEET_URL, cardBackCell, cardCell, cardName, cardStyle } from "./card-faces.mjs";
+import { blackjackActive, blackjackCanSplit, blackjackHands, blackjackPair, blackjackValue, rouletteColor, ROULETTE_OUTSIDE, ROULETTE_WHEEL, stakeLabel, TAVERN_STAKES } from "./tavern-games.mjs";
 
 export const ROULETTE_DURATION = 4300;
 const step = 360 / ROULETTE_WHEEL.length;
@@ -15,26 +16,37 @@ function tableButton(action,label,disabled = false) {
   return `<button type="button" class="game-button" data-play="tavern-game" data-id="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
 }
 
-function chips(stake,disabled) {
-  return `<div class="casino-chips" role="group" aria-label="Wager in silver pieces">${TAVERN_STAKES.map(value =>
-    `<button type="button" data-play="tavern-stake" data-id="${value}" aria-pressed="${stake===value}" ${disabled ? "disabled" : ""}>${value} sp</button>`).join("")}</div>`;
+const chipColour = {1:"white",2:"red",5:"green",10:"black",50:"blue",100:"purple",250:"orange",500:"gold"};
+/** The wager chips, silver to platinum. A chip the purse can't cover is greyed out. */
+function chips(stake,disabled,balance = Infinity) {
+  return `<div class="casino-chips" role="group" aria-label="Wager">${TAVERN_STAKES.map(value => {
+    const [amount,unit] = stakeLabel(value).split(" ");
+    return `<button type="button" class="casino-chip casino-chip-${chipColour[value]}" data-play="tavern-stake" data-id="${value}" aria-pressed="${stake===value}" aria-label="${amount} ${unit}" ${disabled || balance < value*10 ? "disabled" : ""}><span>${amount}<small>${unit}</small></span></button>`;
+  }).join("")}</div>`;
 }
 
 function playingCard(card,hidden,animation = "",delay = 0) {
-  const style = animation ? ` style="--card-delay:${delay}ms"` : "";
-  if (hidden) return `<li class="casino-card casino-card-back${animation ? " " + animation : ""}"${style} aria-label="Face-down card">◆</li>`;
-  const suit = card.at(-1), rank = card.slice(0,-1);
-  const name = {A:"Ace",J:"Jack",Q:"Queen",K:"King"}[rank] ?? rank;
-  const suitName = {"♥":"hearts","♦":"diamonds","♣":"clubs","♠":"spades"}[suit];
-  return `<li class="casino-card ${/[♥♦]/u.test(suit) ? "casino-card-red" : ""}${animation ? " " + animation : ""}"${style} aria-label="${name} of ${suitName}">
-    <span aria-hidden="true">${rank}</span><strong aria-hidden="true">${suit}</strong></li>`;
+  const style = cardStyle(hidden ? cardBackCell("red") : cardCell(card)) + (animation ? `;--card-delay:${delay}ms` : "");
+  const label = hidden ? "Face-down card" : cardName(card);
+  return `<li class="casino-card${hidden ? " casino-card-back" : ""}${animation ? " " + animation : ""}" style="${style}" role="img" aria-label="${label}"></li>`;
 }
 
+const clockwiseNumbers = Array.from({length:36},(_,i)=>i+1);
 const handOutcomeLabel = {blackjack:"Blackjack",win:"Win",push:"Push",loss:"Loss",bust:"Bust"};
 function handStatus(entry,active) {
   if (entry.outcome) return handOutcomeLabel[entry.outcome] ?? entry.outcome;
   if (entry.done) return "Standing";
   return active ? "Playing" : "";
+}
+
+/** A hand's total, and "soft" when an ace is still counting as eleven. */
+function handTotal(cards) {
+  const value = blackjackValue(cards);
+  const hard = cards.reduce((sum,card) => {
+    const rank = card.slice(0,-1);
+    return sum + (rank === "A" ? 1 : ["J","Q","K"].includes(rank) ? 10 : Number(rank));
+  },0);
+  return value !== hard && value < 21 ? "Soft " + value : String(value);
 }
 
 function blackjack(hand,stake,balance,busy,animations) {
@@ -49,9 +61,9 @@ function blackjack(hand,stake,balance,busy,animations) {
     return playingCard(card,hidden,animation,revealed ? 0 : (dealt.get(card) ?? 0));
   };
   const rows = hand ? [
-    {label:"Dealer",cards:hand.dealer ?? [],total:active ? "One card hidden" : blackjackValue(hand.dealer),dealer:true},
+    {label:"Dealer",cards:hand.dealer ?? [],total:active ? "One card hidden" : handTotal(hand.dealer),dealer:true},
     ...hands.map((entry,index)=>({
-      label:hands.length>1 ? `Hand ${index+1}` : "Your hand",cards:entry.cards,total:blackjackValue(entry.cards),
+      label:hands.length>1 ? `Hand ${index+1}` : "Your hand",cards:entry.cards,total:handTotal(entry.cards),
       entry,index,active:active && index === activeIndex,
     })),
   ] : [];
@@ -62,23 +74,31 @@ function blackjack(hand,stake,balance,busy,animations) {
   const current = hands[activeIndex];
   const canDouble = active && current?.cards.length === 2 && !current.doubled && !current.splitAces && balance >= current.stake;
   const pair = blackjackPair(hand);
+  const verdict = hand?.outcome ? (hand.payout > totalStake ? "won" : hand.payout === totalStake ? "push" : "lost") : "";
   return `<div class="casino-blackjack">
-    <p class="casino-rule">Dealer stands on 17, including soft 17. Blackjack pays 3:2. Split pairs up to four hands; split aces take one card each.</p>
-    <div class="casino-felt">${rows.map(({label,cards,total,dealer,entry,active:isActive}) => `<div class="casino-hand${isActive ? " casino-hand-active" : ""}">
-      <p><strong>${label}</strong><span>${total}${entry ? " · " + handStatus(entry,isActive) : ""}${hands.length > 1 && entry?.stake ? " · " + money(entry.stake) : ""}</span></p>
+    <div class="casino-felt${hand ? "" : " casino-felt-empty"}">
+      <p class="casino-felt-rule" aria-hidden="true">Blackjack pays 3 to 2</p>
+      ${rows.map(({label,cards,total,dealer,entry,active:isActive}) => `<div class="casino-hand${dealer ? " casino-hand-dealer" : ""}${isActive ? " casino-hand-active" : ""}">
+      <p><strong>${label}</strong><span class="casino-total">${total}</span>${entry ? `<em>${handStatus(entry,isActive)}</em>` : ""}${hands.length > 1 && entry?.stake ? `<small>${money(entry.stake)}</small>` : ""}</p>
       <ul aria-label="${label} cards">${cards.map((card,index)=>cardView(card,dealer ? "dealer" : "player",index,dealer && index === 1 && active)).join("")}</ul>
-    </div>`).join("") || '<p>Select a stake to deal the first hand.</p>'}</div>
-    <p class="casino-outcome" role="status">${text ? escape(text) + (hand.payout ? " Returned "+money(hand.payout)+"." : "") : active ? (hands.length > 1 ? `Hand ${activeIndex+1} of ${hands.length} · ` : "") + "Stake "+money(totalStake) : ""}</p>
+    </div>`).join("") || '<p class="casino-felt-empty-note">Pick a wager and deal the first hand.</p>'}
+    </div>
+    <p class="casino-outcome${verdict ? " casino-outcome-" + verdict : ""}" role="status">${text ? escape(text) + (hand.payout ? " Returned "+money(hand.payout)+"." : "") : active ? (hands.length > 1 ? `Hand ${activeIndex+1} of ${hands.length} · ` : "") + "Stake "+money(totalStake) : ""}</p>
+    <p class="casino-rule">Dealer stands on all 17s. Split pairs up to four hands; split aces take one card each.</p>
     ${active ? `<div class="casino-controls">
       ${tableButton("hit","Hit",busy)}${tableButton("stand","Stand",busy)}
       ${pair ? tableButton("split","Split",busy || !blackjackCanSplit(hand,balance)) : ""}
       ${current?.cards.length === 2 ? tableButton("double","Double down",busy || !canDouble) : ""}
-    </div>` : `${chips(stake,busy)}${tableButton("deal","Deal",busy || balance < stake*10)}`}
+    </div>` : `<div class="casino-controls casino-controls-deal">${chips(stake,busy,balance)}${tableButton("deal","Deal · "+stakeLabel(stake),busy || balance < stake*10)}</div>`}
   </div>`;
 }
 
-const clockwiseNumbers = Array.from({length:36},(_,i)=>i+1);
-const outsideHelp = "Straight up pays 35:1, dozens 2:1, and outside pairs 1:1.";
+const outsideRows = {
+  first:{column:"2 / span 4",row:4}, second:{column:"6 / span 4",row:4}, third:{column:"10 / span 4",row:4},
+  low:{column:"2 / span 2",row:5}, even:{column:"4 / span 2",row:5}, red:{column:"6 / span 2",row:5},
+  black:{column:"8 / span 2",row:5}, odd:{column:"10 / span 2",row:5}, high:{column:"12 / span 2",row:5},
+};
+const outsideHelp = "Straight up pays 35 to 1, dozens 2 to 1, everything else 1 to 1. The zero beats every outside bet.";
 function roulette(result,stake,bet,balance,elapsed,pending,busy) {
   const spinning = elapsed != null && elapsed < ROULETTE_DURATION;
   const locked = busy || spinning || pending;
@@ -86,31 +106,35 @@ function roulette(result,stake,bet,balance,elapsed,pending,busy) {
   const stop = pocket == null ? 0 : 1440 - step*ROULETTE_WHEEL.indexOf(pocket);
   const rotation = spinning ? stop : stop % 360;
   const style = `--wheel-fill:${wheelGradient};--wheel-stop:${rotation}deg;--wheel-delay:-${Math.floor(elapsed ?? 0)}ms;--wheel-duration:${ROULETTE_DURATION}ms`;
-  const betButton = (id,label,color) => `<button type="button" class="${color ? "casino-bet-"+color : ""}"
-    data-play="tavern-bet" data-id="${id}" aria-pressed="${bet===id}" ${locked ? "disabled" : ""}>${label}</button>`;
+  const betButton = (id,label,colour,place = "") => `<button type="button" class="${colour ? "casino-bet-"+colour : "casino-bet-outside"}"
+    ${place ? `style="${place}"` : ""} data-play="tavern-bet" data-id="${id}" aria-pressed="${bet===id}" ${locked ? "disabled" : ""}>${label}</button>`;
+  const numberPlace = number => `grid-column:${Math.ceil(number/3)+1};grid-row:${3-((number-1)%3)}`;
+  const settled = !spinning && !pending && pocket != null;
+  const landed = settled ? `<span class="roulette-landed roulette-landed-${rouletteColor(pocket)}">${pocket}</span>` : "";
   return `<div class="casino-roulette">
     <div class="roulette-visual">
       <div class="roulette-wheel${spinning ? " is-spinning" : ""}" style="${style}" aria-hidden="true">
         <div class="roulette-rotor">${ROULETTE_WHEEL.map((number,index) =>
           `<span class="roulette-label" style="--pocket-angle:${index*step}deg">${number}</span>`).join("")}
-          <div class="roulette-hub"></div>
+          <div class="roulette-hub"><i></i></div>
         </div>
         ${pocket == null ? "" : '<div class="roulette-ball-orbit"><i class="roulette-ball"></i></div>'}
         <span class="roulette-pointer"></span>
       </div>
-      <p class="casino-outcome" role="status">${spinning || pending ? "Wheel spinning…" : pocket == null ? "The wheel is ready." :
-        `${pocket} ${rouletteColor(pocket)} · ${result.payout ? "Returned "+money(result.payout) : "No payout"}`}</p>
     </div>
-    <div class="roulette-betting">
+    <div class="roulette-readout">
+      ${landed}
+      <p class="casino-outcome${settled ? (result.payout > result.stake ? " casino-outcome-won" : result.payout === result.stake ? " casino-outcome-push" : " casino-outcome-lost") : ""}" role="status">${spinning || pending ? "Wheel spinning…" : pocket == null ? "Place a bet and spin the wheel." :
+        `${pocket} ${rouletteColor(pocket)} · ${result.payout ? "Returned "+money(result.payout) : "No payout"}`}</p>
       <p class="casino-rule">${outsideHelp}</p>
-      <div class="roulette-numbers" role="group" aria-label="Bet on a number">
-        ${betButton(0,"0","green")}${clockwiseNumbers.map(number=>betButton(number,number,rouletteColor(number))).join("")}
+    </div>
+    <div class="roulette-betting" role="group" aria-label="Roulette layout">
+      <div class="roulette-layout">
+        ${betButton(0,"0","green","grid-column:1;grid-row:1 / span 3")}
+        ${clockwiseNumbers.map(number=>betButton(number,number,rouletteColor(number),numberPlace(number))).join("")}
+        ${Object.entries(ROULETTE_OUTSIDE).map(([id,label])=>betButton(id,label,id==="red"||id==="black"?id:"",`grid-column:${outsideRows[id].column};grid-row:${outsideRows[id].row}`)).join("")}
       </div>
-      <div class="roulette-outside" role="group" aria-label="Outside bets">
-        ${Object.entries(ROULETTE_OUTSIDE).map(([id,label])=>betButton(id,label,id==="red"||id==="black"?id:"")).join("")}
-      </div>
-      ${chips(stake,locked)}
-      ${tableButton("spin","Spin wheel",locked||balance<stake*10)}
+      <div class="casino-controls casino-controls-deal">${chips(stake,locked,balance)}${tableButton("spin","Spin · "+stakeLabel(stake),locked||balance<stake*10)}</div>
     </div>
   </div>`;
 }
@@ -120,13 +144,13 @@ export function tavernGamesPanel(model,busy) {
   busy ||= model.pendingAction;
   const activeHand = Boolean(state.blackjack && !state.blackjack.outcome);
   const spinning = pending || (elapsed != null && elapsed < ROULETTE_DURATION);
-  const tabButton = (id,label,locked) => `<button class="game-button" type="button" data-play="tavern-game-tab"
-    data-id="${id}" aria-pressed="${tab===id}" ${locked || busy ? "disabled" : ""}>${label}</button>`;
+  const tabButton = (id,label,glyph,locked) => `<button class="game-button casino-tab" type="button" data-play="tavern-game-tab"
+    data-id="${id}" aria-pressed="${tab===id}" ${locked || busy ? "disabled" : ""}><span aria-hidden="true">${glyph}</span> ${label}</button>`;
   const visibleBalance = pending?.balance ?? (spinning ? balance - (state.roulette?.payout ?? 0) : balance);
-  return `<div class="tavern-casino">
+  return `<div class="tavern-casino" style="--card-sheet:url('${CARD_SHEET_URL}')">
     <div class="casino-menu">
-      <div role="group" aria-label="Choose a game">${tabButton("blackjack","Blackjack",spinning)}${tabButton("roulette","Roulette",activeHand||spinning)}</div>
-      <span aria-label="Character coin">${money(Math.max(0,visibleBalance))}</span>
+      <div role="group" aria-label="Choose a game">${tabButton("blackjack","Blackjack","♠",spinning)}${tabButton("roulette","Roulette","◉",activeHand||spinning)}</div>
+      <span class="casino-purse" aria-label="Character coin">${money(Math.max(0,visibleBalance))}</span>
     </div>
     ${tab==="roulette" ? roulette(state.roulette,stake,bet,balance,elapsed,pending,busy) : blackjack(state.blackjack,stake,balance,busy,animations)}
   </div>`;

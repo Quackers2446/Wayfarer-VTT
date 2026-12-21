@@ -20,8 +20,10 @@ export function workbookSpell(spell,edition) {
   const rule=found && (edition==='2024' ? spellByKey('xphb|'+ruleKey(found.name)) ?? found : found);
   const {workbook,linkedSpell,recordedCharges,...rest}=spell;
   const uses=recordedCharges>0 ? {maximum:recordedCharges,rest:'manual',resource:'workbook:'+ruleKey(rule?.name ?? label)} : null;
+  const itemChargeCost=Number(/^[^(]+\((\d+) charges?\)/i.exec(label)?.[1])||undefined;
   return {...rest,name:rule?.name ?? label,level:rule?.level ?? spell.level,importedWorkbook:true,
-    ...(rule ? {source:rule.source} : playtestSpells[ruleKey(label)]),...(uses ? {castUsage:uses} : {})};
+    ...(rule ? {source:rule.source} : playtestSpells[ruleKey(label)]),...(uses ? {castUsage:uses} : {}),
+    ...(itemChargeCost ? {itemChargeCost} : {})};
 }
 
 export function storedSpellRows(spells) {

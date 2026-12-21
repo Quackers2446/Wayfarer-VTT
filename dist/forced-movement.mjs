@@ -1,9 +1,9 @@
 // Forced movement (push / pull).  Moves the creature square by square along a straight line, stopping at walls,
 // creatures and edges, and fires zone triggers for every square entered.
 import {recordAction} from './action-events.mjs';
-import {actorIsUp, applyDamage, canStand, log, rollDice} from './combat.mjs';
+import {actorIsUp, applyDamage, canStand, fallingDamage, log, rollDice} from './combat.mjs';
 import {crossesMapWall, mapFloor} from './map-walls.mjs';
-import {canFly} from './elevation.mjs';
+import {canFly, groundUnder, syncAbsoluteAltitude, WALK_STEP_FT} from './elevation.mjs';
 import {actorCells, tokenSize, creatureSize} from './actor-space.mjs';
 import {customZoneTriggers, refreshFollowZones} from './custom-spells.mjs';
 import {sizeAtMost} from './conditions.mjs';
@@ -62,7 +62,19 @@ export function forcedMove(battle, target, origin, feet, map, {mode = 'away', ma
       }
       break;
     }
+    // Nobody is thrown up a wall, and a step down of 10 ft or more is a fall.
+    const before = canFly(target) ? 0 : groundUnder(battle, target), after = canFly(target) ? 0 : groundUnder(battle, {...target, ...want});
+    if (after - before > WALK_STEP_FT) break;
     target.x = want.x; target.y = want.y;
+    syncAbsoluteAltitude(battle, target);
+    if (before - after >= 10) {
+      log(battle, target.name + ' tumbles off the ledge.');
+      moved += 5;
+      fallingDamage(battle, target, before - after, {inMotion: true}, random);
+      target.prone = true;
+      recordAction(battle, target, {kind: 'forced-move', action: 'Pushed off a ledge', from: start, pushTo: want, sceneKey: map.key});
+      return moved;
+    }
     const carried = target.carrying && battle.actors.find(other => other.id === target.carrying);
     if (carried) {carried.x = target.x; carried.y = target.y;}
     const dragged = target.dragging && battle.actors.find(other => other.id === target.dragging);

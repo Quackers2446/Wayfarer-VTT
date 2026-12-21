@@ -1,6 +1,6 @@
 // Grapple, shove, ready, knock-outs, mounts, water and the guardian fighting styles.
 import assert from 'node:assert/strict';
-import {newBattle, makeActor, startInitiative, rollStrike, moveToken, speedOf, turnView, endTurn, escapeCondition, applyDamage} from '../dist/combat.mjs';
+import {newBattle, makeActor, startInitiative, rollStrike, moveToken, speedOf, turnView, endTurn, escapeCondition, applyDamage, recordDamage} from '../dist/combat.mjs';
 import {useManeuver, grappling, maneuverActions, submerged} from '../dist/maneuvers.mjs';
 import {buildActionBar} from '../dist/action-bar.mjs';
 import {map, natural, sequence} from './spell-test-kit.mjs';
@@ -63,6 +63,16 @@ const fight = actors => {
   assert.equal(foe.knockedOut, true);
 }
 
+// The extra damage riding on a knock-out blow does not kill either: a smite finishes a creature the sword left standing.
+{
+  const hero = pc({nonlethal: true}), foe = orc({hp: 6}), battle = fight([hero, foe]);
+  rollStrike(battle, hero, foe, {...sword, damage: '1d4'}, {map}, () => natural(12));
+  assert.ok(foe.hp > 0 || foe.knockedOut);
+  recordDamage(battle, foe, 20, 'radiant', 'smite', false, () => .5, hero, {sameHit: true, magical: true});
+  assert.equal(foe.dead, false, 'a rider does not kill');
+  assert.equal(foe.knockedOut, true);
+}
+
 // Mounts: move at the mount's speed, travel together, and fall when it does.
 {
   const hero = pc(), horse = makeActor({id: 'horse', name: 'Horse', side: 'party', x: 6, y: 5, hp: 20, maxHp: 20, speed: 60, size: 'L', initiative: 2});
@@ -111,8 +121,15 @@ const fight = actors => {
   const hero = pc(), foe = orc(), battle = fight([hero, foe]);
   const bar = buildActionBar(hero, battle, [{mode: 'weapon', name: 'Longsword', data: sword, usable: true}], {map});
   const ids = bar.map(entry => entry.actionId);
-  for (const id of ['maneuver:grapple', 'maneuver:shove-prone', 'maneuver:help', 'maneuver:ready:Longsword', 'arm-nonlethal']) assert.ok(ids.includes(id), id);
+  for (const id of ['maneuver:grapple', 'maneuver:shove', 'maneuver:help', 'maneuver:ready:Longsword', 'arm-nonlethal']) assert.ok(ids.includes(id), id);
   assert.equal(bar.find(entry => entry.actionId === 'maneuver:grapple').reason, '');
+  assert.deepEqual(bar.find(entry => entry.actionId === 'maneuver:shove').options.map(option => option.id), ['shove-prone', 'shove-push'], 'one Shove, two ways');
+  const bow = {...sword, name: 'Shortbow', normalRange: 80};
+  const many = buildActionBar(hero, battle, [{mode: 'weapon', name: 'Longsword', data: sword, usable: true}, {mode: 'weapon', name: 'Shortbow', data: bow, usable: true}], {map});
+  const readies = many.filter(entry => /^maneuver:ready/.test(entry.actionId));
+  assert.equal(readies.length, 1, 'one Ready, however many weapons');
+  assert.deepEqual(readies[0].options.map(option => option.id), ['ready:Longsword', 'ready:Shortbow']);
+  assert.equal(readies[0].instant, false);
 }
 
 console.log('Maneuvers: grapple, shove, ready, knock-out, mounts, underwater and guardian styles verified.');

@@ -2,6 +2,8 @@
 // difficulty always give the same floor. This only decides what is where; it draws nothing.
 import {readRoom,variants,MARKS} from './dungeon-rooms.mjs';
 import {chestGrade,seeded} from './delve-loot.mjs';
+import {raise,platformBands} from './dungeon-platforms.mjs';
+import {planSurge,SURGES} from './dungeon-surges.mjs';
 
 export const DIFFICULTIES=[{step:-2,name:'Gentle'},{step:-1,name:'Easy'},{step:0,name:'Matched'},{step:1,name:'Hard'},{step:2,name:'Brutal'}];
 // 2014 DMG: easy, medium, hard and deadly XP for one character of each level.
@@ -12,7 +14,7 @@ const THRESHOLDS=[[25,50,75,100],[50,100,150,200],[75,150,225,400],[125,250,375,
 const CR_XP={0.125:25,0.25:50,0.5:100,1:200,2:450,3:700,4:1100,5:1800,6:2300,7:2900,8:3900,9:5000,10:5900};
 const MULTIPLIERS=[.5,1,1.5,2,2.5,3,4,5];
 /** Raise this whenever the same seed would build a different floor. A saved run keeps its floor, not just its seed. */
-export const GENERATOR_VERSION=5;
+export const GENERATOR_VERSION=8;
 // Rock between neighbouring rooms' slots: a two-wide passage with a square of wall on each side.
 const GAP=4,SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 const SIDE={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};
@@ -294,6 +296,18 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
     }
   }
 
+  // Raised ground: the lord's dais, and now and then a gallery over a fight, so there is high ground to hold.
+  const platforms=[],height=new Map();
+  for(const node of nodes){
+    if(!['fight','elite','boss'].includes(node.type)||node.type!=='boss'&&rng.next()>=.55)continue;
+    const platform=raise(node,{grid,area,doors,rng,theme,entry:doorOn(node,node.entry),boss:node.type==='boss'});
+    if(!platform)continue;
+    platforms.push(platform);
+    for(const {x,z,ft} of platform.cells)height.set(x+','+z,ft);
+    rooms[node.index].text+=' There is '+platform.name+' here: climb it, and you hold the high ground.';
+  }
+  const highest=spot=>(height.get(spot.x+','+spot.z)??0)/5;
+
   const foes=[],fights=[],count=new Map(),scenes={},captives=[];
   for(const node of nodes){
     const spots=standing(node,grid,doors.flatMap(door=>door.cells));
@@ -303,7 +317,8 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
       const back=[];
       for(let z=node.top+1;z<node.top+node.d-1;z++)for(let x=node.left+1;x<node.left+node.w-1;x++)
         if(grid[z][x]==='.'&&!spots.slice(0,8).some(spot=>spot.x===x&&spot.z===z))back.push({x,z});
-      const prize=back.sort((a,b)=>far(b)-far(a))[0];
+      // On the lord's dais if there is one, else at the very back.
+      const prize=back.sort((a,b)=>highest(b)*40+far(b)-highest(a)*40-far(a))[0];
       grid[prize.z][prize.x]='C';chests.push({room:node.index,x:prize.x,z:prize.z,boss:true});
     }
     if(!['fight','elite','boss'].includes(node.type))continue;
@@ -320,8 +335,10 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
     // The front line stands by what it was doing; those who shoot keep well back, behind something if they can.
     const near=scene&&[...open].sort((a,b)=>away(a,scene.pieces)-away(b,scene.pieces));
     const behind=spot=>SIDES.some(([dx,dz])=>'cp'.includes(grid[spot.z+dz]?.[spot.x+dx]??' '))?2:0;
-    const rear=[...open].sort((a,b)=>from(b)+behind(b)-from(a)-behind(a));
-    const places=deploy(fight.group,open,monster=>monster.ranged?rear:near??open);
+    const rear=[...open].sort((a,b)=>from(b)+behind(b)+highest(b)*4-from(a)-behind(a)-highest(a)*4);
+    // The lord holds the top of their own dais.
+    const throne=node.type==='boss'?[...open].sort((a,b)=>highest(b)-highest(a)):null;
+    const places=deploy(fight.group,open,monster=>monster.ranged?rear:monster.boss&&throne&&highest(throne[0])?throne:near??open);
     // In a band of three or more, now and then one has nodded off.
     const dozer=scene&&fight.group.length>=3&&rng.next()<.35?fight.group.length-1:-1;
     fight.group.forEach((monster,i)=>{
@@ -355,6 +372,9 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
   start.sort((a,b)=>(Math.abs(b[0]-way.x)+Math.abs(b[1]-way.z))-(Math.abs(a[0]-way.x)+Math.abs(a[1]-way.z)));
 
   const extra=furnishings(nodes,grid,props,{doors,chests,foes,start:start.slice(0,Math.max(4,levels.length)),depth,theme,seed});
+  // Now and then a plain chest in a treasure room is no chest at all. The lord's, the locked and the hoards never are.
+  const lies=seeded(seed*6151+17);
+  for(const chest of chests)if(!chest.boss&&!chest.lock&&chest.grade!=='gilded'&&rooms[chest.room].type==='chest'&&lies()<.35)chest.mimic=true;
   for(const {x,z,room,style} of captives)extra.fixtures.push({id:'fx-'+extra.fixtures.length,kind:'captive',style,x,z,room});
   const lair=nodes.find(node=>node.type==='boss'),landmark=theme.landmark&&beacon(lair,grid);
   const strongroom=rooms.find(room=>room.id==='keep-strongroom');
@@ -367,9 +387,28 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
     text:'The plate is wedged in place.',
     effects:[{kind:'damage',save:'dex',onSave:'none',damage:[{formula:depth>=5?'2d6':'1d6',type:'piercing'}]}],
   }]:[];
+  // Gloom: some rooms with braziers stand black until someone lights them.
+  const gloom=[];
+  for(const node of nodes){
+    if(!['fight','elite','boss'].includes(node.type))continue;
+    const braziers=props.filter(prop=>prop.room===node.index&&prop.kind==='brazier');
+    if(braziers.length<2||rng.next()>=.7)continue;
+    for(const brazier of braziers)brazier.cold=true;
+    gloom.push(node.index);
+    rooms[node.index].text+=' It is black in here, but '+(braziers.length>2?braziers.length+' cold braziers':'two cold braziers')+' stand ready to be lit.';
+  }
+  // Some floors will not hold still: a third of the room lights up each round and erupts the round after.
+  const surges=[];
+  for(const node of nodes){
+    if(!['fight','elite','boss'].includes(node.type)||node.type!=='boss'&&rng.next()>=.5)continue;
+    const surge=planSurge(node,{grid,area,doors,props,height,rng,theme});
+    if(!surge)continue;
+    surges.push(surge);
+    rooms[node.index].text+=' '+SURGES[theme.id].warn;
+  }
   return {version:GENERATOR_VERSION,id:theme.id+'-'+seed+'-'+step+'-v'+GENERATOR_VERSION,seed,step,theme:theme.id,title:theme.name,cols,rows,grid:grid.map(line=>line.join('')),area,rooms,halls,doors,props,chests,foes,fights,
     start:start.slice(0,Math.max(4,levels.length)),scenes,...(landmark&&{landmark:{...landmark,kind:theme.landmark.kind}}),
-    ...(traps.length&&{traps}),...extra,...dressing(grid,area,rooms,rng,props)};
+    ...(traps.length&&{traps}),...(platforms.length&&{platforms}),...(surges.length&&{surges}),...extra,...(gloom.length&&{gloom}),...dim(levelLitter(dressing(grid,area,rooms,rng,props),height),area,gloom)};
 }
 
 /** A lone room with its own door shut, for looking at one before it goes into a floor. */
@@ -556,6 +595,12 @@ function dressing(grid,area,rooms,rng,props=[]){
   return {sconces,litter};
 }
 
+/** A room kept in the dark has no lamps on its walls. */
+const dim=(found,area,gloom)=>({...found,sconces:found.sconces.filter(lamp=>!gloom.includes(area[lamp.z][lamp.x]))});
+
+/** Nothing is strewn on raised ground: it would be buried in the step. */
+const levelLitter=(found,height)=>({...found,litter:found.litter.filter(piece=>!height.has(piece.x+','+piece.z))});
+
 /** The floor's solid and slow squares, as the game's terrain records them. */
 export function floorTerrain({grid}){
   const terrain={};
@@ -573,7 +618,7 @@ export function floorTerrain({grid}){
  * The game's wall data: edges between floor and rock, the doors, what a pillar or brazier stops,
  * and the low furniture that gives cover. Every board reads the same squares.
  */
-export function floorWalls({grid,doors,cols,rows}){
+export function floorWalls({grid,doors,cols,rows,platforms}){
   const open=(x,z)=>x>=0&&z>=0&&x<cols&&z<rows&&grid[z][x]!=='#',walls=[],cover=[];
   const around=(x,z)=>[{x1:x,y1:z,x2:x,y2:z+1},{x1:x+1,y1:z,x2:x+1,y2:z+1},{x1:x,y1:z,x2:x+1,y2:z},{x1:x,y1:z+1,x2:x+1,y2:z+1}];
   for(let z=0;z<rows;z++)for(let x=0;x<cols;x++){
@@ -590,6 +635,7 @@ export function floorWalls({grid,doors,cols,rows}){
     if(mark==='c')cover.push({x,y:z});
   }
   // A barred door remembers which side of it the bar is on: the side of the room it shuts.
-  return {manual:true,walls,cover,doors:doors.map(({id,x1,y1,x2,y2,side,barred})=>
+  const floorBands=platformBands(platforms);
+  return {manual:true,walls,cover,...(floorBands.length&&{floorBands}),doors:doors.map(({id,x1,y1,x2,y2,side,barred})=>
     ({id,x1,y1,x2,y2,state:barred?'locked':'closed',...(barred&&{bar:side,label:'Barred door'})}))};
 }

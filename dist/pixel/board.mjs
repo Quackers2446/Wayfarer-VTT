@@ -1,5 +1,5 @@
 // Stands in for the game's flat board: same controls in, same pointer answers out, drawn as pixel isometric.
-import {THREE,DOTS,CELL,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setDrops,setLevers,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried} from './scene.mjs';
+import {THREE,DOTS,CELL,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,raisedHeights,isPainted} from './scene.mjs';
 import {syncFigures,moveFigures,figureUnder,clearFigures,figures} from './figures.mjs';
 import {createLabels} from './labels.mjs';
 import {chestChances} from '../delve-loot.mjs';
@@ -74,12 +74,17 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(pickedDoor)return mapPoint(pickedDoor.edge.x,pickedDoor.edge.z);
       const piece=furnitureUnder(raycaster);
       if(piece)return mapPoint(piece.x,piece.z);
+      // Raised ground is picked on its own top, tallest first; anything else is the floor.
+      if(!isPainted())for(const height of raisedHeights()){
+        const top=raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),-height),new THREE.Vector3());
+        if(top&&footing(top.x,top.z)>=height-.01)return mapPoint(top.x,top.z);
+      }
       const point=raycaster.ray.intersectPlane(ground,new THREE.Vector3())??new THREE.Vector3();
       return mapPoint(point.x,point.z);
     }
     // Labels hang from the middle of a standing figure, not from its feet.
     function point(x,y,up=.5){
-      const bounds=surface.getBoundingClientRect(),at=new THREE.Vector3(space.column(x),up,space.row(y)).project(camera);
+      const bounds=surface.getBoundingClientRect(),wx=space.column(x),wz=space.row(y),at=new THREE.Vector3(wx,up+(isPainted()?0:footing(wx,wz)),wz).project(camera);
       return {x:bounds.left+(at.x+1)/2*bounds.width,y:bounds.top+(1-at.y)/2*bounds.height};
     }
     surface.boardProjection=()=>({scaleX:pixelsPerUnit()/space.width,scaleY:pixelsPerUnit()/space.height,point,unproject,floor:(x,y)=>point(x,y,0)});
@@ -241,6 +246,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         else setDoors(battle.wallData?.doors);
         setChests(battle.markers);
         setBroken(battle.broken);
+        setBraziers(battle.lit,battle.kicked);
         setDrops(drawingMap.pixel?.fixtures?lootLying(battle,drawingMap).map(({id,x,y})=>({id,x,z:y})):[]);
         setLevers(battle.delveFixtures);
         sceneryMarkers=setTrapTiles(options.markers);

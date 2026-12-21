@@ -96,7 +96,7 @@ function activityLog(history,mode) {
 }
 
 function tavernConversationPanel(conversation, busy) {
-  const {name,role,text,reply,choices,games,receipt} = conversation;
+  const {name,role,text,reply,choices,games,receipt,supplies} = conversation;
   return `<aside class="tavern-conversation${games ? " tavern-casino-panel" : ""}" aria-labelledby="tavern-contact-name">
     <header><div><p>${escape(role)}</p><h2 id="tavern-contact-name">${escape(name)}</h2></div>
       <button type="button" class="game-button" data-play="tavern-close" aria-label="End conversation">${icon("close",16)}</button>
@@ -104,6 +104,8 @@ function tavernConversationPanel(conversation, busy) {
     <p class="tavern-dialogue">${escape(text)}</p>
     ${receipt ? `<section class="tavern-delve-receipt" aria-label="Last delve"><strong>${escape(receipt.title)}</strong>
       ${receipt.rows.length ? `<p>Net haul</p><dl>${receipt.rows.map(row=>`<dt>${escape(row.name)}</dt><dd>${escape(row.summary)}</dd>`).join("")}</dl>` : ""}</section>` : ""}
+    ${supplies ? `<section class="tavern-delve-receipt" aria-label="Next delve resources"><strong>Next delve resources</strong>
+      <p>${escape(supplies.rests)}</p><dl>${supplies.members.map(member=>`<dt>${escape(member.name)}</dt><dd>${escape(member.detail)}</dd>`).join("")}</dl></section>` : ""}
     ${reply ? `<p class="tavern-reply" role="status">${escape(reply)}</p>` : ""}
     ${games ? tavernGamesPanel(games,busy) : ""}
     ${choices.length ? `<ul>${choices.map(({id,label,detail}) => `<li>
@@ -161,7 +163,7 @@ export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
-  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, monsterSprites=null, dungeonView=null,
+  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, delveCall=null, delveExit=null, monsterSprites=null, dungeonView=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
   yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null,
 }) {
@@ -208,6 +210,7 @@ export function gameScreen({
     button("Party","users","game-party",`aria-pressed="${partyOpen}"`),
     button("Rest","heart","game-rest",`aria-expanded="${restOpen}"`),
     button("Story","book","game-story",`aria-pressed="${storyOpen}"`),
+    delveExit ? button(delveExit.label,"home","delve-exit",busy ? "disabled" : "") : "",
     eventLogPlacement === "chat" ? "" : button("Activity log","book","game-log",`aria-pressed="${logOpen}"`),
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
     dungeonView === null ? "" : button(dungeonView ? "Switch to 2D" : "Switch to 2.5D","map","dungeon-view"),
@@ -300,7 +303,25 @@ export function gameScreen({
         <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel action">${icon("close",15)}<span>Cancel</span></button>
       </div>
     </div>` : ""}
-    ${truce || lootRolls.length || darkness || stuck || fixture ? `<div class="game-notices">
+    ${truce || lootRolls.length || darkness || stuck || fixture || delveCall || delveExit?.notice ? `<div class="game-notices">
+    ${delveExit?.notice ? `<div class="game-delve-call" role="region" aria-label="Delve return">
+      <p role="status"><strong>${escape(delveExit.notice)}</strong>${delveExit.waiting ? `<small>Waiting for ${escape(delveExit.waiting)}.</small>` : ""}</p>
+      <div class="game-delve-call-actions">
+        ${delveExit.ended || !delveExit.voted || !delveExit.waiting ? button(delveExit.ended || !delveExit.waiting ? "Return to Driftwood" : "Agree to return", "home", "delve-exit", busy ? "disabled" : "") : ""}
+        ${!delveExit.ended ? button("Keep delving", "close", "delve-exit-cancel", busy ? "disabled" : "") : ""}
+      </div>
+    </div>` : ""}
+    ${delveCall ? `<div class="game-delve-call" role="alertdialog" aria-label="Delve ready check">
+      <p><strong>Delve ${escape(delveCall.place)}?</strong>
+        <small>${escape(delveCall.difficulty)} · built for level ${delveCall.level} · asked by ${escape(delveCall.by)}</small></p>
+      <ul>${delveCall.people.map(person => `<li class="is-${person.state}"><b aria-hidden="true">${person.state === "ready" ? "✓" : person.state === "away" ? "…" : "○"}</b><span>${escape(person.name)}</span><em>${{ready:"Ready",waiting:"Waiting",away:"Not in the tavern",along:"Comes along",staying:"Staying behind"}[person.state]}</em></li>`).join("")}</ul>
+      <div class="game-delve-call-actions">
+        ${delveCall.canVote ? `<button type="button" class="game-button game-truce-accept" data-play="delve-vote" data-id="${delveCall.ready ? "delve-unready" : "delve-ready"}"${busy ? " disabled" : ""}>${icon(delveCall.ready ? "close" : "check",16)}<span>${delveCall.ready ? "Withdraw" : "Ready"}</span></button>`
+          : `<small>${delveCall.people.some(person => person.state === "away") ? "Everyone must be back in the tavern." : "Claim a character to answer."}</small>`}
+        <button type="button" class="game-button" data-play="delve-snooze" data-id="${escape(delveCall.key)}">Not now</button>
+        <button type="button" class="game-button" data-play="delve-cancel"${busy ? " disabled" : ""}>Call it off</button>
+      </div>
+    </div>` : ""}
     ${fixture ? `<div class="game-darkness game-fixture" role="status">
       <p><strong>${escape(fixture.title)}</strong>
         <small>${escape(fixture.text)}</small></p>

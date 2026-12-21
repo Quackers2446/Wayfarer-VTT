@@ -5,6 +5,9 @@ import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyMembers,p
 import {copperBalance} from '../dist/coin-purse.mjs';
 import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';
 import {DRIFTWOOD,delveRoster,hubExpeditionKey,hubExpeditionsForParty,sameDelveRoster,WELL_FARE} from '../dist/hub-expeditions.mjs';
+import {addDelveArrivals} from '../dist/delve-arrivals.mjs';
+import {delveResult} from '../dist/delve-result.mjs';
+import {commitRoomState,compactRoomSnapshot} from '../dist/room-state.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
@@ -18,7 +21,7 @@ import {
 } from './session-commands.mjs';
 const api = "/api/sessions";
 const sessionId = "[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}";
-const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/tokens/([\\da-f]{64}))?$`);
+const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/delve-join|/tokens/([\\da-f]{64}))?$`);
 const uuid = new RegExp(`^${sessionId}$`);
 const chatHistory = 200;
 const voiceSignalHistory = 240;
@@ -487,12 +490,17 @@ async function create(request, env) {
       return fail(409,"The party’s departure changed. Return to the tavern and try again.");
     }
     if (room.adventure==="Delve" && plan.roster) {
-      const roster=delveRoster(hub.battle,plan.partyIds[0],hub.currentMap?.key);
-      if (plan.partyIds.length!==1 || !sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==DRIFTWOOD)) {
+      const partyId=plan.partyIds[0],all=delveRoster(hub.battle,partyId,hub.currentMap?.key),staying=plan.staying ?? [];
+      if (!Array.isArray(staying)) return fail(400,"The delve roster is invalid.");
+      const roster=all.filter(member=>!staying.includes(member.id));
+      if (plan.partyIds.length!==1 || new Set(staying).size!==staying.length ||
+          staying.some(id=>!all.some(member=>member.id===id && member.controller)) ||
+          !sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==DRIFTWOOD)) {
         return fail(409,"The party changed. Reset the ready check at the delve board.");
       }
     }
-    const members = hub.battle.actors.filter(actor=>actor.side==='party' && !actor.dead && plan.partyIds.includes(actor.partyId ?? 'party-1'));
+    const members = hub.battle.actors.filter(actor=>actor.side==='party' && !actor.dead && plan.partyIds.includes(actor.partyId ?? 'party-1') &&
+      (room.adventure!=="Delve" || !plan.staying?.includes(actor.id)));
     const eligible = new Map(members.map(actor=>[actor.id, hub.battle.controllers?.[actor.id]]));
     if (!members.some(actor=>hub.battle.controllers?.[actor.id]===seat.controller)) {
       return fail(403,"Claim a character in this party before departing.");
@@ -655,7 +663,7 @@ async function update(request, env, id) {
     return fail(400,"The update was invalid.");
   }
   if (input.command?.intent?.action === 'undo-move') return fail(400,"Undo Move is no longer available.");
-  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley FROM game_sessions WHERE id=?").bind(id).first();
+  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley,json_extract(state,'$.battle.story.delve') AS delve,json_extract(state,'$.battle.story.hubExpeditions') AS expeditions FROM game_sessions WHERE id=?").bind(id).first();
   // Reconcile a stale snapshot before semantic/auth checks: those checks compare
   // against current controllers and would otherwise report a misleading 403.
   // Command retries may keep an older observed revision; honor a matching receipt first.
@@ -716,6 +724,35 @@ async function update(request, env, id) {
     }
   }
   const beforeControllers=metadata?.controllers?JSON.parse(metadata.controllers):{},afterControllers=input.state.battle.controllers??{};
+  if (input.state.room?.kind==='hub' && incoming.story?.delve) {
+    const previous=metadata?.delve ? JSON.parse(metadata.delve) : {};
+    const expeditions=metadata?.expeditions ? JSON.parse(metadata.expeditions) : {};
+    for (const [partyId,readyCheck] of Object.entries(incoming.story.delve)) {
+      const staying=readyCheck?.staying ?? [],old=previous[partyId]?.staying ?? [];
+      if (!Array.isArray(staying) || staying.length>MAX_PARTY_SIZE || new Set(staying).size!==staying.length) return fail(400,"The delve roster is invalid.");
+      const key=hubExpeditionKey('Delve',partyId),plan=incoming.story.hubExpeditions?.[key];
+      if (plan?.staying?.length && plan.id!==expeditions[key]?.id &&
+          (!Array.isArray(plan.staying) || plan.staying.some(actorId=>!old.includes(actorId)))) {
+        return fail(400,"Confirm who is staying behind before departing.");
+      }
+      const added=staying.filter(actorId=>!old.includes(actorId));
+      if (!added.length) continue;
+      const seat=await authorizePlayerSeat(request,env,id,input.controller);
+      if (seat.error) return seat.error;
+      const members=partyMembers(incoming,partyId);
+      if (!members.some(actor=>isPlayerCharacter(actor) && !actor.dead && actor.hp>0 && beforeControllers[actor.id]===seat.controller)) {
+        return fail(403,"Claim a character in this party before changing its delve roster.");
+      }
+      for (const actorId of added) {
+        const owner=beforeControllers[actorId];
+        if (!owner || owner===seat.controller || !members.some(actor=>actor.id===actorId && isPlayerCharacter(actor) && !actor.dead)) {
+          return fail(400,"Choose a disconnected character from this party.");
+        }
+        const online=await env.DB.prepare("SELECT last_seen FROM session_players WHERE session_id=? AND controller=?").bind(id,owner).first();
+        if (online && Date.now()-online.last_seen<60000) return fail(400,"That player is back online. Ask them to ready up.");
+      }
+    }
+  }
   const previousParley=metadata?.parley ? JSON.parse(metadata.parley) : {};
   const nextParley=incoming.parley ?? {};
   const changedParley=[...new Set([...Object.keys(previousParley),...Object.keys(nextParley)])].filter(key=>
@@ -842,6 +879,46 @@ async function update(request, env, id) {
   const current = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
   if (!current) return fail(404,"This session could not be found.");
   return reply({state:JSON.parse(current.state),revision:current.revision},409);
+}
+
+async function joinDelve(request,env,id) {
+  if (request.method!=='POST') return fail(405,"This action is unavailable.");
+  const body=await boundedBody(request,2048);
+  if (!body) return fail(400,"The delve arrival could not be read.");
+  let input;
+  try { input=JSON.parse(await body.text()); } catch { return fail(400,"The delve arrival could not be read."); }
+  for (let attempt=0;attempt<3;attempt++) {
+    const row=await env.DB.prepare("SELECT state,revision,artwork_type FROM game_sessions WHERE id=?").bind(id).first();
+    if (!row) return fail(404,"This delve could not be found.");
+    const state=JSON.parse(row.state),room=state.room,map=state.currentMap;
+    if (map?.module!=='Delve' || !room?.hubSession || room.expeditionPartyIds?.length!==1 || delveResult(state.battle)) {
+      return fail(409,"This delve is no longer open for arrivals.");
+    }
+    const seat=await authorizePlayerSeat(request,env,room.hubSession,input?.controller);
+    if (seat.error) return seat.error;
+    const hub=await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(room.hubSession).first();
+    const saved=hub && JSON.parse(hub.state);
+    const plan=saved?.battle.story?.hubExpeditions?.[hubExpeditionKey('Delve',room.expeditionPartyIds[0])];
+    if (plan?.id!==id || !plan.openedAt || !Array.isArray(plan.staying)) return fail(409,"This party’s delve is no longer open for arrivals.");
+    let arrivals;
+    try { arrivals=addDelveArrivals(state.battle,map,saved.battle,plan,seat.controller,saved.currentMap?.key); }
+    catch (error) { return fail(409,error.message); }
+    if (!arrivals) {
+      return state.battle.actors.some(actor=>plan.staying.includes(actor.id) && state.battle.controllers?.[actor.id]===seat.controller)
+        ? reply({revision:row.revision}) : fail(403,"Only characters who stayed behind can join this delve.");
+    }
+    const next=compactRoomSnapshot(commitRoomState(state,map,state.battle,state.alignment));
+    if (!validState(next)) return fail(400,"The arriving characters did not fit this party.");
+    const serialized=JSON.stringify(next);
+    if (bytes(serialized)>maxStateBytes) return roomTooLarge();
+    const result=await env.DB.prepare(`UPDATE game_sessions SET state=?,revision=revision+1 WHERE id=? AND revision=?
+      AND EXISTS (SELECT 1 FROM game_sessions WHERE id=? AND revision=?)`)
+      .bind(serialized,id,row.revision,room.hubSession,hub.revision).run();
+    if (!result.meta.changes) continue;
+    await notifyRoomSync(env,id,"state",{revision:row.revision+1,state:next,hasArtwork:Boolean(row.artwork_type)});
+    return reply({revision:row.revision+1});
+  }
+  return fail(409,"The delve changed while you were joining. Try again.");
 }
 
 async function readCommandReceipt(env, id, controller, commandId) {
@@ -1467,6 +1544,7 @@ export async function sessionRequest(request, env) {
     if (match?.[2] === "/live") return await sessionLive(request, env, match[1], url);
     if (match?.[2] === "/players") return await sessionPlayers(request,env,match[1]);
     if (match?.[2] === "/voice") return await sessionVoice(request,env,match[1],url);
+    if (match?.[2] === "/delve-join") return await joinDelve(request,env,match[1]);
     if (match?.[2] === "/chat") return await sessionChat(request,env,match[1],url.searchParams.get("after"));
     if (match?.[2] && request.method === "GET") {
       const id = match[1];

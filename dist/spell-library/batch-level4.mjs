@@ -2,14 +2,16 @@
 import {spell, dmg, damage, condition, status, onTriggers, zoneTriggers} from './builders.mjs';
 
 export const batch = [
-  spell('Ice Storm', 4, {range: 300, shape: 'circle', radius: 20, persistent: true, difficult: true, endNextTurn: true, duration: 6,
-    effects: [damage([dmg('2d8', 'bludgeoning', {upcast: '1d8'}), dmg('4d6', 'cold')], {save: 'dex', onSave: 'half'})]}),
-  spell('Wall of Fire', 4, {range: 120, shape: 'wall', length: 60, radius: 10, concentration: true, duration: 60, persistent: true, blocksVision: true,
+  ...[['PHB','2014',8],['XPHB','2024',10]].map(([source,edition,faces]) =>
+    spell('Ice Storm', 4, {source, edition, range: 300, shape: 'circle', radius: 20, persistent: true, difficult: true, endNextTurn: true, duration: 6,
+      effects: [damage([dmg('2d'+faces, 'bludgeoning', {upcast: '1d'+faces}), dmg('4d6', 'cold')], {save: 'dex', onSave: 'half'})]})),
+  ...[['PHB','2014'],['XPHB','2024']].map(([source,edition]) =>
+    spell('Wall of Fire', 4, {source, edition, range: 120, shape: 'wall', length: 60, radius: 10, concentration: true, duration: 60, persistent: true, blocksVision: true,
     effects: [
       {...damage(dmg('5d8', 'fire', {upcast: '1d8'}), {save: 'dex', onSave: 'half'}), trigger: 'cast'},
       {...damage(dmg('5d8', 'fire', {upcast: '1d8'})), trigger: 'enter'},
       {...damage(dmg('5d8', 'fire', {upcast: '1d8'}), {area: 'hotSide'}), trigger: 'end'},
-    ]}),
+    ]})),
   spell('Blight', 4, {range: 30, effects: [damage(dmg('8d8', 'necrotic', {upcast: '1d8'}), {save: 'con', onSave: 'half'})]}),
   spell('Phantasmal Killer', 4, {range: 120, sight: true, concentration: true, duration: 60, targets: {base: 1, side: 'enemy'},
     effects: [condition('Frightened', {save: 'wis', repeatSave: 'end', repeatDamage: dmg('4d10', 'psychic', {upcast: '1d10'})})]}),

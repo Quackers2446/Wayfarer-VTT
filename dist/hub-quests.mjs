@@ -494,9 +494,10 @@ export function planHubDeparture(battle, actor, mode, parties = expeditionPartie
 
 export function expeditionStateForParties(state, plan, adventure = "LMoP") {
   const next = structuredClone(state);
-  const actors = next.battle.actors.filter(actor => !actor.dead && plan.partyIds.includes(actorPartyId(actor)));
+  const actors = next.battle.actors.filter(actor => !actor.dead && plan.partyIds.includes(actorPartyId(actor)) &&
+    (adventure!=="Delve" || !plan.staying?.includes(actor.id)));
   if (adventure === "Delve" && plan.roster) {
-    const roster=delveRoster(next.battle,plan.partyIds[0],state.currentMap?.key);
+    const roster=delveRoster(next.battle,plan.partyIds[0],state.currentMap?.key,plan.staying);
     if (!sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==DRIFTWOOD)) {
       throw new Error("The party changed. Reset the ready check at the delve board.");
     }
@@ -510,9 +511,9 @@ export function expeditionStateForParties(state, plan, adventure = "LMoP") {
     payTavern(payer,plan.fare.copper,"The party’s payer needs enough coin for the winch.");
   }
   next.battle.actors = actors;
-  // Linked expeditions bring the party's injuries along. Other room-local resources start fresh.
-  for (const actor of actors) freshRoomVitals(actor,{preserveHealth:true});
-  delete next.battle.rest;
+  for (const actor of actors) freshRoomVitals(actor,{preserveHealth:true,preserveResources:true});
+  const shortUsed=adventure==='Delve' && (next.battle.rest?.shortUsedByParty?.[plan.partyIds[0]] ?? next.battle.rest?.shortUsed ?? 0);
+  next.battle.rest=shortUsed ? {shortUsedByParty:{[plan.partyIds[0]]:shortUsed}} : undefined;
   for (const field of ["controllers", "sheets"]) {
     next.battle[field] = Object.fromEntries(Object.entries(next.battle[field] ?? {}).filter(([id]) => ids.has(id)));
   }
@@ -647,8 +648,25 @@ function ensureHubFeature(battle, target) {
 }
 
 function seedDriftwood(map, battle) {
+  // A room saved before the tavern was refurnished still holds the old plan's cover and slow ground.
+  if (battle.driftwoodRevision !== map.pixel.revision) {
+    battle.wallData = structuredClone(map.wallData);
+    battle.wallRevision = (battle.wallRevision ?? 0) + 1;
+    battle.terrain = floorTerrain(map.pixel);
+    battle.driftwoodRevision = map.pixel.revision;
+    const open = ({x,y}) => ".c".includes(map.pixel.grid[y]?.[x] ?? "#");
+    // The dealer keeps to the back of his table.
+    const dealer = battle.actors.find(actor => actor.hubId === "rook" && (actor.sceneKey ?? map.key) === map.key);
+    if (dealer && (dealer.x !== 12 || dealer.y !== 13)) Object.assign(dealer,{x:12,y:13});
+    // Anyone caught standing inside new furniture is moved to the nearest open floor.
+    for (const actor of battle.actors) {
+      if ((actor.sceneKey ?? map.key) !== map.key || !Number.isInteger(actor.x) || !Number.isInteger(actor.y) || open(actor)) continue;
+      const spot = cellsNearSpawn({x:actor.x,y:actor.y},map,open);
+      if (spot) Object.assign(actor,{x:spot.x,y:spot.y});
+    }
+  }
   battle.wallData ??= structuredClone(map.wallData);
-  battle.terrain = {...floorTerrain(map.pixel), ...battle.terrain};
+  battle.terrain ??= floorTerrain(map.pixel);
   battle.features ??= [];
   battle.markers ??= [];
   battle.fogEnabled ??= true;
@@ -1060,7 +1078,8 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
   const actions = partyPanel ? hubDepartureActions(battle,map,actor,{hubSessionId,partyPanel,parties}) :
     hubActions(battle,map,actor,{hubSessionId,parties,roster,online});
   const crossing = !partyPanel && tavernDoor(map)?.action === actionId && occupies(actor) && actorIsUp(actor);
-  if (!crossing && !actions.some(entry=>entry.id===actionId)) {
+  const withdrawing = !partyPanel && actionId === "delve-withdraw" && isDelve(map) && isPlayerCharacter(actor) && actorIsUp(actor);
+  if (!crossing && !withdrawing && !actions.some(entry=>entry.id===actionId)) {
     throw new Error(partyPanel ? "Choose a living character in your party before departing." : "Move closer to use that.");
   }
   if (actionId === "descend-undermountain") {
@@ -1085,7 +1104,7 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
     return {travelExpedition:ypDefaultMap(),status:"You return to the Yawning Portal."};
   }
 
-  if (actionId === "delve-return") {
+  if (actionId === "delve-return" || withdrawing) {
     if (voteToExtract(battle,map,actor,online)) return {travelExpedition:structuredClone(driftwoodMap),
       status:delveReceipt(delveResult(battle)).title};
     const {waiting}=extractionStatus(battle,map,actor,online);

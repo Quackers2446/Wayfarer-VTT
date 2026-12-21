@@ -22,6 +22,7 @@ const identified=item=>item && quantity(item)>0 && !item.unidentified;
 const flat=n=>n>0 ? '+'+n : n<0 ? String(n) : '';
 export const itemAttunement = item => item?.artificerInfusion?.attunement || item?.attunement;
 export const itemAttunedBy = item => item?.artificerInfusion?.attunement ? item.artificerInfusion.attunedBy : item?.attunedBy;
+export const isStaffOfFrost = item => identified(item) && /^staff of frost\b/i.test(item.name ?? "");
 
 function baseItemName(item) {
   return item.name.replace(/^\+[123]\s+|,?\s+\+[123]$|\s+\(\+[123]\)$/g,'').trim();
@@ -42,8 +43,9 @@ export function equipmentItem(item) {
       ac:(item.ac ?? armor?.[1])+enhancement,cap,strength:item.strength ?? armor?.[3] ?? 0,stealth:Boolean(item.stealth ?? armor?.[4])};
   }
   const printed=['M','R'].includes(type) && item.dmg1 ? {...item,type,property:item.property?.map(value=>value.split('|')[0])} : null;
-  const weapon=catalogWeapon({...item,name,baseWeapon:item.baseWeapon ?? (baseName || undefined)}) ?? printed;
-  if (item.kind==='weapon' || item.weapon || weapon && (ruleKey(weapon.name)===ruleKey(name) ||
+  const frostStaff=isStaffOfFrost(item);
+  const weapon=catalogWeapon({...item,name,baseWeapon:item.baseWeapon ?? (baseName || (frostStaff?'Quarterstaff':undefined))}) ?? printed;
+  if (frostStaff || item.kind==='weapon' || item.weapon || weapon && (ruleKey(weapon.name)===ruleKey(name) ||
       enhancement || item.baseWeapon || item.baseItem || item.reference==='wdmm|glowing longsword' ||
       /^(?:vernal bloom|verdant bloom|hestia s fury)$/.test(ruleKey(name)))) {
     const props=weaponProperties({...item,name,baseWeapon:item.baseWeapon ?? weapon?.name,

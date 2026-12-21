@@ -30,12 +30,36 @@
       "author": "LuizMelo",
       "license": "CC0-1.0",
       "source": "https://luizmelo.itch.io/monsters-creatures-fantasy-2"
+    },
+    {
+      "file": "assets/pixel/heroes.png",
+      "sha256": "493172a0e3b3c1e75d49dfc48af35c365c7079dffb6e30581b530ba2cc943c2b",
+      "pack": "Dungeon Crawl player doll layers (race, armour, hair, headgear, weapons and shields combined into class heroes; stand and run frames made by shifting the figure)",
+      "author": "Dungeon Crawl Stone Soup artists",
+      "license": "CC0-1.0",
+      "source": "https://github.com/crawl/tiles/tree/a6ea1655db5c044829d9eea19a232fa6fcac87b0/releases/Nov-2015/player"
+    },
+    {
+      "file": "assets/pixel/peddler.png",
+      "sha256": "059f27e3f810a0c372f8a87a248b48a4b28bcb5de3b1da202184ac20b890e705",
+      "pack": "Dungeon Crawl player doll layers (a hooded gnome trader: brown robe, hood and walking staff combined; standing frames made by shifting the figure)",
+      "author": "Dungeon Crawl Stone Soup artists",
+      "license": "CC0-1.0",
+      "source": "https://github.com/crawl/tiles/tree/a6ea1655db5c044829d9eea19a232fa6fcac87b0/releases/Nov-2015/player"
+    },
+    {
+      "file": "assets/pixel/cards.png",
+      "sha256": "3890b7263c0d784482d40a83d7aa6dd9bd4870a0545bc5d9f78ae52c9061d5ff",
+      "pack": "FREE Pixel Art Playing Cards (the updated sheet, as downloaded)",
+      "author": "KereneL",
+      "license": "CC0-1.0",
+      "source": "https://kerenel.itch.io/pixelart-cards"
     }
   ],
   "originalSprites": [
     {
       "file": "assets/pixel/partysprites.png",
-      "sha256": "be366420f4dfd857fd87cb885c72b80ba06db17854c10698b86ac8ab64318870",
+      "sha256": "413173cff3acba7ecb8ca993f0d4c7cfc8f25c955d14cdaa74a94304783827ed",
       "credit": "Pebbly, Meelit, and Azuros’s duckling. Pixel sprites generated for Wayfarer from the players’ character drawings."
     }
   ]

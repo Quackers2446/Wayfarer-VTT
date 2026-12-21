@@ -1,9 +1,11 @@
 import {cleanPixelArt} from './pixel-art-schema.mjs';
+import {HEROES} from './hero-sprites.mjs';
 
 export const PIXEL_SPRITES = Object.freeze({
   pebbly: "Pebbly",
   meelit: "Meelit",
   azuros: "Azuros",
+  ...Object.fromEntries(HEROES.map(({base,label})=>[base,label])),
 });
 
 // The two ramps map from the darkest color to the brightest. Outlines stay intact.

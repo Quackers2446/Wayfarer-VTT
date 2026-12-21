@@ -9,7 +9,7 @@ import {expeditionStateForParties} from '../dist/hub-quests.mjs';
 import {applyReturnedTavernSupplies, tavernSupplyFingerprint} from '../dist/tavern-life.mjs';
 import {addGold} from '../dist/coin-purse.mjs';
 import {
-  applyEconomy, applyReturnedTavernHealth, applyRoomVitals, economyOf, freshRoomVitals, mergeEconomy, reconcileEconomy, recordEconomy, recordTavernReturnHealth, syncActorEconomy,
+  applyEconomy, applyReturnedTavernHealth, applyReturnedTavernResources,applyRoomVitals, economyOf, freshRoomVitals, mergeEconomy, reconcileEconomy, recordEconomy, recordTavernReturnHealth,recordTavernReturnResources, syncActorEconomy,
 } from '../dist/character-sync.mjs';
 
 globalThis.fetch = async (path) => new Response(await readFile(new URL('../dist/' + path, import.meta.url)));
@@ -154,7 +154,7 @@ const expeditionHero = departure.battle.actors[0];
 assert.equal(departure.battle.rest, undefined, 'the expedition has its own short-rest count');
 assert.equal(tavern.rest.shortUsed, 1, 'the tavern keeps its count');
 assert.equal(expeditionHero.hp, tavernHero.hp, 'departing carries current HP into the expedition');
-assert.equal(expeditionHero.slots[1].current, expeditionHero.slots[1].maximum);
+assert.equal(expeditionHero.slots[1].current, 0, 'departing carries spent slots into the expedition');
 assert.equal(tavernHero.slots[1].current, 0, 'departing did not refill the tavern hero');
 assert.deepEqual(expeditionHero.economyBase, tavernHero.economyBase, 'items and gold go with the character');
 assert.equal(qty(expeditionHero.items, 'Rope'), 1);
@@ -174,11 +174,26 @@ assert.equal(tavern.rest.shortUsed, 1, 'the tavern still has its own count');
 
 // Return injured, take a long rest, and carry that recovery back into the same adventure.
 expeditionHero.hp = 7;
+expeditionHero.slots[1].current=1;
+expeditionHero.resources.secondWind={name:'Second Wind',current:0,maximum:1,rest:'short'};
+expeditionHero.hitDiceSpent={8:2};
 const campaignId = plan.id;
 assert.equal(recordTavernReturnHealth(tavernHero, expeditionHero, campaignId, 5), true);
+assert.equal(recordTavernReturnResources(tavernHero,expeditionHero,campaignId,5),true);
 assert.equal(tavernHero.hp, 7);
+assert.equal(tavernHero.slots[1].current,1);
+assert.equal(tavernHero.resources.secondWind.current,0);
+assert.deepEqual(tavernHero.hitDiceSpent,{8:2});
+assert.equal(expeditionStateForParties({battle:tavern,currentMap:{key:'hub'}},plan).battle.actors[0].slots[1].current,1);
 restParty(tavern, true, {advance: false});
 assert.equal(tavernHero.hp, tavernHero.maxHp);
+assert.equal(recordTavernReturnResources(tavernHero,expeditionHero,campaignId,6),false);
+assert.equal(recordTavernReturnResources(tavernHero,{...expeditionHero,slots:{1:{current:0}}},campaignId,5),false);
+assert.equal(tavernHero.slots[1].current,tavernHero.slots[1].maximum);
+assert.equal(applyReturnedTavernResources(expeditionHero,tavernHero,campaignId),true);
+assert.equal(expeditionHero.resources.secondWind.current,1);
+assert.equal(expeditionHero.slots[1].current,expeditionHero.slots[1].maximum);
+assert.equal(applyReturnedTavernResources(expeditionHero,tavernHero,campaignId),false);
 assert.equal(recordTavernReturnHealth(tavernHero, expeditionHero, campaignId, 6), false);
 assert.equal(recordTavernReturnHealth(tavernHero, {...expeditionHero,hp:3}, campaignId, 5), false);
 assert.equal(tavernHero.hp, tavernHero.maxHp, 'a repeated or stale return does not undo a long rest');
