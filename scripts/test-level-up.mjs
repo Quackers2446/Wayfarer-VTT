@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {canLevelFromXp,levelUpOffered} from '../dist/campaign-progression.mjs';
+import {canLevelFromXp,canLevelUp,levelUpOffered} from '../dist/campaign-progression.mjs';
 import {planLevelUp,projectLevelOntoActor} from '../dist/character-level-up.mjs';
 import {loadCharacterRules} from '../dist/character-rules.mjs';
 import {loadRules} from '../dist/rules-library.mjs';
@@ -22,7 +22,14 @@ assert.equal(canLevelFromXp({level:4,sheetEdits:{xp:6500}}), true);
 assert.equal(levelUpOffered({level:1,xp:300},{}), false);
 assert.equal(levelUpOffered({level:1,xp:300},{tavern:true}), true);
 assert.equal(levelUpOffered({level:1,xp:300},{rested:true}), true);
-assert.equal(levelUpOffered(fighter,{tavern:true}), false, 'a character still below the next XP threshold is not offered a level');
+assert.equal(levelUpOffered(fighter,{tavern:true}), true, 'a character below level 6 can advance without XP');
+assert.equal(levelUpOffered({level:5,xp:0},{rested:true}), true);
+assert.equal(levelUpOffered({level:5,xp:0}), false, 'the offer is limited to the tavern or a completed rest');
+assert.equal(canLevelUp({level:5,xp:0,sheetEdits:{level:6}}), false, 'after reaching 6 the next level requires XP');
+assert.equal(canLevelUp({level:6,xp:22999}), false);
+assert.equal(canLevelUp({level:6,xp:23000}), true);
+assert.equal(canLevelUp({level:20,xp:355000}), false);
+assert.equal(canLevelUp(null), false);
 
 globalThis.fetch = async path => new Response(await readFile(new URL('../dist/'+path,import.meta.url)));
 await Promise.all([loadCharacterRules(),loadRules()]);

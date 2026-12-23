@@ -1,4 +1,4 @@
-import { DIFFICULTIES, THEMES, delveCheck, delvePlan, delveStayingChoices, delveState, delveWaiting, setDelveReady, setDelveStaying, setDelveStep, setDelveTheme } from "./delve.mjs";
+import { DIFFICULTIES, THEMES, delveCheck, delvePlan, delveReadyPeople, delveStayingChoices, delveState, setDelveReady, setDelveStaying, setDelveStep, setDelveTheme } from "./delve.mjs";
 import {shortRestsLeft} from './class-actions.mjs';
 import { hubExpeditionKey, sameDelveRoster } from "./hub-expeditions.mjs";
 import { delveReceipt } from "./delve-result.mjs";
@@ -177,10 +177,10 @@ export function tavernConversation(battle,map,actor,place,scope) {
   const {tally, bells} = state;
   const classes = actor.classRules?.levels ?? {};
   const trainedInForgeries = Boolean(classes.Rogue || actor.proficientSkills?.includes("investigation"));
-  let text, choices, receipt, supplies;
+  let text, choices, receipt, supplies, readyPeople;
   switch (place) {
     case "delve-board":
-      ({text, choices, receipt, supplies} = delveBoard(battle,actor,scope));
+      ({text, choices, receipt, supplies, readyPeople} = delveBoard(battle,actor,scope));
       break;
     case "roseanne":
     case "henry":
@@ -189,7 +189,7 @@ export function tavernConversation(battle,map,actor,place,scope) {
     case "sarith":
     case "aneirin": {
       const talk = driftwoodTalk[place], greeting = meelitGreeting(place,actor);
-      const asked = greeting ? undefined : state.asked?.[place];
+      const asked = greeting ? undefined : actor.tavernTopics?.[place];
       const topics = greeting ? {...talk.topics,...greeting.topics} : talk.topics;
       text = greeting?.opening ?? topics[asked]?.[1] ?? talk.opening(battle);
       choices = Object.entries(topics).filter(([id]) => id !== asked).map(([id,[label]]) => choice("ask:"+id,label));
@@ -283,9 +283,9 @@ export function tavernConversation(battle,map,actor,place,scope) {
         : "I used to take a copper into every ruin. First thing I'd do was mark the way home. Last thing I'd do was count who made it.";
       choices = [
         ...(tally === "open" && state.mira && !state.torvin ? [choice("tally-witness","Ask what he saw by the loading door")] : []),
-        ...(!state.bones ? [choice("bones","Play a round of Delver’s Bones","Stake 1 sp. Both roll 2d6. Winner takes the pot. Ties return your stake.")] : []),
+        ...(!actor.tavernBones ? [choice("bones","Play a round of Delver’s Bones","Stake 1 sp. Both roll 2d6. Winner takes the pot. Ties return your stake.")] : []),
       ];
-      if (state.bones) text += " The table still remembers your " + state.bones + ".";
+      if (actor.tavernBones) text += " The table still remembers your " + actor.tavernBones + ".";
       break;
     case "lirael":
       text = bells === "names" ? "I read the names at the rim. For once, the families could give the silence a name of its own."
@@ -319,14 +319,15 @@ export function tavernConversation(battle,map,actor,place,scope) {
       else if (item.attunement && item.attunedBy !== actor.id) choices.push(choice("attune:"+key,"Attune to "+item.name,"Uses one of three attunement slots"));
     }
   }
-  return {place,name:token.name,role:contacts[place].role,text,choices,receipt,supplies,casino:place==="sable"||place==="rook"};
+  return {place,name:token.name,role:contacts[place].role,text,choices,receipt,supplies,readyPeople,casino:place==="sable"||place==="rook"};
 }
 
 const signed = step => step > 0 ? "+" + step : String(step);
 const levelsFrom = step => Math.abs(step) + (Math.abs(step) === 1 ? " level " : " levels ") + (step < 0 ? "below" : "above") + " your party";
 function delveBoard(battle,actor,scope) {
   const partyId = actorPartyId(actor), plan = delvePlan(battle,partyId);
-  const {members,staying,roster,step,theme,ready,away} = delveCheck(battle,actor,scope);
+  const check = delveCheck(battle,actor,scope);
+  const {members,staying,roster,step,theme,ready,away} = check;
   // The names read mid-sentence: "the Underdark", "the Count's Keep".
   const where = id => THEMES[id].name.replace(/^The /,"the ");
   if (plan) {
@@ -357,11 +358,6 @@ function delveBoard(battle,actor,scope) {
   if (staying.length) text += " Staying at the tavern: " + staying.map(name).join(", ") + ".";
   const needsClaim = scope?.shared && !battle.controllers?.[actor.id];
   if (needsClaim) text += " Claim a character to join the ready check.";
-  if (ready.length && !away.length) {
-    const waiting = delveWaiting(battle,actor,scope);
-    text += " Ready: " + members.filter(member => ready.includes(member.id)).map(name).join(", ") + ".";
-    if (waiting.length) text += " Waiting for " + waiting.map(name).join(", ") + ".";
-  }
   const readied = ready.includes(actor.id);
   const held=battle.controllers?.[actor.id];
   const joining=plan?.openedAt && plan.staying?.some(id=>id===actor.id || held && battle.controllers?.[id]===held);
@@ -384,7 +380,7 @@ function delveBoard(battle,actor,scope) {
     ...DIFFICULTIES.filter(entry => entry.step !== step).map(entry =>
       choice("delve-step:"+entry.step,"Make it "+entry.name,entry.step ? levelsFrom(entry.step) : "Matched to your party")),
   ];
-  return {text,choices,receipt,supplies};
+  return {text,choices,receipt,supplies,readyPeople:delveReadyPeople(battle,check,scope?.players)};
 }
 
 function runDelveChoice(battle,actor,id,random,scope) {
@@ -460,7 +456,7 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
     const [, words] = greeting?.topics[topic] ?? driftwoodTalk[place].topics[topic];
     // Keep personal replies in the player's dialogue.
     if (greeting) return words;
-    (state.asked ??= {})[place] = topic;
+    (actor.tavernTopics ??= {})[place] = topic;
     log(battle, (battle.actors.find(npc => npc.hubId === place)?.name ?? place) + ": " + words);
     return "";
   }
@@ -513,7 +509,7 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
       result = "Follow the center aisle down the cellar. Look for two chalk stripes on a cask to the west.";
       break;
     case "cask-repair": {
-      const roll = d20(modifier(actor.dex) ?? 0,{random,label:"Dexterity check"});
+      const roll = d20(modifier(actor.dex) ?? 0,{actor,check:true,random,label:"Dexterity check"});
       addInspiration(actor,roll,random);
       state.cask = "patched";
       result = roll.total >= 10
@@ -548,7 +544,7 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
     case "tally-forgery":
     case "tally-question": {
       const [skill,dc] = id === "tally-forgery" ? ["Investigation",10] : ["Persuasion",12];
-      const roll = d20(skillModifier(actor,skill),{random,label:skill + " check"});
+      const roll = d20(skillModifier(actor,skill),{actor,check:true,random,label:skill + " check"});
       addInspiration(actor,roll,random);
       state.pellPressed = true;
       if (roll.total >= dc) state.receipt = true;
@@ -598,9 +594,9 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
       const player = rollDice("2d6",{random,label:"Your dice"});
       const torvin = rollDice("2d6",{random,label:"Torvin’s dice"});
       if (player.total >= torvin.total) creditTavern(actor,"sp",player.total > torvin.total ? 2 : 1);
-      state.bones = player.total > torvin.total ? "win" : player.total === torvin.total ? "tie" : "loss";
+      actor.tavernBones = player.total > torvin.total ? "win" : player.total === torvin.total ? "tie" : "loss";
       result = "Delver’s Bones. You roll " + player.total + ", Torvin rolls " + torvin.total + ". " +
-        {win:"You take the 2 sp pot.",tie:"Your stake is returned.",loss:"Torvin takes the pot."}[state.bones];
+        {win:"You take the 2 sp pot.",tie:"Your stake is returned.",loss:"Torvin takes the pot."}[actor.tavernBones];
       break;
     }
     case "treatment": {

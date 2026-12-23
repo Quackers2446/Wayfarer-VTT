@@ -15,12 +15,12 @@ const ACTOR_FIELDS = [
   "enemyTarget", "huntedAt", "slots", "agathys", "tempExpires", "mocked", "dodging", "disengaged", "reactionUsed", "steadyAim",
   "rechargeActions", "rechargeRolledAt", "rechargeReady",
   "artificerWorkshop", "efaWorkshop", "efaDrainedRank", "efaElixirChoices", "windingPath", "flashOfGeniusArmed", "homunculusInfusionReady",
-  "chronalShiftArmed", "hitDiceSpent", "hitDiceReady", "items", "currency", "combatFumble", "xp",
+  "chronalShiftArmed", "masteryOfDeathArmed", "hitDiceSpent", "hitDiceReady", "items", "currency", "combatFumble", "xp",
 ];
 
 const BATTLE_FIELDS = [
   "round", "turn", "order", "movement", "spent", "classReaction", "enemyInspiration", "playerInspiration", "earlyMovement",
-  "sharedEnded", "sharedTurns", "controllers", "log", "truceVotes", "fogEnabled",
+  "sharedEnded", "sharedTurns", "turnClock", "controllers", "sheetEditors", "log", "truceVotes", "fogEnabled",
   "elapsed", "action", "attacksMade", "cast", "dash", "bonusUsed", "martialAttack", "kiAction", "flurry",
   "actionSurged", "deathRolled", "beastMultiattack", "astralOnly",
   "showDmArtwork", "authoredLighting", "rest", "story", "flags", "parley", "kennelAggro", "sceneProps", "wallRevision", "parties", "markers", "lootRolls", "spellRules", "spellZones", "fogMemory", "fogMemoryByActor", "explored",

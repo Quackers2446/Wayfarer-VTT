@@ -1,4 +1,5 @@
 import {infusions} from './artificer-rules.mjs';
+import {spellByKey,spellKey} from './rules-library.mjs';
 
 const key = value => String(value ?? "").toLowerCase().replace(/’/g,"'").trim();
 const numberWords = {a:1,an:1,one:1,two:2,three:3,four:4,five:5,six:6};
@@ -22,6 +23,21 @@ export function preparedCount(record,level,mod) {
   const match=/^<\$level\$>(?:\s*\/\s*(\d+))?\s*\+\s*<\$(\w+)_mod\$>$/.exec(formula);
   if (!match || !Number.isFinite(mod[match[2]])) return null;
   return Math.max(1,Math.floor(level/Number(match[1] || 1))+mod[match[2]]);
+}
+
+export function spellFilter(spell,filter) {
+  return String(filter).split('|').filter(Boolean).every(piece=>{
+    const [name,values] = piece.split('=');
+    const options=String(values ?? '').toLowerCase().split(';');
+    switch(name.toLowerCase()) {
+      case 'level': return options.includes(String(spell.level));
+      case 'school': return options.includes(spell.school?.toLowerCase());
+      case 'class': return Object.values(spell.classes ?? {}).some(classes=>Object.keys(classes).some(name=>options.includes(name.toLowerCase())));
+      case 'components & miscellaneous': return options.every(option=>option==='ritual' && spell.meta?.ritual);
+      case 'spell attack': return (spell.spellAttack ?? []).some(type=>options.includes(type.toLowerCase()));
+      default: return false;
+    }
+  });
 }
 
 export function prerequisiteProblems(record,context) {
@@ -50,6 +66,13 @@ export function prerequisiteProblems(record,context) {
       problems.push(required.proficiency.map(alternative=>Object.values(alternative).join(" and ")).join(" or ")+" proficiency");
     }
     for (const reference of required.spell ?? []) {
+      if (typeof reference === 'object') {
+        const canChoose = context.spellCatalog?.some(spell => spellFilter(spell,reference.choose) &&
+          (spell.damageInflict ?? spellByKey(spellKey(spell))?.damageInflict)?.length &&
+          context.spells.some(known=>key(known.name.split(' (')[0])===key(spell.name)));
+        if (!canChoose) problems.push(reference.entrySummary ?? reference.entry);
+        continue;
+      }
       const name=reference.split(/[|#]/)[0];
       if (!context.spells.some(spell=>key(spell.name).replace(/ \(.*/,"")===key(name))) problems.push(name);
     }

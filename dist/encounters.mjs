@@ -271,6 +271,7 @@ function attackFromSheet(item) {
 export function partyActor(record) {
   const character = enrichCharacter(record);
   const customSpecies = Boolean(character.rulesDetails.creatureType);
+  const {sizeCode}=character.rulesDetails;
   const speed = /^\d+(?:\s*ft\.?)?$/i.test(character.speed) ? Number.parseInt(character.speed,10) : null;
   if (!Number.isFinite(character.maxHp) || !Number.isFinite(character.ac) || speed == null) {
     throw new Error(character.name + " needs maximum HP, AC, and walking speed in the character sheet.");
@@ -332,7 +333,7 @@ export function partyActor(record) {
     ...([...(character.items ?? []).map(item=>item.name),...(character.importedFeatures ?? [])].some(text=>/adamantine (armor|chain|plate|splint|scale|breastplate|half)/i.test(text)) ? {adamantineArmor:true} : {}),
     strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp:character.xp ?? 0,
     id:"party:" + character.id, side:"party", resolveDeath:true, name:character.name,
-    creatureSize:customSpecies ? character.rulesDetails.sizeCode : character.creation?.size ?? (character.rulesDetails.sizeCode === "S" ? "S" : undefined),
+    creatureSize:customSpecies || character.sheetEdits?.size || character.creation?.size || sizeCode==='S' ? sizeCode : undefined,
     ...(customSpecies && {customSpecies:true}),
     ac:character.equipmentBaseAC ?? character.ac, tokenImage:character.tokenImage,
     pixelSprite:character.pixelSprite,pixelPalette:cleanPixelPalette(character.pixelPalette),

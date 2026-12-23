@@ -61,6 +61,11 @@ assert.equal(fifth.after.abilities[0].save,7);
 assert.equal(fifth.after.passivePerception,14);
 assert.equal(partyActor({...fighter,sheetEdits:fifth.edits}).swings,2);
 assert.ok(fifth.features.some(feature => feature.name === "Extra Attack"));
+const sixth = planLevelUp({...fighter,sheetEdits:fifth.edits},{advancement:{id:"asi",first:"str"}});
+assert.equal(sixth.after.level,6);
+assert.equal(sixth.after.classRules.levels.Fighter,6);
+assert.equal(sixth.after.abilities[0].score,20);
+assert.equal(sixth.after.maxHp-sixth.after.hp,fighter.maxHp-fighter.hp);
 assert.throws(() => planLevelUp({...fighter,sheetEdits:{scores:{str:20}}},{advancement:{id:"asi",first:"str"}}),/cannot exceed 20/);
 assert.throws(() => planLevelUp(fighter,{hpRoll:11}),/hit die roll/);
 
@@ -109,4 +114,32 @@ assert.equal(rogueLevel.after.classRules.levels.Fighter,3);
 assert.equal(rogueLevel.after.classRules.levels.Rogue,2);
 assert.ok(rogueLevel.after.classRules.traits.includes("Cunning Action"));
 assert.equal(rogueLevel.after.proficiency,3);
+
+const revisedFighter={...fighter,rulesEdition:'2024',level:5,proficiency:3};
+const revisedSixth=planLevelUp(revisedFighter,{advancement:{id:'asi',first:'str'}});
+assert.equal(revisedSixth.after.level,6);
+assert.equal(revisedSixth.cls.subclassId,'champion|xphb');
+assert.equal(revisedSixth.after.abilities[0].score,18);
+
+const alchemist={...fighter,rulesEditionOverride:'2024',characterClass:'Artificer (Alchemist)',level:5,proficiency:3,
+  sheetEdits:{subclasses:{'artificer|tce':'alchemist|tce'}}};
+const workshop=planLevelUp(alchemist);
+const plans=workshop.choices.find(choice=>choice.kind==='plans');
+assert.equal(workshop.after.level,6);
+assert.equal(workshop.cls.subclassId,'alchemist|efa');
+assert.equal(plans.count,5);
+assert.ok(plans.options.some(option=>option.id==='mind sharpener|efa'));
+const learned=plans.options.filter(option=>!option.disabled).slice(0,4).map(option=>option.id);
+const artPlan=planLevelUp(alchemist,{selections:{featureChoices:{[plans.id]:[...learned,'mind sharpener|efa']}}});
+const artActor=partyActor({...alchemist,sheetEdits:artPlan.edits});
+assert.equal(artActor.classRules.artificer.itemLimit,3);
+assert.ok(artActor.classRules.artificer.plans.some(plan=>plan.id==='mind sharpener|efa'));
+
+const revisedWarlock={...warlock,rulesEdition:'2024',characterClass:'Warlock (Fiend Patron)',level:5,proficiency:3,
+  spells:[{name:'Eldritch Blast',level:0,source:'XPHB',prepared:true}]};
+const fiend=planLevelUp(revisedWarlock);
+assert.equal(fiend.after.level,6);
+assert.equal(fiend.cls.subclassId,'fiend patron|xphb');
+const invocations=fiend.after.rulesDetails.classDetails.choices.find(choice=>choice.label==='Eldritch Invocations');
+assert.ok(invocations.options.some(option=>option.name==='Agonizing Blast' && option.source==='XPHB' && !option.disabled));
 console.log("Level-up choices, true attack bonuses, saving throws, skills, HP, slots, and multiclass progression passed.");

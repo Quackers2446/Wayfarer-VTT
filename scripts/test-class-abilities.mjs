@@ -1,4 +1,4 @@
-import {answerPlayerInspiration,playerRollRecipe,startPlayerInspiration} from "../dist/player-inspiration.mjs";
+import {answerPlayerInspiration,executePlayerRoll,playerRollRecipe,startPlayerInspiration} from "../dist/player-inspiration.mjs";
 import assert from "node:assert/strict";
 import {advanceEnemyInspiration} from "../dist/enemy-inspiration.mjs";
 import {createInspirationReplay} from "../dist/inspiration-roll.mjs";
@@ -53,6 +53,122 @@ assert.equal(bare.ac,14,'Barbarian Unarmored Defense: 10 + Dex + Con');
 assert.equal(bare.speed,'40','Fast Movement adds 10 ft');
 assert.equal(enrichCharacter(sheet('Barbarian',5,{ac:null,speed:null,sheetEdits:{armor:'plate'}})).speed,'30','Heavy armor blocks Fast Movement');
 assert.equal(enrichCharacter(sheet('Barbarian',5,{sheetEdits:{armor:'plate'}})).classRules.heavyArmor,true);
+
+// ---- Way of the Long Death: passives, targeting, turn-based fear, and variable Ki.
+const longDeathMonk=level=>hero('Monk (Way of the Long Death)',level);
+{
+  const monk=longDeathMonk(3),near=foe({hp:1}),far=foe({x:5,hp:1}),down=foe({x:2,y:3,hp:0,resolveDeath:true});
+  const battle=fight(monk,near,far,down);
+  assert.ok(!names(monk,battle).includes('hour-of-reaping'));
+  applyDamage(battle,far,1,'force',false,()=>.5,monk);
+  assert.equal(monk.tempHp,0);
+  applyDamage(battle,down,1,'force',false,()=>.5,monk);
+  assert.equal(monk.tempHp,0,'Damaging a creature that was already at 0 HP grants no temp HP');
+  Object.assign(monk,{tempHp:2,agathys:5,tempExpires:60,tempConcentration:true});
+  rollStrike(battle,monk,near,monk.attacks[0],{},()=>.5);
+  assert.equal(monk.tempHp,5);
+  assert.equal(monk.agathys,null);
+  assert.equal(monk.tempExpires,null);
+  assert.equal(monk.tempConcentration,undefined);
+  const another=foe({hp:1,resolveDeath:true});
+  battle.actors.push(another);
+  Object.assign(monk,{tempHp:8,tempExpires:90});
+  applyDamage(battle,another,1,'force',false,()=>.5,monk);
+  assert.equal(another.hp,0);
+  assert.equal(another.dead,false);
+  assert.equal(monk.tempHp,8);
+  assert.equal(monk.tempExpires,90);
+  assert.equal(monk.resources.ki.current,3);
+}
+{
+  const monk=longDeathMonk(6),enemy=foe({initiative:-20}),ally=hero('Fighter',6),distant=foe({x:9}),
+    blind=foe({x:4}),immune=foe({x:5,conditionImmune:['frightened']}),saved=foe({x:8});
+  Object.assign(ally,{x:2,y:3,initiative:-15});
+  const battle=fight(monk,enemy,ally,distant,blind,immune,saved);
+  addCondition(battle,blind,'Blinded',60);
+  assert.equal(buildActionBar(monk,battle,[]).find(entry=>entry.id==='feature:hour-of-reaping').instant,false);
+  useClassAction(battle,monk,'hour-of-reaping',{},sequence(.05,.05,.05,.8));
+  assert.equal(battle.action,'feature');
+  assert.equal(monk.resources.ki.current,6);
+  assert.equal(condition(enemy,'Frightened')?.source,monk.id);
+  assert.equal(condition(ally,'Frightened')?.source,monk.id);
+  for (const target of [distant,blind,immune,saved,monk]) assert.equal(condition(target,'Frightened'),undefined);
+  ally.skillBonuses.athletics=2;
+  assert.equal(classSkillCheck(battle,ally,'athletics',{},sequence(.8,.2)).kept,5);
+  addCondition(battle,monk,'Invisible',60);
+  assert.equal(classSkillCheck(battle,ally,'athletics',{},sequence(.8,.2)).kept,17);
+  endTurn(battle,()=>.5,monk);
+  assert.ok(condition(enemy,'Frightened'),'Fear remains after the turn it was applied');
+  endTurn(battle,()=>.5,ally);
+  for (let turns=0; turns<battle.order.length && battle.round===1; turns++) {
+    endTurn(battle,()=>.5,battle.actors.find(actor=>actor.id===battle.order[battle.turn]));
+  }
+  assert.equal(battle.round,2);
+  assert.ok(condition(enemy,'Frightened'),'Fear remains at the start of the monk’s next turn');
+  endTurn(battle,()=>.5,monk);
+  assert.equal(condition(enemy,'Frightened'),undefined);
+  assert.equal(condition(ally,'Frightened'),undefined);
+}
+{
+  const monk=longDeathMonk(11),enemy=longDeathMonk(3),battle=fight(monk,enemy);
+  enemy.x=3;
+  const mastery=()=>buildActionBar(monk,battle,[]).find(entry=>entry.id==='passive:mastery-of-death');
+  assert.equal(mastery().toggled,true);
+  monk.reactionUsed=true;
+  applyDamage(battle,monk,monk.hp,'slashing',false,()=>.5,enemy);
+  assert.equal(monk.hp,1);
+  assert.equal(monk.resources.ki.current,10);
+  assert.equal(monk.reactionUsed,true);
+  assert.equal(enemy.tempHp,0);
+  monk.masteryOfDeathArmed=false;
+  assert.equal(mastery().toggled,false);
+  applyDamage(battle,monk,1,'slashing',false,()=>.5,enemy);
+  assert.equal(monk.hp,0);
+  assert.equal(monk.resources.ki.current,10);
+  assert.equal(enemy.tempHp,5);
+  const spent=longDeathMonk(11);
+  spent.resources.ki.current=0;
+  applyDamage(fight(spent,foe()),spent,spent.hp,'slashing');
+  assert.equal(spent.hp,0);
+  assert.equal(spent.resources.ki.current,0);
+}
+for (const [face,expected] of [[.05,24],[.8,12],[.999,0]]) {
+  const monk=longDeathMonk(17),enemy=foe(),battle=fight(monk,enemy);
+  const action=classActions(monk,battle).find(entry=>entry.id==='touch-of-the-long-death');
+  assert.equal(abilityFields(monk,battle,action)[0].max,10);
+  monk.resources.ki.current=3;
+  assert.equal(abilityFields(monk,battle,action)[0].max,3);
+  assert.throws(()=>useClassAction(battle,monk,action.id,{ki:4,target:enemy}),/3 remaining/);
+  assert.throws(()=>useClassAction(battle,monk,action.id,{ki:1.5,target:enemy}),/Ki points/);
+  enemy.x=4;
+  assert.throws(()=>useClassAction(battle,monk,action.id,{ki:2,target:enemy}),/within 5 feet/);
+  assert.equal(monk.resources.ki.current,3);
+  assert.ok(!battle.action);
+  enemy.x=3;
+  const options=readAbilityOptions(action,()=> '2');
+  const recipe=playerRollRecipe('class',monk,enemy,action.id,options);
+  executePlayerRoll(battle,undefined,recipe,sequence(face,.5));
+  assert.equal(enemy.hp,1000-expected);
+  assert.equal(monk.resources.ki.current,1);
+  assert.equal(battle.action,'feature');
+  assert.equal(battle.kiAction,true);
+}
+{
+  const monk=hero('Monk (Way of the Long Death)',17,{rulesEdition:'2024'}),enemy=foe({hp:10}),battle=fight(monk,enemy);
+  assert.equal(monk.classRules.edition,'2024');
+  assert.ok(names(monk,battle).includes('hour-of-reaping'));
+  const action=classActions(monk,battle).find(entry=>entry.id==='touch-of-the-long-death');
+  assert.equal(action.resource,'focus-points');
+  assert.match(abilityFields(monk,battle,action)[0].label,/Focus Points/);
+  useClassAction(battle,monk,action.id,{ki:2,target:enemy},sequence(.05,.5));
+  assert.equal(enemy.hp,0);
+  assert.equal(monk.tempHp,19);
+  assert.equal(monk.resources['focus-points'].current,15);
+  applyDamage(battle,monk,monk.hp+monk.tempHp,'slashing');
+  assert.equal(monk.hp,1);
+  assert.equal(monk.resources['focus-points'].current,14);
+  assert.equal(monk.resources.ki,undefined);
+}
 
 // ---- Rage: activation, damage, resistance, advantage, restrictions.
 {
@@ -660,7 +776,7 @@ assert.equal(enrichCharacter(sheet('Barbarian',5,{sheetEdits:{armor:'plate'}})).
 }
 
 {
-  const owner=hero("Artificer",4,{sheetEdits:{featureChoices:{"artificer|tce|Infusions":["homunculus servant|tce"]}}});
+  const owner=hero("Artificer (TCE)",4,{sheetEdits:{featureChoices:{"artificer|tce|Infusions":["homunculus servant|tce"]}}});
   const ally=hero("Fighter",4),enemy=foe({x:10,y:2});
   owner.items=[{name:"Quartz",reference:"dmg|quartz",quantity:1},{name:"Pearl",reference:"dmg|pearl",quantity:2}];
   Object.assign(ally,{x:6,y:2,hp:10});

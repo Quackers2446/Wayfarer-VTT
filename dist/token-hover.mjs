@@ -2,7 +2,7 @@ import {tokenAtPoint, featureAtPoint} from './grid-view.mjs';
 import {cellCenter} from './map-grid.mjs';
 import {boardProjection} from './board-views.mjs';
 import {tokenRadius} from './actor-space.mjs';
-import {doorInteractPrompt, doorWithinReach, interactableDoorAt} from './map-walls.mjs';
+import {barredAgainst, doorInteractPrompt, doorWithinReach, interactableDoorAt} from './map-walls.mjs';
 import {escape} from './format.mjs';
 import {conditionIcon,icon} from './icons.mjs';
 
@@ -118,6 +118,14 @@ export function createTokenHover(onHover) {
     }
     const cw=map.cellWidth??map.size,ch=map.cellHeight??map.size;
     const gx=(x-(map.offsetX??0))/cw,gy=(y-(map.offsetY??0))/ch;
+    // With a weapon or a spell in hand, a door or a wall is something to hit: say what it is made of.
+    const strike=view.strikeHint?.(gx,gy);
+    if(strike) {
+      setHovered('strike:'+strike.id);
+      plainTooltip('door',strike.id,strike.text);
+      placeTooltip(map,surface,x,y,16);
+      return;
+    }
     const door=interactableDoorAt(wallData ?? battle?.wallData, gx, gy, undefined, {
       fog:Boolean(fog),
       fogOn:Boolean(fog),
@@ -130,7 +138,7 @@ export function createTokenHover(onHover) {
       setHovered('door:'+door.id);
       const reachActor = listener || null;
       const inReach = !reachActor || doorWithinReach(reachActor, door, 5);
-      plainTooltip('door',door.id,doorInteractPrompt(door,{combat:Boolean(combat), inReach}) || 'Door');
+      plainTooltip('door',door.id,doorInteractPrompt(door,{combat:Boolean(combat), inReach, barred:Boolean(reachActor) && barredAgainst(door,reachActor)}) || 'Door');
       const vertical=Math.abs(door.y2-door.y1)*ch>Math.abs(door.x2-door.x1)*cw;
       const side=vertical ? (gx<(door.x1+door.x2)/2 ? 'left' : 'right') : undefined;
       placeTooltip(map,surface,x,y,16,side);

@@ -20,8 +20,8 @@ const skills = {
   insight:"wis",intimidation:"cha",investigation:"int",medicine:"wis",nature:"int",perception:"wis",
   performance:"cha",persuasion:"cha",religion:"int","sleight of hand":"dex",stealth:"dex",survival:"wis",
 };
-const abilityNames = {str:"Strength",dex:"Dexterity",con:"Constitution",int:"Intelligence",wis:"Wisdom",cha:"Charisma"};
-const sizeNames = {T:"Tiny",S:"Small",M:"Medium",L:"Large",H:"Huge",G:"Gargantuan"};
+export const abilityNames = {str:"Strength",dex:"Dexterity",con:"Constitution",int:"Intelligence",wis:"Wisdom",cha:"Charisma"};
+export const sizeNames = {T:"Tiny",S:"Small",M:"Medium",L:"Large",H:"Huge",G:"Gargantuan"};
 const sources = ["PHB","XPHB","TCE","EFA","MPMM","XGE","SCAG","VGM","DMG"];
 const normalize = (value) => String(value ?? "").normalize("NFKD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^a-z\d]+/g," ").trim();
 const unique = (values) => [...new Set(values.filter(Boolean))];
@@ -79,10 +79,13 @@ function pick(records, edition) {
 
 function editionOf(value) {
   const key = normalize(value);
-  if (/\b(2024|revised|xphb)\b/.test(key) || key === "5 2") return "2024";
-  if (/\b(2014|classic|phb)\b/.test(key) || key === "5 1") return "2014";
+  if (/\b(2024|revised|xphb|efa)\b/.test(key) || key === "5 2") return "2024";
+  if (/\b(2014|classic|phb|tce)\b/.test(key) || key === "5 1") return "2014";
   return "";
 }
+
+const classParts = value => String(value ?? "").split(/\s*[/+|,]\s*|\s+and\s+/i).filter(Boolean);
+const classSourceTags = part => [...part.matchAll(/[([]([^\])]+)[)\]]/g)].map(match=>match[1].trim().toUpperCase());
 
 function importedSubclass(rules,notes) {
   const explicit=notes.flatMap(note=>{
@@ -100,24 +103,26 @@ function importedSubclass(rules,notes) {
   return candidates.length===1 ? candidates[0] : undefined;
 }
 
-function parseClasses(character, edition) {
-  const parts = String(character.characterClass ?? "").split(/\s*[/+|,]\s*|\s+and\s+/i).filter(Boolean);
+function parseClasses(character, edition, parts) {
   let lorehold=false;
   return parts.map((part) => {
     const name = normalize(part);
     const options = [...library.classes.entries()].filter(([key]) => ` ${name} `.includes(` ${key} `));
     if (options.length !== 1) return null;
-    const sourceTag=[...part.matchAll(/[([]([^\])]+)[)\]]/g)].map(match=>match[1]).find(tag=>options[0][1].some(record=>record.source===tag));
+    const sourceTag=classSourceTags(part).find(tag=>options[0][1].some(record=>record.source===tag));
     const tagged=options[0][1].find(record=>record.source===sourceTag);
     const useTag=tagged && (tagged.name!=='Artificer' || !character.rulesEditionOverride || tagged.edition===edition);
     const rules = pick(useTag ? [tagged] : options[0][1],edition);
     if (!rules) return null;
     const selectedSubclass = character.sheetEdits?.subclasses?.[classKey(rules)];
     const hasSubclassChoice=Object.hasOwn(character.sheetEdits?.subclasses ?? {},classKey(rules));
-    let subclass = rules.subclasses.find((entry) => hasSubclassChoice ? subclassKey(entry) === selectedSubclass : [entry.name,entry.shortName].some((value) => {
-        const key = normalize(value);
-        return key.length > 2 && ` ${name} `.includes(` ${key} `);
-    }));
+    const named = value => {
+      const key = normalize(value);
+      return key.length > 2 && ` ${name} `.includes(` ${key} `);
+    };
+    let subclass = hasSubclassChoice ? rules.subclasses.find(entry=>subclassKey(entry)===selectedSubclass) :
+      rules.subclasses.find(entry=>entry.source===rules.source && named(entry.name)) ??
+      rules.subclasses.find(entry=>named(entry.name)) ?? rules.subclasses.find(entry=>named(entry.shortName));
     if (!subclass && !hasSubclassChoice && rules.edition===edition && character.importedFeatures?.length) {
       subclass=importedSubclass(rules,character.importedFeatures);
     }
@@ -128,7 +133,8 @@ function parseClasses(character, edition) {
       if (preferred) subclass=preferred;
     }
     const explicit = Number(name.match(/(?:^| )(\d+)(?: [a-z][a-z\d]+)?$/)?.[1]);
-    const chosenLevel = character.sheetEdits?.classLevels?.[classKey(rules)];
+    const chosenLevel = character.sheetEdits?.classLevels?.[classKey(rules)] ??
+      (rules.source==='EFA' && rules.name==='Artificer' ? character.sheetEdits?.classLevels?.['artificer|tce'] : undefined);
     const level = chosenLevel ?? (parts.length === 1 && levelNumber(character.level) ? character.level : levelNumber(explicit) ? explicit : null);
     if (subclass?.source===loreholdSource) {
       if (edition!=='2014' || lorehold || !(level>=subclass.featureDetails[0].level)) subclass=undefined;
@@ -227,12 +233,16 @@ export function enrichCharacter(record) {
   const customSpecies = characterSpeciesSnapshot(raw.species,raw.homebrewSpecies);
   const speciesOptions = customSpecies ? [customSpecies] : candidates(raw.species,library.species);
   const backgroundOptions = candidates(raw.background,library.backgrounds);
-  const edition = editionOf(raw.rulesEditionOverride ?? raw.rulesEdition) ||
+  const parts = classParts(raw.characterClass);
+  const artificer = parts.find(part => /\bartificer\b/i.test(part));
+  const artificerSource = artificer && classSourceTags(artificer).find(tag=>tag==='EFA'||tag==='TCE');
+  const edition = editionOf(raw.rulesEditionOverride) || editionOf(artificerSource) || editionOf(raw.rulesEdition) ||
+    (artificer && "2024") ||
     ([speciesOptions,backgroundOptions].some((group) => group.length && group.every((record) => record.edition === "2024")) ? "2024" : "2014");
   character.spells=character.spells.map(spell=>workbookSpell(spell,edition));
   const species = customSpecies ? speciesRule(customSpecies) : pick(speciesOptions,edition);
   const background = pick(backgroundOptions,edition);
-  const classes = parseClasses(raw,edition);
+  const classes = parseClasses(raw,edition,parts);
   const qualified = classes.filter(Boolean);
   const single = classes.length === 1 ? classes[0] : null;
   const total = qualified.reduce((sum,{level}) => sum+(level ?? 0),0);
@@ -405,11 +415,16 @@ export function enrichCharacter(record) {
   const sourceNames = unique([species,background,...qualified.map(({rules}) => rules)].filter(Boolean).map(({name,source}) => `${name} (${source})`));
   const classTools = (starting?.rules.tools ?? []).filter((value) => typeof value === "string");
   const toolChoice = (value) => /\b(choice|choose)\b/i.test(value);
-  const sizeCode = customSpecies?.size ?? raw.creation?.size ?? (species?.size?.length === 1 ? species.size[0] : undefined);
+  const sizes = unique(species?.size ?? []).filter(code=>Object.hasOwn(sizeNames,code));
+  const sizeChoices = sizes.length>1 ? sizes.map(code=>({code,name:sizeNames[code]})) : [];
+  const chosenSize = sizes.length>1 && sizes.includes(raw.sheetEdits?.size) ? raw.sheetEdits.size : undefined;
+  const startingSize = raw.creation?.size;
+  const createdSize = Object.hasOwn(sizeNames,startingSize) && (!sizes.length || sizes.includes(startingSize)) ? startingSize : undefined;
+  const sizeCode = chosenSize ?? createdSize ?? (sizes.length===1 ? sizes[0] : undefined);
   character.rulesDetails = {
     edition,derived:[...derived],sources:sourceNames,wornAC,fixedMaximum,slotCapacity:spellLevels,
-    size:sizeCode ? sizeNames[sizeCode] : species?.size?.map((size) => sizeNames[size]).filter(Boolean).join(" or ") || "",
-    sizeCode, speciesNotes:customSpecies?.traits, creatureType:species?.creatureType,
+    size:sizeCode ? sizeNames[sizeCode] : sizeChoices.map(choice=>choice.name).join(' or '),
+    sizeCode,sizeChoices,speciesNotes:customSpecies?.traits, creatureType:species?.creatureType,
     darkvision:Math.max(species?.darkvision ?? 0,grantedDarkvision(character.name)) || undefined,extraSpeeds,hitDice,speciesTraits,
     baseAC:Number.isFinite(mod.dex) ? 10+mod.dex : null,
     basePerception:character.passivePerception == null && Number.isFinite(mod.wis) ? 10+mod.wis : null,
@@ -591,4 +606,10 @@ export function enrichCharacter(record) {
   }
   character.spells = applySpellGrantEdits(character.spells, raw.spellGrantEdits);
   return character;
+}
+
+export function setCharacterSize(record,code) {
+  const {sizeChoices}=enrichCharacter(record).rulesDetails;
+  if(!sizeChoices.some(choice=>choice.code===code)) throw Error('Choose a size available to this species.');
+  (record.sheetEdits ??= {}).size=code;
 }

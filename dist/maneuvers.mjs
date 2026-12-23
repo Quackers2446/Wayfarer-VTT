@@ -9,7 +9,7 @@ import {sizeRank, actorCells, overlaps} from './actor-space.mjs';
 import {canReact, modsOf} from './conditions.mjs';
 import {equipmentDefenses} from './equipment.mjs';
 import {forcedMove} from './forced-movement.mjs';
-import {talkTargets,talkTo,TALK_OPTIONS} from './delve-talk.mjs';
+import {talkBlocker,talkTargets,talkTo,TALK_OPTIONS} from './delve-talk.mjs';
 import {recordAction, withActionEvent} from './action-events.mjs';
 
 const error = message => {throw new Error(message);};
@@ -19,7 +19,7 @@ const find = (battle, id) => battle.actors.find(actor => actor.id === id);
 
 export const athletics = actor => actor.skillBonuses?.athletics ?? actor.ability?.str ?? 0;
 export const escapeBonus = actor => Math.max(athletics(actor), actor.skillBonuses?.acrobatics ?? actor.ability?.dex ?? 0);
-const check = (actor, bonus, label, random) => d20(bonus, {actor, check: true, random, label});
+const check = (battle, actor, bonus, label, random) => d20(bonus, {actor, check: true, battle, random, label});
 
 // ── Grapple and shove ──
 // Both replace one attack of the Attack action.
@@ -41,8 +41,8 @@ function contestTarget(battle, actor, target) {
 
 function contest(battle, actor, target, label, random) {
   if (incapacitated(target)) return true;
-  const mine = check(actor, athletics(actor), actor.name + ' · Athletics', random);
-  const theirs = check(target, escapeBonus(target), target.name + ' · resist', random);
+  const mine = check(battle, actor, athletics(actor), actor.name + ' · Athletics', random);
+  const theirs = check(battle, target, escapeBonus(target), target.name + ' · resist', random);
   log(battle, actor.name + ' tries to ' + label + ' ' + target.name + ' — ' + mine.total + ' vs ' + theirs.total + (mine.total > theirs.total ? ', succeeds.' : ', fails.'));
   return mine.total > theirs.total;
 }
@@ -328,9 +328,12 @@ export function maneuverActions(battle, actor, {weapons = [], map} = {}) {
     else if (held.length) add('ready', 'Ready Attack', text, {options: held.map(weapon => ({id: 'ready:' + weapon.name, label: weapon.name}))});
   }
   // The weak, the lone and the leaderless will hear you out: an action in a fight, free outside one.
-  if (map && talkTargets(battle, map, actor).length) {
+  const listeners=map?.module==='Delve' ? talkTargets(battle,map,actor) : [];
+  const talkFoe=map?.module==='Delve' && !listeners.length
+    ? battle.actors.find(target=>target.side==='hostile'&&actorIsUp(target)&&occupies(target)&&canSee(battle,actor,target,map)) : null;
+  if (listeners.length || talkFoe) {
     add('talk', 'Talk', 'Talk a foe down instead of fighting it: Persuade to make it stand down, or Intimidate to send it running. Only the weak, the lone, and those whose lord has fallen will listen; it takes your action in a fight.',
-      {target: true, timing: 'action', options: TALK_OPTIONS});
+      {target: true, timing: 'action', options: TALK_OPTIONS, reason:talkFoe ? talkBlocker(battle,map,actor,talkFoe) : ''});
   }
   if (grappling(battle, actor).length) add('release', 'Release grapple', 'Let go. This costs nothing.', {timing: 'free'});
   if (actor.mountedOn) add('dismount', 'Dismount', 'Climb down, spending half your speed.', {timing: 'move'});

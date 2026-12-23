@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {creatureSize,figureScale,tokenRadius,tokenSize} from '../dist/actor-space.mjs';
 import {approachForStrike,makeActor,newBattle,resolveOpportunity,savingThrowProfile,startInitiative} from '../dist/combat.mjs';
-import {enrichCharacter,loadCharacterRules} from '../dist/character-rules.mjs';
+import {enrichCharacter,loadCharacterRules,setCharacterSize} from '../dist/character-rules.mjs';
+import {characterPage} from '../dist/character-view.mjs';
+import {readSheetEdits} from '../dist/sheet-editor.mjs';
 import {buildCharacter,loadBuilderData,newBuilderDraft} from '../dist/character-builder-rules.mjs';
 import {partyActor} from '../dist/encounters.mjs';
 
@@ -46,6 +48,35 @@ test('The builder makes a mousefolk whose traits reach the board',async()=>{
   assert.ok(actor.speciesTraits.includes('Nimble Dodge'));
   assert.equal(savingThrowProfile(actor,'wis',{frighten:true}).advantage,true);
   assert.equal(savingThrowProfile(actor,'wis').advantage,false);
+});
+
+test('a Hadozee can change its choice to Medium on the Rules tab and in play',async()=>{
+  await loadCharacterRules();
+  const hadozee={id:'h',name:'Hadozee QA',species:'Hadozee (AAG)',level:1,characterClass:'Fighter',
+    hp:10,maxHp:10,ac:12,speed:'30',abilities:[],skills:[],spells:[],items:[],attacks:[],creation:{size:'S'}};
+  const small=enrichCharacter(hadozee);
+  assert.deepEqual(small.rulesDetails.sizeChoices.map(choice=>choice.name),['Small','Medium']);
+  assert.match(characterPage(small,'rules'),/id="character-species-size">\s*<option value="S" selected>Small/);
+  assert.equal(figureScale(partyActor(hadozee)),.5);
+
+  setCharacterSize(hadozee,'M');
+  const medium=enrichCharacter(JSON.parse(JSON.stringify(hadozee)));
+  assert.equal(medium.rulesDetails.size,'Medium');
+  assert.match(characterPage(medium,'rules'),/<option value="M" selected>Medium/);
+  assert.equal(figureScale(partyActor(hadozee)),1);
+  assert.equal(tokenSize(partyActor(hadozee)),1);
+  assert.equal(readSheetEdits(new FormData(),[],medium).size,'M','saving other sheet details keeps the size choice');
+  assert.throws(()=>setCharacterSize(hadozee,'L'),/available to this species/);
+
+  const imported={...hadozee,species:'Harengon',creation:undefined,sheetEdits:{}};
+  setCharacterSize(imported,'S');
+  assert.equal(creatureSize(partyActor(imported)),'S');
+  setCharacterSize(imported,'M');
+  assert.equal(creatureSize(partyActor(imported)),'M');
+
+  const mousefolk={...hadozee,species:'Mousefolk'};
+  assert.throws(()=>setCharacterSize(mousefolk,'M'),/available to this species/);
+  assert.doesNotMatch(characterPage(enrichCharacter(mousefolk),'rules'),/id="character-species-size"/);
 });
 
 test('Nimble Dodge puts an opportunity attack at disadvantage and spends the reaction',()=>{

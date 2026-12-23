@@ -23,7 +23,7 @@ const root=document.getElementById('arena');
 const add=(parent,tag,className,text='')=>{const element=document.createElement(tag);element.className=className;element.textContent=text;parent.append(element);return element;};
 const move=(element,x,y)=>{element.style.transform=`translate(${Math.round(x)}px,${Math.round(y)}px)`;};
 const chosen={hero:null,theme:'keep',step:-1};
-let records=[],running=null;
+let records=[];
 
 /* ---------- keys ---------- */
 
@@ -104,7 +104,7 @@ async function start(){
   await load();
   figureArt.clearFigures();
   await scene.build(map.pixel);
-  running=play({map,battle,hero,scene,figureArt,createLabels});
+  play({map,battle,hero,scene,figureArt,createLabels});
 }
 
 function play({map,battle,hero,scene,figureArt,createLabels}){
@@ -672,12 +672,12 @@ function play({map,battle,hero,scene,figureArt,createLabels}){
   function stop(){
     listeners.abort();observer.disconnect();scene.stop();spells.stop();
     // With no battle, the zone player takes its videos down.
-    zones.sync(null);labels.destroy();clearFigures();
-    renderer.domElement.remove();running=null;
+    zones.reset();damage.reset();labels.destroy();clearFigures();scene.releaseFloor();
+    renderer.domElement.remove();
+    if(window.arena?.game===game)delete window.arena;
   }
   // For looking at a run from the console.
   window.arena={game,battle,map};
-  return {stop};
 }
 
 /* ---------- opening ---------- */

@@ -43,6 +43,12 @@ assert.equal(cunning(makeActor({ability:{int:0}})),'tactician');
   assert.equal(sneak.hp,60);
 }
 
+for (const stealth of [29,30]) {
+  const sneak=hero('sneak',6,5), guard=orc('o',5,5);
+  const battle=monstersAct([sneak,guard],undefined,state=>addCondition(state,sneak,'Hidden',60,{stealth}));
+  assert.equal(attacksBy(battle,'o').some(event=>event.targetActor==='sneak'),stealth===29);
+}
+
 // Downed heroes are left alone.
 {
   const down=hero('down',6,5,{hp:0}),up=hero('up',8,5);

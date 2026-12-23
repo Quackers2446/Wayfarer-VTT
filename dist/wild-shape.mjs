@@ -17,6 +17,19 @@ export function eligibleWildShapes(actor,elemental = false) {
     form.cr <= maxCR && (level >= 4 || !form.stats.swimSpeed) && (level >= 8 || !form.stats.flySpeed)));
 }
 
+export const beastChoiceSorts = [['cr:desc','Highest CR'],['hp:desc','Most HP'],['speed:desc','Fastest']];
+
+export function beastChoice([value,{name,cr,stats}]) {
+  const {maxHp,ac,speed,flySpeed,swimSpeed,climbSpeed,burrowSpeed,creatureSize}=stats;
+  const sizes={T:'Tiny',S:'Small',M:'Medium',L:'Large',H:'Huge',G:'Gargantuan'};
+  const movement=[[flySpeed,'Fly'],[swimSpeed,'Swim'],[climbSpeed,'Climb'],[burrowSpeed,'Burrow'],[speed,'Walk']]
+    .filter(([feet])=>feet>0).map(([feet,mode])=>`${mode} ${feet} ft`);
+  const rating=({0.125:'1/8',0.25:'1/4',0.5:'1/2'})[cr] ?? cr;
+  return {value,label:[name,`CR ${rating}`,`${maxHp} HP`,...movement].join(' · '),
+    search:`${sizes[creatureSize]??''} AC ${ac} CR ${cr} ${flySpeed ? 'flying' : ''} ${swimSpeed ? 'swimming' : ''}`,
+    metrics:{cr,hp:maxHp,speed:Math.max(speed??0,flySpeed??0,swimSpeed??0,climbSpeed??0,burrowSpeed??0)}};
+}
+
 const betterBonuses = (character,form) => {
   const combined = {...character};
   for (const [key,value] of Object.entries(form)) combined[key] = Math.max(combined[key] ?? -Infinity,value);

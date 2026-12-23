@@ -43,7 +43,7 @@ export function finishDelve(battle,map,status){
   const story=battle.story??={};
   const run=story.delveRun??={id:map.key.replace(/^delve-/,'')};
   if(run.result)return run.result;
-  run.result={id:run.id,status,theme:map?.pixel?.theme??'keep',members:battle.actors.filter(isPlayerCharacter).map(actor=>{
+  run.result={id:run.id,status,theme:map?.pixel?.theme??'keep',members:battle.actors.filter(actor=>isPlayerCharacter(actor)&&!actor.removedByHost).map(actor=>{
     const before=Object.hasOwn(run.start??{},actor.id)?run.start[actor.id]:null;
     const member={id:actor.id,name:actor.name};
     if(!before)return member;

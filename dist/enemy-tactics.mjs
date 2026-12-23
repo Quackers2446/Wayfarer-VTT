@@ -1,7 +1,7 @@
 // Judgement for monster turns. Everything here uses only what a fair DM would play on: what the
 // creature can see, who is visibly hurt or concentrating, and its own wits. Downed heroes and
-// hidden ones are left alone, and attackers spread out instead of piling onto one hero.
-import {actorIsUp, approachPath, condition, distanceFt, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, lineClear, log, moveLeft, moveToken, occupies, previewMovement, speedOf, swingsOf, threatensOpportunity, turnAction} from './combat.mjs';
+// undetected ones are left alone, and attackers spread out instead of piling onto one hero.
+import {actorIsUp, approachPath, canSee, condition, distanceFt, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, lineClear, log, moveLeft, moveToken, occupies, previewMovement, speedOf, swingsOf, threatensOpportunity, turnAction} from './combat.mjs';
 import {athletics, escapeBonus, shove} from './maneuvers.mjs';
 import {doorAdjacentCells,doorSideAt,getWallData,jumpFallHeight,setDoorState} from './map-walls.mjs';
 import {sizeRank} from './actor-space.mjs';
@@ -17,7 +17,8 @@ export function cunning(actor) {
   return int <= 4 ? 'instinct' : int >= 8 ? 'tactician' : 'basic';
 }
 
-export const noticed = target => !condition(target,'Hidden');
+export const noticed = (battle,map,observer,target) => !condition(target,'Hidden') ||
+  distanceFt(observer,target)<=(observer.vision?.range ?? observer.sight ?? 30) && canSee(battle,observer,target,map);
 
 const helpless = target => target.prone || ['Restrained','Stunned','Paralyzed'].some(name => condition(target,name));
 
@@ -127,9 +128,10 @@ export function tryLeap(battle, map, actor, canAttackFrom, walkCanAttack) {
  * Creatures that can work a latch approach a regular closed door when it blocks pursuit.
  * Returns true when the creature spent its movement on the door.
  */
-export function tryOpenDoor(battle, map, actor, targets, canAttackFrom) {
+export function tryOpenDoor(battle, map, actor, targets, canAttackFrom, {panic = false} = {}) {
   const wallData = getWallData(map,battle);
-  if (cunning(actor) === 'instinct' || !wallData?.doors?.length || !moveLeft(battle,actor) || !targets.length) return false;
+  // A creature running for its life will tear at any latch, whatever its wits.
+  if (!panic && cunning(actor) === 'instinct' || !wallData?.doors?.length || !moveLeft(battle,actor) || !targets.length) return false;
   if (approachPath(battle,actor,map,canAttackFrom,{budget:Infinity})?.cost) return false;
   const nearest = cell => Math.min(...targets.map(target => distanceFt(cell,target)));
   const options = [];
@@ -141,21 +143,35 @@ export function tryOpenDoor(battle, map, actor, targets, canAttackFrom) {
     const near=cells.filter(cell=>side(cell)===from), far=cells.filter(cell=>side(cell)!==from);
     if (!near.length || !far.length) continue;
     const beyond=Math.min(...far.map(nearest));
-    if (beyond >= Math.min(...near.map(nearest))) continue;
+    // Hunting someone, only a door that gets it closer is worth opening; running blind, any shut door will do.
+    if (!panic && beyond >= Math.min(...near.map(nearest))) continue;
     options.push({door, near, score: Math.min(...near.map(cell => distanceFt(actor,cell))) + beyond});
   }
-  options.sort((a,b) => a.score - b.score);
+  if (panic) {
+    // Running blind, try each shut door in the mind's eye: the one that opens a way to safety wins.
+    for (const option of options) {
+      const was = option.door.state;
+      option.door.state = 'open';
+      try { option.route = approachPath(battle,actor,map,canAttackFrom,{budget:Infinity})?.cost || Infinity; }
+      finally { option.door.state = was; }
+    }
+    options.sort((a,b) => a.route - b.route || a.score - b.score);
+    // A door that leads nowhere is no use to a runner.
+    options.splice(0,options.length,...options.filter(option => option.route < Infinity));
+  } else options.sort((a,b) => a.score - b.score);
   for (const {door, near} of options) {
-    const standing = near.some(cell => cell.x === actor.x && cell.y === actor.y);
+    // A runner only needs to be at the latch; it does not care to stand on the exact square.
+    const reach = spot => near.some(cell => panic ? distanceFt(cell,spot) <= 5 : cell.x === spot.x && cell.y === spot.y);
+    const standing = reach(actor);
     if (!standing) {
-      const path = approachPath(battle,actor,map,cell => near.some(spot => spot.x === cell.x && spot.y === cell.y),{budget:Infinity});
+      const path = approachPath(battle,actor,map,reach,{budget:Infinity});
       if (!path?.cost) continue;
       if (path.cost > moveLeft(battle,actor) && !battle.action && speedOf(actor) > 0) turnAction(battle,actor,'dash');
       const step = path.path.slice().reverse().find(cell => cell.cost <= moveLeft(battle,actor) &&
         !battle.actors.some(other => other.id !== actor.id && occupies(other) && other.x === cell.x && other.y === cell.y));
       if (!step) continue;
       moveToken(battle,actor,step.x,step.y,map);
-      if (battle.movement || !near.some(cell => cell.x === actor.x && cell.y === actor.y)) return true;
+      if (battle.movement || !reach(actor)) return true;
     }
     battle.wallData ??= structuredClone(map.wallData ?? wallData);
     if (!setDoorState(battle.wallData,door.id,'open')) continue;

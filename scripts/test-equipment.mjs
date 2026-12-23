@@ -6,7 +6,8 @@ import {classWeapons,useClassAction} from '../dist/class-actions.mjs';
 import {abilityReason} from '../dist/class-abilities.mjs';
 import {characterPage} from '../dist/character-view.mjs';
 import {economyOf,reconcileEconomy,syncActorEconomy} from '../dist/character-sync.mjs';
-import {equipmentDisadvantage,slotItem} from '../dist/equipment.mjs';
+import {equippedAttacks,equipmentDisadvantage,slotItem,unbackedSheetWeapons} from '../dist/equipment.mjs';
+import {partyActor} from '../dist/encounters.mjs';
 import {dropItems} from '../dist/item-exchange.mjs';
 import {inventoryKey,manageMagicItem} from '../dist/magic-inventory.mjs';
 import {loadRules} from '../dist/rules-library.mjs';
@@ -193,4 +194,18 @@ test('Concurrent copies from one backpack stack do not duplicate or delete weapo
   assert.equal(resolved.loadout.offHand,null);
   assert.equal(resolved.items.find(item=>item.instanceId===resolved.loadout.mainHand).name,'Greatsword');
   assert.ok(resolved.items.some(item=>item.name==='Shield'),'The shield returns to the backpack');
+});
+
+test('A sheet weapon with no pack item is reported as unbacked once hands are managed, so the hotbar can explain it',()=>{
+  const sheet=items=>({id:'s',name:'Suraya',characterClass:'Ranger',level:5,species:'Elf',background:'Outlander',hp:40,maxHp:40,ac:15,speed:'30',proficiency:3,
+    abilities:[['STR',10],['DEX',18],['CON',12],['INT',10],['WIS',12],['CHA',10]].map(([abbr,score])=>({abbr,score,modifier:Math.floor((score-10)/2),save:null})),
+    skills:[],spells:[],items,attacks:[{name:'Shortsword',bonus:7,damage:'1d6+4',damageType:'piercing'}],spellSlots:{}});
+  const bare=partyActor(sheet([]));
+  bare.loadout={mainHand:null,offHand:null};
+  assert.ok(!equippedAttacks(bare).some(attack=>attack.name==='Shortsword'));
+  assert.deepEqual(unbackedSheetWeapons(bare).map(attack=>attack.name),['Shortsword'],'named so the hotbar can say why');
+  const packed=partyActor(sheet([{name:'Shortsword',quantity:1,reference:'phb|shortsword'}]));
+  packed.loadout={mainHand:null,offHand:null};
+  assert.ok(!equippedAttacks(packed).some(attack=>attack.name==='Shortsword'),'with a pack item, it must be equipped to attack');
+  assert.deepEqual(unbackedSheetWeapons(packed),[],'it has a pack item, so it is not unbacked');
 });

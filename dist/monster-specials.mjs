@@ -1,7 +1,7 @@
 // Signature abilities from the stat blocks that plain attacks can't carry: paralysis, clinging, draining,
 // auras that test you as your turn starts, and the odd thing a monster does instead of attacking.
 import {
-  actorIsUp, addCondition, armorClass, breakInvisibility, canSee, castSpell, condition, d20, distanceFt, incapacitated, keyAt, lineClear, log, occupies,
+  actorIsUp, addCondition, addSpellRollModifiers, armorClass, breakInvisibility, canSee, castSpell, condition, d20, distanceFt, incapacitated, keyAt, lineClear, log, occupies,
   recordDamage, resolveReactionStrike, rollDice, savingThrow, startConcentration, supportedSpell,
 } from './combat.mjs';
 import {canReact, conditionTable, syncStatusHp} from './conditions.mjs';
@@ -10,6 +10,7 @@ import {customSpellCells} from './custom-spells.mjs';
 import {settleLightingZone} from './adventure-lighting.mjs';
 import {builtinRule} from './spell-library/index.mjs';
 import {recordAction, withActionEvent} from './action-events.mjs';
+import {wildSurgeRetaliates,wildSurgeRetaliation} from './wild-magic-barbarian.mjs';
 
 const clearOf = (actor, targets, feet) => !targets.some(target => distanceFt(actor, target) <= feet);
 // A drow keeps its darkness for when the fight has turned against it.
@@ -438,10 +439,14 @@ export function monsterMiss(battle, attacker, target, weapon, {map, random}) {
 function resolveAction(battle, actor, target, action, map, random) {
   const until = action.untilItsNextTurn || action.glare ? {until: {when: 'end', actor: actor.id, round: battle.round + 1}} : {};
   if (action.attack != null) {
-    const roll = d20(action.attack, {actor, random, label: action.name});
-    const hit = roll.kept === 20 || roll.kept !== 1 && roll.total >= armorClass(target);
+    const roll = addSpellRollModifiers(actor,d20(action.attack, {actor, random, label: action.name}),'attack',random);
+    const hit = roll.kept === 20 || roll.kept !== 1 && roll.total >= armorClass(target,battle);
     log(battle, action.name + ' vs ' + target.name + ' — ' + roll.total + (hit ? ', hit.' : ', miss.'));
-    if (hit) addCondition(battle, target, action.condition, 3600, {source: actor.id, escape: action.escape});
+    if (hit) {
+      const retaliates=wildSurgeRetaliates(target);
+      addCondition(battle,target,action.condition,3600,{source:actor.id,escape:action.escape});
+      if (retaliates) wildSurgeRetaliation(battle,target,actor,map,random);
+    }
     return;
   }
   const save = savingThrow(target, action.save, {battle, dc: action.dc, map, random, frighten: action.condition === 'Frightened' || Boolean(action.glare)});

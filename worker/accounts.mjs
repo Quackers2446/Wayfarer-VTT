@@ -3,6 +3,7 @@ import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.m
 import {planShopCommit,shopCommand} from '../dist/shop-authority.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
 import {validPixelArt} from '../dist/pixel-art-schema.mjs';
+import {mergeSheetChanges} from '../dist/shared-character-sheet.mjs';
 
 export function databaseQuotaExceeded(error) {
   for (let cause = error; cause; cause = cause.cause) {
@@ -105,6 +106,110 @@ export const accounts=(()=>{
  const preferredId=workspace=>{const id=workspace?.preferredCharacter;return typeof id==='string'&&id&&(workspace.characters??[]).some(character=>character.id===id)?id:null;};
  function validWorkspace(value){return value&&typeof value==='object'&&!Array.isArray(value)&&Array.isArray(value.characters)&&value.characters.length<=100&&new Set(value.characters.map(c=>c?.id)).size===value.characters.length&&value.characters.every(c=>c&&typeof c==='object'&&!Array.isArray(c)&&typeof c.id==='string'&&c.id.length>0&&c.id.length<=160&&typeof c.name==='string'&&c.name.length<=50000&&(c.tokenImage==null||/^[a-f0-9]{64}$/.test(c.tokenImage))&&validPixelArt(c.pixelArt))&&(value.preferredCharacter==null||preferredId(value)===value.preferredCharacter)&&validRuleSet(value.spellRules??{})&&new TextEncoder().encode(JSON.stringify(value)).byteLength<=maxBytes;}
  async function workspace(env,user){const row=await env.DB.prepare('SELECT data,revision FROM account_workspaces WHERE user_id=?').bind(user.id).first();const tokens=await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=?').bind(user.id).all();return {workspace:row?JSON.parse(row.data):blank(),revision:row?.revision??0,tokens:tokens.results.map(row=>row.token_id)};}
+
+ // The owner's library record remains the source for both the dashboard and shared links.
+ const sharedFields=new Set([
+  'name','species','characterClass','level','startingClass','background','player','alignment','xp','currency','loadout',
+  'hp','maxHp','tempHp','ac','initiative','speed','swimSpeed','flySpeed','proficiency','passivePerception',
+  'abilities','skills','attacks','items','spells','spellSlots','spellDC','spellAttack','spellcastingAbility','spellAbility',
+  'sheetEdits','rulesEdition','rulesEditionOverride','creation','homebrewSpecies','homebrewFeatures','thundersmith',
+  'importedFeatures','importedResources','resources','hitDice','languages','tools','resistances','feats','skillProficiencies',
+  'pixelSprite','pixelPalette','pixelArt',
+ ]);
+ function sharedSheetRecord(character,owned) {
+  return Object.fromEntries(Object.entries(character).filter(([key])=>
+   sharedFields.has(key) || owned && key==='tokenImage'));
+ }
+ const sharedSheetUnavailable=()=>response({message:'This sheet is unavailable for this account. Ask the owner for access.'},404);
+ const shareSelect=`SELECT s.id,s.owner_id,s.character_id,s.editors,u.display_name AS owner_name,c.value AS character
+   FROM account_sheet_shares s JOIN account_users u ON u.id=s.owner_id
+   JOIN account_workspaces w ON w.user_id=s.owner_id
+   JOIN json_each(w.data,'$.characters') c ON json_extract(c.value,'$.id')=s.character_id`;
+ const shareSummary=(row,user)=>({id:row.id,owner:row.owner_id===user.id,ownerName:row.owner_name,
+   characterId:row.character_id,name:JSON.parse(row.character).name});
+ function sheetPayload(row,user,character=JSON.parse(row.character)) {
+  const owner=row.owner_id===user.id;
+  return {...shareSummary(row,user),name:character.name,character:{id:row.character_id,...sharedSheetRecord(character,owner)},
+   ...(owner ? {editors:JSON.parse(row.editors)} : {})};
+ }
+ async function dashboardSheetRoute(request,env,user,path) {
+  const email=normalizeEmail(user.email);
+  if (path==='/api/account/shared-sheets') {
+   if (request.method==='GET') {
+    const {results}=await env.DB.prepare(shareSelect+` WHERE s.owner_id=? OR EXISTS
+     (SELECT 1 FROM json_each(s.editors) WHERE value=?)`).bind(user.id,email).all();
+    return response({sheets:results.map(row=>shareSummary(row,user))});
+   }
+   if (request.method!=='POST') return response({message:'This sheet action is unavailable.'},405);
+   const {characterId}=await jsonBody(request,2048);
+   if (typeof characterId!=='string' || !characterId || characterId.length>160) return response({message:'Choose a character to share.'},400);
+   const character=await env.DB.prepare(`SELECT 1 AS present FROM account_workspaces w, json_each(w.data,'$.characters') c
+    WHERE w.user_id=? AND json_extract(c.value,'$.id')=?`).bind(user.id,characterId).first();
+   if (!character) return response({message:'Sync this character to your account before sharing it.'},404);
+   await env.DB.prepare(`INSERT INTO account_sheet_shares(id,owner_id,character_id) VALUES (?,?,?)
+    ON CONFLICT(owner_id,character_id) DO NOTHING`).bind(crypto.randomUUID(),user.id,characterId).run();
+   return response(sheetPayload(await env.DB.prepare(shareSelect+' WHERE s.owner_id=? AND s.character_id=?').bind(user.id,characterId).first(),user));
+  }
+  const match=/^\/api\/account\/shared-sheets\/([a-f0-9-]{36})(\/access)?$/.exec(path);
+  if (!match) return sharedSheetUnavailable();
+  const [,id,access]=match;
+  const row=await env.DB.prepare(shareSelect+` WHERE s.id=? AND (s.owner_id=? OR EXISTS
+   (SELECT 1 FROM json_each(s.editors) WHERE value=?))`).bind(id,user.id,email).first();
+  if (!row) return sharedSheetUnavailable();
+  const owner=row.owner_id===user.id;
+  if (access && request.method==='PUT') {
+   if (!owner) return response({message:'Only the sheet owner can change access.'},403);
+   const {editors,previous}=await jsonBody(request,20000);
+   if (!Array.isArray(editors) || editors.some(value=>typeof value!=='string' || !emailOk(value))) {
+    return response({message:'Enter the email addresses people use to sign in to Wayfarer.'},400);
+   }
+   if (JSON.stringify(previous)!==row.editors) return response({message:'Sharing access changed. Reopen sharing to review it.'},409);
+   const next=[...new Set(editors.map(normalizeEmail).filter(value=>value!==email))].sort();
+   const changed=await env.DB.prepare('UPDATE account_sheet_shares SET editors=? WHERE id=? AND owner_id=? AND editors=?')
+    .bind(JSON.stringify(next),id,user.id,row.editors).run();
+   return changed.meta.changes ? response({...sheetPayload(row,user),editors:next}) :
+    response({message:'Sharing access changed. Reopen sharing to review it.'},409);
+  }
+  if (!access && request.method==='GET') return response(sheetPayload(row,user));
+  if (access || request.method!=='PUT') return response({message:'This sheet action is unavailable.'},405);
+  const {before,edited}=await jsonBody(request,2*maxBytes+2048);
+  if (!before || !edited || typeof before!=='object' || typeof edited!=='object' || Array.isArray(before) || Array.isArray(edited) ||
+      before.id!==row.character_id || edited.id!==row.character_id) return response({message:'The character edit was invalid.'},400);
+  for (let attempt=0;attempt<4;attempt++) {
+   const saved=await env.DB.prepare('SELECT data,revision FROM account_workspaces WHERE user_id=?').bind(row.owner_id).first();
+   if (!saved) return sharedSheetUnavailable();
+   const library=JSON.parse(saved.data);
+   const current=library.characters.find(character=>character.id===row.character_id);
+   if (!current) return sharedSheetUnavailable();
+   let merged;
+   try {
+    merged=mergeSheetChanges(sharedSheetRecord(before,owner),sharedSheetRecord(edited,owner),sharedSheetRecord(current,owner));
+   } catch(error) { return response({message:error.message},409); }
+   const next=Object.fromEntries(Object.entries(current).filter(([key])=>!sharedFields.has(key) && (!owner || key!=='tokenImage')));
+   Object.assign(next,merged);
+   next.updatedAt=Date.now();
+   next.sheetUpdatedAt=Math.max(next.updatedAt,(current.sheetUpdatedAt ?? 0)+1);
+   library.characters=library.characters.map(character=>character===current ? next : character);
+   if (!validWorkspace(library) || !Array.isArray(next.items ?? []) || !Array.isArray(next.attacks ?? []) ||
+       !Array.isArray(next.spells ?? []) || !Array.isArray(next.abilities ?? []) || !Array.isArray(next.skills ?? [])) {
+    return response({message:'These edits would make the saved character invalid or too large.'},400);
+   }
+   if (owner && next.tokenImage && next.tokenImage!==current.tokenImage &&
+       !await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=? AND token_id=?').bind(user.id,next.tokenImage).first()) {
+    return response({message:'Upload the token image before saving the character.'},400);
+   }
+   const result=await env.DB.prepare(`UPDATE account_workspaces SET data=?,revision=revision+1,updated_at=?
+    WHERE user_id=? AND revision=? AND EXISTS (SELECT 1 FROM account_sheet_shares s WHERE s.id=? AND
+     (s.owner_id=? OR EXISTS (SELECT 1 FROM json_each(s.editors) WHERE value=?)))`)
+    .bind(JSON.stringify(library),next.updatedAt,row.owner_id,saved.revision,id,user.id,email).run();
+   if (result.meta.changes) return response(sheetPayload(row,user,next));
+   if (!await env.DB.prepare(`SELECT id FROM account_sheet_shares s WHERE s.id=? AND
+       (s.owner_id=? OR EXISTS (SELECT 1 FROM json_each(s.editors) WHERE value=?))`).bind(id,user.id,email).first()) {
+    return sharedSheetUnavailable();
+   }
+  }
+  return response({message:'The library is busy. Try saving your edit again.'},409);
+ }
  async function shopPurchase(request,env,user){
   let input;
   try { input=shopCommand(await jsonBody(request,32000)); }
@@ -231,6 +336,7 @@ export const accounts=(()=>{
    }
    const expectedAccount=request.headers.get('X-Wayfarer-Account');
    if(expectedAccount && expectedAccount!==user.id)return response({message:'The signed-in account changed. Reload Wayfarer before syncing.'},403);
+   if(path.startsWith('/api/account/shared-sheets'))return await dashboardSheetRoute(request,env,user,path);
    if(path==='/api/account/profile'&&request.method==='PUT'){const input=await jsonBody(request,2048);if(!name(input.displayName)||typeof input.bio!=='string'||input.bio.length>240)return response({message:'Enter a display name of 1–24 characters and a bio of up to 240 characters.'},400);await env.DB.prepare('UPDATE account_users SET display_name=?,bio=?,updated_at=? WHERE id=?').bind(input.displayName.trim(),input.bio.trim(),Date.now(),user.id).run();return response({user:profile(await env.DB.prepare('SELECT u.*,p.image_id AS photo_id FROM account_users u LEFT JOIN account_photos p ON p.user_id=u.id WHERE u.id=?').bind(user.id).first())});}
    if(path==='/api/account/photo'){
     if(request.method==='DELETE'){
@@ -455,7 +561,16 @@ export const accounts=(()=>{
     return response({message:'This map template action is unavailable.'},405);
    }
    return response({message:'This account action is unavailable.'},405);
-  }catch(error){if(databaseQuotaExceeded(error))throw error;return response({message:error instanceof SyntaxError?'The request could not be read.':error.message||'Account storage is temporarily unavailable.'},400);}
+  }catch(error){
+   if(databaseQuotaExceeded(error))throw error;
+   if(/no such table: (?:main\.)?account_sheet_shares\b/i.test(error?.message??'')) {
+    return response({message:'Shared sheets need database migration 0017. Ask the site admin to apply it.'},503);
+   }
+   if(/no such table: (?:main\.)?(?:character_purses|shop_receipts)\b/i.test(error?.message??'')) {
+    return response({message:'Purchases need database migration 0015. Ask the site admin to apply it.'},503);
+   }
+   return response({message:error instanceof SyntaxError?'The request could not be read.':error.message||'Account storage is temporarily unavailable.'},400);
+  }
  }
  return {route,identity,roomOwner,addRoom,profile,verify,validWorkspace,closedBeta,isApproved,requireApproved,isAdminEmail};
 })();

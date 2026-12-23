@@ -30,6 +30,7 @@ const icons = {
   file: path("entity/scroll"),
   sheet: path("target/wall"),
   compass: path("game/explore"),
+  clock: '<circle cx="50" cy="50" r="36" fill="none" stroke="currentColor" stroke-width="8"/><path d="M50 27v24l16 11" fill="none" stroke="currentColor" stroke-width="8" stroke-linecap="round"/>',
   shield: path("attribute/ac"),
   shieldCheck: path("game/campaign"),
   heart: path("hp/full"),

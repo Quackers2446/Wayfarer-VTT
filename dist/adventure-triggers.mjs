@@ -30,7 +30,7 @@ export function scheduleHazardTelegraph(battle, telegraph) {
     name:telegraph.name || 'Lair hazard',
     cells:[...(telegraph.cells ?? [])],
     resolveTurn:telegraph.resolveTurn ?? 0,
-    resolveActorId:telegraph.resolveActorId ?? battle.order?.[telegraph.resolveTurn ?? 0] ?? null,
+    resolveActorId:Object.hasOwn(telegraph,'resolveActorId') ? telegraph.resolveActorId : battle.order?.[telegraph.resolveTurn ?? 0] ?? null,
     sceneKey:telegraph.sceneKey ?? null,
     partyId:telegraph.partyId ?? null,
     combatId:telegraph.combatId ?? battle.combatId ?? null,

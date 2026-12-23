@@ -132,7 +132,7 @@
     },
     {
       "file": "assets/pixel/peddler.png",
-      "sha256": "059f27e3f810a0c372f8a87a248b48a4b28bcb5de3b1da202184ac20b890e705",
+      "sha256": "134e4fdf3979e3a15c09a0bca5fc9e04486489bcea2bdee3e81cabc4bbbb7812",
       "pack": "Dungeon Crawl player doll layers (a hooded gnome trader: brown robe, hood and walking staff combined; standing frames made by shifting the figure)",
       "author": "Dungeon Crawl Stone Soup artists",
       "license": "CC0-1.0",
@@ -152,6 +152,11 @@
       "file": "assets/pixel/partysprites.png",
       "sha256": "413173cff3acba7ecb8ca993f0d4c7cfc8f25c955d14cdaa74a94304783827ed",
       "credit": "Pebbly, Meelit, and Azuros’s duckling. Pixel sprites generated for Wayfarer from the players’ character drawings."
+    },
+    {
+      "file": "assets/pixel/holosprite.png",
+      "sha256": "e95366480fad6bb567289822ab7662bb25ae7d6dc30428e82b343f5e9a22196a",
+      "credit": "Holo. Animation frames extracted from the player-provided video."
     }
   ]
 }

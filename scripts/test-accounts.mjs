@@ -94,6 +94,53 @@ assert.equal((await api(demoSettings,{method:'PUT',as:'bob',body:{freeResurrecti
 assert.deepEqual(await (await api(demoSettings,{method:'PUT',as:'alice',body:{freeResurrection:true}})).json(),{freeResurrection:true});
 console.log('Admin-only demo switch, cross-device persistence and input validation verified.');
 
+const sharedSheets='/api/account/shared-sheets';
+const share=(as,characterId)=>api(sharedSheets,{method:'POST',as,body:{characterId}});
+assert.equal((await share('bob','hero-a')).status,404,'only records in the active account can be shared');
+const invitation=await (await share('alice','hero-a')).json();
+const sheetUrl=sharedSheets+'/'+invitation.id;
+assert.equal((await api(sheetUrl,{as:'bob'})).status,404,'the link alone does not grant access');
+const access=(as,previous,editors)=>api(sheetUrl+'/access',{method:'PUT',as,body:{previous,editors}});
+assert.equal((await access('alice',[],[bob.email])).status,200);
+assert.deepEqual((await (await api(sharedSheets,{as:'bob'})).json()).sheets.map(entry=>entry.id),[invitation.id]);
+const bobSheet=await (await api(sheetUrl,{as:'bob'})).json();
+const aliceSheet=await (await api(sheetUrl,{as:'alice'})).json();
+assert.equal(bobSheet.character.id,'hero-a');
+assert.equal(bobSheet.character.tokenImage,undefined,'invited editors cannot access the owner’s account token asset');
+assert.equal(bobSheet.editors,undefined,'invited editors do not get the access list');
+assert.equal((await access('bob',[bob.email],[])).status,403);
+const edit=(as,before,changes)=>api(sheetUrl,{method:'PUT',as,body:{before,edited:{...before,...changes}}});
+const results=await Promise.all([
+ edit('alice',aliceSheet.character,{name:'Shared Hero'}),
+ edit('bob',bobSheet.character,{items:[...bobSheet.character.items,{name:'Torch',quantity:1}]}),
+]);
+assert.deepEqual(results.map(result=>result.status),[200,200],'concurrent edits to different fields merge');
+const updatedDesk=await (await api('/api/account/workspace',{as:'alice-two'})).json();
+const updatedHero=updatedDesk.workspace.characters.find(character=>character.id==='hero-a');
+assert.equal(updatedHero.name,'Shared Hero');
+assert.equal(updatedHero.tokenImage,hex);
+assert.deepEqual(updatedHero.items.map(item=>item.name),['Rope','Torch']);
+assert.equal((await (await api('/api/account/workspace',{as:'bob'})).json()).workspace.characters.length,0,'editor does not get a copy');
+assert.equal((await edit('bob',bobSheet.character,{name:'Another name'})).status,409,'a stale competing edit cannot overwrite the current field');
+assert.equal((await access('alice',[bob.email],[])).status,200);
+assert.equal((await edit('bob',bobSheet.character,{hp:10})).status,404);
+assert.equal((await access('alice',[],[bob.email])).status,200);
+const remaining={...updatedDesk.workspace,characters:updatedDesk.workspace.characters.filter(character=>character.id!=='hero-a')};
+assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{revision:updatedDesk.revision,workspace:remaining}})).status,200);
+assert.equal((await api('/api/account/workspace',{method:'PUT',as:'alice',body:{revision:updatedDesk.revision+1,workspace:updatedDesk.workspace}})).status,200);
+assert.equal((await api(sheetUrl,{as:'bob'})).status,404,'reimporting a deleted character does not reactivate its old share');
+console.log('Dashboard sharing uses the owner’s saved sheet, merges independent edits, and enforces revoked access.');
+
+db.exec('SAVEPOINT before_sheet_shares; DROP TABLE account_sheet_shares');
+try {
+  const unavailable=await api(sharedSheets,{as:'alice'});
+  assert.equal(unavailable.status,503);
+  assert.match((await unavailable.json()).message,/migration 0017/);
+  assert.equal((await api('/api/account/workspace',{as:'alice'})).status,200,'the rest of the desk stays available');
+} finally {
+  db.exec('ROLLBACK TO before_sheet_shares; RELEASE before_sheet_shares');
+}
+
 const quotaEnv={...env,CLOSED_BETA:'1',DB:{prepare(){
  throw new Error('D1_ERROR', {cause:new Error("Your account has exceeded D1's free tier daily row read limit.")});
 }}};

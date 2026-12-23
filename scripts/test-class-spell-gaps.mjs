@@ -276,7 +276,7 @@ test('Color Spray draws from a shared HP budget and blinds through the caster’
 });
 
 test('5th and 6th level additions respect geometry, base spell rank, and revival limits',()=>{
-  const chain=setup('phb|chain lightning',{targets:[{x:8},{x:14},{x:20}]});
+  const chain=setup('phb|chain lightning',{targets:[{x:8,y:11},{x:14},{x:20}]});
   assert.throws(()=>chain.cast(chain.targets[0],{targets:[chain.targets[2]]}),/clear path/);
   chain.cast(chain.targets[1],{targets:[chain.targets[0],chain.targets[2]]});
   assert.ok(chain.targets.every(target=>target.hp===160));

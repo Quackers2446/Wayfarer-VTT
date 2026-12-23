@@ -305,6 +305,11 @@ say(rival,"cass","tally-report");
 assert.equal(rival.currency.gp,7);
 assert.match(say(rival,"torvin","bones",()=>.5),/returned/);
 assert.throws(() => say(rival,"torvin","bones",()=>.5),/unavailable/);
+const rivalCompanion=makeActor({id:"life-c",name:"Juniper",side:"party",partyId:rival.partyId,hp:20,currency:{gp:1}});
+tavern.actors.push(rivalCompanion);
+near(rivalCompanion,"torvin");
+assert.ok(tavernConversation(tavern,first,rivalCompanion,"torvin").choices.some(choice=>choice.id==='bones'));
+assert.match(say(rivalCompanion,"torvin","bones",()=>.5),/returned/);
 assert.throws(() => say(adventurer,"mira","buy-potion"),/enough coin/);
 say(adventurer,"mira","buy-torch");
 assert.ok(adventurer.items.some(item => item.name === "Torch"));
@@ -337,6 +342,23 @@ assert.equal(await applyReturnedTavernSupplies(expeditionHero,resumedHubHero,dep
 say(resumedHubHero,"mira","buy-torch");
 await assert.rejects(() => applyReturnedTavernSupplies(expeditionHero,resumedHubHero,departureId),/changed in the expedition/);
 console.log("Tavern dialogue branches, failed-check fallback, party isolation, trade, treatment, upstairs leads, and returning expedition supplies verified.");
+
+{
+  const {map}=tavernEntrance('driftwood'),room=newBattle();
+  const heroes=['Rowan','Juniper'].map((name,index)=>makeActor({id:'talker-'+index,name,side:'party',hp:20}));
+  room.actors.push(...heroes);
+  seedYpHubScene(map,room);
+  const sarith=room.actors.find(npc=>npc.hubId==='sarith');
+  heroes.forEach((hero,index)=>Object.assign(hero,{x:sarith.x,y:sarith.y+(index===0 ? 1 : -1),sceneKey:map.key}));
+  const conversation=hero=>tavernConversation(room,map,hero,'sarith');
+  const opening=conversation(heroes[1]);
+  const topic=opening.choices.find(choice=>choice.id.startsWith('ask:')).id;
+  runTavernChoice(room,map,heroes[0],'sarith',topic);
+  assert.notEqual(conversation(heroes[0]).text,opening.text);
+  assert.deepEqual(conversation(heroes[1]),opening,'The same NPC keeps each teammate’s conversation independent');
+  runTavernChoice(room,map,heroes[1],'sarith',topic);
+  assert.equal(conversation(heroes[1]).text,conversation(heroes[0]).text);
+}
 
 
 const portal = newBattle();

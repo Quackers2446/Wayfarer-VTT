@@ -1,7 +1,7 @@
 // Dragon's Forge: its rooms, who lives there, the sleeper on the hoard, lava, and fire that answers back.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {applyDamage,condition,makeActor,newBattle} from '../dist/combat.mjs';
+import {applyDamage,condition,enterSquare,makeActor,newBattle} from '../dist/combat.mjs';
 import {delveMap,seedDelve} from '../dist/delve.mjs';
 import {checkRoom,variants} from '../dist/dungeon-rooms.mjs';
 import {forge} from '../dist/dungeon-rooms-forge.mjs';
@@ -80,6 +80,15 @@ async function opened(){
 }
 const beside=(hero,sleeper,squares)=>Object.assign(hero,{x:sleeper.x-squares,y:sleeper.y});
 const sure=()=>.999,clumsy=()=>0;
+{
+  const {map,battle,aria}=await opened();
+  const vent=map.pixel.props.find(prop=>prop.kind==='vent');
+  const hp=aria.hp;
+  aria.antimagic=true;
+  enterSquare(battle,aria,vent.x,vent.z,map,clumsy);
+  assert.ok(aria.hp<hp,'A failed save against a physical fire vent deals damage inside Antimagic Field');
+  assert.ok(battle.actionEvents.some(event=>event.kind==='hazard'&&event.action.startsWith('Fire vents')));
+}
 {
   const {map,battle,sleeper,aria}=await opened();
   assert.ok(slumbers(sleeper));

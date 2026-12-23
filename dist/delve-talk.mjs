@@ -56,6 +56,19 @@ export function talkTargets(battle,map,actor){
   return battle.actors.filter(target=>target!==actor&&distanceFt(actor,target)<=TALK_RANGE&&talkReasons(battle,map,target,actor)&&canSee(battle,actor,target,map));
 }
 
+export function talkBlocker(battle,map,actor,target){
+  const name=target?.name ?? 'That creature';
+  if(!delveFloor(map) || !hostile(target))return name+' will not listen.';
+  if(distanceFt(actor,target)>TALK_RANGE || !canSee(battle,actor,target,map))return 'Get within '+TALK_RANGE+' feet with a clear line of sight.';
+  if(slumbers(target))return name+' is asleep.';
+  if(target.talkRefused)return name+' already refused to listen.';
+  if(MINDLESS.has(String(target.creatureType).toLowerCase()) || (target.intelligence??10)<6) {
+    return name+' will not listen to persuasion or threats.';
+  }
+  if(lordIds(delveFloor(map)).includes(target.id))return name+' will not negotiate.';
+  return name+' will not listen. Try when it is alone or its leader has fallen.';
+}
+
 const REASON_TEXT={weak:'is no match for you',leaderless:'has lost its leader',alone:'is on its own'};
 
 function shareXp(battle,actor,target){
@@ -81,7 +94,7 @@ function shareXp(battle,actor,target){
 export function talkTo(battle,map,actor,target,approach='persuade',random=Math.random){
   if(!actorIsUp(actor)||incapacitated(actor))throw new Error('This character cannot act.');
   const reasons=target&&talkReasons(battle,map,target,actor);
-  if(!reasons)throw new Error((target?.name??'That creature')+' will not listen.');
+  if(!reasons)throw new Error(talkBlocker(battle,map,actor,target));
   if(distanceFt(actor,target)>TALK_RANGE||!canSee(battle,actor,target,map))throw new Error('Get within '+TALK_RANGE+' feet, where '+target.name+' can see you.');
   spendObjectAction(battle,actor,'Talk');
   const skill=approach==='intimidate'?'Intimidation':'Persuasion',dc=talkDC(battle,target,reasons);
@@ -98,7 +111,7 @@ export function talkTo(battle,map,actor,target,approach='persuade',random=Math.r
         Object.assign(target,{escaped:true,hostility:'fled',x:null,y:null});
       }else{
         log(battle,target.name+' lowers its weapon and stands down'+xp+'.');
-        applyMoraleOutcome(battle,map,target,'surrender',random);
+        applyMoraleOutcome(battle,map,target,'surrender',random,{plea:false});
       }
       recordAction(battle,actor,{action:'Talked down '+target.name,kind:'talk'});
       return {outcome:'won',roll};

@@ -2,6 +2,7 @@ import {castSpell,joinInitiative,rollStrike} from "./combat.mjs";
 import {useClassAction} from "./class-actions.mjs";
 import {createInspirationReplay,seededRollRandom} from "./inspiration-roll.mjs";
 import {isCombatFoe} from "./parties.mjs";
+import {splashStructures} from "./structures.mjs";
 
 const windowMs = 20000;
 
@@ -22,9 +23,12 @@ export function executePlayerRoll(battle,map,recipe,random) {
   }
   if (recipe.kind === "spell") {
     const {spell,slot} = recipe.payload;
-    return castSpell(battle,actor,target,spell,slot,options,random);
+    const cast = castSpell(battle,actor,target,spell,slot,options,random);
+    // Doors and windows in the blast take it too.
+    splashStructures(battle,map,actor,spell,slot,options,random);
+    return cast;
   }
-  if (recipe.kind === "class") return useClassAction(battle,actor,recipe.payload,{...options,targets:options.targets ?? []},random);
+  if (recipe.kind === "class") return useClassAction(battle,actor,recipe.payload,{...options,target,targets:options.targets ?? []},random);
   throw Error("This action cannot resolve a shared roll.");
 }
 

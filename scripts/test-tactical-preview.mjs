@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {makeActor,newBattle,previewMovement,threatensOpportunity} from '../dist/combat.mjs';
+import {makeActor,newBattle,previewMovement,rollStrike,threatensOpportunity} from '../dist/combat.mjs';
 import {commitRoomState} from '../dist/room-state.mjs';
 import {aimTactics,createTacticalCache,d20Odds,enemyDetails,moveTactics,tacticalCover} from '../dist/tactical-preview.mjs';
 import {createTacticalOverlays,visibleTacticalCells} from '../dist/tactical-overlays.mjs';
@@ -79,6 +79,18 @@ close(aimTactics(scene,map,origin,target,{spell,effect:{save:'dex',range:60},vis
 close(aimTactics(scene,map,origin,target,{spell,effect:{save:'dex',range:60},visible:eyes,cover:'2'}).saveFailChance,.575);
 close(aimTactics(scene,map,origin,target,{spell,effect:{save:'dex',ignoresCover:true,range:60},visible:eyes,cover:'2'}).saveFailChance,.675);
 assert.equal(aimTactics(scene,map,origin,target,{weapon:bow,visible:new Set()}),null);
+
+// A low obstacle changes the preview and the committed attack at the same AC threshold.
+{
+  const archer=pc('Cover archer',3,4),defender=foe('Cover defender',7,4,{ac:15});
+  const low={walls:[],doors:[],cover:[{x:5,y:4}],manual:true};
+  const state=board([archer,defender],{wallData:low});
+  close(aimTactics(state,map,archer,defender,{weapon:bow,visible:new Set([archer.id,defender.id])}).hitChance,.45);
+  const roll=()=>.52;
+  assert.equal(rollStrike(state,archer,defender,bow,{map},roll).hit,false,'a total of 16 misses AC 15 with half cover');
+  const exposed=board([pc(archer.id,3,4),foe(defender.id,7,4,{ac:15})],{wallData:low});
+  assert.equal(rollStrike(exposed,...exposed.actors,bow,{map,cover:'0'},roll).hit,true,'an explicit override still works');
+}
 
 const ally=pc('Ally',3,3);
 const shared=board([origin,ally,target]);

@@ -4,9 +4,10 @@ import {environmentRule} from './adventure-schema.mjs';
 import {addEnvironmentZone,applyEnvironmentEffects} from './custom-spells.mjs';
 import {actorIsUp,canStand,joinInitiative,log,occupies,placeToken} from './combat.mjs';
 import {adventurePointCell,normalizedMapPoint} from './adventure-projection.mjs';
-import {beginParley,nearbyParleys} from './parley-engine.mjs';
+import {beginParley,nearbyParleys,sceneParley} from './parley-engine.mjs';
 import {withActionEvent} from './action-events.mjs';
 import {shapeCells} from './spell-shapes.mjs';
+import {actorPartyId} from './parties.mjs';
 
 registerTriggerAction('setPropState',(battle,map,action)=>setAuthoredPropState(battle,map,action.prop,action.state));
 registerTriggerAction('spawnReinforcements',(battle,map,action,{random})=>{
@@ -54,7 +55,7 @@ registerTriggerAction('fireEffect',(battle,map,action,{actor,random,partyId,trig
   });
 });
 registerTriggerAction('openParley',(battle,map,action,{actor})=>{
-  if (!actor || !nearbyParleys(battle,map,actor).includes(action.graph)) return;
+  if (!actor || sceneParley(battle,map,actorPartyId(actor)) || !nearbyParleys(battle,map,actor).includes(action.graph)) return;
   const controller=battle.controllers?.[actor.id];
   if (battle.controllers && !controller) return;
   beginParley(battle,map,actor,action.graph,controller ?? 'local');

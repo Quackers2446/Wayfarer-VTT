@@ -7,6 +7,7 @@ import {cragmawProgress, markCragmawProgress} from './cragmaw-progress.mjs';
 import {rescuedPassage, SILDAR_DEN_REGION, SILDAR_REACH_FT} from './adventure-library/lmop/cragmaw-hideout.mjs';
 import {isEntryWell} from './adventure-library/wdmm/dungeon-level.mjs';
 import {hubName,isDriftwood} from './driftwood-tavern.mjs';
+import {delveRoomInside} from './delve-scenes.mjs';
 
 const hideout = (map) => map.module === "LMoP" && map.id === "1ab";
 const practice = (map) => map.module === "training";
@@ -38,7 +39,8 @@ export function discoverStory(battle, map, actor) {
   battle.story ??= {visited:[], rescued:false};
   battle.story.visited ??= [];
   if (!actorIsUp(actor) || actor.side !== "party" || !occupies(actor)) return null;
-  const region = regionAt(map,...cellCenter(map,actor));
+  const region = map.module==='Delve' ? map.regions.find(region=>region.id==='room-'+delveRoomInside(map,actor)) :
+    regionAt(map,...cellCenter(map,actor));
   battle.story.discoveries ??= (battle.story.visited ?? []).map(id=>map.regions.find(region=>region.id===id)).filter(Boolean).map(region=>({key:map.key+':'+region.id,map:map.title,name:region.entry?.name ?? region.id,entries:region.entry?.entries?.find(entry=>entry?.type==='insetReadaloud')?.entries}));
   if(region && !battle.story.discoveries.some(entry=>entry.key===map.key+':'+region.id)){
     const entry = {key:map.key+':'+region.id,map:map.title,name:region.entry?.name ?? region.id,entries:region.entry?.entries?.find(entry=>entry?.type==='insetReadaloud')?.entries};
@@ -149,7 +151,7 @@ export function createStoryToasts(onLayout = () => {}) {
     if (battle && cragmawProgress(battle,"sildar_freed")) seen.add(rescuedPassage.key);
   }
 
-  function show(entry, { duration = 9000, force = false } = {}) {
+  function show(entry, { duration = 9000, force = false, action } = {}) {
     if (!entry?.key) return false;
     if (seen.has(entry.key) && !force) return false;
     seen.add(entry.key);
@@ -164,6 +166,14 @@ export function createStoryToasts(onLayout = () => {}) {
       <button type="button" class="story-toast-dismiss" aria-label="Dismiss story">×</button></header>
       ${text ? `<p>${escape(text)}</p>` : ""}`;
     card.querySelector(".story-toast-dismiss")?.addEventListener("click", () => dismiss(card));
+    if (action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "game-button";
+      button.textContent = action.label;
+      button.addEventListener("click", () => { dismiss(card); action.run(); });
+      card.append(button);
+    }
     // Stay on body so map redraws do not remount/re-animate the card.
     if (!host.isConnected) document.body.append(host);
     host.hidden = false;

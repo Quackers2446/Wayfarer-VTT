@@ -61,6 +61,7 @@ function readNumber(data, key, label, min, max) {
 
 export function readSheetEdits(data, skills, character, {preserveImportedChoices = true} = {}) {
   const result = {};
+  if(character?.sheetEdits?.size != null) result.size=character.sheetEdits.size;
   for (const [key] of identity) {
     const value = data.get(key)?.trim();
     if (value) result[key] = value.slice(0,160);

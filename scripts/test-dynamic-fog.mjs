@@ -5,7 +5,22 @@ import {nearestVertex,moveVertex,splitWall,wallVertices,segmentIntersection} fro
 import {createMovingFog,viewerVision,viewerMemory,rememberDynamicVision,visionData} from '../dist/dynamic-fog.mjs';
 import {hasExplored,forgetExploration} from '../dist/fog-memory.mjs';
 import {drawVisibleDoorHints} from '../dist/grid-view.mjs';
+import {createHealthPresentation} from '../dist/health-presentation.mjs';
 const map={key:'fog-test',cols:20,rows:12,width:1000,height:600,size:50,offsetX:0,offsetY:0,regions:[]};
+
+{
+ const hero=makeActor({id:'viewing',name:'Viewing',side:'party',hp:12,x:3,y:4});
+ const state={...newBattle(),actors:[hero]};
+ const presentation=createHealthPresentation();
+ presentation.sync(state);
+ const hit={id:1,kind:'attack',healthChanges:[{actor:hero.id,before:{hp:12,dead:false},after:{hp:0,dead:true}}]};
+ Object.assign(hero,hit.healthChanges[0].after);
+ presentation.sync(state,[hit]);
+ assert.equal(viewerVision(state,map).visible.size,0,'Rules lose sight immediately');
+ assert.ok(viewerVision(presentation.visionBoard(state),map).visible.has('3:4'),'Board sight lasts until the death is shown');
+ presentation.reveal(hit);
+ assert.equal(viewerVision(presentation.visionBoard(state),map).visible.size,0);
+}
 const a=makeActor({id:'a',side:'party',name:'A',hp:20,x:2,y:5}),b=makeActor({id:'b',side:'party',name:'B',hp:20,x:15,y:5});
 const battle={...newBattle(),actors:[a,b],controllers:{a:'one',b:'two'},fogSettings:{sharedVision:false},wallData:{manual:true,walls:[{x1:8.25,y1:0,x2:8.25,y2:12}],doors:[]}};
 assert.equal(mapLineClear(map,a,b,()=>false,true,battle),false);assert.equal(crossesMapWall(map,{x:7,y:5},{x:8,y:5},battle),true);

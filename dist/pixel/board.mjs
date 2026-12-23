@@ -221,7 +221,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         for(const fixture of map.pixel.fixtures){
           if(!areaShown(fixture.x,fixture.z))continue;
           const name={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:fixture.symbol}[fixture.kind];
-          const up={lever:1,fountain:1.8}[fixture.kind]??1.1;
+          const up={lever:1,fountain:1.8,trader:1.75}[fixture.kind]??1.1;
           words.push({text:name,color:'#8fe3ff',up,x:(fixture.x+.5)*CELL,y:(fixture.z+.5)*CELL});
         }
         for(const source of lootLying(current,map)){

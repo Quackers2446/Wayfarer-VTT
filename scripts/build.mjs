@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import assert from "node:assert/strict";
 import {cp, mkdir, readdir, readFile, rm, stat, writeFile} from "node:fs/promises";
 import {relative, sep} from "node:path";
 import {fileURLToPath} from "node:url";
@@ -131,7 +132,7 @@ const bundledWorker = sessionCode
   .replace("import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';",parleyCode.replace(/export /g,""))
   .replace("import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",
     adventureSchemaCode.replace("import {ruleProblems} from './spell-rule-schema.mjs';","").replace(/export /g,""))
-  .replace("import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyMembers,partyRosterLimit} from '../dist/parties.mjs';",partiesCode.replace(/export /g,''))
+  .replace(/import \{[^\n]*\} from '\.\.\/dist\/parties\.mjs';/,partiesCode.replace(/export /g,''))
   .replace("import {copperBalance} from '../dist/coin-purse.mjs';",coinPurseCode.replace(/export /g,''))
   .replace("import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';",spellMaterialsCode.replace(/export /g,''))
   .replace("import {DRIFTWOOD,delveRoster,hubExpeditionKey,hubExpeditionsForParty,sameDelveRoster,WELL_FARE} from '../dist/hub-expeditions.mjs';",
@@ -157,8 +158,8 @@ const bundledWorker = sessionCode
     spellRuleSchemaCode.replace(/export /g, "")
   );
 const workerWithRoomModules = root => bundledWorker.replace(
-  /from '\.\.\/dist\/(delve-arrivals|delve-result|room-state)\.mjs';/g,
-  (_,name)=>`from '${root}${name}.mjs';`,
+  /from\s+(['"])\.\.\/dist\/([^'"]+)\1/g,
+  (_,quote,path)=>`from ${quote}${root}${path}${quote}`,
 );
 await writeFile(new URL("index.js",server),workerWithRoomModules("../client/"));
 await cp(new URL("session-commands.mjs",client),new URL("session-commands.mjs",server));
@@ -176,3 +177,21 @@ await writeFile(new URL("accounts.mjs",server),accountsCode.replace("../dist/cam
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",server));
 
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",client));
+
+const migrations = new URL('../drizzle/',import.meta.url);
+const journal = JSON.parse(await readFile(new URL('meta/_journal.json',migrations),'utf8'));
+const sqlTags = (await readdir(migrations)).filter(name=>/^\d+_.*\.sql$/.test(name)).sort().map(name=>name.slice(0,-4));
+assert.deepEqual(journal.entries.map(entry=>entry.tag),sqlTags,'Every SQL migration needs a journal entry.');
+
+// Import the actual publishable files and exercise both routing paths before shipping them.
+for (const url of [new URL('_worker.js',client),new URL('index.js',server)]) {
+  const {default:worker} = await import(url);
+  const env = {ASSETS:{fetch:()=>new Response('assets ok')}};
+  const asset = await worker.fetch(new Request('https://wayfarer.test/'),env);
+  assert.equal(await asset.text(),'assets ok',url.pathname);
+  const api = await worker.fetch(new Request('https://wayfarer.test/api/sessions/invalid-room'),env);
+  assert.equal(api.status,404,url.pathname);
+  const auth = await worker.fetch(new Request('https://wayfarer.test/api/auth/session'),env);
+  assert.equal(auth.status,200,url.pathname);
+  assert.equal((await auth.json()).user,null,url.pathname);
+}

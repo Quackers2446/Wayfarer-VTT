@@ -35,7 +35,6 @@ function concealed(actor) {
 /** Observer can already see the target (not hidden/invisible to them). */
 export function visuallyAware(battle, map, observer, target, rangeFt = 60) {
   if (!actorIsUp(observer) || !occupies(observer) || !actorIsUp(target) || !occupies(target)) return false;
-  if (concealed(target)) return false;
   if (distanceFt(observer, target) > rangeFt) return false;
   return canSee(battle, observer, target, map);
 }

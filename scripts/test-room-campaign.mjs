@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import {makeActor,newBattle,startInitiative} from '../dist/combat.mjs';
-import {commitRoomState,normalizeRoomState,roomBattle,travelRoom} from '../dist/room-state.mjs';
+import {addCondition,condition,makeActor,newBattle,startInitiative} from '../dist/combat.mjs';
+import {clientFloorBattle,commitRoomState,compactRoomSnapshot,normalizeRoomState,roomBattle,travelActorFloor,travelRoom} from '../dist/room-state.mjs';
 import {discoverStory,storyPanel} from '../dist/adventure-story.mjs';
 const map=(key)=>({key,module:'QA',title:key,width:200,height:200,size:10,offsetX:0,offsetY:0,cols:20,rows:20,regions:[{id:'one',points:[[0,0],[200,0],[200,200],[0,200]],entry:{name:key+' entrance',entries:[]}}]});
 const a=map('cave'),b=map('castle');
@@ -9,7 +9,30 @@ const goblin=makeActor({id:'goblin',name:'Goblin',x:3,y:2,hp:0,maxHp:7,dead:true
 const initial={room:{name:'Campaign'},battle:{...newBattle(),actors:[hero,goblin],sceneReady:true,terrain:{'1:1':'difficult'},markers:[{id:'treasure',looted:true}],fogEnabled:true,story:{visited:[],rescued:true}}};
 let state=normalizeRoomState(initial,a);discoverStory(state.battle,a,hero);state=commitRoomState(state,a,roomBattle(state));
 const otherRoom=normalizeRoomState(structuredClone(initial),a);
+{
+  const battle=roomBattle(state);
+  battle.wallData={walls:[{x1:40,y1:20,x2:40,y2:40}],doors:[]};
+  battle.fogMemory={data:'scenery-to-restore'};
+  const full=commitRoomState(state,a,battle);
+  const compact=JSON.parse(JSON.stringify(compactRoomSnapshot(full)));
+  assert.equal(compact.world.maps[a.key].map,undefined);
+  assert.equal(compact.world.maps[a.key].environment,undefined);
+  const away=compactRoomSnapshot(travelRoom(compact,b));
+  assert.ok(away.world.maps[a.key].map,'The departing floor regains its own map record');
+  assert.deepEqual(clientFloorBattle(away,a).wallData,battle.wallData);
+  assert.equal(clientFloorBattle(away,b).fogMemory,undefined);
+  const returned=roomBattle(travelRoom(away,a));
+  assert.deepEqual(returned.wallData,battle.wallData);
+  assert.deepEqual(returned.fogMemory,battle.fogMemory);
+  assert.equal(returned.markers[0].looted,true);
+}
+const scout=state.battle.actors[0];
+addCondition(state.battle,scout,'Hidden',60,{stealth:30,hideFeet:60,hideScene:a.key});
+const across=travelActorFloor(state,scout,b);
+const back=travelActorFloor(across,across.battle.actors[0],a);
+assert.equal(condition(back.battle.actors[0],'Hidden'),undefined,'A round trip cannot restore a Hide roll from another floor');
 state=travelRoom(state,b);let active=roomBattle(state);assert.equal(active.actors.length,1,'Old-map enemies cannot join new-map combat');
+assert.equal(condition(active.actors[0],'Hidden'),undefined);
 assert.equal(active.actors[0].hp,17);assert.equal(active.actors[0].xp,123);assert.equal(active.actors[0].slots[1].current,1);assert.equal(active.resources,undefined);assert.deepEqual(active.terrain,{});assert.equal(active.story.rescued,true);
 active.actors[0].hp=9;active.actors[0].resources.ki.current=0;active.actors[0].items.push({name:'Key',quantity:1});active.actors.push(makeActor({id:'guard',name:'Guard',x:5,y:5,hp:0,maxHp:10,dead:true}));active.sceneReady=true;discoverStory(active,b,active.actors[0]);state=commitRoomState(state,b,active);
 state=travelRoom(state,a);active=roomBattle(state);assert.equal(active.actors.find(actor=>actor.side==='party').hp,9);assert.equal(active.actors[0].resources.ki.current,0);assert.equal(active.actors[0].items.at(-1).name,'Key');assert.equal(active.actors[0].x,2);assert.equal(active.actors[0].y,2);assert(active.actors.find(actor=>actor.id==='goblin').dead);assert.equal(active.actors.find(actor=>actor.id==='goblin').loot[0].quantity,0);assert.equal(active.terrain['1:1'],'difficult');assert.equal(active.markers[0].looted,true);assert(active.sceneReady);assert.equal(state.battle.actors.filter(actor=>actor.side==='party').length,1,'The room has one party, not one per map');

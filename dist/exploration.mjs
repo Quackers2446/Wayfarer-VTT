@@ -1,13 +1,14 @@
 import {ALERT_REGION} from './adventure-library/lmop/cragmaw-hideout.mjs';
 import {visionData,rememberDynamicVision} from './dynamic-fog.mjs';
-import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, startInitiative, withinCombatReach} from "./combat.mjs";
+import {actorIsUp, canSee, condition, distanceFt, keyAt, occupies, removeCondition, startInitiative, withinCombatReach} from "./combat.mjs";
 import {cellCenter, regionAt} from "./encounters.mjs";
 import {mapWalls} from "./map-walls.mjs";
-import {sceneLighting,sightPerceptionPenalty} from "./adventure-lighting.mjs";
+import {sceneLighting} from "./adventure-lighting.mjs";
 import {activeHandLight} from "./carried-light.mjs";
 import {carriedLights} from "./weapon-effects.mjs";
 import {actorPartyId, isAttackablePc, isCombatFoe, sameParty} from "./parties.mjs";
-import { passivePerception, resolveEncounterSurprise } from "./surprise.mjs";
+import { resolveEncounterSurprise } from "./surprise.mjs";
+import {hearsHiddenExplorer} from './stealth-engine.mjs';
 import { slumbers } from "./sleepers.mjs";
 import { caughtAt } from "./delve-scenes.mjs";
 import {parleyPassage} from "./adventure-parley-data.mjs";
@@ -60,12 +61,9 @@ export function enemySpotsExplorer(battle,map,hero,enemy) {
   if (!hostile(enemy) || slumbers(enemy) || enemy.vision?.enabled===false || !actorIsUp(hero) || !occupies(hero) ||
       parleyPassage(battle,map,actorPartyId(hero),enemy) || outsideCampFoe(battle,map,hero,enemy) ||
       shelterBlocksPath(battle,map,hero,enemy)) return false;
-  const hidden=condition(hero,'Hidden');
-  if (hidden && hidden.stealth >= passivePerception(enemy)-sightPerceptionPenalty(battle,map,enemy,hero)) return false;
-  const exposed=hidden ? {...hero,conditions:hero.conditions.filter(effect=>effect!==hidden)} : hero;
-  return inSight(battle,map,enemy,exposed,enemy.vision?.range ?? enemy.sight ?? 30) ||
-    map.module === 'Delve' && sceneLighting(battle,map).ambient === "dark" && givesOffLight(battle,hero) &&
-      distanceFt(enemy,hero) <= LIT_RANGE && canSee(battle,enemy,exposed,map);
+  if (inSight(battle,map,enemy,hero,enemy.vision?.range ?? enemy.sight ?? 30) || hearsHiddenExplorer(battle,map,enemy,hero)) return true;
+  return map.module === 'Delve' && sceneLighting(battle,map).ambient === "dark" && givesOffLight(battle,hero) &&
+    distanceFt(enemy,hero) <= LIT_RANGE && canSee(battle,enemy,hero,map);
 }
 
 export function noticesEnemy(battle,map,partyMember,enemy) {
@@ -122,6 +120,8 @@ export function engageEnemy(battle, map, actor, enemy, noticed = false, random =
       if (actorPartyId(ally)===party && enemies.some(foe=>withinCombatReach(battle,map,ally,foe))) participants.add(ally.id);
     }
   }
+  const hidden=condition(actor,'Hidden');
+  if (noticed && hidden && (canSee(battle,enemy,actor,map) || hearsHiddenExplorer(battle,map,enemy,actor))) removeCondition(actor,hidden);
   // Surprise before initiative so Surprised is set before the first turn.
   let surprise = null;
   if (options.surprise !== false) {

@@ -65,7 +65,7 @@ test('The Undertakers hold their fire until their toll has been demanded and ans
   assert.equal(battle.round,0);
   assert.equal(sceneParley(battle,map,'party-1')?.entry.node,'demand');
   assert.ok(distanceFt(aria,battle.actors.find(actor=>actor.name==='Uktarl Krannoc'))<=30);
-  assert.match(renderParley(battle,map,'party-1','u1'),/data-id="pay"/);
+  assert.match(renderParley(battle,map,'party-1','u1',aria),/data-id="pay"/);
   chooseParley(battle,map,aria,'pay','u1');
   assert.equal(spotted(battle,aria),null);
   assert.equal(battle.round,0);
@@ -75,9 +75,9 @@ test('A fight ends the talk: no panel, and the guards stop waiting',async()=>{
   const battle=await arrive(),aria=walkToUktarl(battle);
   chooseParley(battle,map,aria,'refuse','u1',()=>.5);
   assert.ok(battle.round);
-  assert.equal(renderParley(battle,map,'party-1','u1'),'');
+  assert.equal(renderParley(battle,map,'party-1','u1',aria),'');
   assert.equal(holdingParley(battle,map,'party-1'),null);
   for (const actor of battle.actors) if (actor.name==='Uktarl Krannoc') Object.assign(actor,{hp:0,dead:true});
   Object.assign(battle,{round:0,order:[]});
-  assert.equal(renderParley(battle,map,'party-1','u1'),'');
+  assert.equal(renderParley(battle,map,'party-1','u1',aria),'');
 });

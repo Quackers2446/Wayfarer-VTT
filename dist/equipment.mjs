@@ -222,6 +222,18 @@ export function usesEquippedGear(actor,item) {
   return Boolean(item.instanceId && equipmentSlots.some(slot=>actor.loadout?.[slot]===item.instanceId));
 }
 
+/**
+ * Weapons written on the sheet that the hands-and-pack rules leave out because nothing in the pack matches them,
+ * so the hotbar can say so instead of silently dropping them.
+ */
+export function unbackedSheetWeapons(actor) {
+  if (actor.wildShape || !managesWeapons(actor)) return [];
+  const ident=attack=>attack.homebrewId ?? ruleKey(attack.name);
+  return (actor.attacks ?? []).filter(attack=>!attack.generatedUnarmed && !attack.unarmed && !attack.stormWeapon && !attack.stormHarpoon &&
+    !/^unarmed strike\b/i.test(attack.name) && (attack.baseWeapon || attack.baseName || attack.homebrewId || catalogWeapon(attack)) &&
+    !(actor.items ?? []).some(item=>quantity(item)>0 && ident(item)===ident(attack)));
+}
+
 export function equippedAttacks(actor,attacks=actor.attacks ?? []) {
   if (actor.wildShape) return attacks;
   const managesHands=managesWeapons(actor);

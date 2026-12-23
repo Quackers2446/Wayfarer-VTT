@@ -33,7 +33,9 @@ export function authoredFloor(map){
   return floor;
 }
 
-const paintings=new Map();
+// The pixel renderer can show one floor at a time. Keep its plan stable across HUD redraws.
+let painting=null;
+export function forgetPaintedFloor(){painting=null;}
 /**
  * A map that is one painting, raised by a plan: every square is floor, and the walls come from the map's own.
  * `map.artworkFit` is how the room has nudged the picture under its grid. `map.picture` is the painting
@@ -46,11 +48,11 @@ export function paintedFloor(map,plan){
     (fit.x+fit.width-(map.offsetX??0))/width,(fit.y+fit.height-(map.offsetY??0))/height];
   const stamp=[map.key,cols,rows,...bounds].join();
   const asset=map.picture??map.asset;
-  if(paintings.get(stamp)?.painted.asset===asset)return paintings.get(stamp);
+  if(painting?.stamp===stamp&&painting.floor.painted.asset===asset&&painting.floor.painted.plan===plan)return painting.floor;
   const floor={authored:true,painted:{plan,asset,bounds},seed:77,cols,rows,grid:Array(rows).fill('.'.repeat(cols)),
     area:Array.from({length:rows},()=>Array(cols).fill(0)),
     start:[],rooms:[],doors:[],props:[],chests:[],sconces:[],litter:[]};
-  paintings.set(stamp,floor);
+  painting={stamp,floor};
   return floor;
 }
 

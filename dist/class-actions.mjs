@@ -13,7 +13,8 @@ import {
 import {captureImpact, recordAction, withActionEvent} from "./action-events.mjs";
 import {druidFeaturePools,pactMagicResource} from "./class-features.mjs";
 import {abilityDefinitions, abilityIds, abilityVisible, activeSmiteWindow, resolveAbility} from "./class-abilities.mjs";
-import {RAGE, RECKLESS, hasClassTrait, isRaging, levelOf, superiorityFaces, superiorityResource} from "./class-core.mjs";
+import {RAGE, RECKLESS, bolsteringMagicPool, hasClassTrait, hasLongDeathFeature, isRaging, levelOf, longDeathResource, superiorityFaces, superiorityResource} from "./class-core.mjs";
+import {returningWildSurgeWeapon,surgeTiming,wildSurgeWeapon} from './wild-magic-barbarian.mjs';
 import {sameParty} from "./parties.mjs";
 import {weaponProperties} from './weapon-properties.mjs';
 import {loreholdCheck,syncLoreholdLessons} from './lorehold-play.mjs';
@@ -41,6 +42,9 @@ export function migrateDruidResources(actor) {
 }
 
 export function migrateSubclassResources(actor) {
+  if (hasClassTrait(actor,'Bolstering Magic') && actor.proficiency>0) {
+    (actor.resources ??= {}).bolsteringMagic ??= {...bolsteringMagicPool(actor.proficiency),current:actor.proficiency};
+  }
   if (hasClassTrait(actor,"Combat Superiority")) {
     const pool = superiorityResource(levelOf(actor,"Fighter"));
     (actor.resources ??= {})["superiority-dice"] ??= {...pool,current:pool.maximum};
@@ -82,7 +86,8 @@ export function classWeapons(actor,battle,{strikes=false}={}) {
     if(ordinary>wisdom) attacks.push({...attacks.at(-1),name:"Astral Arms (physical ability)",bonus:ordinary+(actor.proficiency ?? 0),
       damage:(actor.classRules.unarmoredMonk ? "1d"+actor.classRules.martialDie : "1")+(ordinary>=0 ? "+" : "")+ordinary});
   }
-  return strikes ? [...attacks,...bonusStrikeWeapons(actor,battle,attacks)] : attacks;
+  const available=attacks.filter(weapon=>!returningWildSurgeWeapon(actor,weapon)).map(weapon=>wildSurgeWeapon(actor,weapon));
+  return strikes ? [...available,...bonusStrikeWeapons(actor,battle,available)] : available;
 }
 
 export function syncClassResources(actor,source) {
@@ -138,16 +143,18 @@ const definitions = [
 export function classActions(actor,battle) {
   battle=turnView(battle,actor);
   const available = [...definitions,...abilityDefinitions].filter((entry) => (entry.itemAction || hasFeature(actor,entry.feature) ||
+      entry.longDeath && hasLongDeathFeature(actor,entry.feature) ||
       entry.id.startsWith('artificer-') && hasArtificerFeature(actor,entry.feature)) &&
     (!abilityIds.has(entry.id) || abilityVisible(actor,entry)) &&
     (entry.id !== "martial-arts" || equipmentMonk(actor)) &&
     (entry.id !== "flurry-strike" || battle.flurry > 0)).map(entry=>({...entry,
+      resource:entry.longDeath && entry.resource ? longDeathResource(actor) : entry.resource,
       name:entry.id === "end-wild-shape" ? "Revert · "+actor.wildShape.name :
         entry.id==='chronal-shift' && actor.chronalShiftArmed ? 'Disarm Chronal Shift' :
         entry.id==='artificer-flash' ? (actor.flashOfGeniusArmed ? 'Disarm' : 'Arm')+' Flash of Genius' : entry.name,
       timing:entry.id === "wild-shape" && hasClassTrait(actor,"Combat Wild Shape") ||
         entry.id==='artificer-restore' && efaLevel(actor) || entry.id==='artificer-refuel' &&
-        equippedInfusion(actor,'Spell-Refueling Ring')?.source==='EFA' ? "bonus" : entry.timing,
+        equippedInfusion(actor,'Spell-Refueling Ring')?.source==='EFA' ? "bonus" : surgeTiming(actor,entry),
       cost:entry.id === "astral-both" ? (actor.classRules?.featureCosts?.["Arms of the Astral Self"]?.cost ?? 1)+(actor.classRules?.featureCosts?.["Visage of the Astral Self"]?.cost ?? 1) :
         actor.classRules?.featureCosts?.[entry.feature]?.cost ?? entry.cost}));
   return [...available,...stormActions(actor,battle)];
@@ -157,7 +164,7 @@ function requireAction(battle,actor,definition) {
   // Abilities flagged `outOfCombat` (Lay on Hands, Font of Magic, Arcane Recovery) work while exploring; riders such as Divine Smite
   // ("hit" timing) follow an attack rather than a turn budget.
   const exploring = !battle.round && definition.outOfCombat;
-  if (!actorIsUp(actor) || incapacitated(actor) || !exploring && definition.timing !== "hit" && !canTakeTurn(battle,actor)) {
+  if (!actorIsUp(actor) || incapacitated(actor) || !exploring && !definition.anyTurn && definition.timing !== "hit" && !canTakeTurn(battle,actor)) {
     throw new Error("Use this ability on this character’s turn.");
   }
   if (battle.movement || battle.classReaction) throw new Error("Resolve the pending reaction first.");
@@ -306,7 +313,7 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   const lorehold=loreholdCheck(battle,actor,name);
   const physical=name==='athletics' ? 'str' : ['acrobatics','stealth','sleight of hand'].includes(name) ? 'dex' : null;
   const spirit=name==='athletics' && spiritCheck(battle,actor,'Bear') || name==='perception' && spiritCheck(battle,actor,'Hawk');
-  const result = d20(modifier+lorehold.bonus,{actor,check:true,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit),
+  const result = d20(modifier+lorehold.bonus,{actor,check:true,battle,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit),
     disadvantage:equipmentDisadvantage(actor,physical,{stealth:name==='stealth'}),
     random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.
@@ -421,6 +428,7 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
       }
       heal(actor,actor.maxHp);
       delete actor.luckSpent;delete actor.luckArmed;
+      delete actor.bolsteredSlot;
       if (hasClassTrait(actor,"Homunculus Servant")) actor.homunculusInfusionReady = true;
       artificerLongRest(battle,actor,random);
       actor.tempHp=0;
@@ -433,6 +441,7 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
       if (sorcery) sorcery.current = Math.min(sorcery.maximum,sorcery.current+4);
     }
     delete actor.hitDiceReady;
+    delete actor.bolsteringSlotOffer;
     if(long) recoverHitDice(actor);
     if(actor.hp>0)actor.prone=false;
     actor.reactionUsed = false;
@@ -447,7 +456,7 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
     delete actor.relentlessUses;
     delete actor.stepOfTheWind;
     delete actor.smiteWindow;
-    actor.conditions=(actor.conditions??[]).filter(effect=>effect.name!==RAGE && effect.name!==RECKLESS);
+    actor.conditions=(actor.conditions??[]).filter(effect=>effect.name!==RAGE && effect.name!==RECKLESS && effect.name!=='Bolstering Magic');
     // Arcane Recovery is spent when a short rest finishes; a long rest refills the pool and closes the window.
     if(long) delete actor.arcaneRecoveryReady;
     else if(hasClassTrait(actor,"Arcane Recovery") && actor.resources?.arcaneRecovery?.current>0) actor.arcaneRecoveryReady=true;

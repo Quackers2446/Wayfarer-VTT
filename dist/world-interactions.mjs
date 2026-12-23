@@ -18,11 +18,12 @@ import {equippedInfusion} from './equipment.mjs';
 import {flashOfGenius,strengthArmorBonus} from './artificer-play.mjs';
 import {spiritCheck,tryChronalShift} from './subclass-play.mjs';
 import {delveLootBlock} from './delve-result.mjs';
-import {addCondition} from './combat.mjs';
+import {addCondition,addSpellRollModifiers} from './combat.mjs';
 import {syncCombatStates} from './maneuvers.mjs';
 import {engageEnemy} from './exploration.mjs';
 import {joinInitiative} from './combat.mjs';
 import {tell} from './delve-scenes.mjs';
+import {roomSheetEconomy} from './shared-character-sheet.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
@@ -49,7 +50,12 @@ function springMimic(battle,actor,chest,map){
   if(battle.round)joinInitiative(battle,mimic);
   else engageEnemy(battle,map,actor,mimic,true,Math.random,{surprise:false});
 }
-export function syncRewardSheets(battle){for(const actor of battle.actors.filter(a=>a.side==='party')){const sheet=battle.sheets?.[actor.id];if(sheet){if(actor.items)sheet.items=structuredClone(actor.items);if(actor.currency)sheet.currency=structuredClone(actor.currency);if(actor.xp!=null)sheet.xp=actor.xp;}}}
+export function syncRewardSheets(battle) {
+ for (const actor of battle.actors.filter(actor=>actor.side==='party')) {
+  const sheet=battle.sheets?.[actor.id];
+  if (sheet) Object.assign(sheet,structuredClone(roomSheetEconomy(actor)));
+ }
+}
 export function grantInventoryItem(actor,item) {
  const key=inventoryKey(item),quantity=item.quantity ?? 1;
  actor.items ??= [];
@@ -67,6 +73,7 @@ export function lootContents(source){return {items:(source?.loot ?? source?.item
 // Coins are shared out as they are found. Items others could also want wait a few seconds, then are rolled for.
 // A bag a player dropped is theirs to hand over, so neither applies to it.
 export const LOOT_ROLL_MS=10000;
+export const LOOT_AWARD_MS=12000;
 const sceneOf=(actor,map)=>actor.sceneKey ?? map?.key;
 const lootParty=(battle,actor,map)=>[actor,...battle.actors.filter(other=>other!==actor && isPlayerCharacter(other) && !other.dead &&
  actorPartyId(other)===actorPartyId(actor) && sceneOf(other,map)===sceneOf(actor,map))];
@@ -100,6 +107,12 @@ function settleSource(battle,source){
  if(source.dropped&&source.looted)sweepDroppedBags(battle);
 }
 export const lootSource=(battle,id)=>battle.actors.find(actor=>actor.id===id) ?? battle.markers?.find(marker=>marker.id===id) ?? null;
+
+export function recentLootAwards(battle,partyId,sceneKey,now=Date.now()) {
+ if(!partyId)return [];
+ return (battle.actionEvents ?? []).filter(event=>event.kind==='loot-award' && event.adventureScope?.partyId===partyId &&
+  (!event.adventureScope.sceneKey || event.adventureScope.sceneKey===sceneKey) && event.time+LOOT_AWARD_MS>now);
+}
 export function openChest(battle,actor,source,map){
  awake(battle,actor);if(!source?.sealed)fail('That is already open.');
  const blocked=delveLootBlock(battle,map,source);if(blocked)fail(blocked);
@@ -133,7 +146,8 @@ export function takeLoot(battle,actor,source,map,index=null){
   for(const item of items){
    if(rolled){
     const at=(source.loot ?? source.items).indexOf(item);
-    (battle.lootRolls??=[]).push({id:crypto.randomUUID(),sourceId:source.id,source:source.name,index:at,item:structuredClone(item),claimants:[actor.id]});
+    (battle.lootRolls??=[]).push({id:crypto.randomUUID(),sourceId:source.id,source:source.name,index:at,item:structuredClone(item),claimants:[actor.id],
+     partyId:actorPartyId(actor),sceneKey:sceneOf(actor,map)});
     reached.push(itemIdentity(item));
    }else received.push(itemIdentity(awardItem(actor,item,!source.dropped)));
    item.quantity=0;
@@ -184,11 +198,17 @@ export function resolveLootRolls(battle,ids,random=Math.random){
    taken.add(value);return {actor,value};
   }).sort((a,b)=>b.value-a.value);
   const quantity=roll.item.quantity,winners=order.slice(0,quantity);
-  winners.forEach(({actor},i)=>awardItem(actor,{...roll.item,quantity:Math.floor(quantity/winners.length)+(i<quantity%winners.length?1:0)},true));
+  const recipients=winners.map(({actor},i)=>{
+   const count=Math.floor(quantity/winners.length)+(i<quantity%winners.length?1:0);
+   awardItem(actor,{...roll.item,quantity:count},true);
+   return {name:actor.name,quantity:count};
+  });
   const name=itemIdentity(roll.item);
-  log(battle,order.length===1?order[0].actor.name+' collects '+name+'.':
-   'Loot roll for '+name+': '+order.map(entry=>entry.actor.name+' '+entry.value).join(', ')+'. '+
-   (winners.length>1?'Shared, '+winners[0].actor.name+' first.':winners[0].actor.name+' takes it.'));
+  const awarded=recipients.map(entry=>entry.name+' receives '+(quantity>1?entry.quantity+' × ':'')+name).join(', ')+'.';
+  log(battle,(order.length===1?'':'Loot roll for '+name+': '+order.map(entry=>entry.actor.name+' '+entry.value).join(', ')+'. ')+awarded);
+  recordAction(battle,winners[0].actor,{action:'Loot awarded',kind:'loot-award',target:roll.source,
+   lootAward:{id:roll.id,name,quantity,recipients},
+   adventureScope:{partyId:roll.partyId ?? actorPartyId(claimants[0]),sceneKey:roll.sceneKey ?? source?.sceneKey ?? claimants[0].sceneKey}});
   if(source)settleSource(battle,source);
  }
  if(!battle.lootRolls?.length)delete battle.lootRolls;
@@ -243,10 +263,11 @@ export function placeBody(battle,actor,body,square,map,{thrown=false}={},random=
   if(thrown)spendObjectAction(battle,actor,'throw-body');
   body.carriedBy=null;actor.carrying=null;const from={x:actor.x,y:actor.y};body.x=destination.x;body.y=destination.y;
   if(thrown && target){
-    const attack=d20(actor.ability?.str??0,{random,label:'Improvised body throw'}),critical=attack.kept===20,hit=critical||attack.kept!==1&&attack.total>=armorClass(target);
+    const attack=addSpellRollModifiers(actor,d20(actor.ability?.str??0,{actor,random,label:'Improvised body throw'}),'attack',random);
+    const ac=armorClass(target,battle),critical=attack.kept===20,hit=critical||attack.kept!==1&&attack.total>=ac;
     recordAction(battle,actor,{outcome:critical?'Critical hit':hit?'Hit':'Miss',roll:attack.kept,total:attack.total,type:'bludgeoning'});
-    if(hit){const damage=rollDice('1d4'+((actor.ability?.str??0)>=0?'+':'')+(actor.ability?.str??0),{random,doubleDice:critical,label:'Body throw damage'});applyDamage(battle,target,damage.total,'bludgeoning',critical,random,actor);}
-    log(battle,actor.name+' throws '+body.name+' at '+target.name+' — d20 '+attack.kept+' = '+attack.total+' vs AC '+armorClass(target)+': '+(critical?'Critical hit':hit?'Hit':'Miss')+'.');
+    if(hit){const damage=rollDice('1d4'+((actor.ability?.str??0)>=0?'+':'')+(actor.ability?.str??0),{random,doubleDice:critical,label:'Body throw damage'});applyDamage(battle,target,damage.total,'bludgeoning',critical,random,actor,{attack:true,map});}
+    log(battle,actor.name+' throws '+body.name+' at '+target.name+' — d20 '+attack.kept+' = '+attack.total+' vs AC '+ac+': '+(critical?'Critical hit':hit?'Hit':'Miss')+'.');
   }
   if(thrown){const damage=rollDice('1d4' ,{random,label:'Thrown body impact'});applyDamage(battle,body,damage.total,'bludgeoning',false,random,actor);}
   log(battle,actor.name+(thrown?' throws ':' places ')+body.name+' at square '+(square.x+1)+', '+(square.y+1)+(thrown?'. The body takes impact damage.':'.'));

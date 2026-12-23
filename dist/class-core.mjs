@@ -9,6 +9,10 @@ export const SMITE_MAX_DICE = 5;
 
 export const hasClassTrait = (actor,name) => actor?.classRules?.edition === "2014" && Boolean(actor.classRules.traits?.includes(name));
 export const levelOf = (actor,name) => actor?.classRules?.levels?.[name] ?? 0;
+export const hasLongDeathFeature = (actor,name) => actor.classRules?.traits?.includes("Way of the Long Death") &&
+  actor.classRules.traits.includes(name);
+export const longDeathResource = actor => actor.classRules?.edition==="2024" ? "focus-points" : "ki";
+export const bolsteringMagicPool = proficiency => ({name:'Bolstering Magic',maximum:proficiency,rest:'long'});
 
 export const rageEntry = (actor) => actor?.conditions?.find((entry) => entry.name === RAGE);
 export const isRaging = (actor) => Boolean(rageEntry(actor));

@@ -17,8 +17,17 @@ export function sameParty(a, b) {
 }
 
 export function isPlayerCharacter(actor) {
-  return Boolean(actor && actor.side === 'party' && !actor.summoner && !actor.kennelAlly);
+  return Boolean(actor && actor.side === 'party' && !actor.summoner && !actor.kennelAlly && !actor.homunculusOwner && !actor.loreholdOwner);
 }
+
+export const characterSheetOwner = (battle,id) => battle?.sheetOwners?.[id] ?? battle?.controllers?.[id];
+export const characterSheetEditors = (battle,id) => {
+  const editors=battle?.sheetEditors?.[id];
+  return Array.isArray(editors) ? editors : [];
+};
+export const canEditCharacterSheet = (battle,id,controller) => Boolean(controller &&
+  (characterSheetOwner(battle,id)===controller || characterSheetEditors(battle,id).includes(controller)));
+export const removedFromDelve = (battle,id) => battle.story?.delveRun?.removedCharacters?.includes(id) ?? false;
 
 /** Another living PC that can be attacked (same or rival party). */
 export function isAttackablePc(attacker, target) {
@@ -59,7 +68,7 @@ export function partyLabel(partyId) {
 export function partyMembers(battle, partyId) {
   const id = partyId || DEFAULT_PARTY_ID;
   // Kennel pack-bonds fight as party allies but do not fill adventurer slots.
-  return battle.actors.filter(actor => isPlayerCharacter(actor) && !actor.replacedBy && actorPartyId(actor) === id);
+  return battle.actors.filter(actor => isPlayerCharacter(actor) && !actor.replacedBy && !actor.removedByHost && actorPartyId(actor) === id);
 }
 
 export function partyRosterLimit(room) {

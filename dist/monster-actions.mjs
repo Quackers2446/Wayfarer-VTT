@@ -8,8 +8,8 @@ import {customSpellCells} from './custom-spells.mjs';
 import {actorCells} from './actor-space.mjs';
 import {recordAction, withActionEvent} from './action-events.mjs';
 
-const foesOf = (battle, actor) => battle.actors.filter(entry => entry.side !== actor.side && entry.side !== 'neutral' &&
-  actorIsUp(entry) && occupies(entry) && !entry.untargetable && !entry.escaped && noticed(entry));
+const foesOf = (battle, map, actor) => battle.actors.filter(entry => entry.side !== actor.side && entry.side !== 'neutral' &&
+  actorIsUp(entry) && occupies(entry) && !entry.untargetable && !entry.escaped && noticed(battle,map,actor,entry));
 const friendsOf = (battle, actor) => battle.actors.filter(entry => entry !== actor && entry.side === actor.side && actorIsUp(entry) && occupies(entry));
 
 const average = formula => (diceTerms(String(formula ?? '').replace(/[a-z]+$/i, '').trim()) ?? [])
@@ -40,7 +40,7 @@ function plans(battle, map, actor, spell, slot) {
   const damage = rule.effects.reduce((sum, block) => sum + (block.kind === 'damage' ?
     (block.damage ?? []).reduce((total, part) => total + average(part.formula), 0) : 0), 0);
   const worth = (damage || (kinds.has('effect') ? 7 * (rank + 1) : 0)) + (rank - spell.level) * 3;
-  const foes = foesOf(battle, actor), friends = friendsOf(battle, actor);
+  const foes = foesOf(battle, map, actor), friends = friendsOf(battle, actor);
   const out = [];
   if (kinds.has('healing')) {
     for (const ally of [actor, ...friends]) {
@@ -110,7 +110,7 @@ export function castBestSpell(battle, map, actor, random = Math.random, {cantrip
 
 // ── Prose blasts ──
 function blast(battle, actor, action, map, random) {
-  const foes = foesOf(battle, actor);
+  const foes = foesOf(battle, map, actor);
   let centre = actor;
   if (action.reach) {
     const within = foes.filter(foe => distanceFt(actor, foe) <= action.reach);
@@ -139,7 +139,7 @@ function blast(battle, actor, action, map, random) {
 // ── Legendary actions ──
 function legendaryOption(battle, actor, action, map) {
   if (action.cost > actor.legendary.points) return null;
-  const foes = foesOf(battle, actor);
+  const foes = foesOf(battle, map, actor);
   if (action.kind === 'blast') {
     const hit = foes.filter(foe => distanceFt(actor, foe) <= (action.reach || action.radius)).length;
     return hit ? {action, score: (hit >= 2 ? 3 * hit : 1) / action.cost} : null;
@@ -182,7 +182,7 @@ export function runLegendaryActions(battle, justActed, map, random = Math.random
 }
 
 function rollLegendaryCantrip(battle, actor, map, random) {
-  const foes = foesOf(battle, actor);
+  const foes = foesOf(battle, map, actor);
   for (const spell of actor.spells.filter(entry => !entry.level)) {
     const rule = supportedSpell(spell.reference, battle.spellRules)?.definition;
     const block = rule?.effects.find(entry => entry.kind === 'damage');
@@ -217,7 +217,7 @@ export function runLairActions(battle, map, random = Math.random) {
     for (let step = 0; step < choices.length; step++) {
       const {action, index} = choices[(start + step) % choices.length];
       const reach = action.reach || Math.max(action.radius, 30);
-      if (!foesOf(battle, actor).some(foe => distanceFt(actor, foe) <= reach)) continue;
+      if (!foesOf(battle, map, actor).some(foe => distanceFt(actor, foe) <= reach)) continue;
       log(battle, actor.name + '’s lair stirs.');
       recordAction(battle, actor, {action: 'Lair action'});
       blast(battle, actor, {...action, name: 'Lair action', reach}, map, random);

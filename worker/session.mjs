@@ -1,17 +1,19 @@
 import {parleyGraphs,validParleyRecord} from '../dist/adventure-parley-data.mjs';
 import {validAdventureDelta,validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 import {validPixelArt} from '../dist/pixel-art-schema.mjs';
-import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,isPlayerCharacter,partyMembers,partyRosterLimit} from '../dist/parties.mjs';
+import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,characterSheetEditors,characterSheetOwner,isPlayerCharacter,partyMembers,partyRosterLimit} from '../dist/parties.mjs';
 import {copperBalance} from '../dist/coin-purse.mjs';
 import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';
 import {DRIFTWOOD,delveRoster,hubExpeditionKey,hubExpeditionsForParty,sameDelveRoster,WELL_FARE} from '../dist/hub-expeditions.mjs';
 import {addDelveArrivals} from '../dist/delve-arrivals.mjs';
 import {delveResult} from '../dist/delve-result.mjs';
 import {commitRoomState,compactRoomSnapshot} from '../dist/room-state.mjs';
+import {roomSheetEconomy} from '../dist/shared-character-sheet.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
 import {newRoomOwner,ownerHash,ownsRoom} from './room-owner.mjs';
+import {removeFromParty,removePlayer} from '../dist/room-kick.mjs';
 import {newPlayerCredential,playerCredentialHash,matchesPlayerCredential} from './player-auth.mjs';
 import {
   commandExpiresAt,
@@ -21,7 +23,7 @@ import {
 } from './session-commands.mjs';
 const api = "/api/sessions";
 const sessionId = "[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}";
-const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/delve-join|/tokens/([\\da-f]{64}))?$`);
+const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/delve-join|/kick|/tokens/([\\da-f]{64}))?$`);
 const uuid = new RegExp(`^${sessionId}$`);
 const chatHistory = 200;
 const voiceSignalHistory = 240;
@@ -53,6 +55,17 @@ function reply(value, status = 200, extraHeaders = {}) {
 }
 
 const fail = (status,message) => reply({message},status);
+const missingRemovalTable = error => /no such table: (?:main\.)?session_removed\b/i.test(error?.message ?? '');
+/** Rooms keep working before migration 0016 has been applied: no table means nobody has been removed. */
+async function wasRemoved(env, session, controller) {
+  try {
+    return Boolean(await env.DB.prepare("SELECT 1 AS ok FROM session_removed WHERE session_id=? AND controller=?").bind(session, controller).first());
+  } catch (error) {
+    if (missingRemovalTable(error)) return false;
+    throw error;
+  }
+}
+const removedReply = () => reply({code:"removed",message:"The host removed you from this room."},403);
 const roomTooLarge = () => reply({
   code:"room_save_too_large",message:"This room’s save exceeds the size limit. The last action was not saved.",
 },413);
@@ -206,6 +219,9 @@ async function turnIceServers(env) {
 /** Bind voice/player seat to signed-in account or guest HttpOnly credential — never trust a bare controller UUID. */
 async function authorizePlayerSeat(request, env, session, controller) {
   if (typeof controller !== "string" || !uuid.test(controller)) return {error: fail(400, "The player ID was invalid.")};
+  if (await wasRemoved(env, session, controller)) {
+    return {error: removedReply()};
+  }
   const account = await accounts.identity(request, env);
   if (account) {
     if (controller !== account.id) return {error: fail(403, "Reload Wayfarer to use your signed-in profile.")};
@@ -270,7 +286,7 @@ const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision
 function validPartySizes(actors,room) {
   const counts = new Map(), limit = partyRosterLimit(room);
   for (const actor of actors) {
-    if (!isPlayerCharacter(actor) || actor.replacedBy) continue;
+    if (!isPlayerCharacter(actor) || actor.replacedBy || actor.removedByHost) continue;
     const party = actorPartyId(actor), count=(counts.get(party) ?? 0)+1;
     if (count > limit) return false;
     counts.set(party,count);
@@ -460,6 +476,10 @@ async function create(request, env) {
   if(input.state.room)delete input.state.room.ownerController;
   const room = input.state.room;
   const account=await accounts.identity(request,env);
+  const creator=account?.id ?? (typeof input.controller==='string' && uuid.test(input.controller) ? input.controller : undefined);
+  input.state.battle.sheetOwners=Object.fromEntries(input.state.battle.actors.filter(isPlayerCharacter)
+    .map(actor=>[actor.id,creator]).filter(([,owner])=>owner));
+  delete input.state.battle.sheetEditors;
   let id = crypto.randomUUID(), departure;
   if (room?.kind==="hub" && (input.freshHub || input.testHub) && (!account || !accounts.isAdminEmail(env,account.email))) {
     return fail(403, input.testHub ? "Only an admin can create a test tavern." : "Only an admin can create an extra tavern.");
@@ -520,6 +540,10 @@ async function create(request, env) {
         incoming.some(actor=>!eligible.has(actor.id) || input.state.battle.controllers?.[actor.id]!==eligible.get(actor.id))) {
       return fail(409,"The party roster changed. Reopen the expedition from the tavern.");
     }
+    input.state.battle.sheetOwners=Object.fromEntries(members.filter(isPlayerCharacter)
+      .map(actor=>[actor.id,characterSheetOwner(hub.battle,actor.id)]).filter(([,owner])=>owner));
+    input.state.battle.sheetEditors=Object.fromEntries(members.filter(isPlayerCharacter)
+      .map(actor=>[actor.id,characterSheetEditors(hub.battle,actor.id)]).filter(([,editors])=>editors.length));
     id = plan.id;
     departure = {hubId:room.hubSession,plan,adventure:room.adventure};
     const saved = await env.DB.prepare("SELECT revision FROM game_sessions WHERE id=?").bind(id).first();
@@ -668,8 +692,9 @@ async function update(request, env, id) {
   if (!Number.isSafeInteger(input?.revision) || input.revision < 0 || !validState(input.state)) {
     return fail(400,"The update was invalid.");
   }
+  if (typeof input.controller==='string' && await wasRemoved(env,id,input.controller)) return removedReply();
   if (input.command?.intent?.action === 'undo-move') return fail(400,"Undo Move is no longer available.");
-  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley,json_extract(state,'$.battle.story.delve') AS delve,json_extract(state,'$.battle.story.hubExpeditions') AS expeditions FROM game_sessions WHERE id=?").bind(id).first();
+  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.sheetOwners') AS sheetOwners,json_extract(state,'$.battle.story.delveRun.removedCharacters') AS removedDelvers,json_extract(state,'$.battle.sheetEditors') AS sheetEditors,json_extract(state,'$.battle.sheets') AS sheets,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley,json_extract(state,'$.battle.story.delve') AS delve,json_extract(state,'$.battle.story.hubExpeditions') AS expeditions FROM game_sessions WHERE id=?").bind(id).first();
   // Reconcile a stale snapshot before semantic/auth checks: those checks compare
   // against current controllers and would otherwise report a misleading 403.
   // Command retries may keep an older observed revision; honor a matching receipt first.
@@ -683,6 +708,14 @@ async function update(request, env, id) {
     return reply({state:JSON.parse(current.state),revision:current.revision},409);
   }
   const incoming = input.state.battle;
+  if (metadata?.removedDelvers) {
+    const removed=JSON.parse(metadata.removedDelvers);
+    if (incoming.actors.some(actor=>removed.includes(actor.id) && !(actor.removedByHost && actor.dismissed && actor.dead))) {
+      return fail(403,"That character was removed from this delve.");
+    }
+    const run=(incoming.story ??= {}).delveRun ??= {id:metadata.currentMapKey?.replace(/^delve-/,'')};
+    run.removedCharacters=removed;
+  } else if (incoming.story?.delveRun) delete incoming.story.delveRun.removedCharacters;
   const candidateReplacements = incoming.actors.filter(actor=>actor.replacementFor && incoming.controllers?.[actor.id]);
   const candidateResurrections = incoming.actors.filter(actor=>Number.isSafeInteger(actor.resurrectedAt) && actor.hp>0 && !actor.dead);
   if (candidateReplacements.length || candidateResurrections.length) {
@@ -730,6 +763,56 @@ async function update(request, env, id) {
     }
   }
   const beforeControllers=metadata?.controllers?JSON.parse(metadata.controllers):{},afterControllers=input.state.battle.controllers??{};
+  const previousSheets=metadata?.sheets ? JSON.parse(metadata.sheets) : {};
+  const nextSheets=incoming.sheets ?? {};
+  if (!record(nextSheets)) return fail(400,"The character sheets are invalid.");
+  const sheetOwners={...beforeControllers,...(metadata?.sheetOwners ? JSON.parse(metadata.sheetOwners) : {})};
+  const previousEditors=metadata?.sheetEditors ? JSON.parse(metadata.sheetEditors) : {};
+  const nextEditors=incoming.sheetEditors ?? previousEditors;
+  if (!record(nextEditors)) return fail(400,"The sheet sharing settings are invalid.");
+  let sheetSeat;
+  let roomPlayers;
+  for (const actorId of new Set([...Object.keys(previousEditors),...Object.keys(nextEditors)])) {
+    const before=previousEditors[actorId] ?? [], after=nextEditors[actorId] ?? [];
+    if (JSON.stringify(before)===JSON.stringify(after)) continue;
+    if (!Array.isArray(after) || new Set(after).size!==after.length || after.some(id=>typeof id!=="string" || !uuid.test(id))) {
+      return fail(400,"Choose players in this room to share the sheet with.");
+    }
+    sheetSeat ??= await authorizePlayerSeat(request,env,id,input.controller);
+    if (sheetSeat.error) return sheetSeat.error;
+    const actor=incoming.actors.find(entry=>entry.id===actorId);
+    if (sheetOwners[actorId]!==sheetSeat.controller || !isPlayerCharacter(actor) || actor.removedByHost) {
+      return fail(403,"Only the character’s owner can change sharing access.");
+    }
+    // Previously invited editors keep their access even when they are offline.
+    const added=after.filter(editor=>!before.includes(editor));
+    if (added.length) {
+      roomPlayers ??= new Set((await env.DB.prepare("SELECT controller FROM session_players WHERE session_id=?").bind(id).all())
+        .results.map(entry=>entry.controller));
+      if (added.some(editor=>editor===sheetSeat.controller || !roomPlayers.has(editor))) {
+        return fail(400,"Choose other players who have joined this room.");
+      }
+    }
+  }
+  for (const actor of incoming.actors.filter(isPlayerCharacter)) {
+    if (actor.removedByHost) continue;
+    const before=previousSheets[actor.id], next=JSON.stringify(nextSheets[actor.id]);
+    if (JSON.stringify(before)===next) continue;
+    // Room actions refresh each sheet's copy of the actor's live inventory, gold, and XP.
+    if (record(before) && JSON.stringify({...before,...roomSheetEconomy(actor)})===next) continue;
+    sheetSeat ??= await authorizePlayerSeat(request,env,id,input.controller);
+    if (sheetSeat.error) return sheetSeat.error;
+    const owner=sheetOwners[actor.id] ?? afterControllers[actor.id];
+    if (owner!==sheetSeat.controller && !characterSheetEditors({sheetEditors:previousEditors},actor.id).includes(sheetSeat.controller) &&
+        (owner || previousSheets[actor.id])) {
+      return fail(403,"Only the character’s owner or an invited editor can edit this sheet.");
+    }
+    sheetOwners[actor.id]=owner ?? sheetSeat.controller;
+  }
+  incoming.sheetOwners=sheetOwners;
+  if (incoming.sheetEditors || Object.keys(previousEditors).length) {
+    incoming.sheetEditors=Object.fromEntries(Object.entries(nextEditors).filter(([,editors])=>Array.isArray(editors) && editors.length));
+  }
   if (input.state.room?.kind==='hub' && incoming.story?.delve) {
     const previous=metadata?.delve ? JSON.parse(metadata.delve) : {};
     const expeditions=metadata?.expeditions ? JSON.parse(metadata.expeditions) : {};
@@ -769,11 +852,11 @@ async function update(request, env, id) {
     const seat=await authorizePlayerSeat(request,env,id,input.controller);
     if (seat.error) return seat.error;
     if (!after || after.speaker!==seat.controller || beforeControllers[after.actorId]!==seat.controller ||
-        afterControllers[after.actorId]!==seat.controller) return fail(403,"Only the party speaker can make that choice.");
+        afterControllers[after.actorId]!==seat.controller) return fail(403,"Claim this character to reply.");
     const speaker=incoming.actors.find(actor=>actor.id===after.actorId);
     const scene=input.state.world?.maps?.[after.sceneKey]?.map ?? input.state.currentMap;
     const graph=parleyGraphs[after.graph];
-    if (!speaker || speaker.dead || speaker.hp<=0 || actorPartyId(speaker)!==after.partyId ||
+    if (!isPlayerCharacter(speaker) || speaker.dead || speaker.hp<=0 || actorPartyId(speaker)!==after.partyId ||
         (speaker.sceneKey ?? input.state.currentMap?.key)!==after.sceneKey ||
         scene?.key!==after.sceneKey || scene.module!==graph.module || scene.id!==graph.mapId) {
       return fail(400,"The speaker must be in that scene and party.");
@@ -782,12 +865,14 @@ async function update(request, env, id) {
       if (after.history.length) return fail(400,"Start the conversation before choosing a reply.");
     } else {
       const changedSpeaker=before.speaker!==after.speaker || before.actorId!==after.actorId;
+      const replies=after.history.length-before.history.length;
       if (before.graph!==after.graph || !parleyGraphs[before.graph].nodes[before.node].choices ||
-          after.history.length!==before.history.length+(changedSpeaker ? 0 : 1) ||
+          (replies!==1 && !(replies===0 && changedSpeaker)) ||
           JSON.stringify(before.history)!==JSON.stringify(after.history.slice(0,before.history.length))) {
         return fail(400,"That conversation has already advanced.");
       }
-      if (changedSpeaker) {
+      // Older clients may change the active speaker separately from sending a reply.
+      if (!replies) {
         const former=incoming.actors.find(actor=>actor.id===before.actorId);
         if (former && !former.dead && former.hp>0 && (former.sceneKey ?? input.state.currentMap?.key)===before.sceneKey &&
             afterControllers[former.id]===before.speaker) {
@@ -880,7 +965,7 @@ async function update(request, env, id) {
       state: input.state,
       hasArtwork: Boolean(metadata?.artwork_type),
     });
-    return reply({revision});
+    return reply({revision,sheetOwners});
   }
   const current = await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(id).first();
   if (!current) return fail(404,"This session could not be found.");
@@ -902,6 +987,7 @@ async function joinDelve(request,env,id) {
     }
     const seat=await authorizePlayerSeat(request,env,room.hubSession,input?.controller);
     if (seat.error) return seat.error;
+    if (await wasRemoved(env,id,seat.controller)) return removedReply();
     const hub=await env.DB.prepare("SELECT state,revision FROM game_sessions WHERE id=?").bind(room.hubSession).first();
     const saved=hub && JSON.parse(hub.state);
     const plan=saved?.battle.story?.hubExpeditions?.[hubExpeditionKey('Delve',room.expeditionPartyIds[0])];
@@ -1007,7 +1093,7 @@ async function commitSessionCommand(env, { id, input, state, mapPayload, hasArtw
       state: input.state,
       hasArtwork,
     });
-    return reply({ revision: nextRevision, ack: resultAck });
+    return reply({ revision: nextRevision, ack: resultAck, sheetOwners:input.state.battle.sheetOwners });
   }
   if (updateChanges === 0 && insertChanges === 0) {
     const existing = await readCommandReceipt(env, id, controller, command.id);
@@ -1050,7 +1136,10 @@ async function sessionPlayers(request, env, id) {
   if(account && controller!==account.id)return fail(403,"Reload Wayfarer to use your signed-in profile.");
   if(!account && await env.DB.prepare("SELECT id FROM account_users WHERE id=?").bind(controller??"").first())return fail(403,"Sign in to use this player profile.");
   if (typeof controller !== "string" || !uuid.test(controller)) return fail(400,"The player ID was invalid.");
+  const removed = await wasRemoved(env, id, controller);
+  if (removed && input.join !== true && input.username === undefined) return removedReply();
   const choosingName = input.username !== undefined || Boolean(account);
+  if (removed && !choosingName) return reply({player:null,players:[]});
   const name = typeof input.username === "string" ? input.username.normalize("NFKC").trim() : account?.display_name ?? "";
   if (choosingName && (!name || name.length > 24 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name))) {
     return fail(400,"Enter a username of up to 24 characters.");
@@ -1108,13 +1197,93 @@ async function sessionPlayers(request, env, id) {
     }
     return reply({player:null,players:[]}, 200, guestAuthCookie ? {"Set-Cookie": guestAuthCookie} : {});
   }
+  if (removed) await env.DB.prepare("DELETE FROM session_removed WHERE session_id=? AND controller=?").bind(id,controller).run();
   const {results} = await env.DB.prepare(`SELECT s.controller AS id, s.username, s.last_seen, p.image_id AS photo FROM session_players s
     LEFT JOIN account_photos p ON p.user_id=s.controller
     WHERE s.session_id=? ORDER BY s.joined_at, s.controller`).bind(id).all();
   if(account)await accounts.addRoom(env,account,id);
   const players = results.map(({id,username,last_seen,photo}) => ({id,username,online:now - last_seen < 60000,...(photo?{photo}:{})}));
   await notifyRoomSync(env, id, "players");
-  return reply({player:player.username,players}, 200, guestAuthCookie ? {"Set-Cookie": guestAuthCookie} : {});
+  return reply({player:player.username,players,canKick:await canModerateRoom(request,env,id)}, 200, guestAuthCookie ? {"Set-Cookie": guestAuthCookie} : {});
+}
+
+async function removalsReady(env){
+  try{await env.DB.prepare("SELECT 1 AS ok FROM session_removed LIMIT 1").first();return true;}
+  catch(error){if(missingRemovalTable(error))return false;throw error;}
+}
+
+async function canModerateRoom(request,env,id) {
+  const room=await env.DB.prepare(`SELECT r.owner_key_hash AS roomHash, own.user_id AS roomOwner,
+    hub.owner_key_hash AS hubHash, parent.user_id AS hubOwner
+    FROM game_sessions r
+    LEFT JOIN account_rooms own ON own.room_id=r.id AND own.role='owner'
+    LEFT JOIN game_sessions hub ON hub.id=json_extract(r.state,'$.room.hubSession')
+      AND json_extract(r.state,'$.room.kind')='campaign' AND json_extract(r.map,'$.module')='Delve'
+      AND json_extract(hub.state,'$.room.kind')='hub'
+    LEFT JOIN account_rooms parent ON parent.room_id=hub.id AND parent.role='owner'
+    WHERE r.id=?`).bind(id).first();
+  if (!room) return false;
+  const account=await accounts.identity(request,env);
+  if (account && (account.id===room.roomOwner || account.id===room.hubOwner)) return true;
+  if ((room.roomOwner || !room.roomHash) && (room.hubOwner || !room.hubHash)) return false;
+  const presented=await ownerHash(request);
+  return (!room.roomOwner && ownsRoom(room.roomHash,presented)) || (!room.hubOwner && ownsRoom(room.hubHash,presented));
+}
+
+/**
+ * The host sends someone away. {actorId} takes one character out of its party; {target} removes a player from the room:
+ * their characters leave every party and their current seat is dropped. They can join again.
+ */
+async function kickPlayer(request,env,id){
+  if(request.method!=="POST")return fail(405,"This action is unavailable.");
+  const raw=await boundedBody(request,1024);
+  let input;try{input=raw&&JSON.parse(await raw.text());}catch{return fail(400,"The request could not be read.");}
+  const uuidOrNull=value=>typeof value==="string"&&uuid.test(value)?value:null;
+  const self=uuidOrNull(input?.controller),target=uuidOrNull(input?.target),actorId=typeof input?.actorId==="string"?input.actorId:null;
+  if(!await canModerateRoom(request,env,id))return fail(403,"Only the room or delve host can remove players.");
+  const seat=await authorizePlayerSeat(request,env,id,self);
+  if(seat.error)return seat.error;
+  if(!target&&!actorId)return fail(400,"Choose a player or a character to remove.");
+  if(target&&!await removalsReady(env))return fail(503,"Removing players needs the latest database update (migration 0016). Ask the site admin to apply it.");
+  if(target&&(target===self||target===seat.account?.id))return fail(400,"You cannot remove yourself from your own room.");
+  if(target&&!await env.DB.prepare("SELECT 1 AS ok FROM session_players WHERE session_id=? AND controller=?").bind(id,target).first()) {
+    return fail(404,"That player is no longer in this room.");
+  }
+  let removed=[];
+  for(let attempt=0;attempt<5;attempt++){
+    const row=await env.DB.prepare("SELECT state,revision,artwork_type FROM game_sessions WHERE id=?").bind(id).first();
+    if(!row)return fail(404,"This room could not be found.");
+    const state=JSON.parse(row.state),battle=state.battle;
+    const options={delve:state.room?.adventure==='Delve'};
+    if(actorId&&!target){
+      const name=removeFromParty(battle,actorId,options);
+      if(!name)return fail(404,"That character is not in this room.");
+      removed=[name];
+    }else {
+      const released=Object.values(battle.controllers ?? {}).includes(target) ||
+        Object.values(battle.sheetEditors ?? {}).some(editors=>editors.includes(target));
+      removed=removePlayer(battle,target,options);
+      if (!released && !removed.length) break;
+    }
+    if(!removed.length&&!target)return fail(404,"Nothing to remove.");
+    const saved=await env.DB.prepare("UPDATE game_sessions SET state=?,revision=revision+1 WHERE id=? AND revision=?")
+      .bind(JSON.stringify(state),id,row.revision).run();
+    if(saved.meta?.changes){
+      await notifyRoomSync(env,id,"state",{revision:row.revision+1,state,hasArtwork:Boolean(row.artwork_type)});
+      break;
+    }
+    if(attempt===4)return fail(409,"The room changed while removing them. Try again.");
+  }
+  if(target){
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO session_removed (session_id,controller,removed_at) VALUES (?,?,?) ON CONFLICT DO NOTHING").bind(id,target,Date.now()),
+      env.DB.prepare("DELETE FROM session_players WHERE session_id=? AND controller=?").bind(id,target),
+      env.DB.prepare("DELETE FROM session_player_auth WHERE session_id=? AND controller=?").bind(id,target),
+      env.DB.prepare("DELETE FROM session_voice WHERE session_id=? AND controller=?").bind(id,target),
+    ]);
+    await notifyRoomSync(env,id,"players");
+  }
+  return reply({removed});
 }
 
 async function voiceMembers(env, id, now = Date.now()) {
@@ -1551,6 +1720,7 @@ export async function sessionRequest(request, env) {
     if (match?.[2] === "/players") return await sessionPlayers(request,env,match[1]);
     if (match?.[2] === "/voice") return await sessionVoice(request,env,match[1],url);
     if (match?.[2] === "/delve-join") return await joinDelve(request,env,match[1]);
+    if (match?.[2] === "/kick") return await kickPlayer(request,env,match[1]);
     if (match?.[2] === "/chat") return await sessionChat(request,env,match[1],url.searchParams.get("after"));
     if (match?.[2] && request.method === "GET") {
       const id = match[1];
@@ -1571,7 +1741,7 @@ export async function sessionRequest(request, env) {
       },503,{"Retry-After":"60"});
     }
     console.error("Wayfarer multiplayer request failed",error);
-    return fail(503,"The shared session could not be reached. Try again shortly.");
+    return fail(503,"The room server had a problem. Try again in a minute.");
   }
 }
 

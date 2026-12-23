@@ -446,19 +446,24 @@ const accepted=await putParley(initiator,opened,0);
 assert.equal(accepted.status,200,await accepted.text());
 const rival=structuredClone(opened);
 rival.battle.parley[scope]={...opening,speaker:companion.id,actorId:'companion'};
-assert.equal((await putParley(companion,rival,0)).status,409,'The earlier revision cannot replace the speaker');
-assert.equal((await putParley(companion,rival,1)).status,409,'A live speaker keeps control');
+assert.equal((await putParley(companion,rival,0)).status,409,'An outdated save cannot replace the conversation');
 const advanced=structuredClone(opened);
 advanced.battle.parley[scope]={...opening,node:'bargain',history:[{node:'opening',choice:'offer',total:null}]};
 assert.equal((await putParley(companion,advanced,1)).status,403);
-const reply=await putParley(initiator,advanced,1);
+advanced.battle.parley[scope]={...advanced.battle.parley[scope],speaker:companion.id,actorId:'companion'};
+const reply=await putParley(companion,advanced,1);
 assert.equal(reply.status,200,await reply.text());
-sqlite.prepare('UPDATE session_players SET last_seen=? WHERE session_id=? AND controller=?')
-  .run(Date.now()-61000,parleyRoom,initiator.id);
-rival.battle.parley[scope]={...advanced.battle.parley[scope],speaker:companion.id,actorId:'companion'};
-const takeover=await putParley(companion,rival,2);
-assert.equal(takeover.status,200,await takeover.text());
-console.log('Room commits enforce concurrent speaker claims, speaker-only choices, and offline takeover.');
+const competing=structuredClone(opened);
+competing.battle.parley[scope]={...opening,node:'refused',history:[{node:'opening',choice:'leave',total:null}]};
+const stale=await putParley(initiator,competing,1);
+assert.equal(stale.status,409,'Two players replying to the same line advance the conversation once');
+assert.equal((await stale.json()).state.battle.parley[scope].node,'bargain');
+const negotiated=structuredClone(advanced);
+negotiated.battle.parley[scope]={...opening,node:'deal',history:[...advanced.battle.parley[scope].history,
+  {node:'bargain',choice:'persuade',total:18}]};
+const deal=await putParley(initiator,negotiated,2);
+assert.equal(deal.status,200,await deal.text());
+console.log('Claimed teammates can take turns in the same conversation and stale replies preserve the committed branch.');
 
 {
   const room=crypto.randomUUID(), path='/api/sessions/'+room;
@@ -478,19 +483,23 @@ console.log('Room commits enforce concurrent speaker claims, speaker-only choice
       .run(room,person.id,person.name,person.name.toLowerCase(),Date.now(),Date.now());
   }
   const paid=structuredClone(state);
-  paid.battle.parley[key]={...demand,node:'admitted',history:[{node:'demand',choice:'pay',total:null}]};
-  cookies.set('__Host-wayfarer-account',initiator.token);
-  const put=(revision)=>api(path,'PUT',{controller:initiator.id,revision,state:paid});
+  paid.battle.parley[key]={...demand,speaker:companion.id,actorId:'companion',node:'admitted',history:[{node:'demand',choice:'pay',total:null}]};
+  cookies.set('__Host-wayfarer-account',companion.token);
+  const put=(revision)=>api(path,'PUT',{controller:companion.id,revision,state:paid});
   assert.equal((await put(0)).status,400,'The Worker rejects passage without payment');
   paid.battle.actors[0].currency.gp=20;
+  assert.equal((await put(0)).status,400,'Charging the conversation starter cannot cover another member’s reply');
+  paid.battle.actors[0].currency.gp=30;
+  paid.battle.actors[1].currency.gp=20;
   assert.equal((await put(0)).status,400,'One character’s fee does not pay for a two-character party');
-  paid.battle.actors[0].currency.gp=10;
+  paid.battle.actors[1].currency.gp=10;
   const accepted=await put(0);
   assert.equal(accepted.status,200,await accepted.text());
   assert.equal((await put(0)).status,409,'Retrying an obsolete payment cannot charge twice');
-  cookies.set('__Host-wayfarer-account',companion.token);
+  cookies.set('__Host-wayfarer-account',initiator.token);
   const saved=await (await api(path)).json();
-  assert.equal(saved.state.battle.actors[0].currency.gp,10);
+  assert.equal(saved.state.battle.actors[0].currency.gp,30);
+  assert.equal(saved.state.battle.actors[1].currency.gp,10);
   assert.equal(saved.state.battle.parley[key].node,'admitted','The other player receives the paid passage');
 }
 console.log('Undermountain toll charges the saved party size exactly once and shares passage on rejoin.');
@@ -627,7 +636,7 @@ const moveRequest={controller:initiator.id,state:walkedState,revision:0,command:
 const moveResponse=await api(movementPath,'PUT',moveRequest);
 assert.equal(moveResponse.status,200,await moveResponse.clone().text());
 const moveReceipt={revision:1,ack:{revision:1}};
-assert.deepEqual(await moveResponse.json(),moveReceipt);
+assert.deepEqual(await moveResponse.json(),{...moveReceipt,sheetOwners:{walker:initiator.id}});
 assert.deepEqual(await (await api(movementPath,'PUT',moveRequest)).json(),moveReceipt);
 
 const removedCommand=createActionCommand('undo-move','walker',{moveId:moveCommand.id});

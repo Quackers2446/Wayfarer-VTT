@@ -46,7 +46,7 @@ export const conditionTable = {
     mods: {speedMultiplier: 2, acBonus: 2, save: {dex: 'adv'}, extraAction: true}},
   Slowed: {summary: 'Speed halved, -2 AC and DEX saves, no reactions.',
     mods: {speedMultiplier: .5, acBonus: -2, saveBonus: {dex: -2}, noReactions: true}},
-  Hidden: {summary: 'Not seen by enemies.', mods: {}},
+  Hidden: {summary: 'Observers can spot you if your Stealth check falls short.', mods: {}},
   Surprised: {summary: 'Can’t move or take an action on your first turn of combat, and can’t take a reaction until that turn ends.',
     mods: {incapacitated: true, noReactions: true}},
 };

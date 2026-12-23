@@ -155,12 +155,12 @@ function canManualReact(battle, reactor, event) {
   return actorIsUp(prior) && canReact(prior) && !canTakeTurn(battle, reactor);
 }
 
-function triggerFits(rule, trigger, context) {
+function triggerFits(rule, trigger, context, battle) {
   if (!triggerList(rule).includes(trigger)) return false;
   if (rule.reactionDamageTypes && context.damageType && !rule.reactionDamageTypes.includes(context.damageType)) return false;
   if (trigger === 'hit' && acGain(rule) && context.reactor && context.attackTotal != null) {
     if (context.kept === 20 || context.outcome === 'Critical hit' || context.outcome === 'Miss') return false;
-    if (context.attackTotal >= armorClass(context.reactor) + (context.cover ?? 0) + acGain(rule)) return false;
+    if (context.attackTotal >= armorClass(context.reactor,battle) + (context.cover ?? 0) + acGain(rule)) return false;
   }
   if (trigger === 'damaged' && (!context.source || context.source.id === context.reactor?.id || context.source.dead)) return false;
   if (trigger === 'spellCast' && (!context.source || context.source.id === context.reactor?.id || context.source.side === context.reactor?.side)) return false;
@@ -191,7 +191,7 @@ export function manualReactionOptions(battle, event, {canControl = () => false, 
         reactor, source, map, damageType, attackTotal: event.total, cover: 0,
         outcome: event.outcome, kept: event.rolls?.find(roll => roll.kept != null)?.kept,
       };
-      const matched = triggers.find(trigger => triggerFits(rule, trigger, context));
+      const matched = triggers.find(trigger => triggerFits(rule, trigger, context, battle));
       if (!matched || matched==='falling' && rule.reference==='phb|feather fall') continue;
       // Target-gated reactions: Shield/Absorb on the creature being hit; Hellish Rebuke from the damaged creature.
       if (['hit', 'damage', 'damaged', 'magicMissile'].includes(matched) && target && reactor.id !== target.id && rule.shape === 'self') continue;
@@ -284,7 +284,7 @@ export function resolveManualReaction(battle, choice, event, {map, random = Math
     let cancelled = (spell.castUsage?.itemId ? spell.level : slot) >= spellLevel;
     if (!cancelled) {
       const mod = reactor.ability?.[spell.castingAbility] ?? (Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0);
-      const check = d20(mod, {actor:reactor,random,label:'Counterspell check'});
+      const check = d20(mod, {actor:reactor,check:true,random,label:'Counterspell check'});
       addInspiration(reactor, check, random);
       if (check.total>=10+spellLevel) rerollSuccessfulD20(battle,reactor,check,'checkSuccess',map,random);
       cancelled = check.total >= 10 + spellLevel;
@@ -322,7 +322,7 @@ export function resolveManualReaction(battle, choice, event, {map, random = Math
     reaction: {trigger: choice.trigger, source, damageType, amount: event.damage?.damage, height: event.height},
   }, random);
 
-  if (shieldInterrupt && event.total < armorClass(reactor)) {
+  if (shieldInterrupt && event.total < armorClass(reactor,battle)) {
     log(battle, rule.name + ' turns the attack into a miss.');
     return {ok: true, cancelled: true, message: rule.name + ' turns the attack into a miss.'};
   }
@@ -353,7 +353,7 @@ export function fireReactions(battle, trigger, context, random = Math.random) {
     if (!rule || rule.timing !== 'reaction' || !triggerList(rule).includes(trigger)) continue;
     if (battle.round && battle.cast?.bonus && reactor.id === battle.actors.find(actor => actor.id === battle.order[battle.turn])?.id) continue;
     if (rule.reactionDamageTypes && !rule.reactionDamageTypes.includes(context.damageType)) continue;
-    if (trigger === 'hit' && context.attackTotal != null && !(context.attackTotal < armorClass(reactor) + context.cover + acGain(rule))) continue;
+    if (trigger === 'hit' && context.attackTotal != null && !(context.attackTotal < armorClass(reactor,battle) + context.cover + acGain(rule))) continue;
     if (trigger === 'damaged' && (!context.source || context.source.id === reactor.id || context.source.dead)) continue;
     if (trigger === 'magicMissile' && modsOf(reactor).blockMagicMissile) continue;
     const cast = armedCast(reactor,rule,armed);
@@ -411,7 +411,7 @@ export function tryCounterspell(battle, caster, rule, spellLevel, map, random = 
       let cancelled = (spell.castUsage?.itemId ? spell.level : slot) >= spellLevel;
       if (!cancelled) {
         const mod = reactor.ability?.[spell.castingAbility] ?? (Number.isFinite(reactor.spellAbility) ? reactor.spellAbility : 0);
-        const check = d20(mod, {actor:reactor,random,label:'Counterspell check'});
+        const check = d20(mod, {actor:reactor,check:true,random,label:'Counterspell check'});
         addInspiration(reactor, check, random);
         if (check.total>=10+spellLevel) rerollSuccessfulD20(battle,reactor,check,'checkSuccess',map,random);
         cancelled = check.total >= 10 + spellLevel;

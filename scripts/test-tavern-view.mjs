@@ -23,6 +23,14 @@ test('The painting stays under the grid however the room has aligned it',()=>{
   assert.deepEqual(moved,[-1,.5,34,28.5]);
 });
 
+test('The painted floor cache keeps only the current alignment',()=>{
+  const map=floors[0],plan=tavernPlans[map.key];
+  const floor=paintedFloor(map,plan);
+  assert.equal(paintedFloor({...map},plan),floor);
+  paintedFloor({...map,offsetX:128},plan);
+  assert.notEqual(paintedFloor(map,plan),floor);
+});
+
 test('No stool stands inside a counter',()=>{
   const plan=tavernPlans[floors.find(map=>map.key.endsWith('1st-floor.webp')).key];
   // The two counters are the tall shapes that run for squares on end.

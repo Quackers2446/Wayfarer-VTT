@@ -100,12 +100,25 @@ const table=()=>{
   assert.deepEqual(departure.levels,[3,3,3,3]);
 }
 
-// The board says who it waits for once, and offers difficulties in plain words.
+// The board shows each player's vote, grouped across the characters they control.
 {
-  const battle=table(),[aria]=battle.actors;
+  const battle=table(),[aria,,cyn]=battle.actors;
+  const scope={shared:true,players:[{id:'ana',username:'Ana'},{id:'ben',username:'Ben'}]};
   seedYpHubScene(driftwoodMap,battle);
   Object.assign(aria,{x:12,y:2});
-  assert.equal(performTavernChoice(battle,driftwoodMap,aria,'delve-board','delve-ready','Ready to delve'),'');
+  const board=()=>tavernConversation(battle,driftwoodMap,aria,'delve-board',scope);
+  assert.deepEqual(board().readyPeople,[
+    {name:'Ana',characters:'Aria, Brom',state:'waiting'},
+    {name:'Ben',characters:'Cyn',state:'waiting'},
+    {name:'Spare',characters:null,state:'along'},
+  ]);
+  assert.equal(performTavernChoice(battle,driftwoodMap,aria,'delve-board','delve-ready','Ready to delve',Math.random,scope),'');
+  assert.equal(board().readyPeople[0].state,'ready');
+  assert.equal(board().readyPeople[1].state,'waiting');
+  assert.deepEqual(delveCall(battle,cyn,scope).people,board().readyPeople);
+  setDelveReady(battle,aria,false,Math.random,scope);
+  assert.equal(board().readyPeople[0].state,'waiting');
+  assert.deepEqual(delveCall(battle,cyn,scope).people,board().readyPeople);
 }
 
 // Every difficulty grows a floor whose monsters all have stat blocks and can move.

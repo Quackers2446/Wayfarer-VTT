@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { gameScreen } from '../dist/game-screen.mjs';
-import { newBattle } from '../dist/combat.mjs';
+import { addCondition, newBattle, removeCondition } from '../dist/combat.mjs';
 import { trainingActors, trainingMap } from '../dist/encounters.mjs';
 
 const battle = { ...newBattle(), actors: trainingActors() };
@@ -36,6 +36,11 @@ const story = gameScreen({
 });
 assert.match(story, /Talk to Rook Vell/);
 assert.match(story, /data-play="hub-actions-hide"/);
+
+const hiding=addCondition(battle,base.selected,'Hidden',60,{stealth:20,hideFeet:35,hideScene:trainingMap.key});
+assert.match(gameScreen(base),/Hidden · 35 ft left/);
+removeCondition(base.selected,hiding);
+assert.doesNotMatch(gameScreen(base),/Hidden · \d+ ft left/);
 
 const play = await readFile(new URL('../dist/play.mjs', import.meta.url), 'utf8');
 assert.match(

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {cleanPixelArt,validPixelArt} from '../dist/pixel-art-schema.mjs';
-import {TOKEN_TEMPLATES,TOKEN_POSES,composePixelArt,guessParts,pixelateImage,templateFor} from '../dist/pixel-art.mjs';
+import {TOKEN_TEMPLATES,TOKEN_POSES,TOKEN_WALK_LIFT,composePixelArt,guessParts,pixelateImage,templateFor} from '../dist/pixel-art.mjs';
 import {gearFor,gearLayers,weaponShape,GEAR} from '../dist/pixel-gear.mjs';
 import {partyPixelSprite,needsPixelSprite,validPixelSprite} from '../dist/character-sprites.mjs';
 import {PARTY_DRAWINGS} from '../dist/pixel-party.mjs';
@@ -27,6 +27,48 @@ test('walking swings the legs and a strike reaches forward with the hand',()=>{
   const foot=frame=>frame.cells.slice(29*32,30*32).map(Boolean).join();
   assert.notEqual(foot(stride),foot(still));
   assert.ok(strike.hand[0]>still.hand[0]);
+});
+
+test('walking and swinging lift the whole drawing even if its parts are unmarked',()=>{
+  const unmarked={...mouse,parts:'.'.repeat(mouse.parts.length)};
+  const poses=Array.from({length:TOKEN_POSES.walk},(_,frame)=>composePixelArt(unmarked,'walk',frame));
+  assert.deepEqual(poses.map(({lift})=>lift),[0,TOKEN_WALK_LIFT,0,TOKEN_WALK_LIFT]);
+  const standing=composePixelArt(unmarked);
+  assert.equal(standing.lift,0);
+  // Lift is applied after drawing the pixels and gear, so it never cuts off the top row.
+  assert.deepEqual(poses[1].cells,standing.cells);
+  assert.deepEqual(poses[1].hand,standing.hand);
+  assert.ok(composePixelArt(unmarked,'attack').lift>0);
+});
+
+test('the tail follows the body, and bent seams use the tail colour',()=>{
+  const size=32, tail='#d36b87', body='#587641';
+  const dots=[[11,12,'b'],[12,12,'b'],[11,13,'b'],[12,13,'b'],
+    [10,12,'t'],[9,11,'t'],[8,10,'t'],[7,9,'t'],[6,8,'t']];
+  for(const mirrored of [false,true]){
+    const pixels=Array(size*size).fill('.'), parts=[...pixels];
+    const xOf=x=>mirrored ? size-1-x : x;
+    const at=(x,y)=>y*size+xOf(x);
+    for(const [x,y,part] of dots){
+      pixels[at(x,y)]=part==='b' ? '0' : '1'; parts[at(x,y)]=part;
+    }
+    const drawing={palette:[body,tail],pixels:pixels.join(''),parts:parts.join(''),hand:[12,12],belt:[11,13]};
+    for(const [pose,count] of Object.entries(TOKEN_POSES)) for(let frame=0;frame<count;frame++){
+      const {cells}=composePixelArt(drawing,pose,frame);
+      const connected=new Set([cells.indexOf(body)]);
+      for(const i of connected){
+        const x=i%size,y=Math.floor(i/size);
+        for(let ny=Math.max(0,y-1);ny<=Math.min(size-1,y+1);ny++) for(let nx=Math.max(0,x-1);nx<=Math.min(size-1,x+1);nx++){
+          const next=ny*size+nx;
+          if(cells[next]) connected.add(next);
+        }
+      }
+      assert.equal(connected.size,cells.filter(Boolean).length,`${pose} ${frame}${mirrored?' mirrored':''}`);
+    }
+    const {cells}=composePixelArt(drawing,'idle',3);
+    assert.equal(cells[at(10,13)],tail,'the root follows the body down a row');
+    assert.ok([at(7,10),at(8,10)].some(i=>cells[i]===tail),'the bend is filled with the original tail colour');
+  }
 });
 
 test('anything malformed is turned away',()=>{

@@ -2,26 +2,44 @@
 // The 3D code is fetched the first time one opens; if it cannot run, the flat board takes over.
 import {createCamera} from '../map-camera.mjs';
 import {delveResult,delveWon} from '../delve-result.mjs';
-import {authoredFloor,paintedFloor} from './authored-floor.mjs';
+import {authoredFloor,forgetPaintedFloor,paintedFloor} from './authored-floor.mjs';
 import {tavernPlans} from './tavern-plans.mjs';
 import {mapPlans} from './map-plans.mjs';
 
-let onShow=null,made=null,queue=Promise.resolve();
+let onShow=null,made=null,queue=Promise.resolve(),request=null,disposeFloor=null;
 const sceneIdentity=(map,floor)=>floor.authored?floor:map.key;
 /** Fetch the renderer and put up this map's floor, one build at a time. */
 function load(map,floor){
-  const task=queue.then(async()=>{
-    const [{build},{createBoard},{clearFigures}]=await Promise.all([import('./scene.mjs'),import('./board.mjs'),import('./figures.mjs')]);
-    const identity=sceneIdentity(map,floor);
+  const identity=sceneIdentity(map,floor);
+  if(request?.identity===identity)return request.task;
+  const pending={identity,task:null};
+  request=pending;
+  const task=pending.task=queue.then(async()=>{
+    if(request!==pending)return;
+    const [{build,releaseFloor},{createBoard},{clearFigures}]=await Promise.all([import('./scene.mjs'),import('./board.mjs'),import('./figures.mjs')]);
+    if(request!==pending)return;
+    disposeFloor=()=>{clearFigures();releaseFloor();};
     if(onShow!==identity){
       onShow=null;clearFigures();
       await build(floor,{delveExit:map.module==='Delve'});
+      if(request!==pending)return;
       onShow=identity;
     }
     return made=createBoard;
+  }).finally(()=>{
+    if(request===pending)request=null;
   });
   queue=task.catch(()=>{});
   return task;
+}
+
+export function releasePixelBoard(){
+  request=null;onShow=null;
+  forgetPaintedFloor();
+  if(!disposeFloor)return;
+  const dispose=disposeFloor;
+  disposeFloor=null;
+  queue=queue.then(dispose).catch(error=>console.error('The pixel board could not be released.',error));
 }
 
 /** The boss is down: say where to go next, over the board. */
@@ -85,19 +103,20 @@ function pixelCamera(floor,frame,controls,map,...rest){
   // Until the floor has been drawn once, this says when it will be.
   let drawn=null;
   // The game rebuilds its screen often; once the floor is up, the board must be back before the next frame.
-  if(made&&onShow===sceneIdentity(map,floor))real=open(made);
+  if(made&&!request&&onShow===sceneIdentity(map,floor))real=open(made);
   else drawn=load(map,floor).then(createBoard=>{
-    if(gone)return;
+    if(gone||!createBoard)return;
     real=open(createBoard);
   }).catch(error=>{
     console.error('The pixel board could not start.',error);
     if(gone)return;
+    releasePixelBoard();
     plain();
     real=createCamera(frame,controls,map,...rest);
     if(floor.authored)frame.dispatchEvent(new CustomEvent('wayfarer:pixel-view-failed',{bubbles:true}));
   }).then(()=>{
     if(gone||!real)return;
-    if(shown)real.scene(...shown);
+    if(shown)real.scene?.(...shown);
     if(painter)real.paint(painter);
     // Two frames on, what was just set up is on the screen.
     return new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
@@ -106,16 +125,16 @@ function pixelCamera(floor,frame,controls,map,...rest){
     waiting:()=>drawn,
     state:()=>real?.state()??saved,
     gesturing:()=>real?.gesturing()??false,
-    scene(...args){shown=args;real?.scene(...args);},
+    scene(...args){shown=args;real?.scene?.(...args);},
     paint(next){painter=next;real?.paint(next);},
     repaint(){real?.repaint?.();},
     control:(...args)=>real?.control(...args),
     pan:(...args)=>real?.pan(...args),
     reveal:(...args)=>real?.reveal(...args),
     destroy(){
-      gone=true;
-      if(real){real.destroy();return;}
-      plain();
+      gone=true;shown=painter=null;
+      if(real){real.destroy();real=null;}
+      else plain();
     },
   };
 }

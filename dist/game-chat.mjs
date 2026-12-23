@@ -233,7 +233,6 @@ export function createGameChat(id, senderId) {
       chatMessages.set(message.id,{...message,key:'chat:'+message.id,sequence:message.id,system:false});
       if (message.body && !playedRolls.has(message.id)) {
         playedRolls.add(message.id);
-        if (playedRolls.size > 200) playedRolls.delete(playedRolls.values().next().value);
         // Older room servers omit the client message ID.
         const localId = message.messageId ?? [...localRolls].find(([,body])=>body===message.body)?.[0];
         const parsed = !localRolls.delete(localId) && (!message.time || Date.now() - message.time < 15000) && parseRollMessage(message.body);
@@ -249,6 +248,7 @@ export function createGameChat(id, senderId) {
       }
       if (toast && isNew) showToast(message);
     }
+    while(playedRolls.size>200)playedRolls.delete(playedRolls.values().next().value);
     while(chatMessages.size>200)chatMessages.delete(chatMessages.keys().next().value);
     renderTimeline();
   }
@@ -424,6 +424,17 @@ export function createGameChat(id, senderId) {
   setOpen(false);
   refresh();
 
+  function unmount() {
+    rememberScroll();
+    activityObserver.disconnect();
+    activitySource = slot = null;
+    for (const timer of toastTimers.values()) clearTimeout(timer);
+    toastTimers.clear();
+    toastHost.replaceChildren();
+    toastHost.remove();
+    panel.remove();
+  }
+
   return {
     mount(container, name, activityEnabled = includeActivity) {
       slot = container;
@@ -452,14 +463,12 @@ export function createGameChat(id, senderId) {
     refresh,
     attachLive,
     applyLiveChat,
+    unmount,
     destroy() {
       stopped = true;
       liveChannel = null;
-      activityObserver.disconnect();
       clearTimeout(timer);
-      clearToasts();
-      toastHost.remove();
-      panel.remove();
+      unmount();
     },
   };
 }

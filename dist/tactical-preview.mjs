@@ -1,3 +1,7 @@
+import {coverBonus,createCoverReader,tacticalCover} from './combat-cover.mjs';
+import {hasFeat,isRangedWeapon} from './feats.mjs';
+import {equippedInfusion} from './equipment.mjs';
+export {createCoverReader,tacticalCover};
 import {hasHighGround} from './elevation.mjs';
 import {sceneLighting,sceneLightReader,perceivedLight} from './adventure-lighting.mjs';
 import {damagePills,spellDamage,weaponDamagePreview} from './damage-preview.mjs';
@@ -5,10 +9,6 @@ import {carriedLights} from './weapon-effects.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {armorClass,attackMode,canSee,diceTerms,distanceFt,exploringMovement,lineClear,moveLeft,previewMovement,
   hasFeature,passesD20,rangedBlockedByZone,rollModifiersFor,savingThrowProfile,spellcastingScores,spellSaveOptions,threatensOpportunity,weaponAttackProfile,zoneAlongLine} from './combat.mjs';
-import {actorCells,tokenSize} from './actor-space.mjs';
-import {blockingSegments} from './dynamic-fog.mjs';
-import {getWallData} from './map-walls.mjs';
-import {segmentEnds,segmentIntersection} from './wall-geometry.mjs';
 import {activeConditionNames,modsOf} from './conditions.mjs';
 import {customSaveOptions} from './custom-spells.mjs';
 import {martialArtsWeapon} from './attack-scaling.mjs';
@@ -98,62 +98,6 @@ export function d20Odds({bonus,threshold,advantage,disadvantage,modifiers=[],att
 }
 
 const coverLabels={none:'No cover',half:'+2 Half cover',threeQuarters:'+5 Three-quarters cover',total:'Total cover'};
-function boundsOverlap(a,b) {
-  return a.left<=b.right && b.left<=a.right && a.top<=b.bottom && b.top<=a.bottom;
-}
-
-function segmentBounds(a,b,padding=0) {
-  return {left:Math.min(a.x,b.x)-padding,right:Math.max(a.x,b.x)+padding,
-    top:Math.min(a.y,b.y)-padding,bottom:Math.max(a.y,b.y)+padding};
-}
-
-/** Geometry shared by all cover queries against one board position. */
-export function createCoverReader(battle,map,segments=blockingSegments(battle,map),visible) {
-  const walls=segments.map(segment=>{
-    const [a,b]=segmentEnds(segment);
-    return {a,b,...segmentBounds(a,b)};
-  });
-  const blockers=battle.actors.filter(actor=>(!visible || visible.has(actor.id)) &&
-    (actor.sceneKey ?? map.key)===map.key && !actor.dead && actor.x!=null && actor.y!=null)
-    .flatMap(actor=>actorCells(actor).map(cell=>{
-      const a={x:cell.x+.12,y:cell.y+.12},b={x:cell.x+.88,y:cell.y+.88};
-      const topRight={x:b.x,y:a.y},bottomLeft={x:a.x,y:b.y};
-      return {id:actor.id,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
-    }));
-  // Low furniture a map lists (coffins, tables): half cover for whoever is behind it, never more.
-  const low=(getWallData(map,battle)?.cover ?? []).map(({x,y})=>{
-    const a={x:x+.12,y:y+.12},b={x:x+.88,y:y+.88},topRight={x:b.x,y:a.y},bottomLeft={x:a.x,y:b.y};
-    return {x,y,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
-  });
-  return (from,to,path)=>{
-    if (!lineClear(battle,from,to,map,path)) return 'total';
-    const size=tokenSize(to),offset=tokenSize(from)/2;
-    const start={x:from.x+offset,y:from.y+offset};
-    // Nobody hides behind the thing they are standing on.
-    const under=cell=>[from,to].some(actor=>cell.x>=actor.x&&cell.x<actor.x+tokenSize(actor)&&cell.y>=actor.y&&cell.y<actor.y+tokenSize(actor));
-    const between=low.filter(cell=>!under(cell));
-    let blocked=0,behind=false;
-    for (const [x,y] of [[.08,.08],[size-.08,.08],[.08,size-.08],[size-.08,size-.08]]) {
-      const end={x:to.x+x,y:to.y+y},ray=segmentBounds(start,end,.001);
-      const intersects=(a,b)=>{
-        const hit=segmentIntersection(start,end,a,b);
-        return hit?.t>0.001 && hit.t<.999;
-      };
-      behind ||= between.some(cell=>boundsOverlap(ray,cell) && cell.edges.some(([a,b])=>intersects(a,b)));
-      if (walls.some(wall=>boundsOverlap(ray,wall) && intersects(wall.a,wall.b)) ||
-          blockers.some(blocker=>blocker.id!==from.id && blocker.id!==to.id && boundsOverlap(ray,blocker) &&
-            blocker.edges.some(([a,b])=>intersects(a,b)))) {
-        if (++blocked===3) return 'threeQuarters';
-      }
-    }
-    return blocked || behind ? 'half' : 'none';
-  };
-}
-
-export function tacticalCover(battle,map,from,to,segments,visible,path) {
-  return createCoverReader(battle,map,segments,visible)(from,to,path);
-}
-
 export function moveTactics(battle,map,actor,x,y,{jump=false,visible}={}) {
   const route=previewMovement(battle,actor,x,y,map,{jump});
   if (!route) return null;
@@ -212,9 +156,10 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   const delivery=!area && spell && channelMagicOrigin(battle,actor,target,spell,map);
   const origin=delivery || actor;
   const tier=tacticalCover(battle,map,origin,target,undefined,visible,spellPath);
-  const coverApplies=!delivery && (type==='attack' || ability==='dex' && !def.ignoresCover);
-  const manual=cover==='full' ? 'total' : cover==='2' ? 'half' : cover==='5' ? 'threeQuarters' : 'none';
-  const bonusCover=coverApplies ? Number(cover)||0 : 0;
+  const coverApplies=!area && !delivery && (type==='attack' || ability==='dex' && !def.ignoresCover);
+  const ignoreCover=weapon?.normalRange && isRangedWeapon(weapon) && hasFeat(actor,'Sharpshooter');
+  const ignoreHalfCover=spell && (equippedInfusion(actor,'Enhanced Arcane Focus') ?? equippedInfusion(actor,'+1 Wand of the War Mage'));
+  const bonusCover=coverApplies && !ignoreCover ? coverBonus(battle,map,origin,target,cover,{tier,ignoreHalfCover}) : 0;
   const distance=distanceFt(origin,target);
   const range=weapon ? weapon.longRange || weapon.normalRange || weapon.reach || 5 : def?.range;
   const pills=[];
@@ -224,18 +169,16 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
     if(light==='dark')pills.push('Darkness · target unseen');
   }
   if(weapon?.twoHanded&&activeHandLight(actor,battle))return {pills:[...pills,'Set down your light to use both hands']};
-  if (tier!=='none' && !area && tier!==manual) {
-    pills.push(tier==='total' ? coverLabels.total : coverLabels[tier].replace(/^\+\d /,'')+' available');
-  }
-  if (manual!=='none' && (coverApplies || manual==='total' && !area && !delivery)) pills.push(coverLabels[manual]);
-  if (!area && (tier==='total' || manual==='total' && !delivery ||
+  if (!area && (tier==='total' || cover==='full' && !delivery)) pills.push(coverLabels.total);
+  else if (bonusCover) pills.push(coverLabels[bonusCover===2?'half':'threeQuarters']);
+  if (!area && (tier==='total' || cover==='full' && !delivery ||
       def?.sight && !canSee(battle,origin,target,map) ||
       weapon && zoneAlongLine(battle,actor,target,zone=>zone.blocksMovement))) return {pills:[...pills,'Blocked']};
   if (!area && Number.isFinite(range) && distance>range) return {pills:[...pills,'Out of range']};
   if (weapon?.normalRange && !weapon.spellAttack && rangedBlockedByZone(battle,actor,target)) return {pills:[...pills,'Projectile deflected']};
   const {spellDC,spellAttack}=spellcastingScores(actor,spell);
   const saveOptions=type==='save' ? custom
-    ? customSaveOptions(battle,target,ability,Boolean(def.heightened && heightenedTarget===target.id))
+    ? {...customSaveOptions(battle,target,ability,Boolean(def.heightened && heightenedTarget===target.id)),extra:bonusCover}
     : spellSaveOptions(battle,actor,target,def,options,bonusCover) : null;
   const profile=type==='save' ? savingThrowProfile(target,ability,saveOptions) : weapon
     ? weaponAttackProfile(battle,actor,target,weapon,options)
@@ -261,7 +204,7 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   if (ki) pills.push('Focused Aim');
   if (precision) pills.push('Precision Attack');
   if (def?.seeking) pills.push('Seeking Spell');
-  const odds=d20Odds({...modes,bonus:profile.bonus,threshold:type==='attack' ? armorClass(target)+bonusCover : spellDC,
+  const odds=d20Odds({...modes,bonus:profile.bonus,threshold:type==='attack' ? armorClass(target,battle)+bonusCover : spellDC,
     modifiers:mods.map(mod=>mod.formula),attack:type==='attack',save:type==='save',focusedAim:2*ki,precisionFaces:precision,
     seeking:Boolean(def?.seeking),mirror:count>=3 ? .75 : count===2 ? .65 : count===1 ? .5 : 0});
   if (!odds) return null;

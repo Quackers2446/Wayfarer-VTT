@@ -7,6 +7,8 @@ import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
 import {mapControls, mapHint, mapViewport} from "./map-camera.mjs";
 import {actorPartyId, ensureParties, partyLabel} from "./parties.mjs";
+import {hideDistanceLeft} from './stealth-engine.mjs';
+import {TURN_ACTION_MS,TURN_START_MS} from './turn-clock.mjs';
 
 function button(label, symbol, action, extra = "") {
   return `<button class="game-button" type="button" data-play="${action}" ${extra} ${extra.includes('aria-label=') ? '' : 'aria-label="'+escape(label)+'"'}>${symbol ? icon(symbol,17) : ""}<span class="game-button-label">${escape(label)}</span></button>`;
@@ -95,8 +97,16 @@ function activityLog(history,mode) {
   </aside>`;
 }
 
+function delveReadyRoster(people) {
+  const labels = {ready:"Ready",waiting:"Waiting",away:"Away from tavern",along:"Comes along",staying:"Staying behind"};
+  return `<ul class="delve-ready-roster" aria-label="Player readiness" aria-live="polite">${people.map(person =>
+    `<li data-ready-state="${person.state}"><span class="delve-ready-mark" aria-hidden="true">${person.state === "ready" ? icon("check",14) : person.state === "waiting" ? "○" : "—"}</span>
+      <span class="delve-ready-player"><strong>${escape(person.name)}</strong>${person.characters ? `<small>${escape(person.characters)}</small>` : ""}</span>
+      <span class="delve-ready-status">${labels[person.state]}</span></li>`).join("")}</ul>`;
+}
+
 function tavernConversationPanel(conversation, busy) {
-  const {name,role,text,reply,choices,games,receipt,supplies} = conversation;
+  const {name,role,text,reply,choices,games,receipt,supplies,readyPeople} = conversation;
   return `<aside class="tavern-conversation${games ? " tavern-casino-panel" : ""}" aria-labelledby="tavern-contact-name">
     <header><div><p>${escape(role)}</p><h2 id="tavern-contact-name">${escape(name)}</h2></div>
       <button type="button" class="game-button" data-play="tavern-close" aria-label="End conversation">${icon("close",16)}</button>
@@ -108,6 +118,7 @@ function tavernConversationPanel(conversation, busy) {
       <p>${escape(supplies.rests)}</p><dl>${supplies.members.map(member=>`<dt>${escape(member.name)}</dt><dd>${escape(member.detail)}</dd>`).join("")}</dl></section>` : ""}
     ${reply ? `<p class="tavern-reply" role="status">${escape(reply)}</p>` : ""}
     ${games ? tavernGamesPanel(games,busy) : ""}
+    ${readyPeople?.length ? `<section class="tavern-delve-ready" aria-label="Ready check">${delveReadyRoster(readyPeople)}</section>` : ""}
     ${choices.length ? `<ul>${choices.map(({id,label,detail}) => `<li>
       <button type="button" data-play="tavern-choice" data-id="${escape(id)}" data-label="${escape(label)}" ${busy ? "disabled" : ""}>
         <span>${escape(label)}</span>${detail ? `<small>${escape(detail)}</small>` : ""}
@@ -159,6 +170,21 @@ function sharedTurnPhase(battle, actor) {
   return "";
 }
 
+export function renderLootNotice(roll,busy=false) {
+  if (roll.recipients) {
+    const names=roll.recipients.map(({name,quantity})=>name+(roll.quantity>1 ? ` × ${quantity}` : '')).join(', ');
+    return `<div class="game-loot-roll game-loot-awarded" role="status">${icon('check',18)}
+      <p><strong>${escape(roll.name)}</strong><small>Received by ${escape(names)}</small></p>
+    </div>`;
+  }
+  return `<div class="game-loot-roll" role="status">
+    <p><strong>${escape(roll.name)}</strong>
+      <small>${roll.mine ? "You want this" : "From " + escape(roll.source)} · wanted by ${escape(roll.claimants)}</small></p>
+    ${roll.canJoin ? `<button type="button" class="game-button" data-play="loot-join" data-id="${escape(roll.id)}"${busy ? " disabled" : ""}>${icon("check",16)}<span>Me too</span></button>` : ""}
+    <i class="game-loot-timer" aria-hidden="true" style="animation-duration:${roll.total}ms;animation-delay:-${roll.total - roll.left}ms"></i>
+  </div>`;
+}
+
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
@@ -179,6 +205,7 @@ export function gameScreen({
       ? battle.actors.find((entry) => entry.id === battle.movement.actor)
       : null;
   const selectedActor = battle.actors.find(actor=>actor.id===selected?.id);
+  const sneaking = selectedActor?.side === 'party' ? hideDistanceLeft(selectedActor) : null;
   const selectedPhase = sharedTurnPhase(battle, selectedActor);
   const selectedCanTakeTurn = canTakeTurn(battle,selectedActor);
   const endingSelectedTurn = Boolean(selectedActor && endingTurn === selectedActor.id);
@@ -314,7 +341,7 @@ export function gameScreen({
     ${delveCall ? `<div class="game-delve-call" role="alertdialog" aria-label="Delve ready check">
       <p><strong>Delve ${escape(delveCall.place)}?</strong>
         <small>${escape(delveCall.difficulty)} · built for level ${delveCall.level} · asked by ${escape(delveCall.by)}</small></p>
-      <ul>${delveCall.people.map(person => `<li class="is-${person.state}"><b aria-hidden="true">${person.state === "ready" ? "✓" : person.state === "away" ? "…" : "○"}</b><span>${escape(person.name)}</span><em>${{ready:"Ready",waiting:"Waiting",away:"Not in the tavern",along:"Comes along",staying:"Staying behind"}[person.state]}</em></li>`).join("")}</ul>
+      ${delveReadyRoster(delveCall.people)}
       <div class="game-delve-call-actions">
         ${delveCall.canVote ? `<button type="button" class="game-button game-truce-accept" data-play="delve-vote" data-id="${delveCall.ready ? "delve-unready" : "delve-ready"}"${busy ? " disabled" : ""}>${icon(delveCall.ready ? "close" : "check",16)}<span>${delveCall.ready ? "Withdraw" : "Ready"}</span></button>`
           : `<small>${delveCall.people.some(person => person.state === "away") ? "Everyone must be back in the tavern." : "Claim a character to answer."}</small>`}
@@ -339,12 +366,7 @@ export function gameScreen({
       ${darkness.actions.map(action => `<button type="button" class="game-button game-darkness-light" data-play="manage-light" data-id="${action.id}"${busy || darkness.waiting ? " disabled" : ""}>${icon("flame",16)}<span>${action.label}</span></button>`).join("")}
       <button type="button" class="game-button game-darkness-close" data-play="dismiss-darkness" data-id="${escape(darkness.seat)}" aria-label="Hide darkness notice">${icon("close",14)}</button>
     </div>` : ""}
-    ${lootRolls.map(roll => `<div class="game-loot-roll" role="status">
-      <p><strong>${escape(roll.name)}</strong>
-        <small>${roll.mine ? "You want this" : "From " + escape(roll.source)} · wanted by ${escape(roll.claimants)}</small></p>
-      ${roll.canJoin ? `<button type="button" class="game-button" data-play="loot-join" data-id="${escape(roll.id)}"${busy ? " disabled" : ""}>${icon("check",16)}<span>Me too</span></button>` : ""}
-      <i class="game-loot-timer" aria-hidden="true" style="animation-duration:${roll.total}ms;animation-delay:-${roll.total - roll.left}ms"></i>
-    </div>`).join("")}
+    ${lootRolls.map(roll=>renderLootNotice(roll,busy)).join("")}
     ${truce ? `<div class="game-truce" role="alertdialog" aria-label="Truce offered">
       <span class="game-truce-flag" aria-hidden="true">🏳</span>
       <p><strong>${escape(truce.offered)} ${truce.plural ? "offer" : "offers"} a truce</strong>
@@ -359,6 +381,7 @@ export function gameScreen({
         <div class="game-active">
           <span class="game-label${yourTurn || selectedPhase === "ready" ? " is-your-turn" : ""}${selectedPhase === "acting" ? " is-acting" : ""}${selectedPhase === "done" ? " is-done" : ""}" data-turn-phase="${selectedPhase || (active ? "idle" : "explore")}">${escape(turnLabel)}</span>
           <strong>${escape(selected?.name ?? "Choose a party member")}</strong>
+          ${sneaking===null ? '' : `<span class="game-label" title="Distance before a fresh Hide check. Your current Hide also expires after one in-game minute.">Hidden · ${sneaking} ft left</span>`}
           ${(() => {
             const conc = selected ? concentrationRemaining(battle, selected) : null;
             if (!conc) return "";
@@ -383,7 +406,8 @@ export function gameScreen({
         ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen && !shopOpen && !restOpen
           ? `<button type="button" class="game-button game-actions-toggle" data-play="actions-open" aria-expanded="false">${icon("plus",16)}<span>Actions</span></button>` : ""}
         ${pvpLeave ? `<button class="game-button game-leave-combat" type="button" data-play="leave-combat" aria-label="${truceVoted ? 'Truce offered' : 'Leave combat'}" title="PvP ends when every player in the scrap agrees" ${busy || battle.movement || reacting ? "disabled" : ""}>${icon("users",17)}<span>${truceVoted ? "Truce offered…" : "Leave combat"}</span></button>` : ""}
-        ${selectedCanTakeTurn && !enemyTurn && !reacting ? `<button class="game-button game-end-turn" type="button" data-play="end" data-id="${escape(selectedActor.id)}" aria-label="${endingSelectedTurn ? 'Ending turn' : 'End turn for ' + escape(selectedActor.name)}" aria-keyshortcuts="Space" title="${needsDeathSave(battle,selectedActor) ? 'Roll the death save first' : 'End turn for ' + escape(selectedActor.name) + ' (Space)'}" ${battle.movement || !canAct || endingSelectedTurn || !canEndTurn(battle,selectedActor) ? "disabled" : ""}>${icon("check",17)}<span>${endingSelectedTurn ? 'Ending turn…' : 'End turn'}</span><kbd aria-hidden="true">Space</kbd></button>` : ""}
+        ${selectedCanTakeTurn && !enemyTurn && !reacting ? `${canAct ? `<div class="game-turn-timer" data-turn-timer="${escape(selectedActor.id)}" role="timer" aria-label="Turn time remaining" title="Action or movement adds ${TURN_ACTION_MS/1000} seconds, up to ${TURN_START_MS/1000} seconds remaining" hidden>${icon('clock',15)}<span></span></div>` : ''}
+          <button class="game-button game-end-turn" type="button" data-play="end" data-id="${escape(selectedActor.id)}" aria-label="${endingSelectedTurn ? 'Ending turn' : 'End turn for ' + escape(selectedActor.name)}" aria-keyshortcuts="Space" title="${needsDeathSave(battle,selectedActor) ? 'Roll the death save first' : 'End turn for ' + escape(selectedActor.name) + ' (Space)'}" ${battle.movement || !canAct || endingSelectedTurn || !canEndTurn(battle,selectedActor) ? "disabled" : ""}>${icon("check",17)}<span>${endingSelectedTurn ? 'Ending turn…' : 'End turn'}</span><kbd aria-hidden="true">Space</kbd></button>` : ""}
       </div>
       <div class="game-hud-body">
         ${canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && actionsSheetOpen ? `

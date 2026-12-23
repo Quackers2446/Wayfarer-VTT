@@ -1536,14 +1536,19 @@ const FURNITURE={
     levers.push({tile,room:prop.room,symbol:prop.symbol});
   },
   fountain(x,z,area){
-    const g=groupAt(x,z);
-    mesh(new THREE.CylinderGeometry(.43,.38,.18,10).translate(x,.09,z),mat.carved,g);
-    const scale=.88,base=.14;
-    for(const [row,part] of ['basin','mid'].entries()){
-      const frames=[0,1,2].map(i=>'wall_fountain_'+part+'_blue_anim_f'+i);
-      const tile=sceneryTile(g,frames[0],x,base+row*16/DOTS*scale/Math.cos(ELEVATION),z,{scale});
-      springs.push({tile,frames});
-    }
+    const room=groupAt(x,z),g=new THREE.Group(),waterMotion=new THREE.Group();
+    room.add(g);g.add(waterMotion);waterMotion.userData.moving=true;
+    mesh(new THREE.CylinderGeometry(.44,.34,.22,10).translate(x,.11,z),mat.carved,g);
+    mesh(new THREE.TorusGeometry(.389,.044,4,10).rotateX(-Math.PI/2).translate(x,.23,z),mat.carved,g);
+    mesh(new THREE.CircleGeometry(.37,10).rotateX(-Math.PI/2).translate(x,.225,z),mat.water,g,{cast:false});
+    mesh(new THREE.CylinderGeometry(.063,.093,.16,7).translate(x,.3,z),mat.carved,g);
+    const water=new THREE.MeshBasicMaterial({color:0x81c7e8});
+    const ripple=mesh(new THREE.RingGeometry(.84,1,12).rotateX(-Math.PI/2),
+      new THREE.MeshBasicMaterial({color:0x85ddf4,transparent:true,depthWrite:false}),waterMotion,{cast:false,receive:false});
+    ripple.position.set(x,.229,z);
+    const dropShape=new THREE.OctahedronGeometry(.021);
+    const drops=Array.from({length:6},()=>mesh(dropShape,water,waterMotion,{cast:false,receive:false}));
+    springs.push({room,x,z,ripple,drops});
     lamp(area,x,1.35,z,{color:0x8fd8ff,power:6,reach:6});
   },
   shrine(x,z,area){
@@ -1775,7 +1780,9 @@ function hangTraced(segment){
 /** Open or shut each door as the game's walls say. */
 export function setDoors(states=[]){
   for(const door of doors){
-    const state=states.find(entry=>entry.id===door.id)?.state,isOpen=state==='open';
+    const entry=states.find(found=>found.id===door.id),state=entry?.state,isOpen=state==='open',broken=Boolean(entry?.broken);
+    // A smashed door has no leaves left to swing.
+    if(Boolean(door.broken)!==broken){door.broken=broken;for(const {hinge} of door.leaves)hinge.visible=!broken;shadowsDirty=true;}
     if(door.bar&&state&&door.bar.visible!==(state==='locked')){door.bar.visible=state==='locked';shadowsDirty=true;}
     if(isOpen!==door.open){door.open=isOpen;door.lintel.visible=!isOpen&&!door.cut;shadowsDirty=true;}
   }
@@ -1973,8 +1980,17 @@ function frame(now){
   painting?.tick(t);
   mat?.lava?.map.offset.set(t*.025%1,Math.sin(t*.4)*.04);
   slideWalls(dt);
-  const waterFrame=Math.floor(t*7)%3;
-  for(const {tile,frames} of springs)if(tile.parent.visible)tile.material.map=tileTexture(frames[waterFrame]);
+  for(const {room,x,z,ripple,drops} of springs)if(room.visible){
+    const flow=t*1.5;
+    const wave=flow%1;
+    ripple.scale.setScalar(.07+.27*wave);
+    ripple.material.opacity=.7*(1-wave);
+    drops.forEach((drop,index)=>{
+      const phase=(flow+index/drops.length)%1,angle=index*2.4;
+      const spread=.24*phase;
+      drop.position.set(x+Math.cos(angle)*spread,.38-.15*phase+.95*phase*(1-phase),z+Math.sin(angle)*spread);
+    });
+  }
   for(const {tile,frames,phase} of idlers)if(tile.parent.visible)tile.material.map=tileTexture(frames[Math.floor(t*2.5+phase)%frames.length]);
   for(const trap of trapTiles.values()){
     if(!trap.spikes||trap.started===null)continue;
@@ -2022,6 +2038,20 @@ function clear(){
   breakables.clear();braziers.clear();captives.clear();levers.length=0;glints.clear();host=null;
   doors=[];
   for(const slot of pool){slot.source=null;slot.fade=0;slot.light.intensity=0;}
+}
+
+/** Release the floor and its buffers when the player leaves the pixel board. */
+export function releaseFloor(){
+  stop();
+  if(!floor)return;
+  clear();
+  floor=null;groups=[];shown=[];cells=[];mask=null;heights.clear();
+  decalSheet=decalDepth=decalWindow=null;
+  decalTexture.dispose();decal.width=decal.height=1;
+  detail=1;sorted=0;
+  small.setSize(1,1);
+  renderer.setPixelRatio(1);renderer.setSize(1,1,false);
+  renderer.renderLists.dispose();
 }
 
 const loadPicture=source=>typeof source!=='string'?Promise.resolve(source):new Promise((resolve,reject)=>{

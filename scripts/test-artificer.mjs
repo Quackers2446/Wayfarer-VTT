@@ -19,7 +19,7 @@ const random=()=>.5;
 const choices=['enhanced defense','repeating shot','homunculus servant','mind sharpener','resistant armor','spell-refueling ring'];
 const key='artificer|tce|Infusions';
 const alchemist=(level,names=choices.slice(0,level>=6 ? 6 : 4)) => ({
-  id:'alchemist',name:'Alchemist',characterClass:'Artificer',level,species:'Human',hp:45,maxHp:45,ac:13,speed:'30',
+  id:'alchemist',name:'Alchemist',characterClass:'Artificer (TCE)',level,species:'Human',hp:45,maxHp:45,ac:13,speed:'30',
   abilities:['STR','DEX','CON','INT','WIS','CHA'].map(abbr=>({abbr,score:abbr==='INT' ? 18 : 14})),
   skills:[],attacks:[],spells:[],spellSlots:{},
   items:[{name:"Alchemist's Supplies"},{name:'Flask',quantity:5},{name:'Scale Mail'},{name:'Leather Armor'},
@@ -139,6 +139,20 @@ for (const level of [2,3,5,6,9]) {
 }
 
 console.log('Alchemist progression, infusion caps, equipment, rests, elixirs, Savant and Restorative Reagents verified.');
+
+{
+  const raw={...alchemist(6),characterClass:'Artificer (Alchemist)',rulesEdition:'5e'};
+  const sheet=enrichCharacter(raw);
+  assert.equal(sheet.rulesDetails.edition,'2024');
+  assert.equal(sheet.rulesDetails.classDetails.classes[0].subclassId,'alchemist|efa');
+  assert.equal(partyActor(raw).classRules.artificer.source,'EFA');
+  assert.ok(sheet.rulesDetails.classDetails.choices.some(choice=>choice.id==='artificer|efa|plans'));
+  assert.equal(enrichCharacter({...raw,rulesEdition:'2014'}).rulesDetails.classDetails.classes[0].source,'TCE');
+  assert.equal(enrichCharacter({...raw,characterClass:'Artificer [tce]'}).rulesDetails.classDetails.classes[0].source,'TCE');
+  const mixed=enrichCharacter({...raw,level:7,characterClass:'Artificer / Fighter 1',
+    sheetEdits:{...raw.sheetEdits,classLevels:{'artificer|tce':6}}});
+  assert.equal(mixed.rulesDetails.classDetails.classes[0].level,6);
+}
 
 const efaSheet=(level,plans)=>({
   ...alchemist(level),rulesEditionOverride:'2024',

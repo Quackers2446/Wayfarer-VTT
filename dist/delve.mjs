@@ -60,6 +60,27 @@ export function delveWaiting(battle,actor,scope){
   return (claimed.length?claimed:members).filter(member=>!ready.includes(member.id));
 }
 
+/** One row per vote, even when one player controls several characters. */
+export function delveReadyPeople(battle,{members,ready,away,staying},players=[]){
+  const groups=new Map(),names=new Map(players.map(({id,username})=>[id,username]));
+  for(const member of members){
+    const holder=battle.controllers?.[member.id],key=holder?'player:'+holder:'character:'+member.id;
+    if(!groups.has(key))groups.set(key,{holder,characters:[]});
+    groups.get(key).characters.push(member);
+  }
+  const hasClaims=members.some(member=>battle.controllers?.[member.id]);
+  const awayIds=new Set(away.map(member=>member.id)),readyIds=new Set(ready);
+  return [
+    ...[...groups.values()].map(({holder,characters})=>{
+      const label=characters.map(member=>member.name).join(', '),name=names.get(holder);
+      const state=characters.some(member=>awayIds.has(member.id))?'away':
+        characters.every(member=>readyIds.has(member.id))?'ready':!holder&&hasClaims?'along':'waiting';
+      return {name:name||label,characters:name?label:null,state};
+    }),
+    ...staying.map(member=>({name:member.name,state:'staying'})),
+  ];
+}
+
 function stateFor(battle,partyId){
   battle.story??={visited:[],rescued:false};
   battle.story.delve??={};
@@ -112,16 +133,13 @@ export function setDelveStaying(battle,actor,id,stay,scope) {
 export function delveCall(battle,actor,scope){
   const partyId=actorPartyId(actor),state=delveState(battle,partyId),proposal=state.proposal;
   if(!proposal||Date.now()-proposal.at>CALL_MS)return null;
-  const check=delveCheck(battle,actor,scope),waiting=new Set(delveWaiting(battle,actor,scope).map(member=>member.id));
+  const check=delveCheck(battle,actor,scope);
   const levels=check.roster.map(entry=>entry.level),holder=battle.controllers?.[actor.id];
   const mine=check.members.filter(member=>battle.controllers?.[member.id]===holder);
-  const away=new Set(check.away.map(member=>member.id));
   return {key:partyId+':'+proposal.id,by:proposal.by,place:themeOf(check.theme).name,step:check.step,
     difficulty:DIFFICULTIES.find(entry=>entry.step===check.step).name,
     level:Math.max(1,Math.round(levels.reduce((sum,level)=>sum+level,0)/(levels.length||1))+check.step),
-    people:[...check.members.map(member=>({id:member.id,name:member.name,
-      state:away.has(member.id)?'away':check.ready.includes(member.id)?'ready':waiting.has(member.id)?'waiting':'along'})),
-      ...check.staying.map(member=>({id:member.id,name:member.name,state:'staying'}))],
+    people:delveReadyPeople(battle,check,scope?.players),
     ready:mine.length>0&&mine.every(member=>check.ready.includes(member.id)),
     canVote:!check.away.length&&check.members.some(member=>member.id===actor.id)&&!(scope?.shared&&!holder)};
 }

@@ -1,5 +1,5 @@
 import {applyRecordEconomy,recordEconomy,reconcileEconomy} from './character-sync.mjs';
-import {canLevelFromXp,characterLevel} from './campaign-progression.mjs';
+import {canLevelUp,characterLevel} from './campaign-progression.mjs';
 import {emptyWorkspace,mergeWorkspaces,importGuestWorkspace,preferredCharacterId} from './account-merge.mjs';
 import {storedImage,prepareTokenImage} from './character-token.mjs';
 import {knownRooms,rememberRooms} from './adventure-rooms.mjs';
@@ -162,7 +162,7 @@ export async function startAccounts(){
  setInterval(()=>{if(Date.now()>=retryAccountAt&&document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&!document.activeElement?.matches('input,textarea,select')){if(!sessionReached&&!user)void restoreSession();else void syncAccount();}},20000);window.addEventListener('online',()=>{if(!sessionReached&&!user)void restoreSession();else void syncAccount();});window.addEventListener('focus',()=>{if(!ready)return;if(!sessionReached&&!user)void restoreSession();else void syncAccount();});document.addEventListener('wayfarer:library-saved',accountLibraryChanged);
 }
 async function googleScript(){if(window.google?.accounts?.id)return;googleLoading??=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=resolve;script.onerror=()=>{googleLoading=null;reject(Error('Google sign-in could not load. Check your connection or content blocker.'));};document.head.append(script);});await googleLoading;}
-export async function mountGoogleButton(host){if(!host||!googleClientId||user)return;try{await googleScript();if(!host.isConnected)return;const challenge=await request('/api/auth/nonce',{method:'POST'});if(!host.isConnected)return;window.google.accounts.id.initialize({client_id:googleClientId,nonce:challenge.nonce,auto_select:false,callback:async({credential})=>{try{status='Signing in…';notify();const invite=readInvite();const result=await request('/api/auth/google',{method:'POST',body:{credential,...(invite?{invite}:{})}});if(result.inviteRedeemed)clearInvite();store(guestKey,currentWorkspace());closedBeta=Boolean(result.closedBeta??closedBeta);betaAdmin=Boolean(result.betaAdmin);await adopt(result.user);const back=sessionStorage.getItem('wayfarer-auth-return-v1');sessionStorage.removeItem('wayfarer-auth-return-v1');if(back?.startsWith('#game/'))location.hash=back;else if(location.hash.startsWith('#invite/'))location.hash='#overview';location.reload();}catch(error){const reset=!localStorage.getItem(ownerKey);if(reset){user=null;cache=null;}status=error.message;notify();if(reset&&host.isConnected){host.innerHTML='';void mountGoogleButton(host);}}}});window.google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with',shape:'rectangular',width:Math.min(320,host.clientWidth||320)});}catch(error){host.textContent=error.message;}}
+export async function mountGoogleButton(host){if(!host||!googleClientId||user)return;try{await googleScript();if(!host.isConnected)return;const challenge=await request('/api/auth/nonce',{method:'POST'});if(!host.isConnected)return;window.google.accounts.id.initialize({client_id:googleClientId,nonce:challenge.nonce,auto_select:false,callback:async({credential})=>{try{status='Signing in…';notify();const invite=readInvite();const result=await request('/api/auth/google',{method:'POST',body:{credential,...(invite?{invite}:{})}});if(result.inviteRedeemed)clearInvite();store(guestKey,currentWorkspace());closedBeta=Boolean(result.closedBeta??closedBeta);betaAdmin=Boolean(result.betaAdmin);await adopt(result.user);const back=sessionStorage.getItem('wayfarer-auth-return-v1');sessionStorage.removeItem('wayfarer-auth-return-v1');if(back?.startsWith('#game/')||back?.startsWith('#characters/'))location.hash=back;else if(location.hash.startsWith('#invite/'))location.hash='#overview';location.reload();}catch(error){const reset=!localStorage.getItem(ownerKey);if(reset){user=null;cache=null;}status=error.message;notify();if(reset&&host.isConnected){host.innerHTML='';void mountGoogleButton(host);}}}});window.google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with',shape:'rectangular',width:Math.min(320,host.clientWidth||320)});}catch(error){host.textContent=error.message;}}
 export async function listBetaAllowlist(){return request('/api/account/beta/allowlist');}
 export async function addBetaEmail(email,note=''){return request('/api/account/beta/allowlist',{method:'POST',body:{email,note}});}
 export async function removeBetaEmail(email){return request('/api/account/beta/allowlist',{method:'DELETE',body:{email}});}
@@ -184,6 +184,13 @@ async function campaignAccountAction(action, {flush = true} = {}) {
   busy=true;
   try { return await action(); }
   finally { busy=false; notify(); }
+}
+
+export async function beginDashboardSheetShare(characterId) {
+  await accountSettled();
+  const deadline=Date.now()+5000;
+  while (busy && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,50));
+  return campaignAccountAction(()=>request('/api/account/shared-sheets',{method:'POST',body:{characterId}}));
 }
 
 function acceptCampaignAccount(cloud, base, characterId) {
@@ -247,7 +254,7 @@ export function commitCampaignLevel(characterId, {before,edits,after}) {
   return campaignAccountAction(async()=>{
     const base=structuredClone(cache.base);
     const record=base.characters.find(character=>character.id===characterId);
-    if(!record || !canLevelFromXp(record) || characterLevel(record)!==before.level || after.level!==before.level+1) {
+    if(!canLevelUp(record) || characterLevel(record)!==before.level || after.level!==before.level+1) {
       throw Error('The character’s level or experience changed. Reopen the wizard.');
     }
     const saved={...record,sheetEdits:{...edits,xp:recordEconomy(record).xp},sheetUpdatedAt:Math.max(Date.now(),(record.sheetUpdatedAt??0)+1),

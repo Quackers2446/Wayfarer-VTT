@@ -17,6 +17,8 @@ import {fireZoneBeam,moveCustomSphere,sustainCustomSpell} from './custom-spells.
 import {useManeuver} from './maneuvers.mjs';
 import {armReaction,disarmReaction} from './reactions.mjs';
 import {rageEntry} from './class-core.mjs';
+import {bindAdventureBoard} from './adventure-triggers.mjs';
+import {wildMagicFields,wildMagicTargets,wildSurgeTerrainSources} from './wild-magic-barbarian.mjs';
 import {standingReach,takeStandingTurn} from './enemy-turn.mjs';
 import {classifyEnemyRole,AI_ROLES} from './enemy-ai-roles.mjs';
 import {regeneratingDown} from './monster-traits.mjs';
@@ -83,6 +85,7 @@ export function createArena({map,battle,heroId,random=Math.random}){
 
   /** Lend this creature a turn, run the rules, and put the board back the way it was. */
   function inTurn(actor,pool,run){
+    bindAdventureBoard(battle,map);
     const kept=BORROWED.map(key=>[key,Object.hasOwn(battle,key),battle[key]]);
     for(const key of ['actingActorId','sharedTurns','sharedEnded','movement','earlyMovement'])delete battle[key];
     Object.assign(battle,pool,{round:state.round,order:[actor.id,...foes().filter(foe=>foe!==actor).map(foe=>foe.id)],turn:0});
@@ -142,7 +145,9 @@ export function createArena({map,battle,heroId,random=Math.random}){
   }
 
   function squaresPerSecond(actor,pace){
-    const rough=battle.terrain?.[actor.x+':'+actor.y]==='difficult'?.5:1;
+    const difficult=battle.terrain?.[actor.x+':'+actor.y]==='difficult' ||
+      wildSurgeTerrainSources(battle,actor).some(source=>distanceFt(source,actor)<=15);
+    const rough=difficult ? .5 : 1;
     return speedOf(actor)/30*pace*rough;
   }
 
@@ -602,6 +607,18 @@ export function createArena({map,battle,heroId,random=Math.random}){
         const unarmed=classWeapons(hero,battle).find(weapon=>weapon.unarmed||action.monkWeapon&&weapon.monkWeapon);
         if(!unarmed)throw Error('No unarmed strike to make.');
         return weapon(unarmed,aim,{bonusStrike:true,kiFueled:action.id==='ki-fueled'});
+      }
+      if(action.roll || action.resource==='bolsteringMagic' || action.id==='claim-bolstered-slot'){
+        const options={map};
+        if(action.roll===1) options.targets=wildMagicTargets(battle,hero,action,map).filter(target=>target.side==='hostile');
+        if(action.roll===2) options.square=placement(aim,30,{stand:hero});
+        if(action.roll===3 || action.roll===8) options.target=meant();
+        if(action.roll===3) {options.square={x:options.target.x,y:options.target.y};options.spirit='Flumph';}
+        if(action.roll===4) options.weapon=wildMagicFields(hero,action)[0].options[0]?.value;
+        if(action.resource==='bolsteringMagic') options.target=hero;
+        if(action.id==='claim-bolstered-slot') options.key=wildMagicFields(hero,action)[0].options[0]?.value;
+        useClassAction(battle,hero,entry.actionId,options,random);
+        return;
       }
       const target=action.target==='ally'||action.target==='self'?hero:action.target?meant():undefined;
       useClassAction(battle,hero,entry.actionId,{map,target,square:placement(aim,30),targets:[]},random);

@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';
 globalThis.fetch=async path=>new Response(await readFile(new URL('../dist/'+path,import.meta.url)));
-const {loadBuilderData,newBuilderDraft,buildCharacter,builderProblems,builderId}=await import('../dist/character-builder-rules.mjs');
+const {loadBuilderData,newBuilderDraft,buildCharacter,builderProblems,builderId,availableBuilderClasses,speciesAbilityBonuses}=await import('../dist/character-builder-rules.mjs');
 const {partyActor}=await import('../dist/encounters.mjs');const db=await loadBuilderData();
 {
  const fresh=newBuilderDraft();
  assert.equal(fresh.method,'point');
  assert.deepEqual(fresh.baseScores,{str:10,dex:10,con:10,int:10,wis:10,cha:10});
  assert.deepEqual(fresh.visitedSteps,[0]);
+ assert.deepEqual(availableBuilderClasses(db,fresh.edition).filter(cls=>cls.name==='Artificer').map(cls=>cls.source),['EFA','TCE']);
+ assert.deepEqual(availableBuilderClasses(db,'2024').filter(cls=>cls.name==='Artificer').map(cls=>cls.source),['EFA']);
 }
 function complete(d){
  for(let pass=0;pass<15;pass++){
@@ -21,6 +23,22 @@ function complete(d){
  }
  }
  return buildCharacter(d,db);
+}
+{
+ const draft=newBuilderDraft();
+ Object.assign(draft,{speciesId:'elf|phb',subraceId:'wood-elf'});
+ const elf=db.species.find(record=>builderId(record)===draft.speciesId);
+ const variant=elf.subraces.find(record=>record.id===draft.subraceId);
+ const preview=buildCharacter(draft,db);
+ assert.deepEqual(speciesAbilityBonuses(elf,variant,draft.edition),[{dex:2,wis:1}]);
+ assert.deepEqual(preview.abilityInfo.find(info=>info.id==='species').fixed,{dex:2,wis:1});
+ Object.assign(draft,{edition:'2024',classId:'cleric|xphb',speciesId:'elf|xphb',backgroundId:'acolyte|xphb',size:'S'});
+ const revised=buildCharacter(draft,db);
+ assert.equal(revised.raw.creation.size,'M','A size carried from another species cannot override the chosen species');
+ assert.deepEqual(revised.abilityInfo.find(info=>info.id==='species').fixed,{});
+ assert.deepEqual(revised.abilityInfo.find(info=>info.id==='background').groups.map(group=>[group.amount,...group.from]),
+  [[2,'int','wis','cha'],[1,'int','wis','cha']]);
+ assert.deepEqual(revised.originTraining.background.skills,['insight','religion']);
 }
 for(const name of ['fighter','wizard','rogue','monk','cleric','druid','barbarian','bard','warlock','paladin','ranger','sorcerer','artificer']){
  const draft=newBuilderDraft();draft.name='Builder '+name;draft.classId=name+'|'+(name==='artificer'?'tce':'phb');const c=complete(draft);const issues=builderProblems(draft,c);assert.deepEqual(issues,[],name+': '+JSON.stringify(issues));const actor=partyActor(c.raw);assert(actor.maxHp>0);assert(actor.ac>0);assert.equal(actor.level,1);assert.equal(c.character.abilities[0].score,11,'Human gains source +1 on point-buy 10s');if(c.equipment.items.some(i=>i.weaponCategory))assert(actor.attacks.length>0,name+' gets usable weapon attacks');if(name==='wizard'){assert(c.character.spells.length>=6);assert(actor.slots[1].maximum===2);assert(actor.spells.some(s=>s.prepared));}

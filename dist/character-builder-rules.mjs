@@ -16,7 +16,23 @@ export async function loadBuilderData() {
  return {...core,species:[...species.values()]};
 }
 export function newBuilderDraft(){return {id:crypto.randomUUID(),step:0,name:'',player:'',edition:'2014',level:1,classId:'fighter|phb',speciesId:'human|phb',subraceId:'standard',backgroundId:'soldier|phb',subclass:'',method:'point',baseScores:{str:10,dex:10,con:10,int:10,wis:10,cha:10},visitedSteps:[0],allocations:{},featureChoices:{},notes:{},equipment:{},gearChoices:{},abilityOptions:{},armor:'',shield:false};}
+export function availableBuilderClasses(db,edition) {
+ const classes=db.features.classes.filter(record=>record.edition===edition&&!record.source.startsWith('UA'));
+ if(edition!=='2014')return classes;
+ const revised=db.features.classes.find(record=>builderId(record)==='artificer|efa');
+ const legacy=classes.findIndex(record=>builderId(record)==='artificer|tce');
+ if(revised&&legacy>=0)classes.splice(legacy,0,revised);
+ return classes;
+}
 export function availableOrigins(db,kind,edition){return db[kind].filter(r=>(r.edition===edition || r.edition==='both') && !['UA','PS','WoW','AU'].some(p=>r.source.startsWith(p))).sort((a,b)=>Number(!['PHB','XPHB'].includes(a.source))-Number(!['PHB','XPHB'].includes(b.source))||a.name.localeCompare(b.name)||a.source.localeCompare(b.source));}
+export function speciesAbilityBonuses(species,variant,edition) {
+ if(edition==='2024'&&(variant?.homebrewDefinition||species.homebrewDefinition))return [];
+ if(variant?.overwrite?.ability)return variant.ability??[];
+ if(!species.ability||!variant?.ability)return variant?.ability??species.ability??[];
+ return species.ability.flatMap(base=>variant.ability.map(extra=>({
+  ...base,...extra,...Object.fromEntries(abilities.filter(key=>base[key]||extra[key]).map(key=>[key,(base[key]||0)+(extra[key]||0)])),
+ })));
+}
 function abilityGroups(source,id,draft){const alternatives=source?.ability??[];if(!alternatives.length)return {fixed:{},groups:[]};const option=Math.min(alternatives.length-1,Number(draft.abilityOptions[id])||0),record=alternatives[option],fixed=Object.fromEntries(abilities.filter(a=>record[a]).map(a=>[a,record[a]])),choose=record.choose,groups=[];
  if(choose?.weighted)for(const [i,amount] of choose.weighted.weights.entries())groups.push({id:id+':'+i,from:choose.weighted.from,amount,distinct:id,max:choose.max??record.max??20,label:source.name+' +'+amount});
  else if(choose)for(let i=0;i<(choose.count??1);i++)groups.push({id:id+':'+i,from:choose.from??abilities,amount:choose.amount??1,distinct:id,max:choose.max??record.max??20,label:source.name+' +'+(choose.amount??1)});
@@ -67,7 +83,7 @@ export function buildCharacter(draft,db){
   const sub=species.subraces.find(s=>s.id===draft.subraceId)||species.subraces[0];
   if(sub){
    if(draft.subraceId!==sub.id)draft.subraceId=sub.id;
-   const mergedAbility=sub.overwrite?.ability?sub.ability:(species.ability&&sub.ability?species.ability.flatMap(a=>sub.ability.map(b=>({...a,...b,...Object.fromEntries(abilities.filter(k=>k in a||k in b).map(k=>[k,(a[k]||0)+(b[k]||0)]))}))):(sub.ability||species.ability));
+   const mergedAbility=speciesAbilityBonuses(species,sub,draft.edition);
    const mergedName=sub.homebrewDefinition?.name??(sub.id==='standard'||sub.name==='Standard'?species.name:(sub.name.toLowerCase().includes(species.name.toLowerCase())?sub.name:sub.name+' '+species.name));
    species={...species,...sub,name:mergedName,baseSpeciesName:species.name,subraceName:sub.name,subraceId:sub.id,subraces:species.subraces,ability:mergedAbility,speed:sub.speed??species.speed,darkvision:Math.max(sub.darkvision??0,species.darkvision??0)||undefined,resist:[...new Set([...(species.resist??[]),...(sub.resist??[])])],skillProficiencies:sub.overwrite?.skillProficiencies?(sub.skillProficiencies??[]):[...(species.skillProficiencies??[]),...(sub.skillProficiencies??[])],languageProficiencies:sub.overwrite?.languageProficiencies?(sub.languageProficiencies??[]):[...(species.languageProficiencies??[]),...(sub.languageProficiencies??[])],toolProficiencies:sub.overwrite?.toolProficiencies?(sub.toolProficiencies??[]):[...(species.toolProficiencies??[]),...(sub.toolProficiencies??[])],weaponProficiencies:sub.overwrite?.weaponProficiencies?(sub.weaponProficiencies??[]):[...(species.weaponProficiencies??[]),...(sub.weaponProficiencies??[])],armorProficiencies:sub.overwrite?.armorProficiencies?(sub.armorProficiencies??[]):[...(species.armorProficiencies??[]),...(sub.armorProficiencies??[])],feats:[...(species.feats??[]),...(sub.feats??[])],additionalSpells:sub.overwrite?.additionalSpells?(sub.additionalSpells??[]):[...(species.additionalSpells??[]),...(sub.additionalSpells??[])],entries:[...(species.entries??[]),...(sub.entries??[])],traits:[...new Set([...(species.traits??[]),...(sub.traits??[])])]};
   }
@@ -76,8 +92,8 @@ export function buildCharacter(draft,db){
  const choices=structuredClone(draft.featureChoices??{}),abilitySources=[['species',species],['background',background]],abilityInfo=[],scoreBonuses=Object.fromEntries(abilities.map(a=>[a,0]));
  for(const [id,source]of abilitySources){const info=abilityGroups(source,id,draft);abilityInfo.push({id,source,...info});for(const a of abilities)scoreBonuses[a]+=info.fixed[a]??0;for(const g of info.groups){const a=draft.allocations[g.id];if(g.from.includes(a))scoreBonuses[a]+=g.amount;}}
  const proficiencyDatabase={...db.features,languages:db.features.languages.filter(l=>l.source===(draft.edition==='2024'?'XPHB':'PHB'))};
- const originChoices=[],originFixed={skills:[],tools:[],languages:[],weapons:[],armor:[]};
- let raw={id:draft.id,name:draft.name.trim(),player:draft.player??'',sheetName:'Character builder',sourceName:'Character builder',rulesEditionOverride:draft.edition,characterClass:cls.name+' ('+cls.source+')',level:draft.level,species:species.name+' ('+species.source+')',background:background.name+' ('+background.source+')',abilities:[],skills:[],spells:[],items:[],attacks:[],spellSlots:{},languages:[],tools:[],feats:[],skillProficiencies:[],creation:{version:1,size:draft.size??species.size?.[0]??'M',traitChoices:[],classId:draft.classId,speciesId:draft.speciesId,subraceId:draft.subraceId??'',backgroundId:draft.backgroundId,draft:structuredClone(draft),fixedFeats:[],featVariants:{},spellSources:[]},sheetEdits:{subclasses:{[builderId(cls)]:draft.subclass??''},featureChoices:choices,featureNotes:structuredClone(draft.notes??{}),armor:'unarmored',shield:false,fixedHp:true}};
+ const originChoices=[],originTraining={},originFixed={skills:[],tools:[],languages:[],weapons:[],armor:[]};
+ let raw={id:draft.id,name:draft.name.trim(),player:draft.player??'',sheetName:'Character builder',sourceName:'Character builder',rulesEditionOverride:draft.edition,characterClass:cls.name+' ('+cls.source+')',level:draft.level,species:species.name+' ('+species.source+')',background:background.name+' ('+background.source+')',abilities:[],skills:[],spells:[],items:[],attacks:[],spellSlots:{},languages:[],tools:[],feats:[],skillProficiencies:[],creation:{version:1,size:species.size?.includes(draft.size)?draft.size:species.size?.[0]??'M',traitChoices:[],classId:draft.classId,speciesId:draft.speciesId,subraceId:draft.subraceId??'',backgroundId:draft.backgroundId,draft:structuredClone(draft),fixedFeats:[],featVariants:{},spellSources:[]},sheetEdits:{subclasses:{[builderId(cls)]:draft.subclass??''},featureChoices:choices,featureNotes:structuredClone(draft.notes??{}),armor:'unarmored',shield:false,fixedHp:true}};
  if(species.homebrewDefinition){
   raw.homebrewSpecies=structuredClone(species.homebrewDefinition);
   raw.creation.size=species.homebrewDefinition.size;
@@ -97,8 +113,20 @@ export function buildCharacter(draft,db){
  for(const feat of db.features.feats.filter(f=>fixedFeatIds.includes(builderId(f))||Object.values(choices).flat().includes(builderId(f)))){const info=abilityGroups(feat,'feat:'+builderId(feat),draft);abilityInfo.push({id:'feat:'+builderId(feat),source:feat,...info});for(const a of abilities)scoreBonuses[a]+=info.fixed[a]??0;for(const g of info.groups){const a=draft.allocations[g.id];if(g.from.includes(a))scoreBonuses[a]+=g.amount;}}
  raw.abilities=abilities.map(a=>({abbr:a.toUpperCase(),label:title(a),score:Number(draft.baseScores[a])+scoreBonuses[a]}));
  const mod=Object.fromEntries(raw.abilities.map(a=>[a.abbr.toLowerCase(),Math.floor((a.score-10)/2)])),pb=2+Math.floor((draft.level-1)/4);
- for(const [id,source]of [['species',species],['background',background]]){const options={id:'creation|'+id},result=sourceProficiencies({...source,entries:[],id:options.id},proficiencyDatabase,raw,pb,mod,options),text=sourceProficiencies({name:source.name,id:options.id,entries:source.entries??[]},proficiencyDatabase,raw,pb,mod,options);for(const kind of Object.keys(originFixed)){const field={skills:'skillProficiencies',languages:'languageProficiencies',tools:'toolProficiencies',weapons:'weaponProficiencies',armor:'armorProficiencies'}[kind];if(!source[field]?.length){result.choices.push(...text.choices.filter(c=>c.kind===kind));result.fixed[kind].push(...text.fixed[kind]);}}originChoices.push(...result.choices);for(const kind of Object.keys(originFixed))originFixed[kind].push(...new Set(result.fixed[kind]));
-  if(source.additionalSpells)raw.creation.spellSources.push({name:source.name,id:'creation|'+id,additionalSpells:source.additionalSpells,grantLevel:draft.level});
+ for(const [id,source] of abilitySources){
+  const choiceId='creation|'+id,options={id:choiceId};
+  const result=sourceProficiencies({...source,entries:[],id:choiceId},proficiencyDatabase,raw,pb,mod,options);
+  const text=sourceProficiencies({name:source.name,id:choiceId,entries:source.entries??[]},proficiencyDatabase,raw,pb,mod,options);
+  for(const [kind,field] of Object.entries({skills:'skillProficiencies',languages:'languageProficiencies',tools:'toolProficiencies',weapons:'weaponProficiencies',armor:'armorProficiencies'})){
+   if(!source[field]?.length){
+    result.choices.push(...text.choices.filter(choice=>choice.kind===kind));
+    result.fixed[kind].push(...text.fixed[kind]);
+   }
+   originFixed[kind].push(...new Set(result.fixed[kind]));
+  }
+  originTraining[id]=result.fixed;
+  originChoices.push(...result.choices);
+  if(source.additionalSpells)raw.creation.spellSources.push({name:source.name,id:choiceId,additionalSpells:source.additionalSpells,grantLevel:draft.level});
  }
  // 2024 characters know Common and choose two standard languages.
  if(draft.edition==='2024'){originFixed.languages.push('common');originChoices.push({id:'creation|standard-languages',kind:'languages',label:'Two additional standard languages',count:2,options:db.features.languages.filter(l=>l.source==='XPHB'&&l.type==='standard'&&l.name!=='Common').map(l=>({id:l.name.toLowerCase(),name:l.name}))});}
@@ -172,7 +200,7 @@ export function buildCharacter(draft,db){
  for(const c of combined)if(c.id.endsWith('|skills'))c.options=c.options.map(o=>({...o,disabled:o.disabled||originFixed.skills.includes(o.id),requires:originFixed.skills.includes(o.id)?'Already granted by your origin':o.requires}));
  for(const c of combined)if(c.kind==='skills'&&!c.id.endsWith('|skills'))c.options=c.options.map(o=>({...o,disabled:o.disabled||fixedOrigins.skills.includes(o.id),requires:fixedOrigins.skills.includes(o.id)?'Already granted by your origin':o.requires}));
  for(const c of combined)if(c.kind==='languages'){if(c.options.length>30)c.options=c.options.filter(o=>proficiencyDatabase.languages.some(l=>l.name.toLowerCase()===o.id));c.options=c.options.map(o=>({...o,disabled:o.disabled||fixedOrigins.languages.includes(o.id),requires:fixedOrigins.languages.includes(o.id)?'Already known':o.requires}));}
- return {fixedOrigins,raw,character,cls,species,background,abilityInfo,scoreBonuses,choices:combined,equipment,armorItems,mod};
+ return {fixedOrigins,originTraining,raw,character,cls,species,background,abilityInfo,scoreBonuses,choices:combined,equipment,armorItems,mod,primaryAbility:recipe?.primaryAbility};
 }
 export function builderProblems(draft,context){
  const problems=[];const invalidFeats=context.character.rulesDetails.classDetails.choices.find(c=>c.id==='creation|fixed-feats')?.invalid??[];if(invalidFeats.length)problems.push({step:3,message:'An origin feat does not meet its prerequisites.'});if(!draft.name.trim())problems.push({step:0,message:'Enter a character name.'});

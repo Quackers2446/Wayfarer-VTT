@@ -325,7 +325,8 @@ export function applyReturnedTavernHealth(campaignActor, hubActor, campaignId) {
 function expeditionUses(actor) {
   const pools=entries=>Object.fromEntries(Object.entries(entries ?? {}).filter(([,pool])=>Number.isFinite(pool?.current))
     .sort(([a],[b])=>a.localeCompare(b)));
-  return {slots:pools(actor.slots),resources:pools(actor.resources),hitDiceSpent:actor.hitDiceSpent ?? {},luckSpent:actor.luckSpent ?? 0};
+  return {slots:pools(actor.slots),resources:pools(actor.resources),hitDiceSpent:actor.hitDiceSpent ?? {},luckSpent:actor.luckSpent ?? 0,
+    bolsteredSlot:actor.bolsteredSlot,bolsteringSlotOffer:actor.bolsteringSlotOffer};
 }
 
 function applyExpeditionUses(actor, uses) {
@@ -338,11 +339,16 @@ function applyExpeditionUses(actor, uses) {
   }
   actor.hitDiceSpent=structuredClone(uses.hitDiceSpent);
   actor.luckSpent=uses.luckSpent;
+  if (uses.bolsteredSlot) actor.bolsteredSlot=true;
+  else delete actor.bolsteredSlot;
+  if (uses.bolsteringSlotOffer) actor.bolsteringSlotOffer=structuredClone(uses.bolsteringSlotOffer);
+  else delete actor.bolsteringSlotOffer;
 }
 
 function expeditionUseKey(actor,uses=expeditionUses(actor)) {
   const counts=pools=>Object.entries(pools).map(([id,pool])=>[id,pool.current]);
-  return JSON.stringify([counts(uses.slots),counts(uses.resources),uses.hitDiceSpent,uses.luckSpent,actor.tavernResourceVisit ?? null]);
+  return JSON.stringify([counts(uses.slots),counts(uses.resources),uses.hitDiceSpent,uses.luckSpent,actor.tavernResourceVisit ?? null,
+    ...(uses.bolsteredSlot || uses.bolsteringSlotOffer ? [Boolean(uses.bolsteredSlot),uses.bolsteringSlotOffer ?? null] : [])]);
 }
 
 export function recordTavernReturnResources(hubActor,campaignActor,campaignId,revision) {
@@ -382,8 +388,12 @@ export function freshRoomVitals(actor, {preserveHealth = false,preserveResources
   actor.prone = false;
   actor.reactionUsed = false;
   actor.conditions = [];
+  delete actor.wildSurgeSpirits;
+  delete actor.wildSurgeReturningWeapon;
   delete actor.concentration;
   if (!preserveResources) {
+    delete actor.bolsteredSlot;
+    delete actor.bolsteringSlotOffer;
     for (const slot of Object.values(actor.slots ?? {})) if (Number.isFinite(slot.maximum)) slot.current = slot.maximum;
     for (const pool of Object.values(actor.resources ?? {})) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
   }

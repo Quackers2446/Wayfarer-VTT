@@ -66,7 +66,7 @@ assert.equal(bard10.rulesDetails.classDetails.choices.find(choice=>choice.label=
 assert.equal(bard10.classRules.inspirationDie,10);
 const paladin=enrichCharacter(sheet('Paladin: Oath of Devotion',6));
 assert.equal(paladin.rulesDetails.classDetails.choices.find(choice=>choice.kind==='prepared').count,7);
-const artificer=enrichCharacter(sheet('Artificer: Battle Smith',6));
+const artificer=enrichCharacter(sheet('Artificer: Battle Smith',6,{rulesEditionOverride:'2014'}));
 assert.equal(artificer.rulesDetails.classDetails.choices.find(choice=>choice.kind==='prepared').count,7);
 const multiclass=enrichCharacter(sheet('Life Domain Cleric 1 / Wizard 11',12,{startingClass:'Cleric'}));
 assert.ok(multiclass.spells.some(spell=>spell.name==='Cure Wounds'));

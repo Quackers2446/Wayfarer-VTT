@@ -2,9 +2,11 @@ import {escape} from './format.mjs';
 import {PIXEL_SPRITES,STOCK_PIXEL_SPRITES,PIXEL_COLOR_PRESETS,classPixelSprite,cleanPixelPalette,
   partyPixelSprite,pixelSpriteLabel,raisedPortrait,stockPixelPalette} from './character-sprites.mjs';
 import {cleanPixelArt} from './pixel-art-schema.mjs';
+import {TOKEN_WALK_LIFT} from './pixel-art.mjs';
 import {characterTokenArtwork} from './character-token.mjs';
 import {paintTokenFace} from './monster-art.mjs';
 import * as art from './pixel/art.mjs';
+import {choiceFeedback,choiceToolbar} from './choice-picker.mjs';
 
 // What a hero stands on the board as: 'portrait' is the raised token.
 const boardLook=actor=>raisedPortrait({...actor,side:'party'}) ? 'portrait' : partyPixelSprite({...actor,side:'party'}) ?? 'class';
@@ -50,13 +52,16 @@ export function pixelSpritePickerMarkup(actor) {
       <button type="button" class="button primary small" data-draw>${drawn?'Edit my drawing':'Draw your own'}</button>
       <span>Make your token dot by dot, mark its legs and arm, and it walks and carries your weapons.</span>
     </div>
-    <fieldset class="sprite-gallery"><legend>Sprite</legend>
-      ${choices.map(id=>`<label class="sprite-option">
+    <fieldset class="sprite-picker-group" data-choice-picker="board-sprites"><legend>Sprite</legend>
+      ${choiceToolbar('Sprites')}
+      ${choiceFeedback}
+      <div class="sprite-gallery" data-choice-list>
+      ${choices.map(id=>`<label class="sprite-option" data-choice-name="${escape(id==='class'?'Class default':pixelSpriteLabel(id))}">
         <input type="radio" name="sprite" value="${id}" ${selected===id?'checked':''}>
         <canvas width="32" height="32" aria-hidden="true"></canvas>
         <span>${escape(id==='class'?'Class default':pixelSpriteLabel(id))}</span>
         ${id==='portrait'&&!actor.tokenImage?'<small>Shows your initial until you upload a picture</small>':''}
-      </label>`).join('')}
+      </label>`).join('')}</div>
     </fieldset>
     <div class="sprite-workbench">
       <div class="sprite-preview">
@@ -84,17 +89,17 @@ export function pixelSpritePickerMarkup(actor) {
   </form>`;
 }
 
-function drawFrame(canvas,name,look) {
+function drawFrame(canvas,name,look,lift=0) {
   const c=canvas.getContext('2d',{willReadFrequently:true});
   const {w,h}=art.size(name);
   c.clearRect(0,0,canvas.width,canvas.height);
-  art.tile(c,name,Math.floor((canvas.width-w)/2),canvas.height-h);
+  art.tile(c,name,Math.floor((canvas.width-w)/2),canvas.height-h-lift);
   if(look)art.dress(c,look,canvas.width,canvas.height);
 }
 
 export async function mountPixelSpritePicker(form,actor,onSave,onDraw) {
   form.querySelector('[data-draw]').addEventListener('click',()=>onDraw());
-  const gallery=form.querySelector('.sprite-gallery');
+  const gallery=form.querySelector('.sprite-picker-group');
   const palettePanel=form.querySelector('.sprite-palette');
   const original=form.querySelector('.sprite-original-note');
   const preview=form.querySelector('.sprite-preview canvas');
@@ -112,12 +117,13 @@ export async function mountPixelSpritePicker(form,actor,onSave,onDraw) {
       if(force||lastFrame!=='portrait'){lastFrame='portrait';drawPortrait(preview,actor,()=>active()&&redraw(true));}
       return;
     }
-    if(preview.width!==32)preview.width=preview.height=32;
     const base=baseFor(selected());
     const frame=art.frame(base,form.elements.walking.checked,reduced?0:performance.now()/1000);
     if(!force&&lastFrame===frame)return;
     lastFrame=frame;
-    drawFrame(preview,frame,look);
+    const size=32+(art.isDrawing(base) ? TOKEN_WALK_LIFT : 0);
+    if(preview.width!==size)preview.width=preview.height=size;
+    drawFrame(preview,frame,look,art.anchorsFor(base,frame).lift);
   }
 
   function refresh() {
@@ -153,6 +159,7 @@ export async function mountPixelSpritePicker(form,actor,onSave,onDraw) {
       if(!art.availableSprite(base)){
         card.hidden=true;
         input.disabled=true;
+        delete card.dataset.choiceName;
       }else drawFrame(card.querySelector('canvas'),art.frame(base,false,0));
     }
     if(!art.availableSprite(baseFor(selected())))form.elements.sprite.value='portrait';
@@ -165,7 +172,7 @@ export async function mountPixelSpritePicker(form,actor,onSave,onDraw) {
   form.addEventListener('input',event=>{
     const name=event.target.name;
     if(name==='main'||name==='accent')palette={...palette,[name]:event.target.value};
-    refresh();
+    if(name)refresh();
   });
   form.addEventListener('click',event=>{
     const button=event.target.closest('[data-palette]');

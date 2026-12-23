@@ -145,7 +145,7 @@ function enemyTurn(battle, map, actor, heroes, random) {
   rollEnemyRecharges(battle, actor, random);
 
   if (actor.fleeing) {
-    if (fleeTowardExit(battle, map, actor, random) || !actor.fleeExit) return;
+    if (fleeTowardExit(battle, map, actor, random) || actor.fleeing && !actor.fleeExit) return;
   }
   const morale = checkMorale(battle, map, actor, random);
   if (morale?.outcome === 'surrender' || morale?.outcome === 'flee') return;
@@ -159,7 +159,7 @@ function enemyTurn(battle, map, actor, heroes, random) {
   const rangedOnly = actor.ambushRole === "ranged" || role === AI_ROLES.artillery
     ? weapons.filter((weapon) => weapon.normalRange)
     : weapons;
-  const available=heroes.filter(target=>canAct(target) && !target.untargetable && !isSpectralSummon(target) && !charmedBy(actor,target) && !modsOf(target).banished && noticed(target));
+  const available=heroes.filter(target=>canAct(target) && !target.untargetable && !isSpectralSummon(target) && !charmedBy(actor,target) && !modsOf(target).banished && noticed(battle,map,actor,target));
   const provoker=isKennelWolf(actor) && actor.side==="hostile" && available.find(target=>target.id===battle.kennelAggro);
   const focus = actor.enemyTarget?.stamp === roundStamp(battle) ? actor.enemyTarget.id : null;
   const attackerCount = crowding(battle,actor);

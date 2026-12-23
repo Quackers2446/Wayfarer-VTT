@@ -2,16 +2,16 @@
 // Arcane Recovery, Font of Magic conversions and Channel Divinity: Turn Undead. class-actions.mjs merges these definitions
 // into the hotbar list and calls `resolveAbility` after its own turn and action validation.
 import {
-  actorIsUp, addCondition, advanceTime, applyDamage, canSee, canStand, condition, distanceFt, endConcentration, endWildShape, heal, lineClear, log, occupies,
-  recordDamage, removeCondition, rollDice, rollStrike, savingThrow,
+  actorIsUp, addCondition, advanceTime, applyDamage, canSee, canStand, condition, distanceFt, endConcentration, endWildShape, heal, joinInitiative, lineClear, log, occupies,
+  recordDamage, removeCondition, rollDice, rollStrike, saveDamageOutcome, savingThrow,
 } from "./combat.mjs";
-import {afflictionKind} from "./conditions.mjs";
+import {afflictionKind, modsOf} from "./conditions.mjs";
 import {equippedInfusion,wearsHeavyArmor} from "./equipment.mjs";
-import {sameParty} from "./parties.mjs";
+import {isCombatFoe, sameParty} from "./parties.mjs";
 import {captureImpact, recordAction} from "./action-events.mjs";
 import {
-  RAGE, RAGE_SECONDS, RECKLESS, SLOT_COSTS, arcaneRecoveryBudget, challengeRating, destroyUndeadCR, isRaging, rageDamageBonus,
-  levelOf, rageMods, recklessEntry, smiteDice, wholeNumber,
+  RAGE, RAGE_SECONDS, RECKLESS, SLOT_COSTS, arcaneRecoveryBudget, challengeRating, destroyUndeadCR, hasClassTrait, isRaging, rageDamageBonus,
+  levelOf, longDeathResource, rageMods, recklessEntry, smiteDice, wholeNumber,
 } from "./class-core.mjs";
 
 import {createHomunculus,homunculusFields,homunculusOf,orderHomunculus} from "./class-companions.mjs";
@@ -22,11 +22,14 @@ import {efaActions,efaActionVisible,efaFields,efaReason,useEfaAction} from './ef
 import {inventoryKey,itemIdentity} from './magic-inventory.mjs';
 import {abjureExtraplanar,callWildCompanion,divineSense,momentaryStasis,ownedSpirit,placeSpirit,spiritChoices,watchersWill} from './subclass-play.mjs';
 import {summonForms} from './summons.mjs';
-import {applyWildShape,eligibleWildShapes} from "./wild-shape.mjs";
+import {applyWildShape,beastChoice,beastChoiceSorts,eligibleWildShapes} from "./wild-shape.mjs";
+import {claimBolsteredSlot,startWildSurge,useBolsteringMagic,useWildSurge,wildMagicFields,wildMagicVisible} from './wild-magic-barbarian.mjs';
+import {wildMagicActions} from './wild-magic-actions.mjs';
 import {bindLoreholdCompanion,hasLoreholdStrike,historyBenefits,loreholdCompanion,loreholdSpirits,
   orderLoreholdCompanion,restoreLoreholdCompanion,useHistoryWhims} from './lorehold-play.mjs';
 
 export const abilityDefinitions = [
+  ...wildMagicActions,
   {id:"rage",name:"Rage",feature:"Rage",timing:"bonus",resource:"rage",cost:1},
   {id:"end-rage",name:"End Rage",feature:"Rage",timing:"free"},
   {id:"reckless",name:"Reckless Attack",feature:"Reckless Attack",timing:"free"},
@@ -70,6 +73,9 @@ export const abilityDefinitions = [
   {id:'abjure-extraplanar',name:'Abjure the Extraplanar',feature:'Abjure the Extraplanar',timing:'action',resource:'channelDivinity',cost:1},
   {id:'chronal-shift',name:'Arm Chronal Shift',feature:'Chronal Shift',timing:'free',outOfCombat:true},
   {id:'momentary-stasis',name:'Momentary Stasis',feature:'Momentary Stasis',timing:'action',resource:'momentaryStasis',cost:1,target:'creature'},
+  {id:'hour-of-reaping',name:'Hour of Reaping',feature:'Hour of Reaping',timing:'action',instant:false,longDeath:true},
+  {id:'touch-of-the-long-death',name:'Touch of the Long Death',feature:'Touch of the Long Death',timing:'action',
+    resource:'ki',cost:1,maxCost:10,target:'creature',fields:'long-death-ki',longDeath:true},
   {id:'spirit-totem',name:'Spirit Totem',feature:'Spirit Totem',timing:'bonus',resource:'spiritTotem',cost:1,point:true,fields:'spirit-totem',outOfCombat:true},
   {id:'move-spirit-totem',name:'Move Spirit Totem',feature:'Spirit Totem',timing:'bonus',point:true,outOfCombat:true},
   ...efaActions,
@@ -79,8 +85,21 @@ export const abilityIds = new Set(abilityDefinitions.map(({id}) => id));
 const pool = (actor,key) => actor.resources?.[key];
 const unlimited = (resource) => Boolean(resource?.unlimited);
 const spend = (resource,amount) => {if (!unlimited(resource)) resource.current -= amount;};
+const longDeathPoints = actor => {
+  const resource=pool(actor,longDeathResource(actor));
+  return Math.min(10,resource?.unlimited ? 10 : resource?.current ?? 0);
+};
+const longDeathDC = actor => 8+(actor.proficiency ?? 2)+(actor.ability?.wis ?? 0);
+
+export function longDeathTarget(battle,actor,target,map) {
+  return Boolean(target && target.id!==actor.id && occupies(actor) && occupies(target) &&
+    !target.untargetable && !modsOf(target).banished &&
+    (!actor.sceneKey || !target.sceneKey || actor.sceneKey===target.sceneKey) &&
+    distanceFt(actor,target)<=5 && lineClear(battle,actor,target,map));
+}
 
 export function abilityVisible(actor,definition) {
+  if (definition.roll || definition.id==='claim-bolstered-slot') return wildMagicVisible(actor,definition);
   if (definition.fields==='efa') return efaActionVisible(actor,definition);
   if (['artificer-drink','efa-drink'].includes(definition.id)) return availableElixirs(actor,definition).length>0;
   if (definition.id==='efa-rest-elixir') return actor.efaElixirChoices>0;
@@ -244,6 +263,11 @@ function infusionChoices(battle,actor) {
 
 export function abilityFields(actor,battle,definition,map) {
   switch (definition.fields) {
+    case 'wild-surge-spirit':
+    case 'wild-surge-weapon':
+    case 'bolstered-slot': return wildMagicFields(actor,definition);
+    case 'long-death-ki': return [{id:'ability-ki',label:longDeathResource(actor)==='ki' ? 'Ki points to spend' : 'Focus Points to spend',
+      type:'number',min:1,max:longDeathPoints(actor),value:1}];
     case 'spirit-totem': return [selectAbility('ability-spirit','Spirit',namedOptions(spiritChoices))];
     case 'familiar-form': return [selectAbility('ability-form','Familiar form',namedOptions(summonForms('familiar')))];
     case 'efa': return efaFields(battle,actor,definition.id,map);
@@ -293,9 +317,8 @@ export function abilityFields(actor,battle,definition,map) {
       {value:"strike",label:"Force Strike · selected enemy"},{value:"dodge",label:"Dodge"},{value:"disengage",label:"Disengage"},{value:"dash",label:"Dash"},
     ]}];
     case "wild-shape": return [{id:"ability-form",label:definition.id === "elemental-wild-shape" ? "Elemental form" : "Beast you’ve seen",
-      type:"select",options:eligibleWildShapes(actor,definition.id === "elemental-wild-shape").map(([value,form]) => ({
-        value,label:form.name+" · CR "+form.cr+" · "+form.stats.maxHp+" HP",
-      }))}];
+      type:"select",options:eligibleWildShapes(actor,definition.id === "elemental-wild-shape").map(beastChoice),
+      sorts:beastChoiceSorts,placeholder:'Search name, CR, size, or movement'}];
     case "recovery": {
       const budget = recoveryBudget(actor,definition);
       return recoverable(actor).map(({rank,missing}) => ({id:"ability-recover-"+rank,label:"Level "+rank+" slots (up to "+Math.min(missing,Math.floor(budget/rank))+")",
@@ -308,6 +331,10 @@ export function abilityFields(actor,battle,definition,map) {
 /** Read the submitted values of `abilityFields` back into the options `useClassAction` expects. */
 export function readAbilityOptions(definition,read) {
   switch (definition?.fields) {
+    case 'wild-surge-spirit': return {spirit:read('ability-wild-spirit')};
+    case 'wild-surge-weapon': return {weapon:read('ability-wild-weapon')};
+    case 'bolstered-slot': return {key:read('ability-bolstered-slot')};
+    case 'long-death-ki': return {ki:read('ability-ki')};
     case 'spirit-totem': return {spirit:read('ability-spirit')};
     case 'familiar-form': return {form:read('ability-form')};
     case 'efa': return {item:read('efa-item'),plan:read('efa-plan'),rank:read('efa-rank'),square:read('efa-square'),attune:read('efa-attune')};
@@ -333,14 +360,15 @@ export function readAbilityOptions(definition,read) {
   }
 }
 
-function startRage(battle,actor) {
+function startRage(battle,actor,random) {
   spend(pool(actor,"rage"),1);
   battle.bonusUsed = true;
   endConcentration(battle,actor);
   const bonus = rageDamageBonus(actor);
-  addCondition(battle,actor,RAGE,RAGE_SECONDS,{mods:rageMods(),attacked:false,hurt:false,
+  const rage=addCondition(battle,actor,RAGE,RAGE_SECONDS,{mods:rageMods(),attacked:false,hurt:false,
     summary:"Rage: +"+bonus+" damage with Strength weapons, resistance to bludgeoning, piercing and slashing, advantage on Strength checks and saves. No spells or concentration."});
   log(battle,actor.name+" flies into a rage"+(bonus ? " (+"+bonus+" melee damage)" : "")+".");
+  if (rage && hasClassTrait(actor,'Wild Surge')) startWildSurge(battle,actor,rage,random);
 }
 
 function declareReckless(battle,actor) {
@@ -508,7 +536,50 @@ export function resolveAbility(battle,actor,definition,options,random) {
     consume();
     return true;
   }
+  if (definition.roll) {
+    useWildSurge(battle,actor,definition,options,random);
+    consume();
+    return true;
+  }
   switch (definition.id) {
+    case 'hour-of-reaping': {
+      if (!occupies(actor)) throw Error('Place this character on the grid first.');
+      consume();
+      const dc=longDeathDC(actor);
+      log(battle,actor.name+' uses Hour of Reaping (DC '+dc+' Wisdom save).');
+      for (const target of battle.actors) {
+        if (target===actor || !actorIsUp(target) || !occupies(target) || target.untargetable ||
+            (actor.sceneKey && target.sceneKey && actor.sceneKey!==target.sceneKey) ||
+            modsOf(target).banished || distanceFt(actor,target)>30 || !canSee(battle,target,actor,options.map)) continue;
+        if (isCombatFoe(actor,target)) joinInitiative(battle,target,random);
+        const save=savingThrow(target,'wis',{battle,dc,map:options.map,random,frighten:true});
+        if (save.saved) log(battle,target.name+' resists Hour of Reaping.');
+        else addCondition(battle,target,'Frightened',12,{source:actor.id,statusOnly:true,menacing:true,
+          until:{when:'end',actor:actor.id,round:battle.round+1}});
+      }
+      break;
+    }
+    case 'touch-of-the-long-death': {
+      const {target,map}=options;
+      const ki=wholeNumber(options.ki);
+      if (!longDeathTarget(battle,actor,target,map)) throw Error('Choose a creature you can touch within 5 feet.');
+      const resource=pool(actor,definition.resource);
+      if (!(ki>=1 && ki<=longDeathPoints(actor))) {
+        throw Error('Choose between 1 and '+longDeathPoints(actor)+' remaining '+(definition.resource==='ki' ? 'Ki points.' : 'Focus Points.'));
+      }
+      consume();
+      spend(resource,ki);
+      if (definition.resource==='ki') battle.kiAction=true;
+      const dc=longDeathDC(actor);
+      log(battle,actor.name+' spends '+ki+' '+resource.name+' on Touch of the Long Death (DC '+dc+' Constitution save).');
+      if (isCombatFoe(actor,target)) joinInitiative(battle,target,random);
+      const save=savingThrow(target,'con',{battle,dc,map,random,damaging:true});
+      const {scale,note}=saveDamageOutcome(target,'con',save,true);
+      const damage=rollDice(ki*2+'d10',{random,label:'Touch of the Long Death'});
+      recordDamage(battle,target,Math.floor(damage.total*scale),'necrotic',
+        note ? damage.breakdown+' · '+note : damage.breakdown,false,random,actor,{map});
+      break;
+    }
     case 'divine-sense': divineSense(battle,actor,options.map); spend(pool(actor,'divineSense'),1); consume(); break;
     case 'watchers-will': watchersWill(battle,actor,options.targets,options.map); spend(pool(actor,'channelDivinity'),1); consume(); break;
     case 'abjure-extraplanar': abjureExtraplanar(battle,actor,options.map,random); spend(pool(actor,'channelDivinity'),1); consume(); break;
@@ -551,7 +622,10 @@ export function resolveAbility(battle,actor,definition,options,random) {
       consume();
       break;
     }
-    case "rage": startRage(battle,actor); break;
+    case "rage": startRage(battle,actor,random); break;
+    case 'bolstering-magic':
+    case 'bolstering-slots': useBolsteringMagic(battle,actor,definition,options,random); consume(); break;
+    case 'claim-bolstered-slot': claimBolsteredSlot(battle,actor,options.key); break;
     case "end-rage": removeCondition(actor,condition(actor,RAGE)); log(battle,actor.name+" calms their rage."); break;
     case "reckless": declareReckless(battle,actor); break;
     case "lay-on-hands": layOnHands(battle,actor,options); consume(); break;

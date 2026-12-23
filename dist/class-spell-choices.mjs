@@ -1,21 +1,6 @@
 import {ruleKey} from "./rules-library.mjs";
-import {sourceAllowed} from "./class-choice-rules.mjs";
+import {sourceAllowed,spellFilter} from "./class-choice-rules.mjs";
 const spellId = spell => spell.name.toLowerCase()+"|"+spell.source.toLowerCase();
-
-export function spellFilter(spell,filter) {
-  return String(filter).split('|').filter(Boolean).every(piece=>{
-    const [name,values] = piece.split('=');
-    const options=String(values ?? '').toLowerCase().split(';');
-    switch(name.toLowerCase()) {
-      case 'level': return options.includes(String(spell.level));
-      case 'school': return options.includes(spell.school?.toLowerCase());
-      case 'class': return Object.values(spell.classes ?? {}).some(classes=>Object.keys(classes).some(name=>options.includes(name.toLowerCase())));
-      case 'components & miscellaneous': return options.every(option=>option==='ritual' && spell.meta?.ritual);
-      case 'spell attack': return (spell.spellAttack ?? []).some(type=>options.includes(type.toLowerCase()));
-      default: return false;
-    }
-  });
-}
 
 export function additionalSpellChoices(character,sources,edition,database,pb) {
   const choices=[],grants=[],expanded=[];

@@ -4,11 +4,11 @@ import {actorCells, creatureSize, overlaps, tokenSize} from './actor-space.mjs';
 import {hazardMatchesEncounter, runAdventureHooks, writeSceneFlag} from './adventure-triggers.mjs';
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {
-  actorIsUp, approachPath, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
+  actorIsUp, approachPath, joinInitiative, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
   occupies, recordDamage, rollDice, saveDamageOutcome, savingThrow, scoredApproach, speedOf, threatensOpportunity, turnAction,
 } from './combat.mjs';
 import {captureSave,withActionEvent} from './action-events.mjs';
-import {cunning} from './enemy-tactics.mjs';
+import {cunning,tryOpenDoor} from './enemy-tactics.mjs';
 import {actorPartyId} from './parties.mjs';
 import {shapeCells} from './spell-shapes.mjs';
 import {createCoverReader} from './tactical-preview.mjs';
@@ -18,6 +18,9 @@ import {regionAt, regionCells} from './encounters.mjs';
 import {cellCenter} from './map-grid.mjs';
 import {mapFloor} from './map-walls.mjs';
 import {scopedRollRandom} from './inspiration-roll.mjs';
+import {fleeingCry,pleaOf,purseOf,speechOf} from './monster-speech.mjs';
+import {tell} from './delve-scenes.mjs';
+import {wake} from './sleepers.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
 
 export const AI_ROLES = Object.freeze({
@@ -29,6 +32,7 @@ export const AI_ROLES = Object.freeze({
 
 const ROLE_PRIORITY = [AI_ROLES.support, AI_ROLES.artillery, AI_ROLES.skirmisher, AI_ROLES.brute];
 const MINDLESS = new Set(['construct', 'ooze']);
+const isAnimal = actor => /\bbeast\b/i.test(actor.creatureType ?? '');
 // Undead with no independent will. Intelligent undead (wight, wraith, death knight, etc.)
 // pass the INT gate above and can test morale like any other creature.
 const MINDLESS_UNDEAD = /skeleton|zombie|specter|mummy|ghoul|shadow/i;
@@ -148,7 +152,7 @@ export function intelligenceScore(actor) {
 export function moraleEligible(actor, battle = null) {
   if (battle?.ai?.morale === false || battle?.moraleEnabled === false) return false;
   if (actor.aiMorale === false) return false;
-  if (intelligenceScore(actor) < 6) return false;
+  if (!isAnimal(actor) && intelligenceScore(actor) < 6) return false;
   const type = String(actor.creatureType || '').toLowerCase();
   if (MINDLESS.has(type)) return false;
   if (type === 'undead' && (actor.mindless || MINDLESS_UNDEAD.test(actor.statName || actor.name || ''))) return false;
@@ -181,26 +185,44 @@ export function checkMorale(battle, map, actor, random = Math.random) {
     log(battle, actor.name + ' checks morale (' + reason + ') — ' + roll.total + ' vs DC ' + dc +
       (passed ? ', holds.' : ', breaks.'));
     if (passed) return {outcome: 'hold', reason};
-    const outcome = actor.aiSurrender || roll.kept <= 5 ? 'surrender' : 'flee';
+    // Only something that can beg in a language you know throws down its weapon; the rest bolt, squealing.
+    const outcome = !isAnimal(actor) && speechOf(actor).kind === 'common' && (actor.aiSurrender || roll.kept <= 5) ? 'surrender' : 'flee';
     applyMoraleOutcome(battle, map, actor, outcome, random);
     return {outcome, reason};
   });
 }
 
-export function applyMoraleOutcome(battle, map, actor, outcome, random = scopedRollRandom()) {
+/** A surrendered Common speaker begs, and sometimes bargains: a purse left on the floor, or word of where to look. */
+function plead(battle, map, actor, random) {
+  const {line, offer} = pleaOf(actor, random);
+  log(battle, actor.name + ' drops its weapon: ' + line);
+  if (offer === 'purse' && Number.isInteger(actor.x) && Number.isInteger(actor.y)) {
+    (battle.markers ??= []).push({id: 'purse-' + actor.id, type: 'treasure', drop: true, name: actor.name + '’s purse', x: actor.x, y: actor.y,
+      lootInitialized: true, items: [], lootCurrency: purseOf(actor, random)});
+    log(battle, actor.name + ' tosses a purse to the floor.');
+  } else if (offer === 'secret') {
+    const chest = (map?.pixel?.chests ?? []).find(entry => !entry.boss &&
+      !battle.markers?.some(marker => String(marker.id).endsWith(entry.id) && marker.looted));
+    const room = chest && map.pixel.rooms?.[chest.room]?.name;
+    if (room) tell(battle, actor.name + ' talks', '“There’s a chest in the ' + room + '. Nobody’s touched it. That’s all I know, I swear it.”');
+  }
+}
+
+export function applyMoraleOutcome(battle, map, actor, outcome, random = scopedRollRandom(), {plea = true} = {}) {
   if (outcome === 'surrender') {
     actor.defeatedSide = actor.side;
     actor.side = 'neutral';
     actor.surrendered = true;
     actor.hostility = 'surrendered';
-    log(battle, actor.name + ' surrenders.');
+    if (plea && speechOf(actor).kind === 'common') plead(battle, map, actor, random);
+    else log(battle, actor.name + ' surrenders.');
     return outcome;
   }
   if (outcome === 'flee') {
     actor.fleeing = true;
     actor.fleeFromRegion = fleeRegion(map,actor) ?? actor.origin ?? null;
-    actor.alarmOnExit = actor.alarmOnExit !== false;
-    log(battle, actor.name + ' flees toward an exit!');
+    actor.alarmOnExit = !isAnimal(actor) && actor.alarmOnExit !== false;
+    log(battle, fleeingCry(actor, random));
     if (map) fleeTowardExit(battle, map, actor, random);
     return outcome;
   }
@@ -212,13 +234,16 @@ function fleeRegion(map,actor) {
   return region?.key ?? region?.id;
 }
 
-function exitGoals(map, actor) {
+function exitGoals(map, actor, battle) {
   if (actor.fleeExit) return new Set([keyAt(actor.fleeExit.x,actor.fleeExit.y)]);
   const origin=actor.fleeFromRegion;
+  const regions=(map.regions ?? []).filter(region=>Array.isArray(region.points) && region.points.length>=3 && (region.key ?? region.id)!==origin);
+  // Down in a delve, the runner heads for a room where its own kind are waiting.
+  const friendly=map.module==='Delve' && battle ? regions.filter(region=>battle.actors.some(other=>
+    other.id!==actor.id && other.side==='hostile' && occupies(other) && !other.escaped && !other.surrendered &&
+    (regionAt(map,...cellCenter(map,other))?.key ?? regionAt(map,...cellCenter(map,other))?.id)===(region.key ?? region.id))) : [];
   const goals=new Set();
-  for (const region of map.regions ?? []) {
-    if (!Array.isArray(region.points) || region.points.length<3 ||
-        (region.key ?? region.id)===origin) continue;
+  for (const region of friendly.length ? friendly : regions) {
     for (const {x,y} of regionCells(map,region)) goals.add(keyAt(x,y));
   }
   return goals;
@@ -239,7 +264,7 @@ function pathWithinBudget(battle,map,actor,route,budget) {
 export function fleeTowardExit(battle, map, actor, random = scopedRollRandom()) {
   if (!actorIsUp(actor) || !occupies(actor) || !map) return false;
   if (!Object.hasOwn(actor,'fleeFromRegion')) actor.fleeFromRegion=actor.origin ?? fleeRegion(map,actor) ?? null;
-  const goals=exitGoals(map,actor);
+  const goals=exitGoals(map,actor,battle);
   const isExit=cell=>goals.has(keyAt(cell.x,cell.y));
   const atEdge=cell=>!actor.fleeExit && borderGoal(map,actor,cell);
   if (isExit(actor) || atEdge(actor)) {
@@ -254,6 +279,16 @@ export function fleeTowardExit(battle, map, actor, random = scopedRollRandom()) 
   const authored=goals.size ? approachPath(battle,actor,map,isExit,{budget:Infinity}) : null;
   const goal=authored ? isExit : atEdge;
   const route=authored ?? approachPath(battle,actor,map,atEdge,{budget:Infinity});
+  if (!route && map.module==='Delve') {
+    // A shut door between it and safety: bolt for it and wrench it open. Failing that, it turns and fights.
+    const stride=Math.max(1,Math.ceil(goals.size/80));
+    const cells=[...goals].filter((_,i)=>i%stride===0).map(key=>{const [x,y]=key.split(':').map(Number);return {x,y};});
+    if (cells.length && tryOpenDoor(battle,map,actor,cells,isExit,{panic:true})) return true;
+    actor.fleeing=false;
+    actor.cornered=true;
+    log(battle,actor.name+' finds no way out and turns to fight!');
+    return false;
+  }
   const movement=pathWithinBudget(battle,map,actor,route,budget);
   if (!movement) return false;
   if (route.cost>remaining && !battle.action) turnAction(battle,actor,'dash');
@@ -263,8 +298,29 @@ export function fleeTowardExit(battle, map, actor, random = scopedRollRandom()) 
   return true;
 }
 
+/** Down in a delve a runner does not leave: it reaches the next room and brings that room into the fight. */
+function rally(battle, map, actor, random) {
+  actor.fleeing = false;
+  delete actor.fleeFromRegion;
+  actor.rallied = true;
+  const region = regionAt(map, ...cellCenter(map, actor));
+  const here = other => (regionAt(map, ...cellCenter(map, other))?.key ?? regionAt(map, ...cellCenter(map, other))?.id) === (region?.key ?? region?.id);
+  const friends = battle.actors.filter(other => other.id !== actor.id && other.side === 'hostile' && actorIsUp(other) && occupies(other) &&
+    !other.escaped && !other.surrendered && here(other));
+  const room = map.pixel?.rooms?.[Number(String(region?.id ?? '').replace('room-',''))]?.name;
+  const voice = speechOf(actor).kind === 'common' ? 'bursts in shouting a warning' : 'crashes in, crying out';
+  log(battle, actor.name + ' ' + voice + (room ? ' in the ' + room : '') + (friends.length ? ', and the room stirs!' : '.'));
+  for (const friend of friends) {
+    wake(battle, friend);
+    delete friend.offGuard;
+    joinInitiative(battle, friend, random);
+  }
+  writeSceneFlag(battle,map,actor.alarmFlag ?? 'alarm_raised',true,{actor,random});
+}
+
 export function raiseAlarm(battle, map, actor, random = scopedRollRandom()) {
   if (actor.escaped || runAdventureHooks('retreat',battle,map,{actor,random}).length) return;
+  if (map?.module === 'Delve' && !actor.fleeExit && !isAnimal(actor)) return rally(battle, map, actor, random);
   // Reaching an exit always removes the creature from the fight. Only the alarm
   // flag and reinforcement pull are optional (alarmOnExit: false).
   const alarm = actor.alarmOnExit !== false;
@@ -272,7 +328,10 @@ export function raiseAlarm(battle, map, actor, random = scopedRollRandom()) {
   actor.fleeing = false;
   delete actor.fleeFromRegion;
   if (alarm) writeSceneFlag(battle,map,actor.alarmFlag ?? 'alarm_raised',true,{actor,random});
-  log(battle, actor.name + ' reaches an exit and ' + (alarm ? 'raises the alarm!' : 'escapes.'));
+  // Something with no words raises the alarm only by the din it makes.
+  log(battle, actor.name + (speechOf(actor).kind === 'common'
+    ? ' reaches an exit and ' + (alarm ? 'raises the alarm!' : 'escapes.')
+    : alarm ? ' bolts out of sight, still crying out. The whole place will have heard it.' : ' bolts out of sight.'));
   if (!alarm) return;
   for (const guard of battle.actors) {
     if (guard.id === actor.id || guard.side !== 'hostile' || guard.escaped || occupies(guard) || !guard.reinforceOnAlarm) continue;

@@ -2,7 +2,7 @@
 // Standing in one place is the losing move. Friend and foe alike are caught, so the fight keeps moving.
 import {scheduleHazardTelegraph} from './adventure-triggers.mjs';
 import {actorIsUp,log,occupies} from './combat.mjs';
-import {tell} from './delve-scenes.mjs';
+import {delveRoomInside,tell} from './delve-scenes.mjs';
 
 import {SURGES} from './dungeon-surges.mjs';
 
@@ -12,7 +12,7 @@ const stampOf=battle=>(battle.combatId??'')+':'+battle.round;
 /** Whether this room has both sides of the fight in it. A room the fight has not reached stays still. */
 const busy=(battle,map,room)=>{
   const inside=side=>battle.actors.some(actor=>actor.side===side&&actorIsUp(actor)&&occupies(actor)&&battle.order?.includes(actor.id)&&
-    (actor.sceneKey??map.key)===map.key&&map.pixel.area[actor.y]?.[actor.x]===room);
+    delveRoomInside(map,actor)===room);
   return inside('hostile')&&inside('party');
 };
 
@@ -31,7 +31,7 @@ export function runSurges(battle,map){
     const level=levelOf(floor),dc=level>=5?14:12,dice=level>=5?'4d6':'2d6';
     scheduleHazardTelegraph(battle,{
       id:'surge:'+floor.id+':'+surge.room+':'+battle.round,name:kind.name,cells:patch,tint:kind.tint,
-      resolveRound:battle.round+1,resolveTurn:0,sceneKey:map.key,origin:{x,y},dc,
+      resolveRound:battle.round+1,resolveTurn:0,resolveActorId:null,sceneKey:map.key,origin:{x,y},dc,
       effects:[{kind:'damage',save:'dex',onSave:'half',damage:[{formula:dice,type:kind.type}],
         ...(kind.condition&&{condition:kind.condition,conditionDuration:10})}],
     });

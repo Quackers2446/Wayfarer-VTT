@@ -11,6 +11,12 @@ import {alignUndermountainGrid,isDungeonOpening,validUndermountainAlignment} fro
 // physical map data; they never contain another battle, party, XP or inventory.
 export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion'];
 const clone=value=>structuredClone(value);
+function setActorFloor(actor,sceneKey) {
+ if(actor.sceneKey!==sceneKey && actor.conditions?.some(effect=>effect.name==='Hidden' && Number.isFinite(effect.stealth))) {
+  actor.conditions=actor.conditions.filter(effect=>effect.name!=='Hidden' || !Number.isFinite(effect.stealth));
+ }
+ actor.sceneKey=sceneKey;
+}
 const savedMap=map=>({...map,regions:map.regions.map(region=>({...region,entry:region.entry?{name:region.entry.name,entries:(region.entry.entries??[]).filter(entry=>entry?.type==='insetReadaloud')}:undefined}))});
 export function roomMapChoices(state,available=[]){
   const choices=new Map();
@@ -22,11 +28,11 @@ export function roomMapChoices(state,available=[]){
 const scenery=battle=>Object.fromEntries(sceneFields.filter(key=>battle[key]!==undefined).map(key=>[key,clone(battle[key])]));
 const positions=(battle,key)=>Object.fromEntries(battle.actors.filter(actor=>actor.side==='party' && (actor.sceneKey??key)===key).map(actor=>[actor.id,{x:actor.x,y:actor.y}]));
 
-// The active Dungeon Level already has its map and scenery in currentMap and battle.
+// The active floor already has its map and scenery in currentMap and battle.
 // Other floors keep their own full records so returning restores their exact state.
 export function compactRoomSnapshot(state){
   const map=state?.currentMap;
-  if (!isDungeonOpening(map)) return state;
+  if (!map?.key || !state.battle) return state;
   const scene=state.world?.maps?.[map.key];
   if (!scene?.environment && !scene?.map) return state;
   const same=(a,b)=>a===b || JSON.stringify(a)===JSON.stringify(b);
@@ -170,7 +176,7 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
    updatedAt:Date.now(),
   };
  }
- for(const actor of next.battle.actors.filter(entry=>entry.side==='party')){actor.x=null;actor.y=null;actor.sceneKey=nextMap.key;}
+ for(const actor of next.battle.actors.filter(entry=>entry.side==='party')){actor.x=null;actor.y=null;setActorFloor(actor,nextMap.key);}
  const party=next.battle.actors.filter(actor=>actor.side==='party');
  const attached=new Set(party.flatMap(actor=>[actor.carrying,actor.dragging]).filter(Boolean));
  // Carried/dragged creatures travel with their mover rather than remaining on the old map.
@@ -235,7 +241,7 @@ export function travelActorFloor(state,actor,nextMap,landing=null){
  const prior=Number.isInteger(body.x)&&Number.isInteger(body.y)?{x:body.x,y:body.y}:null;
  if(prior)fromScene.partyPositions[body.id]={x:prior.x,y:prior.y};
 
- body.sceneKey=nextMap.key;
+ setActorFloor(body,nextMap.key);
  body.x=null;body.y=null;
  delete body.spawnId;
  delete body.hubSitting;
@@ -263,7 +269,7 @@ export function travelActorFloor(state,actor,nextMap,landing=null){
  if(arrival&&cell===nearSpawn)body.spawnId=arrival.id;
  for(const companion of next.battle.actors.filter(entry=>!entry.dead &&
     (companionInitiativeOwner(entry)===body.id || entry.summonOwnTurn && entry.summoner===body.id))){
-  companion.sceneKey=nextMap.key;
+  setActorFloor(companion,nextMap.key);
   companion.x=null;companion.y=null;
   delete fromScene.partyPositions[companion.id];
   if(companion.pocketed)continue;
@@ -275,7 +281,7 @@ export function travelActorFloor(state,actor,nextMap,landing=null){
   }
  }
  const carried=next.battle.actors.find(entry=>entry.id===body.carrying||entry.id===body.dragging);
- if(carried){carried.sceneKey=nextMap.key;carried.x=body.x;carried.y=body.y;}
+ if(carried){setActorFloor(carried,nextMap.key);carried.x=body.x;carried.y=body.y;}
 
  destScene.partyPositions={...destScene.partyPositions,[body.id]:{x:body.x,y:body.y}};
  // Keep room default/focus map; clients resolve scene UI from actor.sceneKey.
@@ -300,7 +306,7 @@ export function hydrateFloorBattle(state,map){
  const focus=state.currentMap?.key;
  const full=state.battle;
  const scene=state.world?.maps?.[key];
- const env=key===focus ? scenery(full) : (scene?.environment ?? {});
+ const env=scene?.environment ?? {};
  // Prefer live battle fields when viewing the focus floor; otherwise use stored floor env.
  const base=key===focus ? full : {...full,...Object.fromEntries(sceneFields.map(field=>[field,undefined])),...env};
  return {...base,actors:actorsOnFloor(full.actors,key,focus ?? key)};
@@ -315,11 +321,8 @@ export function clientFloorBattle(state,map){
  const hydrated=hydrateFloorBattle(state,map);
  const focus=state.currentMap?.key;
  const offFocus=Boolean(map?.key && focus && map.key!==focus);
- const next=clone({...state.battle,actors:hydrated.actors});
- for(const field of sceneFields){
-  if(hydrated[field]!==undefined)next[field]=clone(hydrated[field]);
-  else if(offFocus)delete next[field];
- }
+ const next=clone(hydrated);
+ if(offFocus)for(const field of sceneFields)if(next[field]===undefined)delete next[field];
  if(!next.terrain)next.terrain={};
  if(!next.features)next.features=[];
  if(!next.markers)next.markers=[];

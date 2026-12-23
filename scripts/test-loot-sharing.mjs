@@ -1,7 +1,8 @@
 // Coins are split on pickup; items other players could want are rolled for after a moment.
 import assert from 'node:assert/strict';
 import {makeActor,newBattle} from '../dist/combat.mjs';
-import {joinLootRoll,resolveLootRolls,splitCoins,takeLoot} from '../dist/world-interactions.mjs';
+import {LOOT_AWARD_MS,joinLootRoll,recentLootAwards,resolveLootRolls,splitCoins,takeLoot} from '../dist/world-interactions.mjs';
+import {renderLootNotice} from '../dist/game-screen.mjs';
 import {map,sequence} from './spell-test-kit.mjs';
 
 const copper=share=>(share.pp??0)*1000+(share.gp??0)*100+(share.ep??0)*50+(share.sp??0)*10+(share.cp??0);
@@ -49,10 +50,31 @@ const has=(actor,name)=>actor.items.some(item=>item.name===name);
   resolveLootRolls(battle,[roll.id],sequence([.1,.9]));
   assert.ok(has(who('ben'),'Longsword') && !has(who('ann'),'Longsword'));
   assert.match(battle.log.at(-1),/Loot roll for Longsword: ben \d+, ann \d+/);
+  const [award]=recentLootAwards(battle,'party-1',map.key);
+  assert.deepEqual(award.lootAward.recipients,[{name:'ben',quantity:1}]);
+  assert.match(renderLootNotice(award.lootAward),/Received by ben/);
+  assert.doesNotMatch(renderLootNotice(award.lootAward),/Me too/);
+  assert.deepEqual(recentLootAwards(battle,'party-2',map.key),[]);
+  assert.deepEqual(recentLootAwards(battle,'party-1','other-floor'),[]);
+  assert.deepEqual(recentLootAwards(battle,'party-1',map.key,award.time+LOOT_AWARD_MS),[]);
   assert.equal(battle.lootRolls,undefined);
   assert.equal(chest.looted,true);
   resolveLootRolls(battle,[roll.id]);
   assert.equal(who('ben').items.length,1,'resolving twice awards nothing more');
+  assert.equal(recentLootAwards(battle,'party-1',map.key).length,1);
+}
+
+{
+  const {battle,chest,who}=table({controllers:{ann:'p1',ben:'p2'}});
+  chest.items=[{name:'Potion of Healing',quantity:3}];
+  takeLoot(battle,who('ann'),chest,map);
+  const [roll]=battle.lootRolls;
+  joinLootRoll(battle,who('ben'),roll.id,map);
+  resolveLootRolls(battle,[roll.id],sequence([.1,.9]));
+  const [award]=recentLootAwards(battle,'party-1',map.key);
+  assert.deepEqual(award.lootAward.recipients,[{name:'ben',quantity:2},{name:'ann',quantity:1}]);
+  assert.match(renderLootNotice(award.lootAward),/Received by ben × 2, ann × 1/);
+  assert.match(battle.log.at(-1),/ben receives 2 × Potion of Healing, ann receives 1 × Potion of Healing/);
 }
 
 // Nobody else claims: the first hand gets it. A dropped bag is handed over with no split or wait.

@@ -7,6 +7,10 @@ import {HEROES,HERO_COLUMNS,HERO_TILE,isHeroSprite} from '../hero-sprites.mjs';
 import {SHEET as MONSTERS,ANIMATED_SHEET,DELVE_SHEET,ANIMATED_COLUMNS,COLUMNS,TILE,animatedMonsterName,delveMonsterName,spriteName} from './monster-tiles.mjs';
 
 export const ART=16;
+export const HOLO_TILE=32;
+const HOLO_COLUMNS=8,HOLO_FRAMES=48;
+const HOLO_ANCHORS={hand:[17,22],belt:[12,24],rake:.8};
+const HOLO_WALK_LIFT=[0,1,2,1];
 // Sprites from the party sheet, with where each holds and hangs things.
 // They are drawn side-on, so a held weapon is raked forward to keep it off the face.
 const SHEET={pebbly:{hand:[20,23],belt:[9,22],rake:.8,shield:'spiral',breath:2.5},meelit:{hand:[23,24],belt:[12,23],rake:.8}};
@@ -22,7 +26,7 @@ let loading;
 export const load=()=>loading??=loadTiles().catch(error=>{loading=null;throw error;});
 async function loadTiles(){
   const root=new URL('../assets/pixel/',import.meta.url);
-  const [list,image,party,monsters,animated,delveMonsters,heroes,peddler]=await Promise.all([
+  const [list,image,party,monsters,animated,delveMonsters,heroes,peddler,holo]=await Promise.all([
     fetch(new URL('tiles.txt',root)).then(response=>{if(!response.ok)throw Error('The tileset is missing');return response.text();}),
     picture(new URL('dungeon.png',root)),
     picture(new URL('partysprites.png',root)).catch(()=>null),
@@ -31,6 +35,7 @@ async function loadTiles(){
     picture(new URL('delvemonsters.png',root)).catch(()=>null),
     picture(new URL('heroes.png',root)).catch(()=>null),
     picture(new URL('peddler.png',root)).catch(()=>null),
+    picture(new URL('holosprite.png',root)).catch(()=>null),
   ]);
   if(monsters)MONSTERS.forEach((tile,i)=>tiles.set(spriteName(tile)+'_idle_anim_f0',[i%COLUMNS*TILE,Math.floor(i/COLUMNS)*TILE,TILE,TILE,monsters]));
   if(animated)ANIMATED_SHEET.forEach((name,index)=>{
@@ -52,6 +57,12 @@ async function loadTiles(){
   });
   // The peddler on a delve floor: one gnome, four standing frames.
   if(peddler)for(let frame=0;frame<HERO_COLUMNS;frame++)tiles.set('npc_peddler_idle_anim_f'+frame,[frame*HERO_TILE,0,HERO_TILE,HERO_TILE,peddler]);
+  // Holo's clip plays in both poses, with a small lift added while moving.
+  if(holo)for(let frame=0;frame<HOLO_FRAMES;frame++){
+    const tile=[frame%HOLO_COLUMNS*HOLO_TILE,Math.floor(frame/HOLO_COLUMNS)*HOLO_TILE,HOLO_TILE,HOLO_TILE,holo];
+    tiles.set('holo_idle_anim_f'+frame,tile);
+    tiles.set('holo_run_anim_f'+frame,tile);
+  }
   for(const line of list.split('\n')){
     const [name,...box]=line.trim().split(/\s+/);
     if(box.length===4)tiles.set(name,[...box.map(Number),image]);
@@ -66,6 +77,7 @@ async function loadTiles(){
 }
 // ---------- drawn by players ----------
 const drawnKeys=new WeakMap(),drawnAnchors=new Map();
+const customFrames=new Map(),MAX_CUSTOM_DRAWINGS=48;
 /** A frame of a player's own drawing, as a little canvas. */
 export function paintDrawing(canvas,cells){
   canvas.width=canvas.height=PIXEL_ART_SIZE;
@@ -77,11 +89,25 @@ export function paintDrawing(canvas,cells){
 export function registerDrawing(drawing,name){
   let key=name??drawnKeys.get(drawing);
   if(!key)drawnKeys.set(drawing,key=pixelArtKey(drawing));
-  if(tiles.has(key+'_idle_anim_f0'))return key;
+  if(tiles.has(key+'_idle_anim_f0')){
+    const frames=customFrames.get(key);
+    if(frames){customFrames.delete(key);customFrames.set(key,frames);}
+    return key;
+  }
+  const frames=[];
   for(const [action,pose] of [['idle','idle'],['run','walk'],['hit','attack']])for(let i=0;i<TOKEN_POSES[pose];i++){
-    const {cells,hand,belt}=composePixelArt(drawing,pose,i),name=key+'_'+action+'_anim_f'+i;
+    const {cells,hand,belt,lift}=composePixelArt(drawing,pose,i),name=key+'_'+action+'_anim_f'+i;
     tiles.set(name,[0,0,PIXEL_ART_SIZE,PIXEL_ART_SIZE,paintDrawing(document.createElement('canvas'),cells)]);
-    drawnAnchors.set(name,{hand,belt});
+    drawnAnchors.set(name,{hand,belt,lift});
+    frames.push(name);
+  }
+  if(!name){
+    customFrames.set(key,frames);
+    if(customFrames.size>MAX_CUSTOM_DRAWINGS){
+      const oldest=customFrames.keys().next().value;
+      for(const frame of customFrames.get(oldest)){tiles.delete(frame);drawnAnchors.delete(frame);}
+      customFrames.delete(oldest);
+    }
   }
   return key;
 }
@@ -89,10 +115,15 @@ export const hasFrame=name=>tiles.has(name);
 /** Whether this sprite was drawn dot by dot, and so has a swing of its own. */
 export const isDrawing=base=>drawnAnchors.has(base+'_hit_anim_f0');
 /** Whether this sprite has more dots to a square than the board does, and needs the finer render. */
-export const isFine=base=>isDrawing(base)||Object.hasOwn(SHEET,base)||isHeroSprite(base);
+export const isFine=base=>base==='holo'||isDrawing(base)||Object.hasOwn(SHEET,base)||isHeroSprite(base);
 // Where a sprite holds and hangs things; the tileset's own are all shaped alike.
 export function anchorsFor(base,name){
   if(drawnAnchors.has(name))return drawnAnchors.get(name);
+  if(base==='holo'){
+    const walking=name.startsWith('holo_run_anim_f');
+    const lift=walking?HOLO_WALK_LIFT[Number(name.slice('holo_run_anim_f'.length))%HOLO_WALK_LIFT.length]:0;
+    return {...HOLO_ANCHORS,lift};
+  }
   if(SHEET[base])return SHEET[base];
   const {w,h}=size(name);
   return {hand:[Math.round(w*.78),h-6],belt:[Math.round(w*.25),h-6]};
@@ -128,6 +159,10 @@ export function tile(c,name,x,y,{flip=false,crop=null}={}){
 }
 /** The sprite's frame for now: running if asked and drawn, else standing. */
 export function frame(base,running,time){
+  if(base==='holo'&&tiles.has('holo_idle_anim_f0')){
+    const index=Math.floor(time*50/7)%HOLO_FRAMES; // The clip shows a frame every 140 ms.
+    return `holo_${running?'run':'idle'}_anim_f${index}`;
+  }
   for(const stem of [running?base+'_run_anim_f':'',base+'_idle_anim_f',base+'_anim_f'].filter(Boolean)){
     const found=[0,1,2,3,10].map(i=>stem+i).filter(name=>tiles.has(name));
     // An idle that is only a breath is played slower than one with more going on.

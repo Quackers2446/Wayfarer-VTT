@@ -129,6 +129,12 @@ npx wrangler d1 migrations apply DB --local --config dist/server/wrangler.json
 npx wrangler dev --local --config dist/server/wrangler.json
 ```
 
+Before deploying to Cloudflare Pages, run these steps in order.
+
+1. Run `node --test scripts/test-*.mjs` and `node scripts/build.mjs`. The build checks the migration journal and sends smoke-test requests through both packaged workers.
+2. In the production Cloudflare account, run `npx wrangler d1 migrations list DB --remote`, then `npx wrangler d1 migrations apply DB --remote`. Verify that the list shows no pending migrations before publishing.
+3. Run `npx wrangler pages deploy dist/client --project-name wayfarer-vtt --branch main`. Verify that an existing room opens and that the dashboard can list shared sheets.
+
 ### Google sign-in
 
 Create a Web application client in [Google Auth Platform](https://console.cloud.google.com/auth/overview), complete Branding and Audience, and add `https://wayfarer-vtt.pages.dev` under Authorized JavaScript origins. If the project uses a test audience, add the Google accounts you plan to test. Wayfarer uses the Google Identity Services popup, so this setup only needs the public OAuth client ID.

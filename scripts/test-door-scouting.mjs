@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {addCondition,canSee,condition,makeActor,newBattle} from '../dist/combat.mjs';
+import {canSee,condition,makeActor,newBattle} from '../dist/combat.mjs';
 import {doorwayEncounter,listenAtDoor} from '../dist/door-scouting.mjs';
 import {noticesEnemy} from '../dist/exploration.mjs';
 import {addDoor,addWall,setDoorState} from '../dist/map-walls.mjs';
@@ -49,6 +49,7 @@ function setup(map=floor('Delve')){
 for(const module of ['Delve','LMoP']){
   const {battle,map,scout,sentry,door}=setup(floor(module));
   const ally=token('Companion','party',5,6);
+  scout.skillBonuses={stealth:10};
   hideAction(battle,scout,map,()=>.99);
   setDoorState(battle.wallData,door.id,'open');
   assert.equal(doorwayEncounter(battle,map,scout,door,{quiet:true}),null);
@@ -63,10 +64,12 @@ for(const module of ['Delve','LMoP']){
 
 {
   const {battle,map,scout,sentry,door}=setup();
-  addCondition(battle,scout,'Hidden',3600,{stealth:3});
+  scout.skillBonuses={stealth:9};
+  assert.equal(hideAction(battle,scout,map,()=>.99),29);
+  assert.ok(condition(scout,'Hidden'),'The closed door keeps the guard from spotting the Scout.');
   setDoorState(battle.wallData,door.id,'open');
   assert.equal(doorwayEncounter(battle,map,scout,door,{quiet:true})?.enemy,sentry);
-  assert.equal(condition(scout,'Hidden'),undefined,'A weak Hide check can fail against the guard.');
+  assert.equal(condition(scout,'Hidden'),undefined,'Even a 29 can fail at 10 ft in the guard’s eyeline.');
 }
 
 {

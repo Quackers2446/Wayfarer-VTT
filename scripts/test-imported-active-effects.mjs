@@ -17,7 +17,7 @@ castSpell(battle,caster,targets[0],spell,2,{map,targets:targets.slice(1)},()=>.5
 assert.equal(caster.slots[2].current,1);
 assert.ok(targets.every(target=>target.conditions.some(effect=>effect.name==='Bless')));
 assert.equal(savingThrow(targets[0],'dex',{random:()=>.5}).total,14,'Bless adds rolled d4 to saves');
-const enemy=makeActor({id:'enemy',name:'Enemy',x:4,y:2,hp:100,maxHp:100,ac:13});battle.actors.push(enemy);startInitiative(battle,()=>.5);battle.turn=battle.order.indexOf(targets[0].id);
+const enemy=makeActor({id:'enemy',name:'Enemy',x:3,y:2,hp:100,maxHp:100,ac:13});battle.actors.push(enemy);startInitiative(battle,()=>.5);battle.turn=battle.order.indexOf(targets[0].id);
 rollStrike(battle,targets[0],enemy,{name:'Test sword',bonus:0,damage:'1d6',type:'slashing'},{map},()=>.5);
 assert.equal(battle.actionEvents.at(-1).outcome,'Hit','Bless changes an attack that would miss into a hit');
 advanceTime(battle,60);

@@ -25,8 +25,9 @@ export function pixelArtKey(drawing) {
 
 /** The frames each pose has. */
 export const TOKEN_POSES = {idle: 4, walk: 4, attack: 1};
+export const TOKEN_WALK_LIFT = 3;
 
-// How far each part has moved. `dx` on a leg swings the foot from the hip; on the tail it lifts the tip.
+// How far each part has moved. A leg's horizontal motion swings the foot from the hip.
 function motion(pose, frame) {
   const still = {b: [0, 0], h: [0, 0], f: [0, 0], k: [0, 0], a: [0, 0], t: [0, 0]};
   // Bodies only ever bob downwards, over the tops of the legs, so no gap opens at the hip.
@@ -45,9 +46,45 @@ function motion(pose, frame) {
   return still;
 }
 
-/** One frame: the colour of every dot (null where empty) and where the hand and belt are now. */
+const tailNeighbors = [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[-1,1],[0,1],[1,1]];
+const tailLinks = [[1,0],[-1,1],[0,1],[1,1]];
+
+function paintTail(drawing, dots, [bodyX,bodyY], sway, put) {
+  if(!sway){
+    for(const [x,y,color] of dots) put(x+bodyX,y+bodyY,color);
+    return;
+  }
+  const roots = dots.filter(([x,y]) => tailNeighbors.some(([dx,dy]) => {
+    if(!inside(x+dx,y+dy)) return false;
+    const at=(y+dy)*SIZE+x+dx,part=drawing.parts[at];
+    return drawing.pixels[at]!=='.' && (part==='.' || part==='b' || part==='h');
+  }));
+  const right = Math.max(...dots.map(([x])=>x));
+  const distances = dots.map(([x,y]) => roots.length
+    ? Math.min(...roots.map(([rx,ry])=>Math.abs(x-rx)+Math.abs(y-ry))) : right-x);
+  const length = Math.max(1,...distances);
+  const moved = new Map(dots.map(([x,y,color],index) =>
+    [y*SIZE+x,[x+bodyX,y+bodyY+Math.round(sway*distances[index]/length),color]]));
+  // Fill any gaps opened by the bend, then paint the original coloured dots on top.
+  for(const [x,y] of dots){
+    const [toX,toY,color]=moved.get(y*SIZE+x);
+    for(const [dx,dy] of tailLinks){
+      if(!inside(x+dx,y+dy)) continue;
+      const next=moved.get((y+dy)*SIZE+x+dx);
+      if(!next) continue;
+      const rise=next[1]-toY;
+      if(Math.abs(rise)>1 || dy===0 && rise!==0) put(toX,toY+Math.sign(rise),color);
+    }
+  }
+  for(const dot of moved.values()) put(...dot);
+}
+
+/** One frame's pixels, gear anchors, and lift above the ground in sprite dots. */
 export function composePixelArt(drawing, pose = 'idle', frame = 0) {
-  const move = motion(pose, frame % (TOKEN_POSES[pose] ?? 1));
+  frame %= TOKEN_POSES[pose] ?? 1;
+  const move = motion(pose, frame);
+  // Raise the whole pose on passing steps so even an unmarked drawing has a visible stride.
+  const lift = pose === 'attack' ? 2 : pose === 'walk' && frame % 2 ? TOKEN_WALK_LIFT : 0;
   const parts = {t: [], k: [], f: [], b: [], h: [], a: []};
   for (let i = 0; i < CELLS; i++) {
     if (drawing.pixels[i] === '.') continue;
@@ -64,8 +101,7 @@ export function composePixelArt(drawing, pose = 'idle', frame = 0) {
       const ys = dots.map(dot => dot[1]), top = Math.min(...ys), height = Math.max(1, Math.max(...ys) - top);
       for (const [x, y, color] of dots) put(x + Math.round(dx * (y - top) / height), y + dy, color);
     } else if (code === 't') {
-      const xs = dots.map(dot => dot[0]), root = Math.max(...xs), length = Math.max(1, root - Math.min(...xs));
-      for (const [x, y, color] of dots) put(x, y + Math.round(dy * (root - x) / length), color);
+      paintTail(drawing,dots,move.b,dy,put);
     } else if (code === 'a' && dx > 1) {
       // A striking arm stretches from the shoulder rather than leaving a hole behind.
       // Dark outline dots go down first, so the stretch is not striped with ink.
@@ -75,7 +111,7 @@ export function composePixelArt(drawing, pose = 'idle', frame = 0) {
     } else for (const [x, y, color] of dots) put(x + dx, y + dy, color);
   }
   const shift = (at, [dx, dy]) => [at[0] + dx, at[1] + dy];
-  return {cells, hand: shift(drawing.hand, parts.a.length ? move.a : move.b), belt: shift(drawing.belt, move.b)};
+  return {cells, hand: shift(drawing.hand, parts.a.length ? move.a : move.b), belt: shift(drawing.belt, move.b), lift};
 }
 
 function box(dots) {

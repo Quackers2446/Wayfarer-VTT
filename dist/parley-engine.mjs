@@ -30,10 +30,12 @@ export function sceneParley(battle,map,partyId) {
   return graph ? {entry,graph,node:graph.nodes[entry.node]} : null;
 }
 
-export function speakerPresent(battle,map,entry,online) {
-  const actor=battle.actors.find(actor=>actor.id===entry.actorId);
-  return onScene(actor,map) && actorIsUp(actor) && (!online ||
-    online.has(entry.speaker) && battle.controllers?.[actor.id]===entry.speaker);
+const canConverse=(battle,map,actor,npc)=>onScene(actor,map) && actorIsUp(actor) && occupies(actor) &&
+  !incapacitated(actor) && withinConversation(battle,map,actor,npc);
+
+function partyInConversation(battle,map,partyId,npc,online) {
+  return Boolean(npc && partyMembers(battle,partyId).some(actor=>
+    (!online || online.has(battle.controllers?.[actor.id])) && canConverse(battle,map,actor,npc)));
 }
 
 /**
@@ -43,18 +45,19 @@ export function speakerPresent(battle,map,entry,online) {
  */
 export function holdingParley(battle,map,partyId,online) {
   const current=sceneParley(battle,map,partyId);
-  if (current) return current.node.choices && speakerPresent(battle,map,current.entry,online) ? current.graph : null;
+  if (current) return current.node.choices &&
+    partyInConversation(battle,map,partyId,authoredNpc(battle,map,current.graph),online) ? current.graph : null;
   if (!partyId) return null;
   return (adventureScene(map)?.parleys ?? []).map(id=>parleyGraphs[id]).find(graph=>
     graph.guardOrigins && !battle.flags?.[partyId+':'+graph.foughtFlag] && authoredNpc(battle,map,graph)) ?? null;
 }
 
-export function nearbyParleys(battle,map,actor,online) {
+export function nearbyParleys(battle,map,actor) {
   if (battle.round || !onScene(actor,map) || !actorIsUp(actor) || !occupies(actor) || incapacitated(actor)) return [];
   const party=actorPartyId(actor);
   if (!party) return [];
   const existing=sceneParley(battle,map,party);
-  if (existing && (!existing.node.choices || speakerPresent(battle,map,existing.entry,online))) return [];
+  if (existing && !existing.node.choices) return [];
   return (adventureScene(map)?.parleys ?? []).filter(id=>{
     if (existing && existing.entry.graph!==id) return false;
     const target=authoredNpc(battle,map,parleyGraphs[id]);
@@ -67,23 +70,23 @@ export function parleyPrompts(battle,map,partyId) {
   const current=sceneParley(battle,map,partyId);
   return (adventureScene(map)?.parleys ?? []).flatMap(id=>{
     const graph=parleyGraphs[id], actor=authoredNpc(battle,map,graph);
-    // A conversation under way has its own panel; only flag it again if the speaker left.
-    if (!actor || current && (current.entry.graph!==id || !current.node.choices || speakerPresent(battle,map,current.entry))) return [];
+    if (!actor || current && (current.entry.graph!==id || !current.node.choices || partyInConversation(battle,map,partyId,actor))) return [];
     return [{action:'parley:'+id,name:actor.name,actor,label:'Talk to '+actor.name}];
   });
 }
 
-export function parleyForNpc(battle,map,actor,npc,online) {
+export function parleyForNpc(battle,map,actor,npc) {
   if (!npc) return null;
-  return nearbyParleys(battle,map,actor,online).find(id=>authoredNpc(battle,map,parleyGraphs[id])?.id===npc.id) ?? null;
+  return nearbyParleys(battle,map,actor).find(id=>authoredNpc(battle,map,parleyGraphs[id])?.id===npc.id) ?? null;
 }
 
-export function beginParley(battle,map,actor,graphId,speaker='local',online) {
-  if (!nearbyParleys(battle,map,actor,online).includes(graphId)) throw Error('Move within sight of the speaker, outside combat.');
-  if (online && battle.controllers?.[actor.id]!==speaker) throw Error('Claim this character to speak for the party.');
+export function beginParley(battle,map,actor,graphId,speaker='local') {
+  if (!nearbyParleys(battle,map,actor).includes(graphId)) throw Error('Move within sight of the speaker, outside combat.');
+  if (speaker!=='local' && battle.controllers?.[actor.id]!==speaker) throw Error('Claim this character to join the conversation.');
   const partyId=actorPartyId(actor),key=parleyScope(map.key,partyId),graph=parleyGraphs[graphId];
   const previous=battle.parley?.[key];
-  const entry={...(previous ?? {graph:graphId,sceneKey:map.key,partyId,node:graph.first,history:[]}),actorId:actor.id,speaker};
+  if (previous) return previous;
+  const entry={graph:graphId,sceneKey:map.key,partyId,node:graph.first,history:[],actorId:actor.id,speaker};
   battle.parley={...battle.parley,[key]:entry};
   if (!battle.controllers) log(battle,actor.name+' speaks with '+graph.npc+'.');
   return entry;
@@ -91,11 +94,11 @@ export function beginParley(battle,map,actor,graphId,speaker='local',online) {
 
 export function chooseParley(battle,map,actor,choiceId,speaker='local',random=Math.random) {
   const current=sceneParley(battle,map,actorPartyId(actor));
-  if (!current || current.entry.speaker!==speaker || current.entry.actorId!==actor.id || !onScene(actor,map) ||
-      !actorIsUp(actor) || incapacitated(actor) || battle.round) throw Error('Only the current speaker can choose a reply.');
+  if (!current || battle.round) throw Error('This conversation is no longer available.');
+  if (speaker!=='local' && battle.controllers?.[actor.id]!==speaker) throw Error('Claim this character to reply.');
   const {entry,graph,node}=current;
   const target=authoredNpc(battle,map,graph);
-  if (!target || graph.guardOrigins && !withinConversation(battle,map,actor,target)) throw Error('Move within sight of '+graph.npc+' before replying.');
+  if (!canConverse(battle,map,actor,target)) throw Error('Move within sight of '+graph.npc+' before replying.');
   const choice=node.choices?.find(choice=>choice.id===choiceId);
   if (!choice) throw Error('That reply is no longer available.');
   const fee=toll(battle,entry.partyId,choice);
@@ -107,7 +110,7 @@ export function chooseParley(battle,map,actor,choiceId,speaker='local',random=Ma
     if (!next) throw Error('That reply is no longer available.');
     if (payment) actor.currency=payment;
     const key=parleyScope(map.key,entry.partyId);
-    battle.parley={...battle.parley,[key]:{...entry,node:next,history:[...entry.history,{node:entry.node,choice:choiceId,total}]}};
+    battle.parley={...battle.parley,[key]:{...entry,actorId:actor.id,speaker,node:next,history:[...entry.history,{node:entry.node,choice:choiceId,total}]}};
     if (graph.nodes[next].flag) writeSceneFlag(battle,map,graph.nodes[next].flag,true,{partyId:entry.partyId,actor,random});
     if (!battle.controllers) log(battle,actor.name+' · '+choice.label+(total==null ? '.' : ' · '+total+' vs DC '+choice.dc+'.'));
     recordAction(battle,actor,{outcome:fee ? 'Paid '+fee/100+' gp' : total==null?'Reply':total>=choice.dc?'Success':'Failure',total,dc:choice.dc});
@@ -122,18 +125,14 @@ export function chooseParley(battle,map,actor,choiceId,speaker='local',random=Ma
   return result;
 }
 
-export function renderParley(battle,map,partyId,speaker,online) {
+export function renderParley(battle,map,partyId,speaker,actor) {
   const current=sceneParley(battle,map,partyId);
   if (!current) return '';
   const {entry,graph,node}=current, latest=entry.history.at(-1);
-  const actor=battle.actors.find(actor=>actor.id===entry.actorId);
-  const available=speakerPresent(battle,map,entry,online);
   const npc=authoredNpc(battle,map,graph);
-  // A talk that turned to blows, or whose speaker fell or fled, has nothing left to show.
-  // A finished one stays only while the party's speaker is still standing with them.
-  if (battle.round || !npc || !node.choices && !(available && withinConversation(battle,map,actor,npc))) return '';
-  const inReach=!graph.guardOrigins || available && withinConversation(battle,map,actor,npc);
-  const controls=available && inReach && entry.speaker===speaker && !battle.round;
+  const inReach=actorPartyId(actor)===partyId && canConverse(battle,map,actor,npc);
+  if (battle.round || !npc || !node.choices && !inReach) return '';
+  const controls=inReach && (speaker==='local' || battle.controllers?.[actor.id]===speaker);
   const choice=latest && graph.nodes[latest.node]?.choices?.find(choice=>choice.id===latest.choice);
   return `<aside class="game-parley" aria-label="Parley"><details open><summary>${escape(graph.npc)}</summary>
     ${choice ? `<p class="game-parley-reply">${escape(choice.label)}${latest.total!=null ? ' · '+latest.total+' vs DC '+choice.dc : ''}</p>` : ''}
@@ -141,7 +140,6 @@ export function renderParley(battle,map,partyId,speaker,online) {
     ${node.choices && controls ? node.choices.map(choice=>{
       const fee=toll(battle,partyId,choice);
       return `<button type="button" class="game-button" data-play="parley-choice" data-id="${choice.id}"${fee>copperBalance(actor.currency) ? ' disabled' : ''}>${escape(choice.label)}${fee ? ' · '+fee/100+' gp' : ''}</button>`;
-    }).join('') : node.choices ? `<small>${available ? inReach ? escape(actor?.name ?? 'A teammate')+' is speaking' :
-      'Move the speaker within sight of '+escape(graph.npc) : 'Waiting for a new speaker'}</small>` : ''}
+    }).join('') : node.choices ? `<small>${inReach ? 'Claim your character to reply.' : 'Move within sight of '+escape(graph.npc)+' to reply.'}</small>` : ''}
     </details></aside>`;
 }

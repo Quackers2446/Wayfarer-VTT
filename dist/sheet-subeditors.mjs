@@ -1,12 +1,14 @@
 import {getHomebrew,homebrewId} from "./homebrew-store.mjs?v=species-library";
 import {itemToAttack,itemToSheetEntry} from "./homebrew-schema.mjs?v=species-library";
 import {attackContext} from "./attack-scaling.mjs";
+import {sheetSpellOptions} from './character-spells.mjs';
 import {dismissOnBackdrop} from './modal-dismiss.mjs';
 import {initSheetSuggestions} from './sheet-suggestions.mjs';
 import {loadRules, matchWeapon} from './rules-library.mjs';
 import {catalogWeapon, weaponKindFields, weaponProperties} from './weapon-properties.mjs';
 import {escape, signed, text} from "./format.mjs";
 import {icon} from "./icons.mjs";
+import {choiceOption,choiceSelect} from './choice-picker.mjs';
 
 const abilitiesList = [
   ["str", "Strength"], ["dex", "Dexterity"], ["con", "Constitution"],
@@ -610,12 +612,11 @@ export function openSkillsEditor({character, skills, onSave}) {
   });
 }
 
-export function openSpellEditor({character, spellIndex = -1, onSave}) {
-  const isEdit = spellIndex >= 0 && character.spells?.[spellIndex];
-  const spell = isEdit ? character.spells[spellIndex] : {name: "", level: 0, prepared: false, note: ""};
-
-  let rawName = spell.name || "";
-  let rawNote = spell.note || "";
+export function openSpellEditor({character, spell, onSave}) {
+  const groups=sheetSpellOptions(character,spell);
+  if(!spell && !groups.length) throw Error('There are no class spells available to add. Open a learned spell to swap it if its list is full.');
+  let rawName = spell?.name || "";
+  let rawNote = spell?.note || "";
   if (rawNote && rawName.endsWith(` (${rawNote})`)) rawName = rawName.slice(0, -rawNote.length - 3);
   if (!rawNote) {
     for (const match of rawName.matchAll(/\s(?=\(|[-–—]\s)/g)) {
@@ -628,63 +629,32 @@ export function openSpellEditor({character, spellIndex = -1, onSave}) {
     }
   }
 
-  const levels = [
-    [0, "Cantrip"], [1, "1st Level"], [2, "2nd Level"], [3, "3rd Level"],
-    [4, "4th Level"], [5, "5th Level"], [6, "6th Level"], [7, "7th Level"],
-    [8, "8th Level"], [9, "9th Level"]
-  ];
-
+  const options = choiceOption('',spell ? 'Keep '+rawName : 'Choose a class spell')+
+    groups.map(({choice,spells})=>`<optgroup label="${escape(choice.label)}">${spells.map(entry=>
+      choiceOption(entry.value,spellOptionLabel(entry),{metrics:{level:entry.level}})).join('')}</optgroup>`).join('');
   const formHtml = `
-    <label>
-      Spell name
-      <input type="text" name="name" data-suggest="spells" value="${escape(rawName)}" placeholder="e.g. Cure Wounds, Shield, Fireball" required maxlength="120">
+    ${groups.length ? choiceSelect(spell ? 'Replacement spell' : 'Spell',{name:'spell',options,attrs:spell ? '' : 'required',
+      placeholder:'Search by name, level, or source',sorts:[['level','Spell level']]}) : ''}
+    <label class="sheet-editor-check subeditor-prepared">
+      <input type="checkbox" name="prepared"${spell?.prepared ? " checked" : ""}>
+      <span>Prepared spell</span>
     </label>
-    <div class="subeditor-grid">
-      <label>
-        Spell level
-        <select name="level">
-          ${levels.map(([lvl, lbl]) => `<option value="${lvl}"${spell.level === lvl ? " selected" : ""}>${lbl}</option>`).join("")}
-        </select>
-      </label>
-      <label>
-        Source
-        <input type="text" name="source" value="${escape(spell.source??'')}" placeholder="PHB, XGE, or HB for homebrew" maxlength="12">
-      </label>
-      <label class="sheet-editor-check subeditor-prepared">
-        <input type="checkbox" name="prepared"${spell.prepared ? " checked" : ""}>
-        <span>Prepared spell</span>
-      </label>
-    </div>
     <label>
       Notes / Casting description
       <textarea name="note" placeholder="Components, casting time, range, saving throw…">${escape(rawNote)}</textarea>
     </label>
-    <p class="sheet-editor-detail">Use source <strong>HB</strong> to bind a homebrew spell rule from the Spell library. Without a matching enabled rule, casts stay manual.</p>
   `;
 
   openSubeditor({
-    title: isEdit ? "Edit spell" : "Add spell",
-    subtitle: isEdit ? `Modify details for ${rawName}` : `Add a spell to ${character.name}`,
+    title: spell ? "Edit spell" : "Add spell",
+    subtitle: spell ? rawName : `Choose a spell ${character.name} can learn`,
     iconName: "sparkles",
     formHtml,
-    onSave: (data) => {
-      const name = data.get("name")?.trim();
-      if (!name) throw new Error("Spell name is required.");
-      const level = Number.parseInt(data.get("level") || "0", 10);
-      const prepared = data.has("prepared");
-      const note = data.get("note")?.trim() || "";
-      const formattedName = note ? `${name} (${note})` : name;
-      const source = data.get("source")?.trim() || null;
-      return onSave({
-        name: formattedName,
-        level,
-        prepared,
-        source,
-        note
-      });
-    }
+    onSave: data=>onSave({selection:data.get('spell') ?? '',prepared:data.has('prepared'),note:data.get('note')?.trim() ?? ''}),
   });
 }
+
+const spellOptionLabel = spell => `${spell.name} · ${spell.level ? 'Level '+spell.level : 'Cantrip'} · ${spell.source}`;
 
 export function openSlotsEditor({character, onSave}) {
   const currentSlots = character.spellSlots || {};

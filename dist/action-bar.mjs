@@ -8,7 +8,7 @@ import {thundermongerDice} from "./thundersmith-rules.mjs";
 import {carriesSpellItem} from "./weapon-effects.mjs";
 import {frostCharges,hasSpellSlotCapacity,holdsStaffOfFrost} from "./staff-of-frost.mjs";
 import {heldScroll,inventoryQuantity} from "./magic-inventory.mjs";
-import {reactionManeuvers} from "./class-core.mjs";
+import {hasLongDeathFeature, longDeathResource, reactionManeuvers} from "./class-core.mjs";
 import {canQuicken} from "./metamagic.mjs";
 import {wildShapeCastReason} from "./wild-shape.mjs";
 import {attacksLeft, turnView, canTakeTurn, actorIsUp, canMoveThisTurn, concentrationRemaining, condition, currentActor, distanceFt, escapeOf, exploringMovement, handsOccupied, hasFeature, incapacitated, moveLeft, speedOf, spellNeedsHands, supportedSpell, swingsOf, weaponTurnReason,JUMP_MOVE_COST,jumpReachFt,jumpReason} from "./combat.mjs";
@@ -176,12 +176,12 @@ function symbol(name,kind) {
   return kind==="weapon" ? /bow|dart|thrown|sling|crossbow/i.test(name) ? "bow" : "sword" : kind==="potion" ? "potion" : "sparkles";
 }
 
-function baseReason(actor,battle,canAct) {
+function baseReason(actor,battle,canAct,anyTurn=false) {
   if(!canAct) return "This character is controlled by another player.";
   if(!actorIsUp(actor)) return "This character is unconscious or defeated.";
   if(incapacitated(actor)) return "This character is incapacitated.";
   if(battle.classReaction || battle.movement) return "Resolve the pending reaction first.";
-  if(battle.round && !canTakeTurn(battle,actor)) return "Wait for this character’s action turn.";
+  if(battle.round && !anyTurn && !canTakeTurn(battle,actor)) return "Wait for this character’s action turn.";
   return "";
 }
 
@@ -189,6 +189,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   battle=turnView(battle,actor);
   if(entry.controlZone){const cast=entryReason(actor,battle,{...entry,controlZone:null},canAct,map),control=entryReason(actor,battle,{mode:'common',timing:'bonus',actionId:'control-spell-zone'},canAct,map);return cast&&control?cast:'';}
   if(entry.inspect) return "";
+  if(entry.unbacked) return entry.unbacked;
   // Ending concentration is free and may happen on any turn (PHB).
   if(entry.actionId==='end-concentration') {
     if(!canAct) return "This character is controlled by another player.";
@@ -206,7 +207,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   // Jump has its own cost and limits; Move's "any movement left" shortcut must not cover it.
   if(entry.actionId==="jump") return baseReason(actor,battle,canAct) || jumpReason(battle,actor);
   if(entry.mode==='move' && canAct && actorIsUp(actor) && !incapacitated(actor) && !battle.classReaction && !battle.movement && canMoveThisTurn(battle,actor)) return !exploringMovement(battle,actor) && moveLeft(battle,actor)<=0 ? 'No movement remains.' : '';
-  const blocked=baseReason(actor,battle,canAct);
+  const blocked=baseReason(actor,battle,canAct,entry.data?.anyTurn);
   if(blocked) return blocked;
   if(entry.mode==="move") return battle.round && moveLeft(battle,actor)<=0 ? "No movement remains." : "";
   if(entry.mode==="passive") return entry.resource && !entry.toggled && !(actor.resources?.[entry.resource]?.current>=entry.cost) ? "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining." : "";
@@ -214,7 +215,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   if(maneuver) {
     if(entry.timing==="attack") return handsOccupied(actor) ? "Your hands are full." :
       battle.action && battle.action!=="attack" || !attacksLeft(battle,actor) ? "No attacks remain this turn." : "";
-    if(maneuver==='talk') return battle.round && battle.action ? "Your action has already been used." : "";
+    if(maneuver==='talk') return battle.round && battle.action ? "Your action has already been used." : entry.actionReason ?? "";
     if(maneuver.startsWith('ready:') || maneuver==='help') return battle.action ? "Your action has already been used." : "";
     return "";
   }
@@ -303,7 +304,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     {id:"common:jump",actionId:"jump",name:"Jump",mode:"move",tab:"common",timing:actor.stepOfTheWind ? "move" : "bonus",instant:false,symbol:"jump",
     description:"Leap up to "+jumpReachFt(actor)+" ft in one arc, over creatures, rough ground and hazards. In combat: "+(actor.stepOfTheWind ? "" : "a bonus action and ")+JUMP_MOVE_COST+" ft of movement; leaving an enemy's reach still provokes. Walls stop you, and some ledges make you fall."}];
   entries.push({id:"common:hide",actionId:"hide",name:"Hide",mode:"common",tab:"common",timing:"action",
-    instant:true,symbol:"eye",description:"Roll Stealth from outside enemy sight."});
+    instant:true,symbol:"eye",description:"Beat each observing enemy’s passive Perception. Within 10 ft in their eyeline, you also need at least 30. Hide lasts for 60 ft of travel or 1 in-game minute."});
   const staffPowers=new Set(list.filter(entry=>entry.mode==="spell" && entry.data.castUsage?.itemOnly===frostCharges)
     .map(entry=>ruleKey(entry.data.name)));
   for(const [index,entry] of list.entries()) {
@@ -361,15 +362,15 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   }
   for(const action of classActions(actor,battle)) entries.push({id:"feature:"+action.id,name:action.name,actionId:action.id,mode:"feature",tab:"feature",
     timing:action.timing,resource:action.resource,cost:action.cost,symbol:symbol(action.name,"feature"),data:action,
-    description:featureText(features,action.feature),contextual:action.timing==="flurry",stats:action.timing==="flurry" ? [battle.flurry+" unarmed strikes remaining"] : [],
-    instant:!action.attack && !action.target && !action.point && !action.area && !action.fields});
+    description:action.description ?? featureText(features,action.feature),contextual:action.timing==="flurry" || action.roll && action.timing==='free' || action.id==='claim-bolstered-slot',stats:action.timing==="flurry" ? [battle.flurry+" unarmed strikes remaining"] : [],
+    instant:action.instant ?? (!action.attack && !action.target && !action.point && !action.area && !action.fields)});
   for(const [id,name,description] of [["dash","Dash","Gain another movement allowance equal to your speed. This uses your action."],
     ["dodge","Dodge","Focus on avoiding attacks until your next turn."],["disengage","Disengage","Avoid opportunity attacks for the rest of this turn."]]) {
     entries.push({id:"common:"+id,actionId:id,name,mode:"common",tab:"common",timing:"action",instant:true,symbol:symbol(name,"common"),description});
   }
   for(const action of maneuverActions(battle,actor,{weapons:list.filter(entry=>entry.mode==="weapon"&&!entry.thrown).map(entry=>entry.data),map})) {
     entries.push({id:"common:maneuver:"+action.id,actionId:"maneuver:"+action.id,name:action.name,mode:"common",tab:"common",timing:action.timing,
-      instant:!action.target&&!action.options,options:action.options,aimed:Boolean(action.target),symbol:symbol(action.name,"common"),description:action.description});
+      instant:!action.target&&!action.options,options:action.options,aimed:Boolean(action.target),symbol:symbol(action.name,"common"),description:action.description,actionReason:action.reason});
   }
   if(list.some(entry=>entry.mode==="weapon"&&!entry.data.normalRange)) entries.push({id:"passive:nonlethal",actionId:"arm-nonlethal",name:"Knock out",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.nonlethal),symbol:"fist",
     description:"When a melee attack would kill a creature, knock it out instead."});
@@ -415,6 +416,9 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
       description:"Issue a free telepathic command (Attack, Approach, Flee, Dodge, or Dash). The thrall obeys on its turn. Total control spends your action and lasts until the end of your next turn."});
   }
   if(hasFeature(actor,"Stunning Strike")) entries.push({id:"passive:stunning-strike",actionId:"arm-stun",name:"Stunning Strike",mode:"passive",tab:"feature",timing:"hit",resource:"ki",cost:1,instant:true,toggled:Boolean(actor.stunArmed),symbol:"fist",description:"Toggle Stunning Strike for melee hits, including bonus strikes. Toggling costs nothing; each eligible hit spends 1 Ki to force a Constitution save against being stunned."});
+  if(hasLongDeathFeature(actor,"Mastery of Death")) entries.push({id:"passive:mastery-of-death",actionId:"arm-mastery-of-death",name:"Mastery of Death",
+    mode:"passive",tab:"feature",timing:"free",instant:true,toggled:actor.masteryOfDeathArmed!==false,symbol:"shield",
+    description:"Automatically spend "+(longDeathResource(actor)==="ki" ? "1 Ki" : "1 Focus Point")+" to stay at 1 HP when damage would drop you to 0 HP. Toggle off to save the point."});
   if(hasVernalbloom(actor)) {
     const pool=actor.resources?.[vernalbloomResources.charges];
     entries.push({id:"passive:verdant-shot",actionId:"arm-verdant",name:"Verdant Shot",mode:"passive",tab:"feature",timing:"hit",resource:vernalbloomResources.charges,cost:1,instant:true,toggled:Boolean(actor.verdantArmed),symbol:"sparkles",
@@ -503,10 +507,12 @@ export function filterActionBar(entries,tab="all",filter="",query="") {
   });
 }
 
+const costQuantity = entry => entry.data?.maxCost ? entry.cost+"–"+entry.data.maxCost : entry.cost;
+
 function costs(entry,actor) {
   const values=[timingNames[entry.timing] ?? entry.timing];
   if(entry.tab==="scroll") values.push("1 scroll");
-  else if(entry.resource && entry.cost) values.push(entry.cost+" "+(actor.resources?.[entry.resource]?.name ?? entry.resource));
+  else if(entry.resource && entry.cost) values.push(costQuantity(entry)+" "+(actor.resources?.[entry.resource]?.name ?? entry.resource));
   else if(entry.mode==="spell" && entry.level>0) values.push(entry.data.castUsage?.atWill ? "At will" : "Spell slot / feature use");
   return values;
 }
@@ -528,7 +534,7 @@ export function hotbarDetailModel(entry,actor={},extras={}) {
   pushFact(facts,"Spell role",entry.spellRole);
   pushFact(facts,"Timing",timingNames[entry.timing] ?? entry.timing);
   if(entry.resource && entry.cost) {
-    pushFact(facts,"Cost",entry.cost+" "+(actor.resources?.[entry.resource]?.name ?? entry.resource));
+    pushFact(facts,"Cost",costQuantity(entry)+" "+(actor.resources?.[entry.resource]?.name ?? entry.resource));
   }
   if(entry.toggled!=null) pushFact(facts,"Armed",entry.toggled ? "On" : "Off");
 
@@ -608,15 +614,26 @@ export function hotbarDetailModel(entry,actor={},extras={}) {
   };
 }
 
+function unavailableLabel(reason) {
+  if (/inventory|not equipped|free hand|hands|both hands/i.test(reason)) return 'Gear needed';
+  if (/attack bonus|damage in your sheet/i.test(reason)) return 'Sheet incomplete';
+  if (/slots? remain/i.test(reason)) return 'No slots';
+  if (/wait for.*turn/i.test(reason)) return 'Wait your turn';
+  if (/already been used|no attacks remain/i.test(reason)) return 'Already used';
+  if (/will not listen|hear you|within 30 feet/i.test(reason)) return 'No listener';
+  return 'Unavailable';
+}
+
 export function renderActionTile(entry,actor,selected,shortcut) {
   const cost=costs(entry,actor),id="hotbar-tip-"+(shortcut ?? entry.id.replace(/[^a-z\d]/gi,'-'));
   return `<button type="button" id="${escape('hotbar-tile-'+entry.id)}" class="hotbar-tile tone-${entry.mode}${entry.reason ? " unavailable" : ""}${entry.contextual ? " contextual" : ""}"
     data-play="hotbar-select" data-id="${escape(entry.id)}"${entry.spellRole ? ' data-spell-role="'+escape(entry.spellRole)+'"' : ''}${shortcut!=null ? ' data-hotbar-shortcut="'+shortcut+'"' : ''}
     aria-label="${escape(entry.name+' · '+cost.join(' + '))}" aria-pressed="${selected===entry.id || entry.toggled ? 'true' : 'false'}"
     aria-disabled="${Boolean(entry.reason)}" aria-describedby="${escape(id)}">
-    ${shortcut!=null ? '<kbd>'+shortcut+'</kbd>' : ''}${entry.cost && entry.resource ? '<span class="hotbar-charge">'+entry.cost+' '+escape(entry.resource===frostCharges ? 'ch.' : actor.resources[entry.resource]?.name==='Ki' ? 'Ki' : 'use')+'</span>' : entry.tab==='scroll' || entry.mode==='potion' ? '<span class="hotbar-charge">×'+(entry.quantity ?? entry.data.quantity)+'</span>' : entry.mode==='spell' ? '<span class="hotbar-charge">'+(entry.level ? 'L'+entry.level : 'C')+'</span>' : ''}
+    ${shortcut!=null ? '<kbd>'+shortcut+'</kbd>' : ''}${entry.cost && entry.resource ? '<span class="hotbar-charge">'+costQuantity(entry)+' '+escape(entry.resource===frostCharges ? 'ch.' : entry.resource==='focus-points' ? 'Focus' : actor.resources[entry.resource]?.name==='Ki' ? 'Ki' : 'use')+'</span>' : entry.tab==='scroll' || entry.mode==='potion' ? '<span class="hotbar-charge">×'+(entry.quantity ?? entry.data.quantity)+'</span>' : entry.mode==='spell' ? '<span class="hotbar-charge">'+(entry.level ? 'L'+entry.level : 'C')+'</span>' : ''}
     <span class="hotbar-glyph">${icon(entry.symbol,27)}</span><span class="hotbar-name">${escape(entry.name.replace(/^Cunning Action · /,''))}</span>
-    <span class="hotbar-cost timing-${entry.timing}"><i></i>${escape(entry.toggled!=null ? entry.toggled ? 'On' : 'Off' : timingNames[entry.timing] ?? entry.timing)}</span>
+    ${entry.reason ? `<span class="hotbar-cost hotbar-unavailable-reason">${escape(unavailableLabel(entry.reason))}</span>` :
+      `<span class="hotbar-cost timing-${entry.timing}"><i></i>${escape(entry.toggled!=null ? entry.toggled ? 'On' : 'Off' : timingNames[entry.timing] ?? entry.timing)}</span>`}
     <span class="hotbar-tooltip" id="${escape(id)}" role="tooltip"><strong>${escape(entry.name)}</strong><span class="hotbar-tooltip-cost">${escape(cost.join(' + '))}</span>
       ${entry.spellRole ? "<span>"+escape(entry.spellRole)+"</span>" : ""}
       ${(entry.stats ?? []).map(stat=>'<span>'+escape(stat)+'</span>').join('')}<span>${escape(entry.description)}</span>
@@ -647,7 +664,7 @@ export function renderActionBar(entries,actor,{tab="all",filter="",query="",sele
       <button type="button" class="hotbar-expand hotbar-scroll" data-play="hotbar-scroll" data-id="back" aria-label="Scroll actions left">‹</button>
       <button type="button" class="hotbar-expand hotbar-scroll" data-play="hotbar-scroll" data-id="next" aria-label="Scroll actions right">›</button>
       <button type="button" class="hotbar-expand" data-play="hotbar-expand" aria-label="${expanded ? 'Collapse' : 'Expand'} hotbar" aria-expanded="${expanded}">${icon(expanded ? 'down' : 'plus',15)}</button></div>
-    <div class="hotbar-action-row">${followups.length ? '<div class="hotbar-followups"><span>Follow-up strikes</span>'+followups.map(entry=>renderActionTile(entry,actor,selected)).join('')+'</div>' : ''}
+    <div class="hotbar-action-row">${followups.length ? '<div class="hotbar-followups"><span>'+ (followups.some(entry=>entry.mode==='feature' && entry.timing==='free') ? 'Follow-up actions' : 'Follow-up strikes')+'</span>'+followups.map(entry=>renderActionTile(entry,actor,selected)).join('')+'</div>' : ''}
       <div class="hotbar-grid" role="group" aria-label="Available actions">${shown.map((entry,index)=>renderActionTile(entry,actor,selected,index<10 ? (index+1)%10 : undefined)).join('') ||
       '<p class="hotbar-empty">No actions match. Clear the filter or choose All.</p>'}</div></div>
   </section>`;

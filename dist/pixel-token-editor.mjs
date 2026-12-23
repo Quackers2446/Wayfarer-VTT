@@ -161,9 +161,9 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
       // The swing is one frame, so show it between moments of standing.
       if (pose === 'attack' && !reduced && Math.floor(tick * 2.5) % 2) pose = 'idle';
       const frame = Math.floor(tick * (pose === 'walk' ? 8 : 4)) % TOKEN_POSES[pose];
-      const {cells, hand, belt} = composePixelArt(art, pose, frame);
+      const {cells, hand, belt, lift} = composePixelArt(art, pose, frame);
       composeToken(tokenCanvas, paintDrawing(frameCanvas, cells), carried(), {hand, belt, shield: /\bpebbly\b/i.test(actor.name) ? 'spiral' : undefined}, {inHand, attacking: pose === 'attack'});
-      c.drawImage(tokenCanvas, Math.round((canvas.width - tokenCanvas.width) / 2), canvas.height - tokenCanvas.height);
+      c.drawImage(tokenCanvas, Math.round((canvas.width - tokenCanvas.width) / 2), canvas.height - tokenCanvas.height - (reduced ? 0 : lift));
     }
   }
 

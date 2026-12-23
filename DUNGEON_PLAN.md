@@ -316,17 +316,16 @@ seeds, and the same floor can show on the flat board or the 3D one.
 **Already in the game:** fog and line of sight, doors and locked doors, difficult terrain
 and water, elevation and jumping, stealth, surprise, parley, shops, rests with risk, loot
 rolls and coin splits, step-on traps, legendary and lair actions, regeneration, undead
-fortitude, magic resistance, monster spellcasting.
+fortitude, magic resistance, monster spellcasting, and automatic cover on attack rolls
+and targeted Dexterity saves that allow cover.
 
 **Missing:**
 
 - The run's purse, leaving and wiping. Today a chest opened on a floor pays your saved
   character at once.
 - Stairs: HP and spell slots don't carry between floors; each floor is a fresh start.
-- XP for talking down or slipping past.
-- Mimics, trapped and locked chests, and the pick-1-of-3 chest room.
-- Cover is shown, not applied: the game says "Half cover available" and the attacker ticks
-  it. Monsters weigh cover when they move but their attacks don't add it for you.
+- XP for slipping past enemies. Talking a foe down already awards XP.
+- Trapped and locked chests, and the pick-1-of-3 chest room. Mimics already appear in delves.
 - Squeezing through narrow gaps. Floors are built so nobody needs to.
 - Hazard rooms. Shrines bless but don't offer a rest yet.
 - Monster abilities: paralysis and grabbing on a hit (ghoul, roper, mimic), spores and

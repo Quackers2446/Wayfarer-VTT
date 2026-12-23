@@ -294,7 +294,7 @@ export function dropEdgesBetween(wallData, from, to) {
 export function toggleDoor(wallData, doorId, allowLocked = true) {
   const door = wallData?.doors?.find(d => d.id === doorId);
   if (!door) return null;
-  if (door.state === "window") return door; // windows are not toggled
+  if (door.state === "window" || door.broken) return door; // windows are not toggled, and a smashed door stays open
   if (door.state === "locked" && !allowLocked) return door;
   door.state = door.state === "open" ? "closed" : "open";
   return door;
@@ -432,8 +432,10 @@ export function barredAgainst(door, actor) {
 }
 
 /** Hover / Use-style prompt for toggling a door. Combat toggles are free (no action). */
-export function doorInteractPrompt(door, { combat = false, inReach = true } = {}) {
+export function doorInteractPrompt(door, { combat = false, inReach = true, barred = false } = {}) {
   if (!door || door.state === "window") return "";
+  if (door.broken) return `${door.label || "Door"} — hangs open, smashed`;
+  if (barred) return `${door.label || "Door"} — barred from the other side · attack it to break it down`;
   const verb = door.state === "open" ? "Close" : door.state === "locked" ? door.bar ? "Unbar" : "Unlock" : "Open";
   const label = door.label || "Door";
   if (!inReach) return `${label} — ${verb} · approaches`;

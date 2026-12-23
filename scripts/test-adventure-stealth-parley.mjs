@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {registerAdventureScene} from '../dist/adventure-library/index.mjs';
 import {editEncounterPin} from '../dist/encounter-draft.mjs';
 import {adventureFeatures} from '../dist/adventure-props.mjs';
-import {applyDamage,condition,exploreToken,makeActor,newBattle,startInitiative} from '../dist/combat.mjs';
+import {advanceTime,applyDamage,canSee,condition,exploreToken,makeActor,moveLeft,moveToken,newBattle,speedOf,startInitiative} from '../dist/combat.mjs';
 import {addDoor,getWallData,setDoorState} from '../dist/map-walls.mjs';
-import {alertedEnemyIds,hideAction,observeExplorationStep,scopedSightCones} from '../dist/stealth-engine.mjs';
+import {alertedEnemyIds,hideAction,hideDistanceLeft,observeExplorationStep,scopedSightCones} from '../dist/stealth-engine.mjs';
+import {enemySpotsExplorer} from '../dist/exploration.mjs';
 import {beginParley,chooseParley,nearbyParleys,renderParley,sceneParley} from '../dist/parley-engine.mjs';
 import {parleyScope,validParleyRecord} from '../dist/adventure-parley-data.mjs';
 import {validEncounterDraft} from '../dist/adventure-schema.mjs';
@@ -71,27 +72,88 @@ assert.deepEqual(scopedSightCones(edge,map,{...options,visibleActors:new Set()})
 assert.deepEqual(scopedSightCones(edge,map,{...options,sceneKey:'another-floor'}),[]);
 assert.deepEqual(scopedSightCones(edge,map,{...options,partyId:null}),[]);
 
+const openFloor={...map,module:'training',key:'stealth-hall',cols:24,width:240};
+{
+  const sneaking=actor('Sneaking','party',0,3,{speed:30});
+  const sentry=actor('Sentry','hostile',8,3,{passivePerception:12,vision:{facing:180,range:30}});
+  const keen=actor('Keen sentry','hostile',7,3,{passivePerception:17});
+  const state={...newBattle(),actors:[sneaking,sentry,keen],wallData:wallData()};
+  hideAction(state,sneaking,openFloor,()=>.6);
+  assert.equal(condition(sneaking,'Hidden').stealth,13);
+  assert.equal(speedOf(sneaking),30);
+  sneaking.x=2;
+  assert.equal(enemySpotsExplorer(state,openFloor,sneaking,sentry),false,'The roll beats the ordinary guard.');
+  assert.equal(enemySpotsExplorer(state,openFloor,sneaking,keen),true,'A different guard can see the same scout.');
+  sentry.passivePerception=13;
+  assert.equal(enemySpotsExplorer(state,openFloor,sneaking,sentry),true,'Matching passive Perception gives away the scout.');
+  sentry.passivePerception=12;
+  sneaking.x=5;
+  assert.equal(enemySpotsExplorer(state,openFloor,sneaking,sentry),false,'The ordinary guard misses the scout at 15 ft.');
+  sneaking.x=6;
+  assert.equal(enemySpotsExplorer(state,openFloor,sneaking,sentry),true,'The scout enters the guard’s eyeline at 10 ft.');
+  sentry.vision.facing=0;
+  assert.equal(enemySpotsExplorer(state,openFloor,sneaking,sentry),false,'The same roll works behind the guard.');
+}
+{
+  const sneaking=actor('Sneaking','party',3,3,{skillBonuses:{stealth:9}});
+  const sentry=actor('Sentry','hostile',5,3,{passivePerception:12,vision:{facing:180,range:30}});
+  const state={...newBattle(),actors:[sneaking,sentry],wallData:wallData()};
+  assert.equal(hideAction(state,sneaking,openFloor,()=>.99),29);
+  assert.equal(condition(sneaking,'Hidden'),undefined,'29 fails to hide in front of a guard 10 ft away.');
+  sneaking.skillBonuses.stealth=10;
+  assert.equal(hideAction(state,sneaking,openFloor,()=>.99),30);
+  assert.equal(canSee(state,sentry,sneaking,openFloor),false);
+}
+{
+  const sneaking=actor('Sneaking','party',1,3,{sceneKey:openFloor.key,skillBonuses:{stealth:15}});
+  const state={...newBattle(),actors:[sneaking],wallData:wallData()};
+  hideAction(state,sneaking,openFloor,()=>.99);
+  assert.equal(hideDistanceLeft(sneaking),60);
+  assert.throws(()=>hideAction(state,sneaking,openFloor),/already hidden/);
+  exploreToken(state,sneaking,6,3,openFloor);
+  assert.equal(hideDistanceLeft(sneaking),35);
+  exploreToken(state,sneaking,20,3,openFloor);
+  assert.equal(sneaking.x,13,'A long click stops at the end of the remaining 60 ft of travel.');
+  assert.equal(condition(sneaking,'Hidden'),undefined);
+  assert.equal(state.actionEvents.at(-1).interrupted,true);
+  hideAction(state,sneaking,openFloor,()=>.99);
+  advanceTime(state,60);
+  assert.equal(condition(sneaking,'Hidden'),undefined,'The current roll also expires after 60 in-game seconds.');
+}
+{
+  const sneaking=actor('Sneaking','party',3,3,{initiative:20,speed:30});
+  const sentry=actor('Sentry','hostile',8,3,{initiative:5,passivePerception:12,vision:{facing:180,range:30}});
+  const state={...newBattle(),actors:[sneaking,sentry],wallData:wallData()};
+  startInitiative(state,()=>.5,null,openFloor);
+  hideAction(state,sneaking,openFloor,()=>.99);
+  assert.equal(moveLeft(state,sneaking),30,'Hide leaves the normal combat movement budget.');
+  moveToken(state,sneaking,6,3,openFloor);
+  assert.equal(moveLeft(state,sneaking),15);
+  assert.equal(condition(sneaking,'Hidden'),undefined,'Entering the guard’s eyeline breaks an insufficient Hide.');
+  assert.ok(state.log.includes('Sentry spots Sneaking.'));
+}
+
 const speaker=actor('speaker','party',1,2,{partyId:'party-1',skillBonuses:{persuasion:6}});
 const teammate=actor('teammate','party',2,3,{partyId:'party-1',skillBonuses:{persuasion:6}});
 const other=actor('other','party',2,4,{partyId:'party-2'});
 const yeemik=actor('yeemik','hostile',4,2,{name:'Yeemik'});
 const talk={...newBattle(),actors:[speaker,teammate,other,yeemik],wallData:wallData(),
   controllers:{speaker:'one',teammate:'two',other:'three'}};
-const online=new Set(['one','two','three']);
-assert.deepEqual(nearbyParleys(talk,map,speaker,online),['yeemik']);
-beginParley(talk,map,speaker,'yeemik','one',online);
-assert.throws(()=>beginParley(talk,map,teammate,'yeemik','two',online),/outside combat/);
-assert.throws(()=>chooseParley(talk,map,teammate,'offer','two'),/speaker/);
-assert.doesNotMatch(renderParley(talk,map,'party-1','two',online),/data-play="parley-choice"/);
-assert.equal(renderParley(talk,map,'party-2','three',online),'');
-assert.equal(renderParley(talk,{...map,key:'next-floor'},'party-1','one',online),'');
+assert.deepEqual(nearbyParleys(talk,map,speaker),['yeemik']);
+const opened=beginParley(talk,map,speaker,'yeemik','one');
+assert.equal(beginParley(talk,map,teammate,'yeemik','two'),opened,'Speaking to the same NPC opens the existing conversation');
+assert.throws(()=>chooseParley(talk,map,teammate,'offer','one'),/Claim this character/);
+assert.match(renderParley(talk,map,'party-1','one',speaker),/data-play="parley-choice"/);
+assert.match(renderParley(talk,map,'party-1','two',teammate),/data-play="parley-choice"/);
+assert.doesNotMatch(renderParley(talk,map,'party-1','three',teammate),/data-play="parley-choice"/);
+assert.equal(renderParley(talk,map,'party-2','three',other),'');
+assert.equal(renderParley(talk,{...map,key:'next-floor'},'party-1','one',speaker),'');
 exploreToken(talk,teammate,3,3,map);
 assert.equal(teammate.x,3,'A teammate can move during the standoff');
-chooseParley(talk,map,speaker,'offer','one');
+chooseParley(talk,map,teammate,'offer','two');
+assert.equal(sceneParley(talk,map,'party-1').entry.actorId,teammate.id);
 const before=JSON.parse(JSON.stringify(talk));
-online.delete('one');
-beginParley(talk,map,teammate,'yeemik','two',online);
-chooseParley(talk,map,teammate,'persuade','two',()=>.99);
+chooseParley(talk,map,speaker,'persuade','one',()=>.99);
 const deal=sceneParley(talk,map,'party-1');
 assert.equal(deal.entry.node,'deal');
 assert.equal(talk.flags['party-1:yeemik_bargain'],true);
@@ -141,4 +203,4 @@ const verified=editEncounterPin(map,draft,{id:'draft-trap',kind:'trap',
 assert.ok(validEncounterDraft(verified.encounterDraft));
 assert.ok(adventureFeatures({...battle,wallData:verified,sceneProps:{[map.key]:{'draft-trap':{discovered:true}}}},map)
   .some(prop=>prop.id==='adventure:draft-trap'));
-console.log('Adventure Stealth, scoped vision cones, speaker lock and takeover, lifecycle triggers and verified encounter pins passed.');
+console.log('Adventure Stealth, scoped vision cones, shared parley replies, lifecycle triggers and verified encounter pins passed.');

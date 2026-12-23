@@ -1,6 +1,6 @@
 import {stormUpgrades,stormWeapons,thundermongerDice} from "./thundersmith-rules.mjs";
 import {levelUpClasses} from "./character-level-up.mjs";
-import {canLevelFromXp} from "./campaign-progression.mjs";
+import {canLevelUp} from "./campaign-progression.mjs";
 import {lightActionForItem} from "./carried-light.mjs";
 import {attunedGear,gearBonus,inventoryKey,itemIdentity} from "./magic-inventory.mjs";
 import {equippedAttacks,equipmentArmorClass,equipmentDefenses,equipmentItem,equipmentSlotNames,itemAttunement,itemAttunedBy,managesWeapons,occupiedEquipmentHands,planEquipmentChange,slotItem,usesEquippedGear} from "./equipment.mjs";
@@ -35,8 +35,11 @@ function homebrewFeaturePanel(character) {
 }
 
 export function sheetPath(character, section = "overview") {
+  if (character.dashboardShareId) return dashboardSheetPath(character.dashboardShareId,section);
   return "#characters/" + encodeURIComponent(character.id) + (section === "overview" ? "" : "/" + section);
 }
+
+export const dashboardSheetPath = (id,section="overview") => "#characters/shared/"+encodeURIComponent(id)+(section==="overview" ? "" : "/"+section);
 
 export function initials(name) {
   return name.trim().split(/\s+/).slice(0, 2).map((word) => Array.from(word)[0]).join("");
@@ -58,12 +61,14 @@ function sections(character, embedded) {
   ];
 }
 
-function health(character) {
+const sectionIcons = {overview:"compass",actions:"sword",skills:"dice",inventory:"database",spells:"sparkles",rules:"book",edit:"edit"};
+
+function health(character, compact) {
   const {hp, maxHp, tempHp} = character;
   const available = Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0;
   const ratio = available ? Math.max(0, Math.min(1, hp / maxHp)) : null;
   return `<div class="sheet-vital health">
-    <div class="vital-label">${icon("heart", 17)} Hit points <button type="button" class="vital-edit-btn" data-action="edit-vitals" aria-label="Edit hit points and combat stats" title="Edit stats">${icon("edit", 13)} Edit</button></div>
+    <div class="vital-label">${icon("heart", 17)} Hit points <button type="button" class="vital-edit-btn" data-action="edit-vitals" aria-label="Edit hit points and combat stats" title="Edit stats">${icon("edit", 13)}${compact ? '' : ' Edit'}</button></div>
     <div class="health-values">
       <div><strong>${text(hp)}</strong>${maxHp != null ? `<span aria-label="Maximum hit points"> / ${text(maxHp)}</span>` : ""}</div>
       ${tempHp > 0 ? `<span class="hp-temp">${text(tempHp)} temp HP</span>` : ""}
@@ -89,9 +94,9 @@ function vitals(character, compact = false) {
     ["Proficiency", signed(character.proficiency), "award"],
     ["Passive perception", text(character.passivePerception), "eye"],
   ];
-  return `<section class="sheet-vitals${compact ? ' sheet-vitals-compact' : ''}" aria-label="Combat stats">${health(character)}
+  return `<section class="sheet-vitals${compact ? ' sheet-vitals-compact' : ''}" aria-label="Combat stats">${health(character,compact)}
     ${stats.map(([label, value, symbol]) => `<div class="sheet-vital">
-      <div class="vital-label">${icon(symbol, 17)} ${label} <button type="button" class="vital-edit-btn" data-action="edit-vitals" aria-label="Edit ${label}" title="Edit stats">${icon("edit", 12)}</button></div>
+      <div class="vital-label">${icon(symbol, 17)} ${label}${compact ? '' : ` <button type="button" class="vital-edit-btn" data-action="edit-vitals" aria-label="Edit ${label}" title="Edit stats">${icon("edit", 12)}</button>`}</div>
       <strong>${value}</strong>
     </div>`).join("")}
   </section>`;
@@ -169,7 +174,7 @@ function overview(character, embedded) {
           <h2 id="quick-actions-heading">Quick actions</h2>
           <div style="display:flex; align-items:center; gap:8px;">
             <button class="button small outline" type="button" data-action="add-attack">${icon("plus", 14)} Add action</button>
-            ${embedded ? '<button class="text-link sheet-tab" type="button" data-action="game-sheet-section" data-id="actions">All actions</button>' :
+            ${embedded ? '<button class="button small outline" type="button" data-action="game-sheet-section" data-id="actions">All actions</button>' :
                `<a class="text-link" href="${sheetPath(character, "actions")}">All actions</a>`}
           </div>
         </header>
@@ -213,6 +218,8 @@ function rulesContent(character, embedded) {
   const rules = character.rulesDetails;
   const joined = (entries) => Array.isArray(entries) ? entries.join(", ") : "";
   const hitDice = Object.entries(rules.hitDice ?? {}).map(([die, count]) => `${count}d${die}`).join(" + ");
+  const sizeChoices=rules.sizeChoices ?? [];
+  const chooseSize=sizeChoices.length>1 && (!embedded || character.roomSizeEditable);
   const facts = [
     ["Size", rules.size], ["Darkvision", rules.darkvision ? `${rules.darkvision} ft` : ""],
     ["Other movement", joined(rules.extraSpeeds)], ["Total Hit Dice", hitDice],
@@ -226,19 +233,25 @@ function rulesContent(character, embedded) {
   const choices = Array.isArray(rules.choices) ? rules.choices : [];
   const speciesSpells = Array.isArray(rules.speciesSpells) ? rules.speciesSpells.filter(Array.isArray) : [];
   const artificer=rules.classDetails?.classes.some(entry=>entry.name==='Artificer');
-  const editionLabel=year=>artificer ? (year==='2024' ? '2025 Eberron · revised 5e' : '2014 5e · Tasha’s Artificer') : year+' 5e';
+  const editionLabel=year=>artificer ? (year==='2024' ? 'Eberron · 2024 rules' : 'Tasha’s · 2014 rules') : year+' 5e';
   return `<section class="sheet-box sheet-rules" aria-labelledby="sheet-rules-heading">
     <header class="sheet-box-heading"><h2 id="sheet-rules-heading">Character rules</h2>
       ${embedded ? `<span class="tag">${escape(editionLabel(rules.edition))}</span>` : `<label class="sheet-edition">Rules edition
         <select id="character-rules-edition">
-          <option value="">Auto (${escape(rules.edition)})</option>
+          <option value="">Auto (${escape(artificer ? editionLabel(rules.edition) : rules.edition)})</option>
           ${["2014","2024"].map((year) => `<option value="${year}"${character.rulesEditionOverride === year ? " selected" : ""}>${escape(editionLabel(year))}</option>`).join("")}
         </select>
       </label>`}
     </header>
     ${rules.derived?.length ? `<p class="sheet-rules-note"><strong>Filled from the rules</strong> ${escape(joined(rules.derived))}.</p>` : ""}
     <p class="sheet-rules-note">Blank choices and rolls can still be filled in on your workbook. Base values are shown where equipment or training could change the total.</p>
-    ${facts.length ? `<dl class="profile-facts">${facts.map(([label,value]) => `<div><dt>${label}</dt><dd>${text(value)}</dd></div>`).join("")}</dl>` : ""}
+    ${facts.length ? `<dl class="profile-facts">${facts.map(([label,value]) => label==='Size' && chooseSize ?
+      `<div><dt><label for="character-species-size">Size</label></dt><dd class="sheet-size">
+        <select id="character-species-size">
+          ${rules.sizeCode ? '' : '<option value="" selected disabled>Choose size</option>'}
+          ${sizeChoices.map(({code,name})=>`<option value="${escape(code)}"${code===rules.sizeCode ? ' selected' : ''}>${escape(name)}</option>`).join('')}
+        </select>
+      </dd></div>` : `<div><dt>${label}</dt><dd>${text(value)}</dd></div>`).join("")}</dl>` : ""}
     ${features.length ? `<div class="sheet-rule-groups">${features.map(({name,entries}) =>
       `<div><h3>${escape(name)}</h3><p>${escape(joined(entries))}</p></div>`).join("")}</div>` : ""}
     ${rules.speciesNotes?.length ? `<div class="sheet-rule-groups sheet-species-traits">${rules.speciesNotes.map(({name,description}) =>
@@ -288,7 +301,7 @@ function equipmentPanel(character,{quickSwap=false}={}) {
   const attacks=managesWeapons(character) ? equippedAttacks(character) : [];
   const main=equipmentItem(slotItem(character,'mainHand'));
   const usingBoth=Boolean(main?.props?.twoHanded || character.loadout?.grip==='two');
-  const canChange=!character.wildShape && !character.equipmentChangeUsed && character.equipmentTurn!==false;
+  const canChange=character.roomSheetEditable!==false && !character.wildShape && !character.equipmentChangeUsed && character.equipmentTurn!==false;
   const roundMessage=character.equipmentChangeUsed ? 'Equipment change used this round.' :
     character.equipmentTurn===false ? 'Change equipment on your turn.' : 'One equipment change available this round.';
   return `<aside class="equipment-panel${quickSwap ? ' sheet-box equipment-overview' : ''}" aria-labelledby="equipment-heading">
@@ -306,7 +319,7 @@ function equipmentPanel(character,{quickSwap=false}={}) {
       const itemLabel=imported && !item ? 'From sheet' : attack?.damage ? `${signed(attack.bonus)} to hit · ${attack.damage}` :
         info?.kind==='shield' ? '+'+info.ac+' AC' : '';
       const candidates=quickSwap && canChange ? gear.filter(entry=>entry.item!==item && entry.rule.slots.includes(slot)) : [];
-      return `<li class="equipment-slot${item ? ' occupied' : ''}" data-equipment-slot="${slot}">
+      return `<li class="equipment-slot${item || imported ? ' occupied' : ''}" data-equipment-slot="${slot}">
         <div class="equipment-slot-icon">${icon(slotIcons[slot],20)}</div>
         <div class="equipment-slot-body"><span>${equipmentSlotNames[slot]}</span><strong>${escape(name)}</strong>
           ${item?.artificerInfusion ? `<small>${escape(item.artificerInfusion.name)}${item.artificerInfusion.maximum ? ' · '+item.artificerInfusion.charges+'/'+item.artificerInfusion.maximum+' charges' : ''}</small>` : ''}
@@ -316,7 +329,7 @@ function equipmentPanel(character,{quickSwap=false}={}) {
         ${canChange && slot==='mainHand' && info?.props?.versatile ? `<button type="button" class="button outline small equipment-grip"
           data-action="equipment-change" data-slot="mainHand" data-grip="${usingBoth ? 'one' : 'two'}">${usingBoth ? 'Use one hand' : 'Use both hands'}</button>` : ''}
         ${candidates.length ? `<details class="equipment-swap" name="overview-equipment">
-          <summary aria-label="${item || imported ? 'Swap' : 'Equip'} ${equipmentSlotNames[slot].toLowerCase()}">${item || imported ? 'Swap' : 'Equip'}</summary>
+          <summary aria-label="${item || imported ? 'Swap' : 'Equip'} ${equipmentSlotNames[slot].toLowerCase()}">${item || imported ? 'Swap' : 'Equip'} ${icon('down',14)}</summary>
           <div class="equipment-options">${candidates.map(({item,index,rule})=>equipmentChoice(character,index,slot,rule,item.name)).join('')}</div>
         </details>` : ''}
       </li>`;
@@ -395,7 +408,7 @@ function inventoryContent() {
 
 function spellContent(character) {
   const canFilterPrepared = character.spells.some((spell) => spell.prepared) && character.spells.some((spell) => !spell.prepared);
-  return `<section class="sheet-box" aria-labelledby="spells-heading">
+  return `<section class="sheet-box" data-spell-sheet="${escape(character.id)}" aria-labelledby="spells-heading">
     <header class="sheet-box-heading spell-heading">
       <h2 id="spells-heading">Spells</h2>
       <div style="display:flex; align-items:center; gap:8px;">
@@ -503,7 +516,7 @@ function thundersmithPanel(config) {
     <p class="sheet-editor-detail">Manage the specialization and its upgrades in Edit sheet.</p>
   </section>`;
 }
-export function characterPage(character, requestedSection, {embedded = false, tokenEditable = !embedded, levelEditable = !embedded} = {}) {
+export function characterPage(character, requestedSection, {embedded = false, tokenEditable = !embedded, levelEditable = !embedded, shareable = false} = {}) {
   const nav = sections(character,embedded);
   const profile = characterProfile(character);
   const section = nav.some(([key]) => key === requestedSection) ? requestedSection : "overview";
@@ -522,7 +535,7 @@ export function characterPage(character, requestedSection, {embedded = false, to
     rules: () => rulesContent(character,embedded),
     edit: () => sheetEditor(character,sheetSkills),
   };
-  const levelUp = levelEditable && levelUpClasses(character).length && (!character.gameActorId || canLevelFromXp(character)) ?
+  const levelUp = levelEditable && levelUpClasses(character).length && (!character.gameActorId || canLevelUp(character)) ?
     '<button class="button small outline" type="button" data-action="level-up">'+icon("plus",14)+' Level up</button>' : "";
   const portrait = `<div class="sheet-avatar${character.tokenImage ? " has-photo" : ""}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession)}</div>`;
   const lookable = tokenEditable && (!embedded || character.roomInventoryEditable);
@@ -541,21 +554,25 @@ export function characterPage(character, requestedSection, {embedded = false, to
     <p class="sheet-token-status" role="status"></p>
   </div>` : "";
   return `<article class="character-sheet">
-    ${embedded ? tokenEditable && section!=="inventory" ? `<div class="sheet-token-bar">${portrait}${tokenControls}${levelUp}</div>${boardToken}` : "" : `<header class="sheet-hero">
+    ${embedded ? tokenEditable && section!=="inventory" ? `<details class="sheet-appearance">
+      <summary>${icon('edit',15)} <span>Token appearance</span>${icon('down',14)}</summary>
+      <div class="sheet-token-bar">${tokenControls}${levelUp}</div>${boardToken}
+    </details>` : "" : `<header class="sheet-hero">
       ${portrait}
       <div><h1>${escape(character.name)}</h1>
         ${profile ? `<p>${profile}</p>` : ""}
         ${tokenControls}
       </div>
-      ${character.level != null ? `<div class="sheet-level-control"><span class="level-badge">Level ${text(character.level)}</span>${levelUp}</div>` : ""}
+      ${character.level != null || shareable ? `<div class="sheet-level-control">${character.level==null ? "" : `<span class="level-badge">Level ${text(character.level)}</span>`}${levelUp}
+        ${shareable ? `<button class="button small outline" type="button" data-action="share-dashboard-sheet">${icon("users",14)} Share sheet</button>` : ""}</div>` : ""}
     </header>${section==="inventory" ? "" : boardToken}`}
-    ${section==="inventory" ? "" : vitals(character,embedded && section==="overview")}
+    ${section==="inventory" ? "" : vitals(character,embedded)}
     <nav class="sheet-nav" aria-label="Character sheet sections">
       ${nav.map(([key,label]) => {
         const current = key === section ? ' aria-current="page"' : "";
         return embedded
-          ? `<button class="sheet-tab" type="button" data-action="game-sheet-section" data-id="${key}"${current}>${label}</button>`
-          : `<a class="sheet-tab" href="${sheetPath(character,key)}"${current}>${label}</a>`;
+          ? `<button class="sheet-tab" type="button" data-action="game-sheet-section" data-id="${key}"${current}>${icon(sectionIcons[key],16)}<span>${label}</span></button>`
+          : `<a class="sheet-tab" href="${sheetPath(character,key)}"${current}>${icon(sectionIcons[key],16)}<span>${label}</span></a>`;
       }).join("")}
     </nav>
     <div class="sheet-panel">${panels[section]()}</div>

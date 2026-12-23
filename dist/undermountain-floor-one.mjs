@@ -11,7 +11,7 @@ import {cellCenter,regionAt,regionCells} from './encounters.mjs';
 import {engageEnemy} from './exploration.mjs';
 import {scopedRollRandom} from './inspiration-roll.mjs';
 import {actorPartyId} from './parties.mjs';
-import {beginParley,nearbyParleys} from './parley-engine.mjs';
+import {beginParley,nearbyParleys,sceneParley} from './parley-engine.mjs';
 import {bestiaryTokenPath} from './rules-library.mjs';
 import {markerFromFeature,normalizeFeature} from './room-features.mjs';
 import {passivePerception} from './surprise.mjs';
@@ -135,7 +135,7 @@ function springThrone(battle,map,actor,action,random) {
     let hits=0;
     for (let snake=0;snake<2 && !actor.dead;snake++) {
       const hit=d20(8,{random,label:'Serpent bite'});
-      if (hit.kept===1 || hit.kept!==20 && hit.total<armorClass(actor)) continue;
+      if (hit.kept===1 || hit.kept!==20 && hit.total<armorClass(actor,battle)) continue;
       hits++;
       const critical=hit.kept===20;
       const bite=rollDice('1d4+1',{random,doubleDice:critical,label:'Piercing damage'});
@@ -167,7 +167,7 @@ function use(battle,map,{actor,action,random=scopedRollRandom()}) {
   };
   if (!dc) return apply();
   return withActionEvent(battle,actor,{kind:'check',action:label},()=>{
-    const {total}=d20(skillModifier(actor,'athletics'),{actor,random,label:'Athletics'});
+    const {total}=d20(skillModifier(actor,'athletics'),{actor,check:true,random,label:'Athletics'});
     recordAction(battle,actor,{outcome:total>=dc ? 'Success' : 'Failure',total,dc});
     if (total>=dc) return apply();
     const message='The statue’s grip holds.';
@@ -194,7 +194,7 @@ function step(battle,map,{actor,random=scopedRollRandom()}) {
   if (area==='049' || area==='04b' || area==='04c' || area==='04f') rallyUndertakers(battle,map);
   const speaker=battle.controllers?.[actor.id] ?? 'local';
   if ((!battle.controllers || speaker!=='local') && !condition(actor,'Hidden') && !condition(actor,'Invisible') &&
-      nearbyParleys(battle,map,actor).includes('undertakers')) {
+      !sceneParley(battle,map,actorPartyId(actor)) && nearbyParleys(battle,map,actor).includes('undertakers')) {
     beginParley(battle,map,actor,'undertakers',speaker);
     return {kind:'undermountain',status:'Uktarl steps forward to demand a toll.'};
   }

@@ -7,7 +7,7 @@ export const levelAbilities = {
 
 export function levelUpClasses(character) {
   const classes = character.rulesDetails?.classDetails?.classes ?? [];
-  return character.rulesDetails?.edition === "2014" && character.level < 20 && classes.length &&
+  return character.level < 20 && classes.length &&
     classes.every(cls => cls.level && cls.hitDie) &&
     classes.reduce((total,cls) => total+cls.level,0) === character.level ? classes : [];
 }

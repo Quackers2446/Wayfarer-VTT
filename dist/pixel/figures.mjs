@@ -21,19 +21,25 @@ const partyRing=flat(0x6fb4ff),foeRing=flat(0xe0503c),friendRing=flat(0xe8c06a),
 const TINTS=[[/shadow/i,[.1,.07,.22]],[/animated armor/i,[.16,.2,.3]],[/ghoul/i,[.75,.4,.38]]];
 export const figures=new Map();
 const SWING=[0,.2,0,-.2];
+const reducedMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
 // A Medium hero stands about this many squares tall. Smaller folk are held to their share of it,
 // however big their art was drawn; art already that small is left as it is.
-const MEDIUM_TALL=.85,inked=new Map();
+const MEDIUM_TALL=.85;
 /** How many rows of dots a sprite's idle pose really covers. */
-function inkHeight(base){
-  if(!inked.has(base)){
+function inkHeight(figure,base){
+  if(figure.inkBase!==base){
     const name=base+'_idle_anim_f0',{w,h}=art.size(name),canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
     const c=canvas.getContext('2d',{willReadFrequently:true});art.tile(c,name,0,0);
-    const dots=c.getImageData(0,0,w,h).data,rows=[];
-    for(let i=3;i<dots.length;i+=4)if(dots[i]>128)rows.push(Math.floor(i/4/w));
-    inked.set(base,rows.length?rows.at(-1)-rows[0]+1:h);
+    const dots=c.getImageData(0,0,w,h).data;
+    let first=h,last=-1;
+    for(let i=3;i<dots.length;i+=4)if(dots[i]>128){
+      const row=Math.floor(i/4/w);
+      if(first===h)first=row;
+      last=row;
+    }
+    figure.inkBase=base;figure.inkHeight=last<0?h:last-first+1;
   }
-  return inked.get(base);
+  return figure.inkHeight;
 }
 function create(id){
   const group=new THREE.Group(),body=new THREE.Group();
@@ -49,7 +55,7 @@ function create(id){
   const ghost=mesh(uprightGeometry,hidden,body,{cast:false,receive:false});ghost.renderOrder=5;
   const ring=mesh(wideRing,selectedRing,group,{cast:false,receive:false});ring.position.y=.025;ring.visible=false;
   group.add(body);scene.add(group);card.userData.id=id;
-  return {id,group,body,blob,card,ghost,edge,canvas,texture,material,hidden,ring,painted:'',fall:0,hurt:0,hp:null,crumbled:null,walk:0};
+  return {id,group,body,blob,card,ghost,edge,canvas,texture,material,hidden,ring,painted:'',fall:0,hurt:0,hp:null,crumbled:null,walk:0,frameLift:0};
 }
 // A thick round token bearing the creature's own art: what monsters stand as, and heroes without a custom look.
 const THICK=.16,RIMS={party:0x3d6f9f,hostile:0x8f3a2e,neutral:0x9a7a42};
@@ -100,7 +106,7 @@ function setToken(figure,picture){
 /** A summoned weapon has nobody holding it: it hangs in the air, swinging, for as long as it lasts. */
 function animateSpectre(figure,t){
   const angle=Math.round((.45+Math.sin(t*2.2)*.35)*12)/12,name=figure.spectre+':'+angle;
-  figure.drawn=true;figure.fine=false;figure.flat=false;
+  figure.drawn=true;figure.fine=false;figure.flat=false;figure.frameLift=0;
   if(name===figure.painted)return;
   figure.painted=name;
   paintSpectre(figure.canvas,figure.spectre,angle);
@@ -137,14 +143,16 @@ function animate(figure,t){
   if(figure.look)art.dress(s,figure.look,w,h);
   const {width,height}=figure.canvas;
   // Carried things dip with the body, and swing with the stride.
-  const sway=name.includes('_run_anim_f')?SWING[name.at(-1)%4]:0;
-  composeToken(figure.canvas,sprite,gear,art.anchorsFor(base,name),{inHand,attacking:figure.striking,bob:gear?art.bob(base,name):0,sway});
+  const sway=name.includes('_run_anim_f')?SWING[Number(name.slice(name.lastIndexOf('f')+1))%SWING.length]:0;
+  const anchors=art.anchorsFor(base,name);
+  composeToken(figure.canvas,sprite,gear,anchors,{inHand,attacking:figure.striking,bob:gear?art.bob(base,name):0,sway});
   if(figure.canvas.width!==width||figure.canvas.height!==height)figure.texture.dispose();
   figure.texture.needsUpdate=true;
   // Drawings are bigger pictures than the tileset's: a whole one spans a square, so small folk stay small.
-  const unit=isMonsterAtlasSprite(base)?TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
-  const scale=share<1?Math.min(1,MEDIUM_TALL*share*unit/inkHeight(base)):1;
+  const unit=isMonsterAtlasSprite(base)?TILE:base==='holo'?art.HOLO_TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
+  const scale=share<1?Math.min(1,MEDIUM_TALL*share*unit/inkHeight(figure,base)):1;
   const wide=figure.canvas.width/unit*scale,tall=figure.canvas.height/unit*scale;
+  figure.frameLift=(anchors.lift ?? 0)*scale/unit*UPRIGHT;
   figure.flat=SPRAWLED.has(base);
   for(const sheet of [figure.card,figure.ghost]){
     sheet.scale.set(wide,figure.flat?tall:tall*UPRIGHT,1);
@@ -153,15 +161,22 @@ function animate(figure,t){
     sheet.position.set(0,figure.flat?.04:0,figure.flat?tall/2:0);
   }
 }
+function clearBones(figure){
+  if(!figure.crumbled)return;
+  figure.crumbled.traverse(node=>node.geometry?.dispose());
+  figure.crumbled.removeFromParent();figure.crumbled=null;
+}
 function remove(figure){
-  figure.group.removeFromParent();figure.crumbled?.removeFromParent();figure.texture.dispose();figure.material.dispose();figure.hidden.dispose();
+  figure.group.removeFromParent();clearBones(figure);figure.texture.dispose();figure.material.dispose();figure.hidden.dispose();
   const {token}=figure;
   if(token)for(const part of [token.texture,token.face,token.side,token.through])part.dispose();
   figures.delete(figure.id);redrawShadows();
 }
-export function clearFigures(){for(const figure of [...figures.values()])remove(figure);}
-
 let state=null;
+export function clearFigures(){
+  for(const figure of figures.values())remove(figure);
+  state=null;
+}
 /** Take the latest battle from the game. */
 export function syncFigures(next){
   state=next;
@@ -206,6 +221,7 @@ function standing(actor){
 }
 export function moveFigures(dt,t){
   if(!state)return;
+  const animateLift=!reducedMotion?.matches;
   for(const figure of figures.values()){
     const at=standing(figure.actor),{position}=figure.group;
     // A token between squares is mid-step, so give it a little hop.
@@ -232,7 +248,8 @@ export function moveFigures(dt,t){
     if(figure.spectre)figure.material.visible=figure.hidden.visible=!state.options.hasSummonAnimation?.(figure.actor.id);
     // Anyone flying, levitating or up on something is drawn that much off the floor.
     position.set(at.x,hop+footing(at.x,at.z)+Math.min(1.4,Math.max(0,altitudeOf(figure.actor))/15),at.z);
-    figure.body.position.y=figure.down||token?0:figure.lift&&figure.lift+Math.sin(t*3+figure.id.length)*.08;
+    const hover=figure.lift && figure.lift+Math.sin(t*3+figure.id.length)*.08;
+    figure.body.position.y=figure.down||token?0:hover+(animateLift ? figure.frameLift : 0);
     figure.group.scale.setScalar(at.span);
     const share=figureScale(figure.actor);figure.blob.scale.setScalar(share);
     figure.body.rotation.y=view.azimuth;
@@ -255,7 +272,7 @@ export function moveFigures(dt,t){
     // The restless dead fall apart instead of lying there.
     const crumbles=figure.defeated&&figure.fall>=1&&String(figure.actor.creatureType).includes('undead');
     if(crumbles&&!figure.crumbled){figure.crumbled=bones(at.x,at.z,9,1);redrawShadows();}
-    if(figure.crumbled)figure.crumbled.visible=crumbles;
+    if(!crumbles&&figure.crumbled){clearBones(figure);redrawShadows();}
     figure.body.visible=!crumbles;
     if(figure.ring.visible)figure.ring.scale.setScalar(1+Math.sin(t*4)*.035);
   }

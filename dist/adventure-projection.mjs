@@ -76,8 +76,10 @@ export function adventureWallView(map,battle,wallData) {
     const wall=pinnedWall(prop,map,wallData.walls);
     if (!wall || replaced.has(wall)) continue;
     replaced.add(wall);
-    doors.push({...wall,id:adventureId(prop.id),label:prop.name,
-      state:state.state ?? (prop.kind==='lockedDoor' || prop.requiresItem ? 'locked' : 'closed')});
+    // A door that has been smashed in stays open for good.
+    doors.push({...wall,id:adventureId(prop.id),label:state.state==='broken' ? 'Broken '+prop.name.toLowerCase() : prop.name,
+      state:state.state==='broken' ? 'open' : state.state ?? (prop.kind==='lockedDoor' || prop.requiresItem ? 'locked' : 'closed'),
+      ...(state.state==='broken' && {broken:true})});
   }
   const view=doors.length ? {...wallData,walls:wallData.walls.filter(wall=>!replaced.has(wall)),
     doors:[...(wallData.doors ?? []),...doors]} : wallData;

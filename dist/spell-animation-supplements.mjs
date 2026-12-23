@@ -184,7 +184,7 @@ const localReuse = [
     {kind: 'cone', url: '/assets/animations/blfx-thunderwave.webm'}),
   clip('fx-reuse-wrathful', 'Fear mark', ['wrathful smite'], {url: '/assets/animations/spell-fx-fear.webm'}),
   clip('fx-reuse-strike-thorns', 'Thorn growth', ['hail of thorns', 'ensnaring strike'], {url: '/assets/animations/spell-fx-thorn.webm'}),
-  clip('fx-reuse-globe', 'Protective globe', ['globe of invulnerability'],
+  clip('fx-reuse-globe', 'Protective globe', ['globe of invulnerability', 'leomunds tiny hut', 'tiny hut'],
     {url: '/assets/animations/5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400.webm', diameter: 4}),
   clip('fx-reuse-sunbeam', 'Radiant beam', ['sunbeam'],
     {kind: 'line', length: 12, url: '/assets/animations/blfx-scorcher-line.webm'}),

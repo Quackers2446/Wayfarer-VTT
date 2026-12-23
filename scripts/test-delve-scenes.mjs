@@ -9,6 +9,8 @@ import {generateFloor} from '../dist/dungeon-generator.mjs';
 import {delveMap,seedDelve,THEMES} from '../dist/delve.mjs';
 import {BREAKABLE,fixtureCard,smash,useFixture} from '../dist/delve-objects.mjs';
 import {passivePerception} from '../dist/surprise.mjs';
+import {tellDelveRoom} from '../dist/delve-scenes.mjs';
+import {discoverStory} from '../dist/adventure-story.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url)));
 const hero=name=>makeActor({id:name,name,side:'party',level:3,hp:60,maxHp:60,ac:15,x:1,y:1});
@@ -75,6 +77,22 @@ const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile
   assert.ok(engageEnemy(battle,map,aria,foe,false,()=>.5));
   assert.ok(!foe.offGuard,'the fight wakes them up');
   assert.equal(battle.delveNews.at(-1).text,floor.scenes[room]);
+}
+
+{
+  const {map,battle,aria,floor}=await opened('keep',floor=>Object.keys(floor.scenes).some(room=>floor.doors.some(door=>door.room===Number(room))));
+  const room=Number(Object.keys(floor.scenes).find(room=>floor.doors.some(door=>door.room===Number(room))));
+  const foe=foeIn(battle,floor,room);
+  const threshold=floor.doors.find(door=>door.room===room).cells[0];
+  Object.assign(aria,{x:threshold.x,y:threshold.z});
+  assert.equal(discoverStory(battle,map,aria),null,'The threshold does not reveal the room');
+  assert.ok(engageEnemy(battle,map,aria,foe,false,()=>.5));
+  assert.equal(battle.delveNews.length,1,'Combat can start at the door without the room narration');
+  Object.assign(aria,{x:foe.x,y:foe.y});
+  assert.equal(discoverStory(battle,map,aria).name,floor.rooms[room].name);
+  tellDelveRoom(battle,map,aria);
+  tellDelveRoom(battle,map,aria);
+  assert.equal(battle.delveNews.length,2,'Entering plays the narration exactly once');
 }
 
 // A barred shortcut lifts only from its own side; the lever works draw it too.

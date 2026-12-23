@@ -3,7 +3,7 @@ import {readFile} from "node:fs/promises";
 import {characterPage} from "../dist/character-view.mjs";
 import {sheetEditor} from "../dist/sheet-editor.mjs";
 import {enrichCharacter, loadCharacterRules, sheetSkills} from "../dist/character-rules.mjs";
-import {addCharacterSpell, updateCharacterSpell} from "../dist/character-spells.mjs";
+import {addCharacterSpell, saveSheetSpell, sheetSpellOptions, updateCharacterSpell} from "../dist/character-spells.mjs";
 import {partyActor} from "../dist/encounters.mjs";
 import {activeSheetEffects} from "../dist/sheet-effects.mjs";
 import {advanceTime, applyDamage, castSpell, endConcentration} from "../dist/combat.mjs";
@@ -248,6 +248,67 @@ assert.match(spellsHtml, /data-action="edit-slots"/, "Spells section has edit sl
 }
 
 console.log("All sheet editor autofill and section direct-edit verification tests passed successfully!");
+
+{
+  const record={id:'wizard-qa',name:'Wizard QA',characterClass:'Wizard (Evocation)',level:5,hp:20,maxHp:30,ac:13,speed:'30',spells:[],items:[],
+    abilities:['STR','DEX','CON','INT','WIS','CHA'].map(abbr=>({abbr,score:14})),
+    sheetEdits:{featureChoices:{'wizard|phb|spellbook':['magic missile|phb'],'wizard|phb|prepared':['magic missile|phb']}}};
+  const options=(sheet,previous)=>sheetSpellOptions(sheet,previous).flatMap(group=>group.spells);
+  const available=(sheet,id,previous)=>options(sheet,previous).find(option=>option.id===id)?.value;
+  let sheet=enrichCharacter(record);
+  assert.ok(available(sheet,'fireball|phb'));
+  assert.equal(available(sheet,'cure wounds|phb'),undefined);
+  assert.equal(available(sheet,'wall of force|phb'),undefined);
+  assert.equal(available({...sheet,spellSlots:{5:{maximum:1,current:1}}},'wall of force|phb'),undefined);
+  assert.throws(()=>saveSheetSpell(record,sheet,undefined,{selection:JSON.stringify(['wizard|phb|spellbook','cure wounds|phb'])}),/available spell/);
+
+  saveSheetSpell(record,sheet,undefined,{selection:available(sheet,'fireball|phb'),prepared:true,note:'Keep clear'});
+  sheet=enrichCharacter(record);
+  const fireball=sheet.spells.find(spell=>spell.source==='PHB' && spell.name.includes('Fireball'));
+  assert.equal(fireball.level,3);
+  assert.equal(fireball.prepared,true);
+  assert.equal(fireball.note,'Keep clear');
+  assert.equal(available(sheet,'fireball|phb'),undefined,'a learned spell is not offered again');
+
+  const missile=sheet.spells.find(spell=>spell.name==='Magic Missile');
+  assert.ok(missile.grantedByClass);
+  assert.equal(available(sheet,'light|phb',missile),undefined,'a leveled spell cannot be replaced by a cantrip');
+  saveSheetSpell(record,sheet,missile,{selection:available(sheet,'fly|phb',missile),prepared:true});
+  sheet=enrichCharacter(record);
+  assert.deepEqual(record.sheetEdits.featureChoices['wizard|phb|spellbook'],['fireball|phb','fly|phb']);
+  assert.deepEqual(record.sheetEdits.featureChoices['wizard|phb|prepared'],['fireball|phb','fly|phb']);
+  assert.ok(!sheet.spells.some(spell=>spell.name==='Magic Missile'));
+  assert.equal(partyActor(record).spells.find(spell=>spell.name==='Fly')?.reference,'phb|fly');
+  saveSheetSpell(record,sheet,sheet.spells.find(spell=>spell.name==='Fly'),{prepared:false});
+  assert.equal(enrichCharacter(record).spells.find(spell=>spell.name==='Fly').prepared,false);
+  sheet=enrichCharacter(record);
+  saveSheetSpell(record,sheet,sheet.spells.find(spell=>spell.name==='Fly'),{remove:true});
+  assert.ok(available(enrichCharacter(record),'fly|phb'),'removing a class choice lets it be added again');
+
+  const multiclass=enrichCharacter({...record,characterClass:'Wizard 4 / Cleric 4',level:8,sheetEdits:{},spells:[]});
+  assert.ok(available(multiclass,'cure wounds|phb'));
+  assert.ok(available(multiclass,'misty step|phb'));
+  assert.equal(available(multiclass,'fireball|phb'),undefined,'combined multiclass slots do not qualify either class for new spell ranks');
+  const pureFighter=enrichCharacter({...record,characterClass:'Fighter',sheetEdits:{},spells:[]});
+  assert.deepEqual(sheetSpellOptions(pureFighter),[]);
+
+  const lifeCleric=enrichCharacter({...record,characterClass:'Cleric (Life Domain)',sheetEdits:{},spells:[]});
+  assert.ok(available(lifeCleric,'aid|phb'));
+  assert.equal(available(lifeCleric,'fireball|phb'),undefined);
+  assert.deepEqual(sheetSpellOptions(lifeCleric,lifeCleric.spells.find(spell=>spell.name==='Spiritual Weapon')),[]);
+
+  const revised={...record,rulesEdition:'2024',characterClass:'Wizard',spells:[],sheetEdits:{}};
+  const revisedSheet=enrichCharacter(revised);
+  const jump=options(revisedSheet).filter(spell=>spell.name==='Jump');
+  assert.deepEqual(jump.map(spell=>spell.id),['jump|phb'],'the sheet offers one version, preferring PHB');
+  assert.throws(()=>saveSheetSpell(revised,revisedSheet,undefined,{
+    selection:JSON.stringify(['wizard|xphb|spellbook','jump|xphb']),
+  }),/available spell/);
+  saveSheetSpell(revised,revisedSheet,undefined,{selection:jump[0].value,prepared:true});
+  assert.deepEqual(enrichCharacter(revised).spells.filter(spell=>spell.name==='Jump').map(spell=>spell.reference),['phb|jump']);
+  assert.deepEqual(options(enrichCharacter({...revised,characterClass:'Artificer',spells:[],sheetEdits:{}}))
+    .filter(spell=>spell.name==='Jump').map(spell=>spell.id),['jump|xphb'],'an eligible revised version is used when PHB is unavailable');
+}
 
 // ── Weapon kind for attacks (Action Edit screen) ──
 {

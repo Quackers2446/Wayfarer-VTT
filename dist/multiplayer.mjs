@@ -3,7 +3,7 @@ import {compactRoomSnapshot} from "./room-state.mjs";
 import {defaultSpawn, spawnMarkers} from "./spawn-points.mjs";
 import {escape} from "./format.mjs";
 import {perfBytes, perfCount, perfEnabled, perfSample} from "./perf.mjs";
-import {DEFAULT_PARTY_ID, actorPartyId, ensureParties, partyFull, partyLabel, partyMembers, partyRosterLimit} from "./parties.mjs";
+import {DEFAULT_PARTY_ID, actorPartyId, ensureParties, partyFull, partyLabel, partyMembers, partyRosterLimit, removedFromDelve} from "./parties.mjs";
 
 const api = "/api/sessions";
 const recentKey = "wayfarer-last-session-v1";
@@ -12,12 +12,17 @@ const usernameKey = "wayfarer-username-v1";
 const sessionPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
 export function sessionCode(input) {
-  const value = String(input ?? "").trim().split(/(?:#|^)game\//).at(-1);
+  const value = String(input ?? "").trim().split(/(?:#|^)game\//).at(-1).split("/sheet/")[0];
   return sessionPattern.test(value) ? value.toLowerCase() : "";
 }
 
 export const sessionHash = (id) => "#game/" + id;
 export const inviteURL = (id) => new URL(sessionHash(id),location.href).href;
+export const sheetInviteURL = (id,actorId) => new URL(sessionHash(id)+"/sheet/"+encodeURIComponent(actorId),location.href).href;
+export function sheetInviteActor(input) {
+  const match=/\/sheet\/([^/]+)$/.exec(input ?? "");
+  try {return match ? decodeURIComponent(match[1]) : "";} catch {return "";}
+}
 export const artworkURL = (id) => `${api}/${id}/artwork`;
 
 export function recentSession(id) {
@@ -61,7 +66,9 @@ async function request(path, init, acceptConflict = false) {
   if (response.status === 204) return null;
   const data = await response.json().catch(() => null);
   if ((!response.ok && !(acceptConflict && response.status === 409)) || !data) {
-    const error = new Error(data?.message ?? "The shared session could not be reached. Check the link and try again.");
+    const error = new Error(data?.message ?? (response.status >= 500
+      ? "The room server had a problem. Try again in a minute."
+      : "The shared session could not be reached. Check the link and try again."));
     error.status = response.status;
     error.code = data?.code;
     throw error;
@@ -122,6 +129,11 @@ export const deleteRoom=(id,revision)=>request(`${api}/${id}`,{method:'DELETE',h
 
 export const readSession = (id, after) => request(`${api}/${id}${after == null ? "" : "?after=" + after}`);
 
+/** Host only: {target} removes a player's current seat, {actorId} takes one character out of its party. */
+export const kickFromRoom = (id,controller,who) => request(`${api}/${id}/kick`,{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({controller,...who}),
+});
+
 export const joinDelve = (id,controller) => request(`${api}/${id}/delve-join`,{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({controller}),
 });
@@ -141,8 +153,8 @@ export function writeSession(id, revision, state, controller, command) {
   return ['hub-depart','delve-ready','end-turn'].includes(command?.intent?.action) ? retryRoomRequest(send) : send();
 }
 
-export function syncSessionPlayers(id, controller, username) {
-  return request(`${api}/${id}/players`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({controller,username})});
+export function syncSessionPlayers(id, controller, username, {join} = {}) {
+  return request(`${api}/${id}/players`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({controller,username,join})});
 }
 
 export const readChat = (id, after) => request(`${api}/${id}/chat${after == null ? "" : "?after=" + after}`);
@@ -174,7 +186,7 @@ export function joinPanel() {
   </section>`;
 }
 
-function sessionPlayers(players, battle, controller, voiceMembers = []) {
+function sessionPlayers(players, battle, controller, voiceMembers = [], canKick = false) {
   const claims = new Map();
   for (const actor of battle.actors.filter((entry) => entry.side === "party" && battle.controllers?.[entry.id])) {
     const owner = battle.controllers[actor.id];
@@ -207,6 +219,7 @@ function sessionPlayers(players, battle, controller, voiceMembers = []) {
       <div class="session-player-name">${!claims.has(player.id)?profilePortrait(player,"room-profile-avatar"):""}<span><strong>${escape(player.username)}${player.id === controller ? " (you)" : ""}</strong>
         <small>${escape(claimLabel(player.id))}${voiceLabel ? " · " + voiceLabel : ""}</small></span></div>
       <span class="session-presence${player.online ? " online" : ""}${channel ? " in-voice" : ""}">${player.online ? "Online" : "Away"}</span>
+      ${canKick && player.id !== controller ? `<button type="button" class="button outline small session-kick" data-play="kick-player" data-id="${escape(player.id)}" aria-label="Remove ${escape(player.username)} from the room">Remove</button>` : ""}
     </li>`;
     }).join("")}</ul>
   </section>`;
@@ -217,7 +230,8 @@ export function tablePanel(table, characters, battle, message, needsSignIn, cont
     <button type="button" class="game-button" data-play="host-session">Start shared session</button><p role="status">${escape(message)}</p>`;
   ensureParties(battle);
   const room = table.state?.room, limit = partyRosterLimit(room);
-  const options = characters.filter((character) => !battle.actors.some(({id}) => id === "party:"+character.id));
+  const options = characters.filter((character) => !removedFromDelve(battle,"party:"+character.id) &&
+    !battle.actors.some(({id}) => id === "party:"+character.id));
   const openParty = battle.parties.find(party => !partyFull(battle, party.id, room)) ?? battle.parties[0];
   const allFull = battle.parties.every(party => partyFull(battle, party.id, room));
   const partyOptions = battle.parties.map(party =>
@@ -228,10 +242,12 @@ export function tablePanel(table, characters, battle, message, needsSignIn, cont
     <div class="session-inline"><input id="session-link" type="url" readonly value="${escape(inviteURL(table.id))}">
       <button type="button" class="game-button" data-play="copy-session">Copy link</button></div>
     <p class="session-voice-hint">Proximity voice uses each claimed token’s position on the map. Join from Menu → Voice (or the mic control) when you are ready to talk.</p>
-    ${sessionPlayers(table.players,battle,controller,table.voice?.members ?? [])}
+    ${sessionPlayers(table.players,battle,controller,table.voice?.members ?? [],table.canKick)}
     <p>Progress saves automatically. Share the invite link, then tap Claim under a party portrait (or in Menu → Party) to play as that character.</p>
     <div class="session-parties">${battle.parties.map(party =>
-      `<p><strong>${escape(party.name)}</strong> · ${partyMembers(battle, party.id).map(actor => escape(actor.name)).join(", ") || "empty"}</p>`).join("")}</div>
+      `<p><strong>${escape(party.name)}</strong> · ${partyMembers(battle, party.id).map(actor => {
+        return escape(actor.name) + (table.canKick ? ` <button type="button" class="session-kick-character" data-play="kick-character" data-id="${escape(actor.id)}" aria-label="Remove ${escape(actor.name)} from the party" title="Remove from the party">✕</button>` : "");
+      }).join(", ") || "empty"}</p>`).join("")}</div>
     ${allFull ? "<p>Every party is full. Claim an available portrait to play.</p>" : `<form id="session-party-form" class="session-inline">
       ${options.length ? `<label class="play-field">Your character<select id="session-character">${options.map(({id,name}) =>
         `<option value="${escape(id)}">${escape(name)}</option>`).join("")}</select></label>

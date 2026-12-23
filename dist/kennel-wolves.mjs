@@ -442,7 +442,7 @@ export function calmKennelWolves(battle, map, actor, { useMeat = false, random =
     }
 
     const modifier = skillModifier(actor, "animal handling");
-    const roll = d20(modifier, { advantage, random, label: "Animal Handling" });
+    const roll = d20(modifier, { actor, check:true, advantage, random, label: "Animal Handling" });
     addInspiration(actor,roll,random);
     log(battle, actor.name + " Animal Handling (DC " + CALM_DC + ")" + (advantage ? " with advantage" : "")
       + " — " + roll.breakdown + " = " + roll.total + ".");

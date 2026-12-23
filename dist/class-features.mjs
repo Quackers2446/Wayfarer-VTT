@@ -1,4 +1,4 @@
-import {superiorityResource} from "./class-core.mjs";
+import {bolsteringMagicPool,superiorityResource} from "./class-core.mjs";
 import {ruleKey} from "./rules-library.mjs";
 import {choiceValues, preparedCount, prerequisiteProblems, sourceAllowed, sourceProficiencies} from "./class-choice-rules.mjs";
 import {additionalSpellChoices} from "./class-spell-choices.mjs";
@@ -266,11 +266,13 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     const secretsCount=rules.name==="Bard" ? additional.choices.filter(choice=>choice.grantedBy===rules.name).reduce((sum,choice)=>sum+choice.count,0) : 0;
     for (const [type,count] of [["cantrips",cantrips],["spells",known-secretsCount]]) {
       if (!count || !catalog.length) continue;
+      const id=key+'|'+type;
       const options = catalog.filter((spell) => !bonusSpellIds.has(idOf(spell)) && (type === "cantrips" ? spell.level === 0 : spell.level > 0 && spell.level <= maxRank))
         .map((entry) => ({id:idOf(entry),...entry}));
-      const imported = character.spells.filter((spell) => !spell.grantedBy && (type === "cantrips" ? spell.level === 0 : spell.level > 0))
+      const imported = character.spells.filter((spell) => (!spell.learningChoice || spell.learningChoice===id) &&
+        !spell.grantedBy && (type === "cantrips" ? spell.level === 0 : spell.level > 0))
         .flatMap((spell) => options.find((option) => sameSpell(spell,option))?.id ?? []);
-      choices.push({id:key+"|"+type,label:rules.name+" "+type+" known",level,count,kind:"spells",options,inferred:unique(imported),
+      choices.push({id,label:rules.name+" "+type+" known",level,count,kind:"spells",options,inferred:unique(imported),
         castingAbility:subclass?.spellcastingAbility ?? rules.spellcastingAbility});
     }
     // Mystic Arcanum: one spell of 6th, 7th, 8th and 9th level, each cast once per long rest without a slot.
@@ -283,9 +285,11 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     const bookMinimum=rules.spellsKnownProgressionFixed?.slice(0,level).reduce((sum,count)=>sum+count,0);
     let book;
     if(bookMinimum && catalog.length) {
+      const id=key+'|spellbook';
       const options=catalog.filter(spell=>spell.level>0 && spell.level<=maxRank && !grantedBook.has(idOf(spell))).map(spell=>({id:idOf(spell),...spell}));
-      const inferred=character.spells.filter(spell=>spell.level>0).flatMap(spell=>options.find(option=>ruleKey(spell.name.split(" (")[0])===ruleKey(option.name))?.id ?? []);
-      book={id:key+"|spellbook",label:rules.name+" spellbook · minimum learned",level,count:bookMinimum,minimum:true,kind:"spellbook",options,inferred:unique(inferred),
+      const inferred=character.spells.filter(spell=>spell.level>0 && (!spell.learningChoice || spell.learningChoice===id))
+        .flatMap(spell=>options.find(option=>ruleKey(spell.name.split(" (")[0])===ruleKey(option.name))?.id ?? []);
+      book={id,label:rules.name+" spellbook · minimum learned",level,count:bookMinimum,minimum:true,kind:"spellbook",options,inferred:unique(inferred),
         castingAbility:rules.spellcastingAbility};
       choices.push(book);
     }
@@ -298,7 +302,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
       choices.push({id:key+"|prepared",label:rules.name+" prepared spells",level,count,kind:"prepared",optional:true,
         castingAbility:subclass?.spellcastingAbility ?? rules.spellcastingAbility,
         options:options.map((entry) => ({id:idOf(entry),...entry})),
-        inferred:character.spells.filter((entry) => entry.prepared).flatMap((spell) =>
+        inferred:character.spells.filter((entry) => entry.prepared && (!entry.learningChoice || entry.learningChoice.startsWith(key+'|'))).flatMap((spell) =>
           options.find((entry) => sameSpell(spell,entry)) ? idOf(options.find((entry) =>
             sameSpell(spell,entry))) : [])});
     }
@@ -335,7 +339,10 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
     choice.selected=choiceValues(character,choice) ?? [];choice.remaining=1-choice.selected.length;choice.note="";
     choices.push(choice);
   }
-  const prerequisiteContext={levels,level:character.level,traits:[...traitNames],spells:character.spells,items:character.items ?? [],
+  const chosenCantrips=choices.filter(choice=>choice.id.endsWith('|cantrips')).flatMap(choice=>
+    choice.options.filter(option=>choice.selected.includes(option.id)));
+  const prerequisiteContext={levels,level:character.level,traits:[...traitNames],spells:[...character.spells,...chosenCantrips],
+    spellCatalog:database.spells,items:character.items ?? [],
     species:character.species,background:character.background,feats:character.rulesDetails?.feats ?? character.feats ?? [],
     scores:Object.fromEntries(character.abilities.map(ability=>[ability.abbr.toLowerCase(),ability.score])),
     canCast:classes.some(({rules,subclass})=>rules.casterProgression || subclass?.casterProgression),
@@ -396,6 +403,7 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   if (traitNames.has("Rage") && Number.isFinite(rages) && rageText !== "") {
     pools.rage = {name:"Rage",maximum:rages,rest:"long",...(rages === UNLIMITED_USES ? {unlimited:true} : {})};
   }
+  if (edition==='2014' && traitNames.has('Bolstering Magic')) pools.bolsteringMagic=bolsteringMagicPool(pb);
   if (edition==='2014' && traitNames.has('Divine Sense') && levels.Paladin) pools.divineSense={name:'Divine Sense',maximum:Math.max(1,1+(mod.cha ?? 0)),rest:'long'};
   if (traitNames.has("Lay on Hands") && levels.Paladin) pools.layOnHands = {name:"Lay on Hands",maximum:5*levels.Paladin,rest:"long"};
   if (traitNames.has("Arcane Recovery") && levels.Wizard) pools.arcaneRecovery = {name:"Arcane Recovery",maximum:1,rest:"long"};
@@ -463,7 +471,9 @@ export function classChosenSpells(details) {
 export function applySpellChoices(spells,details,edits) {
   const chosen = details.choices.filter(choice=>["spells","prepared","spellbook"].includes(choice.kind) && edits?.featureChoices?.[choice.id]);
   return spells.flatMap(spell=>{
-    const candidates=chosen.filter(choice=>choice.options.some(option=>sameSpell(spell,option)));
+    const classId=spell.learningChoice?.slice(0,spell.learningChoice.lastIndexOf('|'));
+    const candidates=chosen.filter(choice=>(!classId || choice.id.startsWith(classId+'|')) &&
+      choice.options.some(option=>sameSpell(spell,option)));
     const learned=candidates.filter(choice=>choice.kind!=="prepared");
     const selected=choice=>choice.options.some(option=>choice.selected.includes(option.id) && sameSpell(spell,option));
     if(learned.length && !learned.some(selected)) return [];

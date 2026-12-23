@@ -20,6 +20,18 @@ function setup(name){const source=records.find(spell=>spell.name===name&&spell.s
  advanceTime(battle,61);assert.equal(battle.spellZones.length,0,'Duration cleanup removes expired spheres');
 }
 {
+ const {battle,caster,target,spell}=setup('Flaming Sphere');
+ const behind=makeActor({id:'behind',name:'Behind the target',x:10,y:10,hp:30,maxHp:30});
+ battle.actors.push(behind);
+ castSpell(battle,caster,null,spell,2,{map,square:{x:5,y:10}},()=>.45);
+ const zone=battle.spellZones[0];
+ moveCustomSphere(battle,caster,zone.id,{x:10,y:10},map,()=>.45);
+ assert.equal(target.hp,194);
+ assert.equal(behind.hp,30);
+ assert.deepEqual(zone.square,{x:7,y:10},'The sphere stops short of the first creature it rams');
+ assert.equal(battle.actionEvents.at(-1).targetActor,target.id);
+}
+{
  const {rule,battle,caster,target,spell}=setup('Ice Storm');const invalid=structuredClone(rule);invalid.effects[0].damage[0].formula='globalThis.bad=1';assert(ruleProblems(invalid).length);assert(!validRuleSet({[rule.reference]:invalid}));
  const snapshot=JSON.parse(JSON.stringify(battle.spellRules));rule.effects[0].damage[0].formula='40d20';assert.equal(snapshot[rule.reference].effects[0].damage[0].formula,'2d8','Saved room rules do not follow dashboard edits');
 }

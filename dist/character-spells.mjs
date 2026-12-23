@@ -1,4 +1,4 @@
-import {matchSpell,ruleKey,spellByKey} from "./rules-library.mjs";
+import {matchSpell,ruleKey,spellByKey,spellKey} from "./rules-library.mjs";
 
 const storedSpell = Symbol("storedSpell");
 const spellGrant = Symbol("spellGrant");
@@ -68,4 +68,104 @@ export function updateCharacterSpell(record, spell, changes) {
   const edits = record.spellGrantEdits ?? {};
   record.spells = spellList(record.spells).filter(isSpell);
   record.spellGrantEdits = {...edits, [key]: changes === null ? null : {...edits[key], ...changes}};
+}
+
+const spellName = spell => spell.name.split(' (')[0];
+const nameKey = spell => ruleKey(spellName(spell));
+const sameSpell = (spell,option) => spell.level===option.level && nameKey(spell)===nameKey(option) &&
+  (!spell.source || spell.source.toLowerCase()===option.source?.toLowerCase());
+
+function spellChoices(character) {
+  const details=character.rulesDetails?.classDetails;
+  const ids=new Set(details?.classes?.flatMap(({id})=>['cantrips','spells','spellbook','prepared'].map(kind=>id+'|'+kind)));
+  return (details?.choices ?? []).filter(choice=>ids.has(choice.id));
+}
+
+const chosenSpell = (choice,spell) => spell && choice.options.find(option=>choice.selected.includes(option.id) && sameSpell(spell,option));
+const selectionKey = (choice,spell) => JSON.stringify([choice.id,spell.id]);
+
+/** The same class and subclass lists that drive the character builder and level-up wizard. */
+export function sheetSpellOptions(character, previous) {
+  const choices=spellChoices(character);
+  const books=new Set(choices.filter(choice=>choice.kind==='spellbook').map(choice=>choice.id.replace(/\|spellbook$/,'|prepared')));
+  const learning=choices.filter(choice=>!books.has(choice.id));
+  const original=learning.filter(choice=>chosenSpell(choice,previous));
+  // Spells granted by equipment, ancestry, feats, and fixed subclass features are not free swaps.
+  if(previous && (previous.castUsage || previous.grantedBy || !previous[storedSpell] && !original.length)) return [];
+  const known=new Set((character.spells ?? []).filter(spell=>spell!==previous).map(nameKey));
+  const preferred=new Map();
+  for(const choice of original.length ? original : learning){
+    if(choice.kind!=='prepared' && !choice.minimum && choice.selected.length>=choice.count && !original.includes(choice)) continue;
+    const spells=choice.options.filter(option=>!option.disabled && !choice.selected.includes(option.id) && !known.has(nameKey(option)) &&
+      (!previous || (previous.level===0)===(option.level===0)) && (!previous || !sameSpell(previous,option)));
+    for(const spell of spells){
+      const name=nameKey(spell);
+      const first=preferred.get(name);
+      if(!first || spell.source==='PHB' && first.spell.source!=='PHB') preferred.set(name,{choice,spell});
+    }
+  }
+  const groups=new Map();
+  for(const {choice,spell} of preferred.values()){
+    if(!groups.has(choice)) groups.set(choice,[]);
+    groups.get(choice).push({...spell,value:selectionKey(choice,spell)});
+  }
+  return [...groups].map(([choice,spells])=>({choice,spells}));
+}
+
+/** Commit a sheet spell edit with the same spell choices used to derive the playable character. */
+export function saveSheetSpell(record, character, previous, {selection='',prepared,note,remove=false}={}) {
+  if(previous){
+    const latest=character.spells.find(spell=>sameSpell(spell,previous) && spell.source===previous.source);
+    if(!latest) throw Error('This spell changed while the editor was open. Reopen it to try again.');
+    previous=latest;
+  }
+  const choices=spellChoices(character);
+  const edits={...record.sheetEdits?.featureChoices};
+  const write=(choice,ids)=>{edits[choice.id]=ids;};
+  const previousChoices=choices.filter(choice=>chosenSpell(choice,previous));
+
+  if(selection || !previous){
+    const offer=sheetSpellOptions(character,previous).find(group=>group.spells.some(spell=>spell.value===selection));
+    if(!offer) throw Error('Choose an available spell from this character’s class lists.');
+    const {choice}=offer;
+    const spell=offer.spells.find(entry=>entry.value===selection);
+    const preparation=choice.kind==='prepared' ? choice : choice.kind==='spellbook' ?
+      choices.find(entry=>entry.id===choice.id.replace(/\|spellbook$/,'|prepared')) : null;
+    for(const old of previousChoices) write(old,old.selected.filter(id=>id!==chosenSpell(old,previous).id));
+    if(choice.kind!=='prepared') write(choice,[...(edits[choice.id] ?? choice.selected),spell.id]);
+    if(prepared && preparation) {
+      const selected=edits[preparation.id] ?? preparation.selected;
+      if(selected.length>=preparation.count) throw Error('Unprepare a spell first to make room for this one.');
+      write(preparation,[...selected,spell.id]);
+    }
+    if(previous?.[storedSpell]) updateCharacterSpell(record,previous,null);
+    addCharacterSpell(record,{name:note ? `${spell.name} (${note})` : spell.name,source:spell.source,level:spell.level,
+      reference:spellKey(spell),castingAbility:choice.castingAbility,learningChoice:choice.id,
+      prepared:choice.kind==='spells' || Boolean(prepared),note});
+  } else if(remove){
+    for(const choice of previousChoices) write(choice,choice.selected.filter(id=>id!==chosenSpell(choice,previous).id));
+    if(previous[storedSpell] || !previousChoices.length || previous.grantedBy || previous.castUsage) updateCharacterSpell(record,previous,null);
+  } else {
+    const changes={};
+    if(note!==undefined && note!==(previous.note ?? '')){
+      const name=spellName(previous);
+      changes.name=note ? `${name} (${note})` : name;
+      changes.note=note;
+    }
+    if(prepared!==undefined && prepared!==previous.prepared){
+      const preparations=choices.filter(choice=>choice.kind==='prepared' && choice.options.some(option=>sameSpell(previous,option)));
+      const learningPreparation=previous.learningChoice?.replace(/\|(?:spellbook|spells)$/,'|prepared');
+      const preparation=!previous.grantedBy && !previous.castUsage && (preparations.find(choice=>choice.id===learningPreparation) ??
+        preparations.find(choice=>chosenSpell(choice,previous)) ?? preparations[0]);
+      if(preparation){
+        const option=preparation.options.find(entry=>sameSpell(previous,entry));
+        const selected=preparation.selected.filter(id=>id!==option.id);
+        if(prepared && selected.length>=preparation.count) throw Error('Unprepare a spell first to make room for this one.');
+        write(preparation,prepared ? [...selected,option.id] : selected);
+      }
+      changes.prepared=prepared;
+    }
+    if(Object.keys(changes).length) updateCharacterSpell(record,previous,changes);
+  }
+  if(Object.keys(edits).length) (record.sheetEdits ??= {}).featureChoices=edits;
 }
