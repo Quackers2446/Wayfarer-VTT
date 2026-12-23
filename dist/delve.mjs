@@ -15,11 +15,12 @@ import {environmentRule} from './adventure-schema.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
 import {floorMap} from './floor-map.mjs';
 import {DRIFTWOOD,delveLevel,delvePartyMembers,delveRoster,hubExpeditionKey,sameDelveRoster} from './hub-expeditions.mjs';
-import {recordDelveStart} from './delve-result.mjs';
+import {delveWon,recordDelveStart} from './delve-result.mjs';
 import {chestMarkers,seeded} from './delve-loot.mjs';
 import {monsterLoot} from './delve-objects.mjs';
 
 export const DELVE='Delve';
+export const DELVE_FLOORS=3;
 export const isDelve=map=>map?.module===DELVE;
 export {DIFFICULTIES,delveLevel};
 /** Where the board can send you, in the order it offers them. */
@@ -44,12 +45,18 @@ export function delveStayingChoices(battle,actor,{actors=battle.actors,online,sh
 }
 
 /** Who still has to say yes. Characters nobody has claimed come along without a vote. */
-export function delveCheck(battle,actor,{actors=battle.actors,focus=DRIFTWOOD,staying:plannedStaying}={}){
+export function delveCheck(battle,actor,{actors=battle.actors,focus=DRIFTWOOD,staying:plannedStaying,voting}={}){
   const partyId=actorPartyId(actor),state=delveState(battle,partyId);
-  const all=delvePartyMembers(actors,partyId), excluded=plannedStaying ?? state.staying ?? [];
+  const all=delvePartyMembers(actors,partyId), excluded=[...(plannedStaying ?? state.staying ?? [])];
+  const holder=battle.controllers?.[actor.id];
+  if(voting)for(const member of all){
+    const controller=battle.controllers?.[member.id];
+    if(controller && controller!==holder && !voting.has(controller))excluded.push(member.id);
+  }
   const staying=all.filter(member=>excluded.includes(member.id)),members=all.filter(member=>!excluded.includes(member.id));
   const roster=delveRoster({...battle,actors},partyId,focus,excluded);
-  const ready=sameDelveRoster(state.roster,roster)?state.ready:[];
+  const prior=state.roster?.filter(member=>!excluded.includes(member.id));
+  const ready=sameDelveRoster(prior,roster)?state.ready.filter(id=>!excluded.includes(id)):[];
   const away=new Set(roster.filter(entry=>entry.scene!==DRIFTWOOD).map(entry=>entry.id));
   return {members,staying,roster,ready,away:members.filter(member=>away.has(member.id)),step:state.step,theme:themeOf(state.theme).id};
 }
@@ -177,11 +184,30 @@ export const delveDeparture=(battle,actor,plan)=>({
   plan:{id:plan.id,seed:plan.seed,step:plan.step,theme:themeOf(plan.theme).id},levels:plan.roster?.map(entry=>entry.level)??delveMembers(battle,actor).map(delveLevel),
 });
 
-export function delveMap({plan,levels}){
-  const floor=generateFloor({theme:themeOf(plan.theme),seed:plan.seed,levels,step:plan.step});
+export function delveMap({plan,levels,depth=1}){
+  const seed=depth===1 ? plan.seed : (plan.seed+(depth-1)*982451653)%2147483646;
+  const floor=generateFloor({theme:themeOf(plan.theme),seed,levels:levels.map(level=>level+depth-1),step:plan.step});
   // Ids carry the plan's own id, so two delves from the same seed never share creatures or fog.
   floor.id+='-'+plan.id.slice(0,8);
-  return floorMap(floor,{module:DELVE,key:'delve-'+plan.id,id:'delve-'+plan.id,title:floor.title});
+  const key='delve-'+plan.id+(depth===1?'':'-floor-'+depth);
+  return floorMap(floor,{module:DELVE,key,id:key,title:depth===1?floor.title:floor.title+' · Floor '+depth,
+    delveDepth:depth,delveSeed:plan.seed});
+}
+
+export function deeperDelveMap(battle,map){
+  const depth=(map.delveDepth??1)+1;
+  if(depth>DELVE_FLOORS)throw Error('This is the last floor of the delve.');
+  const floor=map.pixel,id=battle.story?.delveRun?.id??map.key.replace(/^delve-/,'');
+  const levels=battle.actors.filter(actor=>actor.side==='party'&&!actor.removedByHost).map(delveLevel);
+  return delveMap({plan:{id,seed:map.delveSeed??floor.seed,step:floor.step,theme:floor.theme},levels,depth});
+}
+
+export function canDelveDeeper(battle,map){
+  if(!isDelve(map)||!map.pixel||battle.pausedAt||battle.round||battle.movement||battle.classReaction||
+      battle.playerInspiration||battle.enemyInspiration||battle.story?.delveRun?.result||battle.lootRolls?.length||
+      (map.delveDepth??1)>=DELVE_FLOORS||!delveWon(battle,map))return false;
+  const boss=map.pixel.chests.find(chest=>chest.boss);
+  return !boss||Boolean(battle.markers?.find(marker=>marker.id===boss.id)?.looted);
 }
 
 let stats=null;

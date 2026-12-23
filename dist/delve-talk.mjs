@@ -9,6 +9,7 @@ import {applyMoraleOutcome} from './enemy-ai-roles.mjs';
 import {engageEnemy} from './exploration.mjs';
 import {skillModifier} from './world-interactions.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
+import {addDelveXp} from './delve-purse.mjs';
 
 export const TALK_RANGE=30;
 /** Things that have no say: no mind to change, or no tongue to hear it. */
@@ -80,7 +81,7 @@ function shareXp(battle,actor,target){
   const base=Math.floor(total/party.length),extra=total%party.length;
   const awards=party.map((hero,i)=>{
     const gained=base+(i<extra?1:0);
-    hero.xp=(Number(hero.xp)||0)+gained;hero.earnedXp=(hero.earnedXp??0)+gained;hero.rewardsRevision=(hero.rewardsRevision??0)+1;
+    addDelveXp(battle,hero,gained);
     return hero.name+' +'+gained+' XP';
   });
   target.xpAwards=awards;

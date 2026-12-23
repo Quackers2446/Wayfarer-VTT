@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {loadRules} from '../dist/rules-library.mjs';
-import {changeAltitude,exploreToken,jumpToken,makeActor,newBattle,startInitiative,rollStrike,rollDice,movementGroup,moveToken,moveLeft,condition} from '../dist/combat.mjs';
+import {changeAltitude,exploreToken,jumpToken,makeActor,newBattle,startInitiative,rollStrike,rollStrikeAtSquare,rollDice,movementGroup,moveToken,moveLeft,condition} from '../dist/combat.mjs';
 import {withActionEvent} from '../dist/action-events.mjs';
 import {diceNotation,visualDice} from '../dist/dice-theatre.mjs';
 import {createTokenMotion} from '../dist/token-motion.mjs';
@@ -41,6 +41,24 @@ s=setup();s.friend.conditions=[{name:'Paralyzed',expires:9999}];rollStrike(s.b,s
 s=setup({ally:false,asleep:true,bonus:30});rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>.5);assert.equal(s.b.actionEvents.at(-1).outcome,'Critical hit','A hit from within 5 ft on a paralyzed creature is a critical hit');
 s=setup();let first=true;rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map},()=>{if(first){first=false;return .999;}return .5;});assert.equal(s.b.actionEvents.at(-1).outcome,'Critical hit');assert.equal(s.target.hp,962,'A kept natural twenty doubles damage dice and Sneak Attack dice, not flat bonuses');
 s=setup({ally:false});const rolls=[.999,.2];rollStrike(s.b,s.rogue,s.target,s.rogue.attacks[0],{map,mode:'disadvantage'},()=>rolls.length?rolls.shift():.5);assert.equal(s.b.actionEvents.at(-1).outcome,'Hit','A discarded twenty is not a critical');
+{
+  const weapon={name:'Shortbow',bonus:7,damage:'1d6+3',normalRange:80,longRange:320};
+  const archer=makeActor({name:'Archer',side:'party',hp:30,x:1,y:1,initiative:30,swings:2,items:[{name:'Arrows',quantity:3}]});
+  const unseen=makeActor({name:'Invisible foe',hp:30,x:6,y:1,ac:10,conditions:[{name:'Invisible'}]});
+  const state={...newBattle(),actors:[archer,unseen]};
+  startInitiative(state,()=>.5);
+  state.terrain['3:2']='wall';
+  assert.throws(()=>rollStrikeAtSquare(state,archer,{x:3,y:2},weapon,{map}),/Full cover/);
+  assert.equal(archer.items[0].quantity,3,'blocked guesses do not spend ammo');
+  assert.equal(rollStrikeAtSquare(state,archer,{x:5,y:1},weapon,{map},()=>.999).hit,false);
+  assert.equal(archer.items[0].quantity,2,'an empty guess spends ammunition');
+  assert.equal(state.actionEvents.at(-1).outcome,'Miss');
+  assert.equal(rollStrikeAtSquare(state,archer,{x:6,y:1},weapon,{map},()=>.5).hit,true);
+  const strike=state.actionEvents.at(-1);
+  assert.equal(strike.target,'guessed square');
+  assert.equal(strike.rolls[0].diceCount,2,'attacking an unseen creature rolls with disadvantage');
+  assert.throws(()=>rollStrikeAtSquare(state,archer,{x:5,y:1},weapon,{map}),/used its attacks/);
+}
 withActionEvent(s.b,s.rogue,{action:'Mixed dice'},()=>rollDice('100d6+1d4+1d8+1d10+1d12+1d20',{random:()=>.5}));
 let event=s.b.actionEvents.at(-1);assert.equal(diceNotation(event.rolls[0]),'100d6 + 1d4 + 1d8 + 1d10 + 1d12 + 1d20');assert.deepEqual(new Set(visualDice(event.rolls).map(d=>d.faces)),new Set([4,6,8,10,12,20]));
 const a=makeActor({name:'A',side:'party',hp:20,x:1,y:1,initiative:20}),b=makeActor({name:'B',side:'party',hp:20,x:1,y:3,initiative:10}),enemy=makeActor({name:'Foe',hp:20,x:15,y:8,initiative:0}),c=makeActor({name:'C',side:'party',hp:20,x:1,y:5,initiative:-10});

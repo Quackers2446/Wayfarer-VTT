@@ -18,10 +18,12 @@ import {equippedInfusion} from './equipment.mjs';
 import {flashOfGenius,strengthArmorBonus} from './artificer-play.mjs';
 import {spiritCheck,tryChronalShift} from './subclass-play.mjs';
 import {delveLootBlock} from './delve-result.mjs';
+import {activeDelveId,addDelveCoins} from './delve-purse.mjs';
 import {addCondition,addSpellRollModifiers} from './combat.mjs';
 import {syncCombatStates} from './maneuvers.mjs';
 import {engageEnemy} from './exploration.mjs';
 import {joinInitiative} from './combat.mjs';
+import {mimicAdhesion} from './monster-specials.mjs';
 import {tell} from './delve-scenes.mjs';
 import {roomSheetEconomy} from './shared-character-sheet.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
@@ -42,10 +44,10 @@ export function withinChestReach(battle,actor,chest,map){
 function springMimic(battle,actor,chest,map){
   const mimic=chest.mimic;
   battle.markers=(battle.markers??[]).filter(marker=>marker.id!==chest.id);
-  Object.assign(mimic,{x:chest.x,y:chest.y,sceneKey:actor.sceneKey??mimic.sceneKey});
+  Object.assign(mimic,{x:chest.x,y:chest.y,sceneKey:actor.sceneKey??mimic.sceneKey,mimicDisguised:true});
   battle.actors.push(mimic);
   tell(battle,'Mimic!','The '+chest.name.toLowerCase()+' was a mimic. It grabs '+actor.name+' and will not let go.');
-  addCondition(battle,actor,'Grappled',86400,{source:mimic.id,grappler:mimic.id,escape:{contest:mimic.id,ability:'str'}});
+  mimicAdhesion(battle,mimic,actor);
   syncCombatStates(battle);
   if(battle.round)joinInitiative(battle,mimic);
   else engageEnemy(battle,map,actor,mimic,true,Math.random,{surprise:false});
@@ -78,8 +80,17 @@ const sceneOf=(actor,map)=>actor.sceneKey ?? map?.key;
 const lootParty=(battle,actor,map)=>[actor,...battle.actors.filter(other=>other!==actor && isPlayerCharacter(other) && !other.dead &&
  actorPartyId(other)===actorPartyId(actor) && sceneOf(other,map)===sceneOf(actor,map))];
 /** Is there a second player here who might want it too? */
-const contested=(battle,actor,map)=>Boolean(battle.controllers) && lootParty(battle,actor,map).some(other=>
- battle.controllers[other.id] && battle.controllers[other.id]!==battle.controllers[actor.id]);
+function defaultLootClaimants(battle,actor,map){
+ const seats=new Set([battle.controllers?.[actor.id]]);
+ const eligible=lootParty(battle,actor,map).filter(other=>other===actor || battle.controllers?.[other.id]);
+ const claimants=[actor.id];
+ for(const other of eligible){
+  const seat=battle.controllers?.[other.id];
+  if(seats.has(seat))continue;
+  seats.add(seat);claimants.push(other.id);
+ }
+ return {claimants,eligible:eligible.map(other=>other.id)};
+}
 /** Even shares, breaking larger coins down as needed; the last odd coppers go to the first in line. */
 export function splitCoins(coins,ways){
  const shares=Array.from({length:ways},()=>({})),carry={};
@@ -93,10 +104,11 @@ export function splitCoins(coins,ways){
 }
 const coinText=coins=>Object.entries(coins).map(([unit,n])=>n+' '+unit).join(', ');
 const paid=actor=>{actor.rewardsRevision=(actor.rewardsRevision??0)+1;};
-function awardItem(actor,item,newTreasure){
- const first=lootItem(item,{newTreasure});
+function awardItem(actor,item,newTreasure,runId){
+ const treasure=runId ? {...item,delveLoot:runId} : item;
+ const first=lootItem(treasure,{newTreasure});
  if(first.attunement && !item.instanceId){
-  for(let index=0;index<item.quantity;index++){const copy=index?lootItem(item,{newTreasure:true}):first;grantInventoryItem(actor,{...copy,quantity:1});}
+  for(let index=0;index<item.quantity;index++){const copy=index?lootItem(treasure,{newTreasure:true}):first;grantInventoryItem(actor,{...copy,quantity:1});}
  }else grantInventoryItem(actor,first);
  paid(actor);return first;
 }
@@ -119,13 +131,18 @@ export function openChest(battle,actor,source,map){
  if(!withinChestReach(battle,actor,source,map))fail('Move next to the chest to open it.');
  return withActionEvent(battle,actor,{action:'Open '+source.name,kind:'loot',target:source.name},()=>{
   if(source.mimic)return springMimic(battle,actor,source,map);
+  const {items,currency}=lootContents(source);
+  if(items.length||Object.keys(currency).length){
+   if(actor.dragging)fail('Drop the dragged body before looting with your hands.');
+   spendObjectAction(battle,actor,'loot');
+  }
   delete source.sealed;
   source.openedBy=actor.name;
-  const {items,currency}=lootContents(source);
   const found=[...items.map(item=>item.name+(item.quantity>1?' × '+item.quantity:'')+(item.rarity&&item.rarity!=='Supplies'?' ('+item.rarity.toLowerCase()+')':'')),
    ...Object.entries(currency).map(([unit,n])=>n+' '+unit)];
   log(battle,actor.name+' opens '+source.name+': '+(found.join(', ')||'nothing')+'.');
   rummage(battle,actor,source);
+  if(items.length||Object.keys(currency).length)collectLoot(battle,actor,source,map,items,currency);
  });
 }
 export function takeLoot(battle,actor,source,map,index=null){
@@ -135,27 +152,33 @@ export function takeLoot(battle,actor,source,map,index=null){
  if(source.carriedBy && source.carriedBy!==actor.id)fail('Another character is carrying this body.');
  if(source.draggedBy && source.draggedBy!==actor.id)fail('Another character is dragging this body.');
  if(actor.dragging)fail('Drop the dragged body before looting with your hands.');
- if(!withinReach(battle,actor,source,map))fail('Move within 5 feet of the loot with a clear path.');
+ if(!(source.type==='treasure' ? withinChestReach : withinReach)(battle,actor,source,map))fail('Move within 5 feet of the loot with a clear path.');
  if(source.hidden&&!source.revealed)fail('Discover this treasure before collecting it.');
  const contents=lootContents(source),items=index==null?contents.items:contents.items.filter(item=>(source.loot ?? source.items).indexOf(item)===index);
  const coins=index==null?contents.currency:{};if(!items.length&&!Object.keys(coins).length)fail('Nothing remains to take.');
- const sharers=source.dropped?[actor]:lootParty(battle,actor,map),rolled=!source.dropped&&contested(battle,actor,map);
  return withActionEvent(battle,actor,{action:'Loot '+source.name,kind:'loot',target:source.name},()=>{
   spendObjectAction(battle,actor,'loot');
+  collectLoot(battle,actor,source,map,items,coins);
+ });
+}
+
+function collectLoot(battle,actor,source,map,items,coins){
+  const sharers=source.dropped?[actor]:lootParty(battle,actor,map);
+  const {claimants,eligible}=defaultLootClaimants(battle,actor,map);
+  const runId=!source.dropped && map?.module==='Delve' ? activeDelveId(battle) : null;
   const received=[],reached=[];
   for(const item of items){
-   if(rolled){
+   if(!source.dropped&&claimants.length>1){
     const at=(source.loot ?? source.items).indexOf(item);
-    (battle.lootRolls??=[]).push({id:crypto.randomUUID(),sourceId:source.id,source:source.name,index:at,item:structuredClone(item),claimants:[actor.id],
-     partyId:actorPartyId(actor),sceneKey:sceneOf(actor,map)});
+    (battle.lootRolls??=[]).push({id:crypto.randomUUID(),sourceId:source.id,source:source.name,index:at,item:structuredClone(item),claimants:[...claimants],
+     eligible,runId,partyId:actorPartyId(actor),sceneKey:sceneOf(actor,map)});
     reached.push(itemIdentity(item));
-   }else received.push(itemIdentity(awardItem(actor,item,!source.dropped)));
+   }else received.push(itemIdentity(awardItem(actor,item,!source.dropped,runId)));
    item.quantity=0;
   }
   const shares=Object.keys(coins).length?splitCoins(coins,sharers.length):[];
   shares.forEach((share,i)=>{
-   const member=sharers[i];member.currency ??= {};
-   for(const [unit,amount] of Object.entries(share))member.currency[unit]=(Number(member.currency[unit])||0)+amount;
+   const member=sharers[i];addDelveCoins(member,share,Boolean(runId));
    if(Object.keys(share).length)paid(member);
   });
   for(const unit of Object.keys(coins))source.lootCurrency[unit]=0;
@@ -164,12 +187,19 @@ export function takeLoot(battle,actor,source,map,index=null){
    sharers.map((member,i)=>member.name+' ('+(coinText(shares[i])||'nothing')+')').join(', ')+'.');
   const own=[...received,...(shares.length===1?[coinText(shares[0])]:[])];
   if(own.length)log(battle,actor.name+' collects '+own.join(', ')+' from '+source.name+'.');
-  if(reached.length)log(battle,actor.name+' reaches for '+reached.join(', ')+'. Anyone else who wants '+(reached.length>1?'them':'it')+' has a few seconds to claim.');
- });
+  if(reached.length)log(battle,'Rolling for '+reached.join(', ')+'. Pass if you don’t want the item.');
 }
 /** Add this character to a pending roll. A player gets one entry however many characters they run. */
 export function joinLootRoll(battle,actor,rollId,map){
  const roll=battle.lootRolls?.find(entry=>entry.id===rollId);if(!roll)fail('That has already been handed out.');
+ if(roll.eligible){
+  if(!roll.eligible.includes(actor.id)||actor.dead||sceneOf(actor,map)!==roll.sceneKey)fail('This is another party’s roll.');
+  const player=battle.controllers?.[actor.id];
+  if(roll.claimants.includes(actor.id))fail(actor.name+' is already in the roll.');
+  roll.claimants=[...roll.claimants.filter(id=>!player||battle.controllers[id]!==player),actor.id];
+  log(battle,actor.name+' wants '+itemIdentity(roll.item)+'.');
+  return;
+ }
  awake(battle,actor);
  const source=lootSource(battle,roll.sourceId);
  if(!withinReach(battle,actor,source,map))fail('Move within 5 feet of the loot with a clear path.');
@@ -180,6 +210,14 @@ export function joinLootRoll(battle,actor,rollId,map){
   roll.claimants=[...roll.claimants.filter(id=>!player||battle.controllers[id]!==player),actor.id];
   log(battle,actor.name+' also wants '+itemIdentity(roll.item)+'.');
  });
+}
+
+export function passLootRoll(battle,actor,id){
+ const roll=battle.lootRolls?.find(entry=>entry.id===id);
+ if(!roll?.claimants.includes(actor.id))fail('This character is not in that loot roll.');
+ roll.claimants=roll.claimants.filter(claimant=>claimant!==actor.id);
+ log(battle,actor.name+' passes on '+itemIdentity(roll.item)+'.');
+ if(!roll.claimants.length)resolveLootRolls(battle,[id]);
 }
 /** Roll off the listed claims. A stack is dealt out one at a time, highest roll first. */
 export function resolveLootRolls(battle,ids,random=Math.random){
@@ -200,7 +238,7 @@ export function resolveLootRolls(battle,ids,random=Math.random){
   const quantity=roll.item.quantity,winners=order.slice(0,quantity);
   const recipients=winners.map(({actor},i)=>{
    const count=Math.floor(quantity/winners.length)+(i<quantity%winners.length?1:0);
-   awardItem(actor,{...roll.item,quantity:count},true);
+   awardItem(actor,{...roll.item,quantity:count},true,roll.runId ?? (String(roll.sceneKey).startsWith('delve-') ? activeDelveId(battle) : null));
    return {name:actor.name,quantity:count};
   });
   const name=itemIdentity(roll.item);

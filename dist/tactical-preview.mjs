@@ -16,6 +16,8 @@ import {weaponProperties} from './weapon-properties.mjs';
 import {superiorityFaces} from './class-core.mjs';
 import {prepareMetamagic} from './metamagic.mjs';
 import {channelMagicOrigin} from './class-companions.mjs';
+import {originatesAtCaster,shapeCells} from './spell-shapes.mjs';
+import {touchesArea} from './actor-space.mjs';
 
 export function createTacticalCache(limit = 96) {
   let frame;
@@ -135,7 +137,7 @@ export function enemyDetails(actor) {
 }
 
 export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cover='',mode:rollMode,visible,
-  area=false,focusedAim=0,maneuver,metamagic,heightenedTarget,carefulTargets,transmuteType,seekingExtra,empoweredExtra}={}) {
+  area=false,square,points,focusedAim=0,maneuver,metamagic,heightenedTarget,carefulTargets,transmuteType,seekingExtra,empoweredExtra}={}) {
   if (!actor || !target || !visible?.has(target.id)) return null;
   const custom=Boolean(effect?.custom);
   let def=custom ? effect.definition : effect;
@@ -154,12 +156,17 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
   if (!type) return spellHit && !area && distanceFt(actor,target) <= (def.range ?? Infinity) && lineClear(battle,actor,target,map,spellPath)
     ? {damage:spellHit,pills:damagePills(spellHit,target)} : null;
   const delivery=!area && spell && channelMagicOrigin(battle,actor,target,spell,map);
-  const origin=delivery || actor;
-  const tier=tacticalCover(battle,map,origin,target,undefined,visible,spellPath);
-  const coverApplies=!area && !delivery && (type==='attack' || ability==='dex' && !def.ignoresCover);
+  const fromActor=custom ? originatesAtCaster(def) : Boolean(def?.cone);
+  const origin=area && square && !fromActor ? square : delivery || actor;
+  const readCover=createCoverReader(battle,map,undefined,visible);
+  const tier=points?.length && area && def?.points
+    ? points.filter(point=>touchesArea(target,shapeCells(def,actor,point,map))).map(point=>readCover(point,target,spellPath))
+      .sort((a,b)=>['none','half','threeQuarters','total'].indexOf(a)-['none','half','threeQuarters','total'].indexOf(b))[0] ?? 'total'
+    : readCover(origin,target,spellPath);
+  const coverApplies=type==='attack' || ability==='dex' && !def.ignoresCover;
   const ignoreCover=weapon?.normalRange && isRangedWeapon(weapon) && hasFeat(actor,'Sharpshooter');
   const ignoreHalfCover=spell && (equippedInfusion(actor,'Enhanced Arcane Focus') ?? equippedInfusion(actor,'+1 Wand of the War Mage'));
-  const bonusCover=coverApplies && !ignoreCover ? coverBonus(battle,map,origin,target,cover,{tier,ignoreHalfCover}) : 0;
+  const bonusCover=coverApplies && !ignoreCover ? coverBonus(battle,map,origin,target,area || delivery ? undefined : cover,{tier,ignoreHalfCover:type==='attack'&&ignoreHalfCover}) : 0;
   const distance=distanceFt(origin,target);
   const range=weapon ? weapon.longRange || weapon.normalRange || weapon.reach || 5 : def?.range;
   const pills=[];
@@ -169,9 +176,10 @@ export function aimTactics(battle,map,actor,target,{weapon,effect,spell,rank,cov
     if(light==='dark')pills.push('Darkness · target unseen');
   }
   if(weapon?.twoHanded&&activeHandLight(actor,battle))return {pills:[...pills,'Set down your light to use both hands']};
-  if (!area && (tier==='total' || cover==='full' && !delivery)) pills.push(coverLabels.total);
+  const fullCover=tier==='total' && (!area || custom) || cover==='full' && !area && !delivery;
+  if (fullCover) pills.push(coverLabels.total);
   else if (bonusCover) pills.push(coverLabels[bonusCover===2?'half':'threeQuarters']);
-  if (!area && (tier==='total' || cover==='full' && !delivery ||
+  if (fullCover || !area && (
       def?.sight && !canSee(battle,origin,target,map) ||
       weapon && zoneAlongLine(battle,actor,target,zone=>zone.blocksMovement))) return {pills:[...pills,'Blocked']};
   if (!area && Number.isFinite(range) && distance>range) return {pills:[...pills,'Out of range']};

@@ -1,4 +1,4 @@
-import {coverBonus} from './combat-cover.mjs';
+import {coverBonus,createCoverReader} from './combat-cover.mjs';
 import {settleLightingZone} from './adventure-lighting.mjs';
 import {actorPartyId} from './parties.mjs';
 import {wildSurgeRetaliates,wildSurgeRetaliation} from './wild-magic-barbarian.mjs';
@@ -126,8 +126,12 @@ function resolveSave(ctx,target,{save:ability,disadvantagedTypes,autoSucceedCond
  const heightened = ctx.heightenedTarget === target.id && !ctx.heightenedUsed;
  if (heightened) ctx.heightenedUsed = true;
  const options=customSaveOptions(battle,target,ability,heightened||disadvantagedTypes?.includes(target.creatureType));
- if(ability==='dex'&&!cacheKey?.includes(':splash')&&!ctx.rule.ignoresCover&&target===ctx.coverTarget) {
-  options.extra=coverBonus(battle,ctx.map,ctx.caster,target,ctx.options?.cover,ctx.options);
+ if(ability==='dex'&&!ctx.rule.ignoresCover) {
+  const extra=ctx.coverFor?.(target);
+  if(extra!=null) options.extra=extra;
+  else if(ctx.rule.shape==='creature' && !cacheKey?.includes(':splash') && ctx.coverSource) {
+   options.extra=coverBonus(battle,ctx.map,ctx.coverSource,target,target===ctx.coverTarget ? ctx.options?.cover : undefined);
+  }
  }
  const automatic=ctx.carefulTargets?.includes(target.id) || Boolean(autoSucceedCondition&&getCondition(target,autoSucceedCondition));
  const save=automatic ? {saved:true} : options.autoFail ? null : savingThrow(target,ability,{...options,dc,map:ctx.map,random,damaging});
@@ -652,7 +656,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   return;
  }
  if (reaction?.silveryBarbs && reaction.skipBuff) return;
- const ctx={battle,caster,coverTarget:target,rule:transferring?{...rule,duration:Math.max(6,(caster.concentration?.expires??0)-(battle.elapsed??0))}:rule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,random,map,reaction,options,saves:new Map(),heightenedTarget,carefulTargets:rule.carefulTargets,empoweredRerolls:empoweredRerolls(battle,caster,rule.empowered?{used:false}:null,log),
+ const ctx={battle,caster,coverTarget:options.delivery ? null : target,coverSource:options.delivery??caster,rule:transferring?{...rule,duration:Math.max(6,(caster.concentration?.expires??0)-(battle.elapsed??0))}:rule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,random,map,reaction,options,saves:new Map(),heightenedTarget,carefulTargets:rule.carefulTargets,empoweredRerolls:empoweredRerolls(battle,caster,rule.empowered?{used:false}:null,log),
   slottedCast:rule.level>0 && !usage && !transferring};
  const castBlocks=rule.effects.filter(block=>(block.trigger??'cast')==='cast'&&!['teleport','summon','special'].includes(block.kind??'damage'));
  const once=block=>['self','source'].includes(block.to??'targets');
@@ -669,14 +673,28 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  }
  let anyHit=!rule.attack,volleyIndex=0;
  const runArea=()=>{
+  const origins=points ?? [originatesAtCaster(rule) ? caster : square];
+  let coverReader;
   for(const block of castBlocks){
    const cells=aimed?shapeCells(sized,caster,square,map,{...options,area:block.area}):null;
    // Cones, lines and auras start at the caster; the caster is not in their own area.
    // An area spreads from its origin; with several points, any burst that reaches the creature counts (once).
-   const reaches=actor=>(points ?? [originatesAtCaster(rule)?caster:square]).some(origin=>lineClear(battle,origin,actor,map,spellPath)&&
-    (!points||touches(actor,shapeCells(sized,caster,origin,map,{area:block.area}))));
-   const affected=aimed?battle.actors.filter(actor=>occupies(actor)&&(actor.sceneKey ?? map?.key)===map?.key&&touches(actor,cells)&&reaches(actor)&&!(originatesAtCaster(rule)&&actor.id===caster.id)):rule.shape==='self'?[caster]:[];
-   applyBlock(ctx,affected,stormBolt(ctx,block),{entryKey:'area'+(volleyIndex)});
+   const pointAreas=points?.map(origin=>shapeCells(sized,caster,origin,map,{area:block.area}));
+   const reached=new Map();
+   const affected=aimed ? battle.actors.filter(actor=>{
+    if(!occupies(actor)||(actor.sceneKey??map?.key)!==map?.key||!touches(actor,cells)||originatesAtCaster(rule)&&actor.id===caster.id) return false;
+    const paths=origins.filter((origin,index)=>(!points||touches(actor,pointAreas[index]))&&lineClear(battle,origin,actor,map,spellPath));
+    if(!paths.length) return false;
+    reached.set(actor,paths);
+    return true;
+   }) : rule.shape==='self'?[caster]:[];
+   const coverFor=aimed ? actor=>{
+    const paths=reached.get(actor);
+    if(!map || !paths?.length) return 0;
+    coverReader??=createCoverReader(battle,map);
+    return Math.min(...paths.map(origin=>coverBonus(battle,map,origin,actor,undefined,{reader:coverReader,path:spellPath})));
+   } : null;
+   applyBlock({...ctx,coverFor},affected,stormBolt(ctx,block),{entryKey:'area'+(volleyIndex)});
    // As with the native area spells, hostile creatures caught in a hostile area join an active combat.
    if(battle.round&&hostileBlock(block))for(const actor of affected)if(actor.side==='hostile'&&caster.side!=='hostile'&&!actor.dead)joinInitiative(battle,actor,random);
   }
@@ -705,8 +723,8 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
     mode.advantage ||= hawkAdvantage(battle,caster,creature,mode.advantage);
     const roll=d20(caster.spellAttack,{...mode,actor:caster,random,label:rule.name+' attack'});addInspiration(caster,roll,random);addSpellRollModifiers(caster,roll,'attack',random);
     if(creature.helped?.side===caster.side)delete creature.helped;
-    const cover=coverBonus(battle,map,groups[index].bounceFrom ?? caster,creature,
-      groups[index].bounceFrom ? undefined : options.cover,options);
+    const cover=coverBonus(battle,map,groups[index].bounceFrom ?? options.delivery ?? caster,creature,
+      groups[index].bounceFrom || options.delivery || creature!==target ? undefined : options.cover,options);
     seekSpellAttack(battle,caster,roll,armorClass(creature,battle)+cover,seeking,random);
     hit=resolveAttackHit(battle,caster,creature,roll,{cover,map,spell:true},random);
     if(hit&&roll.kept!==20){
@@ -858,7 +876,9 @@ export function sustainCustomSpell(battle,caster,aim,map,random=Math.random) {
     const cells=shapeCells(rule,caster,aim,map,{area:block.area});
     const origin=sustain.mode==='call-lightning'?aim:caster;
     const affected=battle.actors.filter(actor=>occupies(actor)&&(actor.sceneKey ?? map?.key)===map?.key&&touches(actor,cells)&&lineClear(battle,origin,actor,map)&&(sustain.mode!=='sunbeam'||actor!==caster));
-    applyBlock(ctx,affected,stormBolt(ctx,block),{entryKey:"sustain"});
+    let coverReader;
+    const coverFor=actor=>coverBonus(battle,map,origin,actor,undefined,{reader:coverReader??=createCoverReader(battle,map)});
+    applyBlock({...ctx,coverFor},affected,stormBolt(ctx,block),{entryKey:"sustain"});
     if(battle.round&&caster.side==='party')for(const actor of affected)if(actor.side==='hostile'&&!actor.dead)joinInitiative(battle,actor,random);
    }
   }

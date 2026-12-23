@@ -109,12 +109,12 @@ const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile
 }
 {
   const {map,battle,aria,floor}=await opened('keep',floor=>floor.doors.some(door=>door.barred)&&floor.puzzles.length);
-  const {room,solution}=floor.puzzles[0];
-  for(const symbol of solution){
-    const lever=floor.fixtures.find(fixture=>fixture.room===room&&fixture.symbol===symbol);
-    Object.assign(aria,{x:lever.x,y:lever.z});
-    useFixture(battle,map,aria,lever.id,'pull');
-  }
+  const {room,type,weights,target}=floor.puzzles[0];
+  const values=type==='balance' ? weights.map(weight=>Number(weights.reduce((a,b)=>a+b,0)-weight!==target)) : target.slice();
+  battle.delveFixtures={...battle.delveFixtures,['puzzle-'+room]:{values}};
+  const control=floor.fixtures.find(fixture=>fixture.room===room&&fixture.kind==='lever');
+  Object.assign(aria,{x:control.x,y:control.z});
+  useFixture(battle,map,aria,control.id,'verify');
   assert.ok(battle.wallData.doors.every(door=>!door.bar),'the bar has dropped');
 }
 

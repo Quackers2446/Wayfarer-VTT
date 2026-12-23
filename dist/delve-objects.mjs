@@ -5,14 +5,16 @@ import {withActionEvent} from './action-events.mjs';
 import {spendStormAttack} from './thundersmith-play.mjs';
 import {resistKnockdown} from './artificer-play.mjs';
 import {grantInventoryItem,syncRewardSheets,takeLoot,withinReach} from './world-interactions.mjs';
-import {spendCopper,copperBalance} from './coin-purse.mjs';
+import {coinsFromCopper} from './coin-purse.mjs';
 import {monsterParts} from './shop-stock.mjs';
 import {delveLevel} from './hub-expeditions.mjs';
 import {delveLootBlock} from './delve-result.mjs';
+import {activeDelveId,addDelveCoins,delveFunds,spendDelveFunds} from './delve-purse.mjs';
 import {addEnvironmentZone} from './custom-spells.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
+import {vaultChallenge,vaultControl,vaultMatches,vaultReadout} from './delve-puzzles.mjs';
 
 const fail=message=>{throw Error(message);};
 const partNamed=new Map(monsterParts.map(offer=>[offer.item.name,offer]));
@@ -277,14 +279,17 @@ export function carriedParts(actor){
 export function sellParts(actor,price=offer=>offer.sell){
   const carried=carriedParts(actor);
   if(!carried.length)fail('You have no monster parts to sell.');
-  let paid=0;
+  let paid=0,staged=0;
   for(const [offer] of carried)for(const item of (actor.items??[]).filter(item=>item.name===offer.item.name&&item.quantity!==0)){
-    paid+=price(offer)*(item.quantity??1);
+    const value=price(offer)*(item.quantity??1);
+    if(item.delveLoot)staged+=value;
+    else paid+=value;
     item.quantity=0;
   }
   actor.items=actor.items.filter(item=>!partNamed.has(item.name)||item.quantity>0);
-  pay(actor,paid);
-  return paid;
+  if(paid)pay(actor,paid);
+  if(staged)addDelveCoins(actor,coinsFromCopper(staged),true);
+  return paid+staged;
 }
 function pay(actor,copper){
   const currency=actor.currency??={},cp=(Number(currency.cp)||0)+copper;
@@ -297,6 +302,29 @@ export const partsList=actor=>carriedParts(actor).map(([offer,count])=>count+' �
 export const partsWorth=(actor,price=offer=>offer.sell)=>carriedParts(actor).reduce((sum,[offer,count])=>sum+price(offer)*count,0);
 
 export const fixtureNear=(map,actor)=>map?.pixel?.fixtures?.filter(fixture=>distanceFt(actor,{x:fixture.x,y:fixture.z})<=5)??[];
+
+function vaultPlan(map,room,state) {
+  const floor=map.pixel,plan=floor.puzzles?.find(entry=>entry.room===room);
+  if (!plan || plan.type || state.legacy || state.pulled?.length && !state.values || state.solved) return plan;
+  const symbols=floor.fixtures.filter(entry=>entry.room===room&&entry.kind==='lever').map(entry=>entry.symbol);
+  return symbols.length===3 ? vaultChallenge(symbols,plan.solution,(floor.seed??1)+room) : plan;
+}
+
+function unlockVault(battle,puzzle) {
+  puzzle.solved=true;
+  for(const door of battle.wallData?.doors ?? []) {
+    if(!door.bar || door.state!=='locked')continue;
+    door.state='closed';delete door.bar;battle.wallRevision=(battle.wallRevision??0)+1;
+    log(battle,'Somewhere far off a heavy bar crashes down. A way has opened.');
+  }
+}
+
+function vaultDarts(battle,map,actor,random) {
+  const save=savingThrow(actor,'dex',{battle,random,dc:12,map,damaging:true});
+  const darts=rollDice(levelOf(map)>=5?'3d6':'1d6',{random});
+  recordDamage(battle,actor,save.saved?Math.floor(darts.total/2):darts.total,'piercing',
+    'DEX save '+save.total+' vs DC 12'+(save.saved?', half':''),false,random);
+}
 
 /** What a character standing by a fixture can do with it, or null. `id` in each action is `fixture|choice`. */
 export function fixtureCard(battle,map,actor){
@@ -318,7 +346,7 @@ export function fixtureCard(battle,map,actor){
     return card('A prisoner',first.style==='cocoon'?'Something inside the silk is still breathing.':'“Please. Get me out of here.”',[action(first,'free','Cut them loose')]);
   }
   if(first.kind==='trader'){
-    const funds=copperBalance(actor.currency),worth=partsWorth(actor,peddlerPrice);
+    const funds=delveFunds(actor),worth=partsWorth(actor,peddlerPrice);
     const buy=first.stock.map((entry,i)=>{
       const left=entry.quantity-(state.bought?.[i]??0);
       return action(first,'buy-'+i,entry.name+' · '+coinsText(entry.price)+(left?' ('+left+' left)':' (sold out)'),!left||funds<entry.price);
@@ -327,11 +355,18 @@ export function fixtureCard(battle,map,actor){
       :'“Potions, oddments. I buy what you cut off things, too.”',[...buy,...(worth?[action(first,'sell','Sell your parts · '+coinsText(worth))]:[])]);
   }
   const room='puzzle-'+first.room,puzzle=stateOf(battle,room),pulled=puzzle.pulled??[];
-  if(puzzle.solved)return card('Three levers','They have locked into place. Something clicked open nearby.',[]);
-  const {solution}=map.pixel.puzzles.find(entry=>entry.room===first.room);
+  if(puzzle.solved)return card('Open lock','The chest has unlocked.',[]);
+  const plan=vaultPlan(map,first.room,puzzle);
+  if(!plan)return null;
+  const controls=near.filter(fixture=>fixture.kind==='lever'&&fixture.room===first.room);
+  if(plan.type) {
+    const {title,text,control,check}=vaultReadout(plan,puzzle.values??plan.initial);
+    return card(title,text,[...controls.map(fixture=>action(fixture,'adjust',control+' '+fixture.symbol)),action(first,'verify',check)]);
+  }
+  const {solution}=plan;
   return card('Three levers','Carved above them: “'+solution[0]+' leads the night. '+solution[2]+' waits until the others have gone.”'+
     (pulled.length?' Pulled: '+pulled.join(', ')+'.':''),
-    near.filter(fixture=>fixture.kind==='lever'&&fixture.room===first.room).map(fixture=>action(fixture,'pull','Pull the '+fixture.symbol+' lever',pulled.includes(fixture.symbol))));
+    controls.map(fixture=>action(fixture,'pull','Pull the '+fixture.symbol+' lever',pulled.includes(fixture.symbol))));
 }
 
 const SPRING=[
@@ -370,7 +405,8 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
       const state=touch(battle,id);
       if(choice!=='free'||state.freed)fail('They are already free.');
       state.freed=true;
-      grantInventoryItem(actor,structuredClone(potion));actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+      const runId=activeDelveId(battle);
+      grantInventoryItem(actor,{...structuredClone(potion),...(runId&&{delveLoot:runId})});actor.rewardsRevision=(actor.rewardsRevision??0)+1;
       const lord=battle.actors.find(other=>other.side==='hostile'&&other.catchesLedges&&!other.dead);
       const barred=battle.wallData?.doors?.some(door=>door.bar&&door.state==='locked');
       log(battle,actor.name+' cuts the prisoner loose. They press a healing potion on their rescuer.'+
@@ -382,31 +418,46 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
       }else{
         const index=Number(choice.slice(4)),entry=fixture.stock[index],state=touch(battle,id);
         if(!entry||(state.bought?.[index]??0)>=entry.quantity)fail('The peddler has none left.');
-        actor.currency=spendCopper(actor.currency??{},entry.price);
-        grantInventoryItem(actor,{...structuredClone(entry.item),quantity:1});
+        const staged=spendDelveFunds(actor,entry.price),runId=activeDelveId(battle);
+        grantInventoryItem(actor,{...structuredClone(entry.item),quantity:1,...(staged&&runId&&{delveLoot:runId})});
         actor.rewardsRevision=(actor.rewardsRevision??0)+1;
         (state.bought??={})[index]=(state.bought[index]??0)+1;
         log(battle,actor.name+' buys '+entry.name+' for '+coinsText(entry.price)+'.');
       }
     }else{
       const key='puzzle-'+fixture.room,puzzle=touch(battle,key);
-      if(puzzle.solved)fail('The levers have locked into place.');
-      const {solution}=map.pixel.puzzles.find(entry=>entry.room===fixture.room),pulled=puzzle.pulled??=[];
+      if(puzzle.solved)fail('The lock is already open.');
+      const plan=vaultPlan(map,fixture.room,puzzle);
+      if(!plan)fail('There is no lock here.');
+      if(plan.type) {
+        const values=puzzle.values??plan.initial;
+        if(choice==='adjust') {
+          puzzle.values=vaultControl(plan,values,fixture.symbol);
+          puzzle.pulled=plan.symbols.filter((_,index)=>puzzle.values[index]>0);
+          log(battle,actor.name+' adjusts the '+fixture.symbol+' control.');
+        } else if(choice==='verify') {
+          if(vaultMatches(plan,values)) {
+            unlockVault(battle,puzzle);
+            log(battle,actor.name+' tests the lock. The chest clicks open.');
+          } else {
+            log(battle,actor.name+' tests the lock. It holds, and a dart flies!');
+            vaultDarts(battle,map,actor,random);
+          }
+        } else fail('Choose a control to adjust or test the lock.');
+        return;
+      }
+      if(choice!=='pull')fail('Choose a lever to pull.');
+      puzzle.legacy=true;
+      const {solution}=plan,pulled=puzzle.pulled??=[];
       if(pulled.includes(fixture.symbol))fail('That lever is already down.');
       if(solution[pulled.length]===fixture.symbol){
         pulled.push(fixture.symbol);
-        puzzle.solved=pulled.length===solution.length;
-        // The same works draw any bar on the floor.
-        if(puzzle.solved)for(const door of (battle.wallData?.doors??[]).filter(door=>door.bar&&door.state==='locked')){
-          door.state='closed';delete door.bar;battle.wallRevision=(battle.wallRevision??0)+1;
-          log(battle,'Somewhere far off a heavy bar crashes down. A way has opened.');
-        }
+        if(pulled.length===solution.length)unlockVault(battle,puzzle);
         log(battle,actor.name+' pulls the '+fixture.symbol+' lever. '+(puzzle.solved?'Stone grinds, and the chest’s lock falls open.':'Something clicks into place.'));
       }else{
         puzzle.pulled=[];
-        const level=levelOf(map),save=savingThrow(actor,'dex',{battle,random,dc:12,map,damaging:true}),darts=rollDice((level>=5?'3d6':'1d6'),{random});
         log(battle,actor.name+' pulls the '+fixture.symbol+' lever. The levers snap back up and darts fly!');
-        recordDamage(battle,actor,save.saved?Math.floor(darts.total/2):darts.total,'piercing','DEX save '+save.total+' vs DC 12'+(save.saved?', half':''),false,random);
+        vaultDarts(battle,map,actor,random);
       }
     }
     syncRewardSheets(battle);

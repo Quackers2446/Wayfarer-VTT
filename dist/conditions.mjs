@@ -89,6 +89,7 @@ const merge = (target, mods) => {
   if (mods.attackedNear === 'dis') target.attackedNearDis = true;
   if (mods.attackedFar === 'adv') target.attackedFarAdv = true;
   if (mods.attackedFar === 'dis') target.attackedFarDis = true;
+  if (mods.strengthCheckDis) target.strengthCheckDis = true;
   for (const [ability, mode] of Object.entries(mods.save ?? {})) {
     if (mode === 'adv') (target.saveAdv[ability] = true);
     if (mode === 'dis') (target.saveDis[ability] = true);
@@ -129,10 +130,11 @@ export function exhaustionMods({exhaustion: level, maxHpBase = 0}) {
 }
 
 // Aggregate every effect currently on `actor` (conditions list, prone flag) into one flat structure.
-export function modsOf(actor) {
+export function modsOf(actor,{ignoreBlindness=false,ignoreInvisibility=false}={}) {
   const result = emptyMods();
   if (!actor) return result;
   for (const entry of actor.conditions ?? []) {
+    if (ignoreBlindness && entry.name==='Blinded' || ignoreInvisibility && entry.name==='Invisible') continue;
     // An Antimagic Field suppresses, but does not end, what spells have done.
     if (actor.antimagic && (entry.spell || entry.concentration)) continue;
     for (const mods of entryMods(entry)) merge(result, mods);

@@ -1,6 +1,7 @@
 import {lightingZoneActive,lightSignature,movingLightBoard,perceivedLight,sceneLighting,sceneLightReader,sceneLightSources} from './adventure-lighting.mjs';
 import {tokenSize} from './actor-space.mjs';
-import {actorIsUp,condition,hasFeature,occupies,keyAt,canSee} from './combat.mjs';
+import {actorIsUp,condition,hasFeature,occupies,keyAt,canSee,isMagicalDarkness} from './combat.mjs';
+import {creatureSense,senseKeys,senseReaches} from './creature-senses.mjs';
 import {doorBlocksVision,getWallData,mapWalls,mapFloor} from './map-walls.mjs';
 import {segmentBoundsIndex,segmentIntersection,segmentEnds,visitSegmentBounds} from './wall-geometry.mjs';
 import {exploredCells,rememberCells,saveExplored} from './fog-memory.mjs';
@@ -16,9 +17,10 @@ export const DEFAULT_VISION_FT = 90;
 
 export function visionSettings(actor) {
   // Open/lit baseline is 90 ft. Darkvision / Devil's Sight can raise the fog radius, never cut it.
-  const range = actor.astralVisage || hasFeature(actor, "Devil's Sight")
-    ? 120
-    : Math.max(DEFAULT_VISION_FT,Math.min(120,darkvisionRange(actor)));
+  const blindRange=creatureSense(actor,'blindsight');
+  const magicalSight=actor.astralVisage || hasFeature(actor,"Devil's Sight");
+  const range=creatureSense(actor,'blindBeyond') || condition(actor,'Blinded') ? blindRange :
+    Math.max(DEFAULT_VISION_FT,Math.min(120,darkvisionRange(actor)),magicalSight ? 120 : 0,blindRange,creatureSense(actor,'truesight'));
   return { enabled: true, range, angle: 360, facing: 0, ...actor.vision };
 }
 function viewerPartyId(battle,controller) {
@@ -79,7 +81,8 @@ function visibilityGeometry(battle,map) {
     battle.wallRevision,changeStamp(getWallData(map,battle)),changeStamp(battle.terrain)]);
 }
 const viewerPosition=actor=>JSON.stringify([actor.id,actor.x,actor.y,tokenSize(actor),actor.altitudeFt,actor.absoluteAltitudeFt,
-  Boolean(actor.astralVisage),hasFeature(actor,"Devil's Sight"),actor.vision,darkvisionRange(actor)]);
+  Boolean(actor.astralVisage),hasFeature(actor,"Devil's Sight"),actor.vision,darkvisionRange(actor),Boolean(condition(actor,'Blinded')),
+  ...senseKeys.map(key=>creatureSense(actor,key))]);
 
 const rayGeometry=new WeakMap();
 function sightEdges(segments) {
@@ -168,7 +171,8 @@ function actorVision(battle,map,actor,segments,position) {
   // Grid-based spell obscuration still needs integer cells.
   const rulesActor=position ? {...actor,x:Math.round(position.x),y:Math.round(position.y)} : actor;
   const hasShelter=battle.spellZones?.some(zone=>zone.shelter && lightingZoneActive(battle,map,zone));
-  const zones=(battle.spellZones??[]).filter(z=>lightingZoneActive(battle,map,z) && zoneBlocksVision(z) && (z.name!=='Darkness' || !(actor.astralVisage || hasFeature(actor,"Devil's Sight"))));
+  const zones=(battle.spellZones??[]).filter(z=>lightingZoneActive(battle,map,z) && zoneBlocksVision(z) &&
+    (!isMagicalDarkness(z) || !(actor.astralVisage || hasFeature(actor,"Devil's Sight"))));
   const inZone=zones.some(z=>z.cells.includes(keyAt(rulesActor.x,rulesActor.y)));
   const {x:ox,y:oy}=origin;
   const polygon=inZone
@@ -181,11 +185,13 @@ function actorVision(battle,map,actor,segments,position) {
     let edge=0;
     for(let x=Math.max(0,Math.floor(ox)-r);x<Math.min(map.cols,ox+r+1);x++) {
       while(edge<crossings.length && crossings[edge]<=x+.5) edge++;
+      const square={x,y};
+      const specialSight=zones.length && (senseReaches(rulesActor,square,'blindsight') || senseReaches(rulesActor,square,'truesight'));
       // The fractional raycast already checks physical walls for the presentation frame.
-      if((crossings.length-edge)%2 && mapFloor(map,x,y,battle) &&
+      if(((crossings.length-edge)%2 || specialSight) && mapFloor(map,x,y,battle) &&
         (position && !zones.length && !hasShelter
-          ? !authored || perceivedLight(battle,map,rulesActor,{x,y},readLight)!=='dark'
-          : canSee(battle,rulesActor,{x,y},map,{readLight}))) visible.add(keyAt(x,y));
+          ? !authored || perceivedLight(battle,map,rulesActor,square,readLight)!=='dark'
+          : canSee(battle,rulesActor,square,map,{readLight}))) visible.add(keyAt(x,y));
     }
   }
   // Wall/ring tiles sit on the occluder centerline and remain visible at their near face.

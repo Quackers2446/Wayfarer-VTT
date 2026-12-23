@@ -30,7 +30,7 @@ function canonical(value) {
   }
   return value;
 }
-const roomItem = item => item.experimentalElixir || item.efaReplica || item.efaGear;
+const roomItem = item => item.experimentalElixir || item.efaReplica || item.efaGear || item.delveLoot;
 const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** Normalised economy of an actor or a plain `{items, currency, xp}` object. */
@@ -235,13 +235,24 @@ export function syncActorEconomy(actor, record, {dryRun = false, deferLoadout = 
   return {actorChanged, recordChanged: result.recordChanged, record: result.merged};
 }
 
+/** Prepare a room transaction against a private record. Publish its delta only after the room saves. */
+export function stageRoomEconomy(actor, record) {
+  if (!record) return null;
+  const copy = structuredClone(record);
+  const before = recordEconomy(copy);
+  syncActorEconomy(actor,copy);
+  // A reconnect before the sheet saves must still see the room's unacknowledged change.
+  actor.economyBase = before;
+  return () => ({before,after:economyOf(actor)});
+}
+
 /**
  * Apply a manual in-room inventory / coin edit (from the character sheet) onto the room actor.
  * Account records still sync through reconcileEconomy; this makes the live token match immediately.
  */
 export function applyRoomInventory(actor, {items, currency} = {}) {
   if (items) {
-    actor.items = structuredClone(items);
+    actor.items = [...structuredClone(items.filter(item=>!item.delveLoot)),...(actor.items ?? []).filter(item=>item.delveLoot)];
     actor.potions = healingItems(actor.items);
     if (actor.loadout) actor.loadout=cleanLoadout(actor.loadout,actor.items);
   }

@@ -95,9 +95,11 @@ export function createActionCommand(action, actorId, params = {}, createdAt = Da
   return { id: createCommandId(createdAt), createdAt, intent };
 }
 
-export function createAttackCommand(actorId, { target, weapon, mode, cover, stun, verdant, focusedAim, bonusStrike, kiFueled, maneuver } = {}, createdAt = Date.now()) {
+export function createAttackCommand(actorId, { target, x, y, weapon, mode, cover, stun, verdant, focusedAim, bonusStrike, kiFueled, maneuver } = {}, createdAt = Date.now()) {
   return createActionCommand("attack", actorId, {
     target,
+    x: normalizeGrid(x),
+    y: normalizeGrid(y),
     weapon: typeof weapon === "string" ? weapon : weapon?.name || weapon?.id || undefined,
     mode,
     cover: normalizeGrid(cover),

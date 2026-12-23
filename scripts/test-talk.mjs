@@ -73,7 +73,8 @@ const calm=(battle,foe)=>{battle.actors.forEach(actor=>{if(actor!==foe&&actor.si
   const result=talkTo(battle,map,aria,kobold,'persuade',()=>.99);
   assert.equal(result.outcome,'won');
   assert.ok(kobold.surrendered&&kobold.side==='neutral','it stands down');
-  assert.ok((aria.xp??0)>xp,'and the party is paid for it');
+  assert.ok(aria.delvePurse.xp>0,'and the party earns XP in the run');
+  assert.equal(aria.xp??0,xp,'earned XP settles when the party leaves');
   assert.equal(battle.round,0,'no fight began');
 }
 {

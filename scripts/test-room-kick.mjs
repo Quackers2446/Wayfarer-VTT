@@ -7,6 +7,7 @@ import {trainingMap, trainingActors} from '../dist/encounters.mjs';
 import {partyMembers} from '../dist/parties.mjs';
 import {mergeSheetChanges} from '../dist/shared-character-sheet.mjs';
 import {syncRewardSheets} from '../dist/world-interactions.mjs';
+import {gameplayTime,setGameplayPaused} from '../dist/game-pause.mjs';
 
 const db = new DatabaseSync(':memory:');
 db.exec('PRAGMA foreign_keys=ON');
@@ -96,6 +97,26 @@ const write=async (as,controller,edit)=>{
   edit(state.battle);
   return api(as,room,{method:'PUT',body:{state,revision,controller}});
 };
+
+{
+  const time={turnClock:{deadlines:{hero:9000}},playerInspiration:{deadline:3000}};
+  assert.equal(setGameplayPaused(time,true,2000),true);
+  assert.equal(gameplayTime(time,6000),2000);
+  assert.equal(setGameplayPaused(time,false,7000),true);
+  assert.equal(gameplayTime(time,7000),2000);
+  assert.equal(time.turnClock.deadlines.hero,14000);
+  assert.equal(time.playerInspiration.deadline,8000);
+  const pause=(as,controller,paused)=>api(as,room+'/pause',{method:'POST',body:{controller,paused}});
+  assert.equal((await pause('guest',guest,true)).status,403);
+  assert.equal((await write('guest',guest,battle=>{battle.pausedAt=Date.now();})).status,400);
+  const paused=await (await pause('host',host,true)).json();
+  assert.ok(paused.state.battle.pausedAt);
+  assert.equal((await write('guest',guest,battle=>{battle.actors[0].x++;})).status,423);
+  assert.equal((await pause('guest',guest,false)).status,403);
+  const resumed=await (await pause('host',host,false)).json();
+  assert.equal(resumed.state.battle.pausedAt,undefined);
+  assert.ok(resumed.revision>paused.revision);
+}
 
 // A player who brings a sheet keeps edit access after releasing its play seat.
 const imported=mk('party:sheet-guest','Guest Sheet');

@@ -1,4 +1,4 @@
-import {castSpell,joinInitiative,rollStrike} from "./combat.mjs";
+import {castSpell,joinInitiative,rollStrike,rollStrikeAtSquare} from "./combat.mjs";
 import {useClassAction} from "./class-actions.mjs";
 import {createInspirationReplay,seededRollRandom} from "./inspiration-roll.mjs";
 import {isCombatFoe} from "./parties.mjs";
@@ -17,6 +17,7 @@ export function executePlayerRoll(battle,map,recipe,random) {
   if (!actor || recipe.targetId && !target) throw Error("The character or target for this roll is no longer available.");
   const options = {...recipe.options,map,targets:recipe.targetIds?.map(find)};
   if (recipe.kind === "strike") {
+    if (options.guessedSquare) return rollStrikeAtSquare(battle,actor,options.guessedSquare,recipe.payload,options,random);
     const result = rollStrike(battle,actor,target,recipe.payload,options,random);
     if (isCombatFoe(actor,target)) joinInitiative(battle,target,random);
     return result;

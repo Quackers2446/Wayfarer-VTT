@@ -75,6 +75,8 @@ function blackjack(hand,stake,balance,busy,animations) {
   const canDouble = active && current?.cards.length === 2 && !current.doubled && !current.splitAces && balance >= current.stake;
   const pair = blackjackPair(hand);
   const verdict = hand?.outcome ? (hand.payout > totalStake ? "won" : hand.payout === totalStake ? "push" : "lost") : "";
+  const net = (hand?.payout ?? 0) - totalStake;
+  const receipt = hand?.outcome ? `Wager ${money(totalStake)} · Payout ${money(hand.payout ?? 0)} · Net ${net > 0 ? "+" : net < 0 ? "−" : ""}${money(Math.abs(net))}` : "";
   return `<div class="casino-blackjack">
     <div class="casino-felt${hand ? "" : " casino-felt-empty"}">
       <p class="casino-felt-rule" aria-hidden="true">Blackjack pays 3 to 2</p>
@@ -83,7 +85,7 @@ function blackjack(hand,stake,balance,busy,animations) {
       <ul aria-label="${label} cards">${cards.map((card,index)=>cardView(card,dealer ? "dealer" : "player",index,dealer && index === 1 && active)).join("")}</ul>
     </div>`).join("") || '<p class="casino-felt-empty-note">Pick a wager and deal the first hand.</p>'}
     </div>
-    <p class="casino-outcome${verdict ? " casino-outcome-" + verdict : ""}" role="status">${text ? escape(text) + (hand.payout ? " Returned "+money(hand.payout)+"." : "") : active ? (hands.length > 1 ? `Hand ${activeIndex+1} of ${hands.length} · ` : "") + "Stake "+money(totalStake) : ""}</p>
+    <p class="casino-outcome${verdict ? " casino-outcome-" + verdict : ""}" role="status">${text ? `${escape(text)} <span class="casino-receipt">${escape(receipt)}</span>` : active ? (hands.length > 1 ? `Hand ${activeIndex+1} of ${hands.length} · ` : "") + "Stake "+money(totalStake) : ""}</p>
     <p class="casino-rule">Dealer stands on all 17s. Split pairs up to four hands; split aces take one card each.</p>
     ${active ? `<div class="casino-controls">
       ${tableButton("hit","Hit",busy)}${tableButton("stand","Stand",busy)}

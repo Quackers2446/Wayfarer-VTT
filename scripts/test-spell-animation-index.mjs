@@ -167,6 +167,10 @@ console.log(builtins.length+' built-in spells have local animation clips.');
   assert.deepEqual(visibleZoneCells(cloud, fogView), ['4:2'], 'a visible edge of an obscuring cloud animates');
   fogView.battle.terrain['4:2']='wall';
   assert.deepEqual(visibleZoneCells(cloud, fogView), [], 'cloud behind an intervening wall remains hidden');
+  const fireWall = {...wallZone,name:'Wall of Fire',rule:{shape:'wall'},blocksVision:true};
+  fogView.sight = new Set(['3:1','4:1']);
+  assert.deepEqual(visibleZoneCells(fireWall, fogView), ['3:2'],
+    'the near edge of the fire animates, but physical walls still conceal it');
   assert.match(zoneLoopVisual({name:'Spiritual Weapon',actor:'weapon'}).url,/spiritualweapon/i);
   console.log(persistent.length + ' persistent built-ins have looping overlays, with partial fog clipping and a visible cloud edge.');
 }

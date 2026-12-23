@@ -7,6 +7,7 @@
 import { computeStatePatch, STATE_PATCH_PROTOCOL, STATE_PATCH_VERSION, supportsStatePatch } from "./state-patch.mjs";
 
 import {sameTacticalScope, tacticalBytes, tacticalPayload, tacticalScope} from './tactical-relay.mjs';
+import { DELVE_DISCONNECT_MS } from "../dist/hub-expeditions.mjs";
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const chatHistory = 200;
@@ -585,6 +586,7 @@ export class RoomSync {
       id,
       username,
       online: now - last_seen < playerOnlineMs,
+      delveOnline: now - last_seen < DELVE_DISCONNECT_MS,
       ...(photo ? { photo } : {}),
     }));
   }

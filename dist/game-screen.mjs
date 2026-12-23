@@ -6,7 +6,7 @@ import {canFly} from "./elevation.mjs";
 import {escape} from "./format.mjs";
 import {icon} from "./icons.mjs";
 import {mapControls, mapHint, mapViewport} from "./map-camera.mjs";
-import {actorPartyId, ensureParties, partyLabel} from "./parties.mjs";
+import {actorPartyId, ensureParties, isPlayerCharacter, partyLabel} from "./parties.mjs";
 import {hideDistanceLeft} from './stealth-engine.mjs';
 import {TURN_ACTION_MS,TURN_START_MS} from './turn-clock.mjs';
 
@@ -179,7 +179,8 @@ export function renderLootNotice(roll,busy=false) {
   }
   return `<div class="game-loot-roll" role="status">
     <p><strong>${escape(roll.name)}</strong>
-      <small>${roll.mine ? "You want this" : "From " + escape(roll.source)} · wanted by ${escape(roll.claimants)}</small></p>
+      <small>${roll.mine ? "You’re in the roll" : "From " + escape(roll.source)} · ${escape(roll.claimants)}</small></p>
+    ${roll.canPass ? `<button type="button" class="game-button" data-play="loot-pass" data-id="${escape(roll.id)}"${busy ? " disabled" : ""}>Pass</button>` : ""}
     ${roll.canJoin ? `<button type="button" class="game-button" data-play="loot-join" data-id="${escape(roll.id)}"${busy ? " disabled" : ""}>${icon("check",16)}<span>Me too</span></button>` : ""}
     <i class="game-loot-timer" aria-hidden="true" style="animation-duration:${roll.total}ms;animation-delay:-${roll.total - roll.left}ms"></i>
   </div>`;
@@ -191,8 +192,9 @@ export function gameScreen({
   destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
   defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, delveCall=null, delveExit=null, monsterSprites=null, dungeonView=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
-  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null,
+  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null, canPause=false,
 }) {
+  const paused = Boolean(battle.pausedAt);
   const active = battle.round > 0;
   const storyActions = tavernConversation ? [] : hubActions;
   const turn = currentActor(battle);
@@ -211,7 +213,7 @@ export function gameScreen({
   const endingSelectedTurn = Boolean(selectedActor && endingTurn === selectedActor.id);
   const movingEarly = active && selected && !selectedCanTakeTurn && !reacting && !yourTurn && selectedPhase !== "acting";
   const enemyTurn = active && selected?.side === "hostile";
-  const phaseLabel = !active ? "Exploring"
+  const phaseLabel = paused ? "Paused" : !active ? "Exploring"
     : yourTurn ? `Your turn · Round ${battle.round}`
     : (battle.combatKind === "pvp" ? "PvP · Round " : "Combat · Round ") + battle.round;
   const turnLabel = reacting ? `Acting · ${actingActor?.name ?? "Reaction"}`
@@ -230,7 +232,7 @@ export function gameScreen({
   const toolsVisible = showTools && toolsOpen;
   const selectedOwner = selected && controllers ? controllers[selected.id] : undefined;
   const selectedMine = Boolean(selected && controller && selectedOwner === controller);
-  const selectedClaimable = Boolean(shared && selected && !selected.dead && controllers && !selected.kennelAlly && !selected.summonOwnTurn && !isSpectralSummon(selected) && (!selectedOwner || selectedMine));
+  const selectedClaimable = Boolean(shared && isPlayerCharacter(selected) && !selected.dead && controllers && !selected.summonOwnTurn && !isSpectralSummon(selected) && (!selectedOwner || selectedMine));
   const menuActions = [
     button(shared ? "Session" : "Multiplayer","users","game-table",`aria-pressed="${tableOpen}"${shared ?
       ` data-online="${online}" aria-label="Session" aria-description="${online} ${online === 1 ? "player" : "players"} online"` : ""}`),
@@ -238,6 +240,7 @@ export function gameScreen({
     button("Rest","heart","game-rest",`aria-expanded="${restOpen}"`),
     button("Story","book","game-story",`aria-pressed="${storyOpen}"`),
     delveExit ? button(delveExit.label,"home","delve-exit",busy ? "disabled" : "") : "",
+    delveExit?.deeper ? button("Go deeper","move","delve-deeper",busy ? "disabled" : "") : "",
     eventLogPlacement === "chat" ? "" : button("Activity log","book","game-log",`aria-pressed="${logOpen}"`),
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
     dungeonView === null ? "" : button(dungeonView ? "Switch to 2D" : "Switch to 2.5D","map","dungeon-view"),
@@ -246,7 +249,7 @@ export function gameScreen({
     shared ? button(turnAlerts ? "Turn alerts on" : "Turn alerts off","flag","turn-alerts",`aria-pressed="${turnAlerts}" title="Get a silent notification when it is your turn and this tab is in the background"`) : "",
   ].filter(Boolean).join("");
   const chatLabel = eventLogPlacement === "chat" ? "Chat & log" : "Chat";
-  return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen && (!compact || eventLogMode === "expanded") ? " game-social-open" : ""}" aria-label="Wayfarer game">
+  return `<section class="game-screen ${active ? "game-combat" : ""}${defeated ? " game-defeated-active" : ""}${compact ? " game-compact" : ""}${actionsSheetOpen ? " game-actions-open" : ""}${aiming ? " game-aiming" : ""}${chatOpen || logOpen && (!compact || eventLogMode === "expanded") ? " game-social-open" : ""}${paused ? " game-paused" : ""}" aria-label="Wayfarer game">
     <header class="game-top">
       <div class="game-location">
         <a href="#play" class="game-button game-exit" aria-label="${shared ? "Rooms" : "Setup"}">${icon("home",16)}<span>${shared ? "Rooms" : "Setup"}</span></a>
@@ -255,7 +258,8 @@ export function gameScreen({
       </div>
       <div class="game-top-right">
         ${shared ? `<span class="game-save-status" role="status">${escape(saveStatus || 'Saved')}</span>` : ''}
-        <span class="game-phase${yourTurn ? " is-your-turn" : ""}" aria-live="polite"><i></i>${escape(phaseLabel)}</span>
+        <span class="game-phase${yourTurn && !paused ? " is-your-turn" : ""}" aria-live="polite"><i></i>${escape(phaseLabel)}</span>
+        ${canPause ? `<button type="button" class="game-button game-pause-toggle" data-play="game-pause" aria-label="${paused ? "Resume game" : "Pause game"}" title="${paused ? "Resume game" : "Pause game"}"><span aria-hidden="true">${paused ? "▶" : "Ⅱ"}</span><span class="game-button-label">${paused ? "Resume" : "Pause"}</span></button>` : ""}
         ${shared ? `<div class="game-voice-slot"></div>` : ""}
         ${button(chatLabel,"chat","game-chat",`id="game-chat-toggle" aria-pressed="${chatOpen}" title="${escape(chatLabel)}"`)}
         <details class="game-top-menu">
@@ -330,7 +334,11 @@ export function gameScreen({
         <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel action">${icon("close",15)}<span>Cancel</span></button>
       </div>
     </div>` : ""}
-    ${truce || lootRolls.length || darkness || stuck || fixture || delveCall || delveExit?.notice ? `<div class="game-notices">
+    ${truce || lootRolls.length || darkness || stuck || fixture || delveCall || delveExit?.notice || delveExit?.deeper?.called ? `<div class="game-notices">
+    ${delveExit?.deeper?.called ? `<div class="game-delve-call" role="region" aria-label="Delve floor vote">
+      <p role="status"><strong>Go deeper?</strong>${delveExit.deeper.waiting ? `<small>Waiting for ${escape(delveExit.deeper.waiting)}.</small>` : ""}</p>
+      ${!delveExit.deeper.voted || !delveExit.deeper.waiting ? button("Agree to go deeper","move","delve-deeper",busy ? "disabled" : "") : ""}
+    </div>` : ""}
     ${delveExit?.notice ? `<div class="game-delve-call" role="region" aria-label="Delve return">
       <p role="status"><strong>${escape(delveExit.notice)}</strong>${delveExit.waiting ? `<small>Waiting for ${escape(delveExit.waiting)}.</small>` : ""}</p>
       <div class="game-delve-call-actions">
@@ -376,7 +384,7 @@ export function gameScreen({
       : truce.withdraw ? `<button type="button" class="game-button" data-play="truce-decline"${busy ? " disabled" : ""}>${icon("close",16)}<span>Withdraw</span></button>` : ""}
     </div>` : ""}
     </div>` : ""}
-    <footer class="game-hud" aria-busy="${busy}">
+    <footer class="game-hud" aria-busy="${busy}"${paused ? " inert" : ""}>
       <div class="game-hud-top">
         <div class="game-active">
           <span class="game-label${yourTurn || selectedPhase === "ready" ? " is-your-turn" : ""}${selectedPhase === "acting" ? " is-acting" : ""}${selectedPhase === "done" ? " is-done" : ""}" data-turn-phase="${selectedPhase || (active ? "idle" : "explore")}">${escape(turnLabel)}</span>
@@ -664,6 +672,11 @@ export function patchGameScreen(element, source) {
     const nextVoiceSlot = nextRight.querySelector(".game-voice-slot");
     const liveChat = liveRight.querySelector("#game-chat-toggle");
     const nextChat = nextRight.querySelector("#game-chat-toggle");
+    const livePause = liveRight.querySelector(".game-pause-toggle");
+    const nextPause = nextRight.querySelector(".game-pause-toggle");
+    if (nextPause && livePause && livePause.outerHTML !== nextPause.outerHTML) livePause.replaceWith(nextPause);
+    else if (nextPause && !livePause) liveRight.querySelector(".game-phase")?.after(nextPause);
+    else if (!nextPause) livePause?.remove();
     if (nextVoiceSlot && !voiceSlot) liveChat.before(nextVoiceSlot);
     else if (!nextVoiceSlot) voiceSlot?.remove();
     if (liveChat.outerHTML !== nextChat.outerHTML) liveChat.replaceWith(nextChat);

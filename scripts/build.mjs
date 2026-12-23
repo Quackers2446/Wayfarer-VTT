@@ -135,7 +135,7 @@ const bundledWorker = sessionCode
   .replace(/import \{[^\n]*\} from '\.\.\/dist\/parties\.mjs';/,partiesCode.replace(/export /g,''))
   .replace("import {copperBalance} from '../dist/coin-purse.mjs';",coinPurseCode.replace(/export /g,''))
   .replace("import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';",spellMaterialsCode.replace(/export /g,''))
-  .replace("import {DRIFTWOOD,delveRoster,hubExpeditionKey,hubExpeditionsForParty,sameDelveRoster,WELL_FARE} from '../dist/hub-expeditions.mjs';",
+  .replace(/import \{[^\n]*\} from '\.\.\/dist\/hub-expeditions\.mjs';/,
     hubExpeditionsCode.replace("import {actorPartyId,isPlayerCharacter} from './parties.mjs';","").replace(/export /g,''))
   .replace("import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';",accountsCode
     .replace("import {validRuleSet} from './spell-rule-schema.mjs';",'')

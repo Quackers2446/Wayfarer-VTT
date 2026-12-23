@@ -7,6 +7,7 @@ import {cellCenter} from './map-grid.mjs';
 import {mapLineClear} from './map-walls.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {darkvisionRange} from './equipment.mjs';
+import {creatureSenses,senseReaches} from './creature-senses.mjs';
 import {carriedLights} from './weapon-effects.mjs';
 import {changeStamp} from './change-stamp.mjs';
 import {sceneFixtures} from './adventure-library/wdmm/level-1-lights.mjs';
@@ -192,6 +193,7 @@ export function sceneLightReader(battle,map) {
 export function perceivedLight(battle,map,viewer,target,read) {
   if (sceneLighting(battle,map).mode!=='authored') return 'bright';
   const level=(read ?? sceneLightReader(battle,map))(target),distance=distanceFt(viewer,target);
+  if(senseReaches(viewer,target,'blindsight') || senseReaches(viewer,target,'truesight')) return 'bright';
   const magicalSight=distance<=120&&(viewer.astralVisage||hasFeature(viewer,"Devil's Sight"));
   if(level==='magicalDark')return magicalSight?'bright':'dark';
   if(magicalSight&&level==='dark')return 'bright';
@@ -206,11 +208,7 @@ export function sightPerceptionPenalty(battle,map,viewer,target) {
   return perceivedLight(battle,map,viewer,target)==='dim' ? 5 : 0;
 }
 
-export function darkvisionFromSenses(senses) {
-  const lines=Array.isArray(senses) ? senses : [senses ?? ''];
-  const range=lines.map(line=>Number(/\bdarkvision\b[^\d]*(\d+)\s*(?:ft\.?|feet)/i.exec(String(line))?.[1]) || 0);
-  return Math.max(0,...range);
-}
+export const darkvisionFromSenses = senses => creatureSenses(senses).darkvision ?? 0;
 
 export function lightOverlaps(battle,map,anchor,radius,cells){
   if(!anchor||!Number.isInteger(anchor.x)||!Number.isInteger(anchor.y))return false;

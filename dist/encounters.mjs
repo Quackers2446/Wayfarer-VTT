@@ -4,7 +4,7 @@ import {driftwoodMap} from "./driftwood-tavern.mjs";
 import {delveMap} from "./delve.mjs";
 import {cleanPixelPalette} from "./character-sprites.mjs";
 import {cleanPixelArt} from "./pixel-art-schema.mjs";
-import {darkvisionFromSenses} from './adventure-lighting.mjs';
+import {creatureSenses} from './creature-senses.mjs';
 import {applyThundersmith} from "./thundersmith-rules.mjs";
 import {applyHestiasFury} from './hestias-fury.mjs';
 import {frostCharges} from './staff-of-frost.mjs';
@@ -520,8 +520,6 @@ export function repeatedAttacks(actions, attacks = []) {
   return routine.length > 1 ? routine : null;
 }
 
-const blindsightFromSenses = senses => Number(/\bblindsight\b[^\d]*(\d+)\s*(?:ft|feet)/i.exec([senses ?? ""].flat().join(", "))?.[1]) || 0;
-
 export async function creatureActor({name, source, nickname, hp, side, currentHp, disarmed, named,data:providedData}) {
   const data = providedData ?? await monsterRecord(name, source);
   if (!data || !data.hp?.average || !data.ac?.[0]) throw new Error("A full stat block is unavailable for " + name + " (" + source + ").");
@@ -554,8 +552,8 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     side:side ?? (named && data.isNpc ? "neutral" : "hostile"),
     cr:data.cr,rewardXp:Math.floor(xpForCR(data.cr)*(data.restXpMultiplier??1)),loot:disarmed ? [] : (data.attachedItems ?? []).filter(item=>typeof item==='string').map(itemFromReference),lootInitialized:true,rewardsPrepared:true,
     statName:data.name, source:data.source, tokenArt,creatureSize:data.size?.[0],
-    darkvision:darkvisionFromSenses(data.senses),
-    ...(blindsightFromSenses(data.senses) ? {blindsight:blindsightFromSenses(data.senses)} : {}),passivePerception:Number.isFinite(data.passive) ? data.passive : undefined,
+    ...creatureSenses(data.senses),passivePerception:Number.isFinite(data.passive) ? data.passive : undefined,
+    ...(data.trait?.some(trait=>trait.name==='Incorporeal Movement') ? {incorporeal:true} : {}),
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
     ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),
     ...(Number.isFinite(flySpeed) && flySpeed > 0 ? {flySpeed} : {}),

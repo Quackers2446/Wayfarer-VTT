@@ -9,7 +9,7 @@ import {commitRoomState,roomBattle} from "../dist/room-state.mjs";
 import {partyActor} from "../dist/encounters.mjs";
 import {abilityFields,abilityReason,readAbilityOptions} from "../dist/class-abilities.mjs";
 import {classActions,classSkillCheck,migrateDruidResources,restParty,spendHitDie,rollClassSkillCheck,syncClassResources,useClassAction} from "../dist/class-actions.mjs";
-import {addCondition,advanceTime,applyDamage,armorClass,attackMode,castSpell,deathSave,checkCast,condition,endTurn,jumpReachFt,makeActor,moveToken,newBattle,rollStrike,savingThrow,sneakAttackStatus,startInitiative} from "../dist/combat.mjs";
+import {addCondition,advanceTime,applyDamage,attacksLeft,armorClass,attackMode,castSpell,deathSave,checkCast,condition,endTurn,jumpReachFt,makeActor,moveToken,newBattle,rollStrike,savingThrow,sneakAttackStatus,startInitiative} from "../dist/combat.mjs";
 import {runEnemyTurns} from "../dist/enemy-turn.mjs";
 import {prerequisiteProblems} from "../dist/class-choice-rules.mjs";
 import {weaponManeuvers} from "../dist/class-core.mjs";
@@ -772,6 +772,20 @@ for (const [face,expected] of [[.05,24],[.8,12],[.999,0]]) {
   assert.throws(()=>rollStrike(battle,moon,enemy,bite,{map},()=>.5),/Next Multiattack strike: Claws/);
   rollStrike(battle,moon,other,claws,{map},()=>.5);
   assert.ok(other.hp<other.maxHp && enemy.hp<enemy.maxHp);
+  assert.throws(()=>rollStrike(battle,moon,enemy,bite,{map},()=>.5),/used its attacks/);
+}
+
+{
+  // Without pressing Multiattack, a beast form still swings once per attack in its stat block, in any order.
+  const moon=hero("Druid",8,{sheetEdits:{subclasses:{"druid|phb":"circle of the moon|phb"}}});
+  const enemy=foe({x:4,y:2});
+  const map={key:"moon",cols:12,rows:12,cells:[]};
+  const battle=fight(moon,enemy);
+  useClassAction(battle,moon,"wild-shape",{map,form:"mm|cave bear"});
+  const bite=moon.attacks.find(weapon=>weapon.name==="Bite"),claws=moon.attacks.find(weapon=>weapon.name==="Claws");
+  rollStrike(battle,moon,enemy,claws,{map},()=>.5);
+  assert.equal(attacksLeft(battle,moon),1,"the second strike of the Attack action remains");
+  rollStrike(battle,moon,enemy,bite,{map},()=>.5);
   assert.throws(()=>rollStrike(battle,moon,enemy,bite,{map},()=>.5),/used its attacks/);
 }
 

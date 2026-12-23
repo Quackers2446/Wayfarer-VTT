@@ -2,12 +2,13 @@
 import {readFile, writeFile} from "node:fs/promises";
 import {creatureActor} from "../dist/encounters.mjs";
 import {challengeRating} from "../dist/class-core.mjs";
+import {senseKeys} from "../dist/creature-senses.mjs";
 
 const source = process.argv[2] ?? new URL("../../5etools-v2.41.2/data/bestiary/bestiary-mm.json",import.meta.url);
 const {monster} = JSON.parse(await readFile(source,"utf8"));
 const elements = new Set(["Air Elemental","Earth Elemental","Fire Elemental","Water Elemental"]);
 const fields = ["statName","source","tokenArt","creatureType","creatureSize","speed","swimSpeed","flySpeed",
-  "strength","dex","ability","saves","resist","immune","vulnerable","conditionImmune","packTactics","ac","maxHp","attacks"];
+  "strength","dex","ability","saves","resist","immune","vulnerable","conditionImmune","packTactics","ac","maxHp","attacks",...senseKeys];
 function multiattack(data,attacks) {
   const text = data.action?.find(action => action.name === "Multiattack")?.entries?.[0];
   if (typeof text !== "string") return;
@@ -30,8 +31,6 @@ for (const data of monster) {
   if (!data.hp?.average || !data.ac?.[0]) continue;
   const actor = await creatureActor({name:data.name,source:data.source,data});
   const stats = Object.fromEntries(fields.filter((key) => actor[key] !== undefined).map((key) => [key,actor[key]]));
-  const darkvision = data.senses?.find((sense) => sense.startsWith("darkvision"))?.match(/\d+/)?.[0];
-  if (darkvision) stats.darkvision = Number(darkvision);
   stats.skillBonuses = Object.fromEntries(Object.entries(data.skill ?? {}).map(([key,value]) => [key,Number(value)]).filter(([,value]) => Number.isFinite(value)));
   for (const action of data.action ?? []) {
     const description = action.entries?.[0];

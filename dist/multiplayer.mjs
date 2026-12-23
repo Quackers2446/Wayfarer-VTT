@@ -129,6 +129,10 @@ export const deleteRoom=(id,revision)=>request(`${api}/${id}`,{method:'DELETE',h
 
 export const readSession = (id, after) => request(`${api}/${id}${after == null ? "" : "?after=" + after}`);
 
+export const pauseSession = (id,controller,paused) => request(`${api}/${id}/pause`,{
+  method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({controller,paused}),
+});
+
 /** Host only: {target} removes a player's current seat, {actorId} takes one character out of its party. */
 export const kickFromRoom = (id,controller,who) => request(`${api}/${id}/kick`,{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({controller,...who}),

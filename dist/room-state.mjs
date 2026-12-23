@@ -9,7 +9,7 @@ import {alignUndermountainGrid,isDungeonOpening,validUndermountainAlignment} fro
 
 // One canonical battle/character ledger belongs to a room. Scenes contain only
 // physical map data; they never contain another battle, party, XP or inventory.
-export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion'];
+export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion','delveFixtures','broken','lit','kicked'];
 const clone=value=>structuredClone(value);
 function setActorFloor(actor,sceneKey) {
  if(actor.sceneKey!==sceneKey && actor.conditions?.some(effect=>effect.name==='Hidden' && Number.isFinite(effect.stealth))) {
@@ -290,7 +290,18 @@ export function travelActorFloor(state,actor,nextMap,landing=null){
 }
 
 export function travelRoom(state,nextMap){
- return relocateParty(state,nextMap,{allowModuleChange:false});
+ const previous=state.currentMap;
+ const next=relocateParty(state,nextMap,{allowModuleChange:false});
+ if(previous?.module==='Delve'&&nextMap.module==='Delve'&&previous.key!==nextMap.key){
+  delete next.world.maps[previous.key];
+  next.battle.actors=next.battle.actors.filter(actor=>actor.sceneKey!==previous.key);
+  for(const actor of next.battle.actors){
+   delete actor.altitudeFt;
+   delete actor.absoluteAltitudeFt;
+   delete actor.onDeck;
+  }
+ }
+ return next;
 }
 /** Cross-module travel for authored hub ↔ expedition transitions. Preserves the party ledger. */
 export function travelExpedition(state,nextMap){

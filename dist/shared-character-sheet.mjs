@@ -8,7 +8,9 @@ const identityFields=["name","species","characterClass","background","alignment"
 const pick=(source,fields)=>Object.fromEntries(fields.filter(key=>source?.[key]!=null).map(key=>[key,source[key]]));
 
 export function roomSheetEconomy(actor) {
-  return pick(actor,["items","currency","xp"]);
+  const economy=pick(actor,["items","currency","xp"]);
+  if(economy.items)economy.items=economy.items.filter(item=>!item.delveLoot);
+  return economy;
 }
 
 /** Reconstruct the editable record from the room's authored sheet and live backpack. */
@@ -18,7 +20,7 @@ export function roomCharacterRecord(actor,sheet) {
     name:actor.name, hp:actor.hp, maxHp:actor.maxHp, ac:actor.equipmentBaseAC ?? actor.ac, speed:String(actor.speed),
     abilities:[], skills:[], attacks:actor.attacks ?? [], spells:actor.spells ?? [], spellSlots:actor.slots ?? {},
     ...pick(sheet,[...roomBuildFields,...identityFields]),...sheet?.build,
-    items:actor.items ?? sheet?.items ?? [],loadout:actor.loadout,xp:actor.xp ?? sheet?.xp,
+    items:roomSheetEconomy(actor).items ?? sheet?.items ?? [],loadout:actor.loadout,xp:actor.xp ?? sheet?.xp,
     pixelSprite:actor.pixelSprite,pixelPalette:actor.pixelPalette,pixelArt:actor.pixelArt,
   });
 }

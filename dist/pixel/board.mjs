@@ -50,8 +50,8 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(fit){fit.title='Zoom out around this area';fit.setAttribute('aria-label',fit.title);}
     }
     if(saved?.iso){view.zoom=saved.zoom;view.target.set(...saved.target);view.azimuth=view.goal=saved.azimuth;}
-    else if(floor.authored){
-      view.zoom=1.35;view.azimuth=view.goal=Math.PI/4;
+    else {
+      if(floor.authored){view.zoom=1.35;view.azimuth=view.goal=Math.PI/4;}
       if(saved?.center)centerOn(saved.center);
     }
     const panel=extras.panel(frame);

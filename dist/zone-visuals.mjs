@@ -103,12 +103,13 @@ export function visibleZoneCells(zone, view, at = zoneAnchor(zone, view)) {
   const anchor = {...at,x:Math.round(at.x),y:Math.round(at.y)};
   const cells = zone.actor ? actorCells(anchor).map(cellKey) : zone.cells?.length ? zone.cells :
     (zone.end ? lineSquares(anchor,zone.end) : [anchor]).map(cellKey);
-  const obscures = zone.shelter || !zone.actor && zoneBlocksVision(zone) && !isCenterlineVisionZone(zone);
+  const fireWall = zoneSpellKey(zone) === 'wall of fire';
+  const obscures = zone.shelter || !zone.actor && zoneBlocksVision(zone) && (fireWall || !isCenterlineVisionZone(zone));
   return cells.filter(key=>{
     if (sight.has(key)) return true;
     if (!obscures || !view.map || !view.battle) return false;
     const [x,y] = key.split(':').map(Number);
-    // Dense clouds hide their own cells from sight. Show the near edge, where it borders sight with a clear path.
+    // Show the near edge of a cloud or fire wall even when it obscures its own cells.
     return mapFloor(view.map,x,y,view.battle) && adjacent.some(([dx,dy])=>{
       const from = {x:x+dx,y:y+dy};
       return sight.has(cellKey(from)) && lineClear(view.battle,from,{x,y},view.map,{vision:true,ignoreShelter:Boolean(zone.shelter)});
@@ -203,6 +204,7 @@ export function createZoneVisuals(getView) {
     if (!entry.mask || entry.mask.hidden) return;
     entry.mask.hidden = true;
     entry.video.pause();
+    entry.playAttempted = false;
   }
 
   function placeEntry(entry, view, layout) {
@@ -264,6 +266,11 @@ export function createZoneVisuals(getView) {
       }
       if (zone.preview) entry.video.classList.add('wall-aim-preview');
       if (/fog cloud|cloudkill|stinking cloud|sleet storm/.test(zoneSpellKey(zone))) entry.video.dataset.obscuring='true';
+      if (entry.fireWall) {
+        entry.embers = document.createElement('div');
+        entry.embers.className = line ? 'wall-fire-embers' : 'wall-fire-embers wall-fire-embers-ring';
+        entry.mask.append(entry.embers);
+      }
       entry.mask.append(entry.video);
     }
     if (entry.maskLayout!==layout) {
@@ -272,13 +279,21 @@ export function createZoneVisuals(getView) {
       entry.mask.style.transform=floating ? '' : layout.transform ?? '';
       entry.maskLayout=layout;
     }
-    Object.assign(entry.video.style,{width:width+'px',height:height+'px',left:x+'px',top:y+'px',
-      transform:`translate(-50%,-50%) rotate(${angle}rad)`});
+    const geometry={width:width+'px',height:height+'px',left:x+'px',top:y+'px',
+      transform:`translate(-50%,-50%) rotate(${angle}rad)`};
+    Object.assign(entry.video.style,geometry);
+    if (entry.embers) Object.assign(entry.embers.style,geometry);
     const transferred=entry.mask.parentElement!==layer;
     if (transferred) layer.append(entry.mask);
     if (transferred || entry.mask.hidden) {
       entry.mask.hidden=false;
+    }
+    if (!motionPreference.matches && (transferred || entry.video.paused && !entry.playAttempted)) {
+      entry.playAttempted = true;
       entry.video.play().catch(()=>{});
+    } else if (motionPreference.matches && !entry.video.paused) {
+      entry.video.pause();
+      entry.playAttempted = false;
     }
   }
 
@@ -286,11 +301,6 @@ export function createZoneVisuals(getView) {
   function place() {
     const view = getView();
     if (!active.size && !aimEntry || !view?.layer?.isConnected || !view.grid || !view.map) return;
-    if (motionPreference.matches) {
-      for(const entry of active.values()) hideEntry(entry);
-      if(aimEntry) hideEntry(aimEntry);
-      return;
-    }
     const projection=view.grid.boardProjection?.(view.map);
     // A tilted board that can say where its floor is gets the clips; any other custom board hides them.
     if(view.grid.boardProjection && !projection?.floor) {
@@ -314,8 +324,14 @@ export function createZoneVisuals(getView) {
     if (!layout || layout.left!==left || layout.top!==top || layout.scaleX!==scaleX || layout.scaleY!==scaleY ||
       layout.transform!==transform || layout.viewport.width!==viewport.width || layout.viewport.height!==viewport.height)
       layout={left,top,scaleX,scaleY,transform,projection,viewport};
-    for (const entry of active.values()) placeEntry(entry, view, layout);
-    if (aimEntry) placeEntry(aimEntry, view, layout);
+    for (const entry of active.values()) {
+      if (motionPreference.matches && !entry.fireWall) hideEntry(entry);
+      else placeEntry(entry, view, layout);
+    }
+    if (aimEntry) {
+      if (motionPreference.matches) hideEntry(aimEntry);
+      else placeEntry(aimEntry, view, layout);
+    }
   }
 
   function sync(battle) {
@@ -342,7 +358,7 @@ export function createZoneVisuals(getView) {
       let entry = active.get(zone.id);
       if (!entry || entry.visual.url !== visual.url) {
         disposeEntry(entry);
-        entry = {zone, visual};
+        entry = {zone, visual, fireWall:zoneSpellKey(zone) === 'wall of fire'};
         active.set(zone.id, entry);
       } else {
         if(entry.zone!==zone) entry.diameter=null;

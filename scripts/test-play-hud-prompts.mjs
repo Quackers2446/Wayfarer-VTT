@@ -15,6 +15,11 @@ const base = {
   tableContent: '', shared: false, visibleInitiative: null,
 };
 
+assert.match(gameScreen({...base,shared:true}), /game-claim-cta/, 'players can still claim a party character');
+const hostile = battle.actors.find(actor => actor.side === 'hostile');
+assert.doesNotMatch(gameScreen({...base,shared:true,selected:hostile}), /game-claim-cta/,
+  'hostiles selected during a reaction never get a character claim control');
+
 const rescue = gameScreen({
   ...base, rescueAvailable: true, hubActions: [], actionPanelOpen: true,
   hubActionsOpen: true, nearbyActions: 1,

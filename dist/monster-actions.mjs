@@ -7,6 +7,7 @@ import {
 import {customSpellCells} from './custom-spells.mjs';
 import {actorCells} from './actor-space.mjs';
 import {recordAction, withActionEvent} from './action-events.mjs';
+import {coverBonus,createCoverReader} from './combat-cover.mjs';
 
 const foesOf = (battle, map, actor) => battle.actors.filter(entry => entry.side !== actor.side && entry.side !== 'neutral' &&
   actorIsUp(entry) && occupies(entry) && !entry.untargetable && !entry.escaped && noticed(battle,map,actor,entry));
@@ -118,11 +119,13 @@ function blast(battle, actor, action, map, random) {
     centre = within.map(foe => ({foe, near: within.filter(other => distanceFt(foe, other) <= action.radius).length}))
       .sort((a, b) => b.near - a.near)[0].foe;
   }
-  const caught = foes.filter(foe => distanceFt(centre, foe) <= action.radius);
+  const caught = foes.filter(foe => distanceFt(centre, foe) <= action.radius && lineClear(battle,centre,foe,map));
   if (!caught.length) return 0;
   const rolled = action.damage ? rollDice(action.damage, {random, label: action.name ?? actor.name}) : null;
+  const reader=map && action.save==='dex' ? createCoverReader(battle,map) : null;
   for (const target of caught) {
-    const save = savingThrow(target, action.save, {battle, dc: action.dc, map, random, damaging: Boolean(rolled), frighten: action.condition === 'Frightened'});
+    const extra=reader ? coverBonus(battle,map,centre,target,undefined,{reader}) : 0;
+    const save = savingThrow(target, action.save, {battle, dc: action.dc, map, random, extra, damaging: Boolean(rolled), frighten: action.condition === 'Frightened'});
     log(battle, target.name + ' ' + action.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + action.dc + (save.saved ? ', succeeds.' : ', fails.'));
     if (rolled) {
       const {scale} = saveDamageOutcome(target, action.save, save, action.half);
@@ -195,7 +198,8 @@ function rollLegendaryCantrip(battle, actor, map, random) {
     const dice = (actor.level >= 17 ? 4 : actor.level >= 11 ? 3 : actor.level >= 5 ? 2 : 1);
     const formula = part.scaleWithCaster ? String(part.formula).replace(/^\d*d/i, dice + 'd') : part.formula;
     if (block.save) {
-      const save = savingThrow(target, block.save, {battle, dc: actor.spellDC, map, random, damaging: true});
+      const extra=block.save==='dex' && !rule.ignoresCover ? coverBonus(battle,map,actor,target) : 0;
+      const save = savingThrow(target, block.save, {battle, dc: actor.spellDC, map, random, extra, damaging: true});
       if (!save.saved) {
         const roll = rollDice(formula, {random, label: rule.name});
         recordDamage(battle, target, roll.total, part.type, roll.breakdown, false, random, actor, {magical: true, spell: true, map});

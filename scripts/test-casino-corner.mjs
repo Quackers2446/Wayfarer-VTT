@@ -9,6 +9,7 @@ import {tavernConversation,tavernWallet} from '../dist/tavern-life.mjs';
 import {cardBackCell,cardCell,cardName,cardStyle,CARD_HEIGHT,CARD_WIDTH} from '../dist/card-faces.mjs';
 import {runTavernGame,stakeLabel,TAVERN_STAKES} from '../dist/tavern-games.mjs';
 import {tavernGamesPanel} from '../dist/tavern-games-view.mjs';
+import {applyRecordEconomy,mergeEconomy,recordEconomy,stageRoomEconomy,syncActorEconomy} from '../dist/character-sync.mjs';
 
 // The deck: 52 faces on a 15 x 6 sheet of 56 x 80 cards, plus its backs.
 {
@@ -106,6 +107,33 @@ import {tavernGamesPanel} from '../dist/tavern-games-view.mjs';
   assert.match(html,/data-id="10"[^>]*>/);
   assert.match(html,/data-id="50"[^>]*disabled/,'a chip the purse cannot cover is greyed out');
   assert.doesNotMatch(html,/data-id="5" aria-pressed="false" aria-label="5 sp" disabled/);
+}
+// A wager already recorded on the sheet must be charged only once when the room settles.
+{
+  const balance={gp:2,sp:7,cp:2};
+  const record={currency:balance,items:[]};
+  const battle=newBattle();
+  const hero=makeActor({id:'p',name:'Aria',side:'party',currency:{...balance}});
+  hero.economyBase=recordEconomy({currency:{...balance,gp:12}});
+  battle.actors.push(hero);
+  battle.story={tavernGames:{p:{blackjack:{id:'hand',stake:1000,totalStake:1000,active:0,
+    dealer:['K♠','6♦'],hands:[{cards:['9♣','8♥'],stake:1000}]}}}};
+  const finish=stageRoomEconomy(hero,record);
+  const result=runTavernGame(battle,hero,'stand',{},length=>length-1);
+  assert.equal(result.payout,2000);
+  const {before,after}=finish();
+  assert.equal(tavernWallet(record),272,'the sheet waits for the room commit');
+  assert.equal(tavernWallet(hero),2272);
+  assert.equal(tavernWallet(hero.economyBase),272);
+  const interruptedRecord=structuredClone(record);
+  syncActorEconomy(structuredClone(hero),interruptedRecord);
+  assert.equal(tavernWallet(interruptedRecord),2272,'reconnecting before the sheet saves recovers the payout');
+  applyRecordEconomy(record,mergeEconomy(before,after,recordEconomy(record)));
+  assert.equal(tavernWallet(record),2272);
+  assert.equal(syncActorEconomy(structuredClone(hero),record).recordChanged,false,'reopening the room keeps the payout');
+  const html=tavernGamesPanel({tab:'blackjack',stake:100,bet:'red',state:{blackjack:result},elapsed:null,pending:false,
+    balance:tavernWallet(hero),animations:null},false);
+  assert.match(html,/Wager 10 gp · Payout 20 gp · Net \+10 gp/);
 }
 // The dealer stands behind his table, two squares left of where he began.
 {

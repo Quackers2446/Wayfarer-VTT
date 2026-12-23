@@ -21,7 +21,7 @@ import {getHomebrew,listHomebrew} from './homebrew-store.mjs?v=species-library';
 import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs?v=species-library';
 import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
-import {applyRecordEconomy,economyOf,recordEconomy,syncActorEconomy} from "./character-sync.mjs";
+import {applyRecordEconomy,economyDiffers,economyOf,mergeEconomy,recordEconomy,syncActorEconomy} from "./character-sync.mjs";
 import {applyAuthoredRoomFields,inventoryEditKey,roomCharacterRecord} from "./shared-character-sheet.mjs";
 import {COIN_UNITS, itemKey} from "./item-exchange.mjs";
 import {addGold} from "./coin-purse.mjs";
@@ -884,10 +884,10 @@ function gameSheetCharacter(actor) {
     roomRecord,
     inventoryStamp:JSON.stringify(actor.items),
     attacks:actor.attacks,resources:actor.resources,classRules:actor.classRules,
-    xp:actor.xp ?? imported?.xp,currency:actor.currency ?? imported?.currency,
+    xp:actor.xp ?? imported?.xp,currency:actor.currency ?? imported?.currency,delvePurse:actor.delvePurse,
     campRecovery:actor.campRecovery,loadout:actor.loadout,wildShape:actor.wildShape,handLight:actor.handLight,
     equipmentRules:actor.equipmentRules ?? (localSheet && legacyEquipment(localSheet)),
-    items:(actor.items ?? imported?.items ?? []).map((item) => ({...item,quantity:potions.get(item.name) ?? item.quantity})),
+    items:(actor.items ?? imported?.items ?? []).map((item) => ({...item,quantity:item.quantity ?? potions.get(item.name)})),
   };
 }
 
@@ -1377,6 +1377,18 @@ document.addEventListener("wayfarer:character-economy", (event) => {
     touchCharacter(record);
     save();
   }
+});
+
+document.addEventListener("wayfarer:committed-character-economy", (event) => {
+  const {characterId,before,after} = event.detail;
+  const record = state.characters.find(({id}) => id === characterId);
+  if (!record) return;
+  const current = recordEconomy(record);
+  const merged = mergeEconomy(before,after,current);
+  if (!economyDiffers(merged,current)) return;
+  applyRecordEconomy(record,merged);
+  touchCharacter(record);
+  save();
 });
 
 async function updateActiveCharacter(targetElement,mutator,{syncInventory=false,vitals}={}) {

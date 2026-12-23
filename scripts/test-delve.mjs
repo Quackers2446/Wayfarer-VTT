@@ -4,8 +4,9 @@ import {readFile} from 'node:fs/promises';
 import {exploreToken,makeActor,newBattle,speedOf} from '../dist/combat.mjs';
 import {adventureFeatures} from '../dist/adventure-props.mjs';
 import {adventurePointCell} from '../dist/adventure-projection.mjs';
-import {DIFFICULTIES,cancelDelveCall,delveCall,delveCheck,delveDeparture,delveMap,delvePlan,delveState,delveWaiting,delveWon,isDelve,seedDelve,setDelveReady,setDelveStep} from '../dist/delve.mjs';
-import {delveReceipt,delveResult,finishDelve,saveDelveResult} from '../dist/delve-result.mjs';
+import {DIFFICULTIES,canDelveDeeper,cancelDelveCall,deeperDelveMap,delveCall,delveCheck,delveDeparture,delveMap,delvePlan,delveState,delveWaiting,delveWon,isDelve,seedDelve,setDelveReady,setDelveStep} from '../dist/delve.mjs';
+import {delveReceipt,delveResult,finishDelve,saveDelveResult,voteToDescend} from '../dist/delve-result.mjs';
+import {commitRoomState,compactRoomSnapshot,travelRoom} from '../dist/room-state.mjs';
 import {driftwoodMap,DELVE_BOARD,DRIFTWOOD_DOOR} from '../dist/driftwood-tavern.mjs';
 import {creatureActor,isBuiltinModule} from '../dist/encounters.mjs';
 import {expeditionStateForParties,hubActions,hubPrompts,isYpHub,PORTAL_DOOR,runHubAction,seedYpHubScene,tavernDoor,YP_FIRST,YP_SECOND,ypMapByKey} from '../dist/hub-quests.mjs';
@@ -215,7 +216,7 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   await seedDelve(map,battle,monsters);
   const [aria,,cyn,spare]=battle.actors;
   const far=map.pixel.rooms.at(-1);
-  Object.assign(aria,{x:far.x,y:far.z,hp:8,currency:{gp:5}});
+  Object.assign(aria,{x:far.x,y:far.z,hp:8,currency:{gp:5},delvePurse:{currency:{gp:5},xp:35}});
   Object.assign(battle,{round:2,order:[aria.id,cyn.id],movement:{actor:aria.id},classReaction:{actor:cyn.id}});
   const online=new Set(['ana','ben']);
   assert.throws(()=>runHubAction('delve-withdraw',battle,map,spare,{online}),/claimed/);
@@ -248,11 +249,12 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.equal(chest.lootCurrency.gp,gold);
   for (const foe of battle.actors.filter(actor=>actor.side==='hostile')) foe.hp=0;
   assert.throws(()=>takeLoot(battle,aria,chest,map),/Open the chest first/);
-  openChest(battle,aria,chest,map);
   const found=chest.items.map(item=>item.name);
   assert.ok(found.length,'the lord’s chest holds more than coins');
-  takeLoot(battle,aria,chest,map);
-  assert.ok(aria.currency.gp>0);
+  openChest(battle,aria,chest,map);
+  const foundCoins=aria.delvePurse.currency;
+  assert.ok(foundCoins.gp>0);
+  assert.equal(aria.currency?.gp??0,0);
   assert.ok(battle.lootRolls.length);
   assert.throws(()=>runHubAction('delve-return',battle,map,aria),/Finish the pending loot/);
   resolveLootRolls(battle,battle.lootRolls.map(roll=>roll.id),()=>.5);
@@ -261,18 +263,71 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.equal(runHubAction('delve-return',battle,map,cyn).travelExpedition.key,driftwoodMap.key);
   const result=delveResult(battle);
   assert.equal(result.status,'cleared');
-  assert.equal(result.members[0].copper,aria.currency.gp*100+(aria.currency.sp??0)*10+(aria.currency.cp??0));
+  assert.equal(result.members[0].copper,foundCoins.gp*100+(foundCoins.sp??0)*10+(foundCoins.cp??0));
   const hauled=result.members.flatMap(member=>(member.items??[]).map(([name])=>name));
   assert.ok(found.every(name=>hauled.includes(name)||hauled.includes('Unidentified magic item')),hauled.join(', '));
   assert.equal(finishDelve(battle,map,'withdrawn'),result);
   assert.throws(()=>takeLoot(battle,aria,chest,map),/delve has ended/);
-  assert.equal(saveDelveResult(hub,'party-1',plan.id,result),true);
-  assert.equal(saveDelveResult(hub,'party-1',plan.id,result),false);
+  const payout=battle.story.delveRun.payout;
+  assert.equal(saveDelveResult(hub,'party-1',plan.id,result,payout),true);
+  assert.equal(saveDelveResult(hub,'party-1',plan.id,result,payout),false);
+  assert.deepEqual(leader.currency,foundCoins);
+  assert.ok(hub.actors.filter(actor=>actor.side==='party').some(actor=>actor.items?.some(item=>!item.delveLoot)));
   assert.equal(delvePlan(hub,'party-1'),null);
   assert.match(delveReceipt(delveState(hub,'party-1').lastResult).rows[0].summary,/^\+/);
   setDelveReady(hub,leader,true);
   assert.notEqual(setDelveReady(hub,partner,true).id,plan.id);
   assert.equal(saveDelveResult(hub,'party-1',plan.id,result),false);
+}
+
+// Wiping costs the unbanked haul and keeps earned XP and the supplies the party brought.
+{
+  const hub=table(),[leader,,partner]=hub.actors;
+  setDelveReady(hub,leader,true);
+  const plan=setDelveReady(hub,partner,true);
+  const map=delveMap(delveDeparture(hub,leader,plan)),battle=structuredClone(hub);
+  await seedDelve(map,battle,monsters);
+  const [aria]=battle.actors;
+  Object.assign(aria,{hp:0,dead:true,delvePurse:{currency:{gp:12},xp:25},currency:{gp:4},
+    items:[{name:'Rope',quantity:1},{name:'Dagger',quantity:1,delveLoot:plan.id}]});
+  const result=finishDelve(battle,map,'defeated');
+  assert.equal(aria.hp,1);
+  assert.equal(aria.dead,false);
+  assert.deepEqual(aria.currency,{gp:4});
+  assert.deepEqual(aria.items.map(item=>item.name),['Rope']);
+  assert.equal(result.members[0].lostCopper,1200);
+  const payout=battle.story.delveRun.payout;
+  assert.equal(saveDelveResult(hub,'party-1',plan.id,result,payout),true);
+  assert.equal(saveDelveResult(hub,'party-1',plan.id,result,payout),false);
+  assert.equal(leader.xp,25);
+  assert.equal(leader.currency?.gp??0,0);
+}
+
+// Both living players agree and advance the same run without refreshing resources or keeping obsolete scenery.
+{
+  const plan={id:'44444444-test',seed:4,step:0},map=delveMap({plan,levels:[3]}),battle=table();
+  await seedDelve(map,battle,monsters);
+  const [aria,,cyn]=battle.actors;
+  assert.equal(canDelveDeeper(battle,map),false);
+  for(const foe of battle.actors.filter(actor=>actor.side==='hostile'))foe.hp=0;
+  battle.markers.find(marker=>marker.name==="The lord's chest").looted=true;
+  assert.equal(canDelveDeeper(battle,map),true);
+  assert.equal(voteToDescend(battle,map,aria,new Set(['ana','ben'])),false);
+  assert.equal(voteToDescend(battle,map,cyn,new Set(['ana','ben'])),true);
+  Object.assign(aria,{hp:9,slots:{1:{current:0,maximum:2}},delvePurse:{currency:{gp:3},xp:4}});
+  const current=compactRoomSnapshot(commitRoomState({},map,battle));
+  assert.equal(current.world.maps[map.key].map,undefined);
+  assert.equal(current.currentMap.pixel.version,map.pixel.version);
+  const deeper=deeperDelveMap(battle,map),next=travelRoom(current,deeper);
+  assert.equal(deeper.key,`delve-${plan.id}-floor-2`);
+  assert.equal(next.world.maps[map.key],undefined);
+  await seedDelve(deeper,next.battle,monsters);
+  assert.equal(next.battle.story.delveRun.id,plan.id);
+  const moved=next.battle.actors.find(actor=>actor.id===aria.id);
+  assert.equal(moved.hp,9);
+  assert.equal(moved.slots[1].current,0);
+  assert.deepEqual(moved.delvePurse,aria.delvePurse);
+  assert.equal(next.battle.actors.some(actor=>actor.sceneKey===map.key),false);
 }
 
 // Old saves can close, but only newly seeded floors have a starting haul snapshot.

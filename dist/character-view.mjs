@@ -442,6 +442,10 @@ export function fillSheetResults(character, section) {
       .filter((item) => itemIdentity(item).toLowerCase().includes(query));
     target.innerHTML = `<div class="equipment-inventory">${equipmentPanel(character)}<div class="equipment-backpack">`+attunementTracker(character)+`
       <dl class="sheet-slot-summary sheet-currency" aria-label="Coins">${["cp","sp","ep","gp","pp"].map(unit=>`<div><dt>${unit.toUpperCase()}</dt><dd>${text(character.currency?.[unit] ?? 0)}</dd></div>`).join("")}</dl>
+      ${character.delvePurse ? `<dl class="sheet-slot-summary" aria-label="Run purse">
+        <div><dt>Run purse</dt><dd>${Object.entries(character.delvePurse.currency??{}).filter(([,quantity])=>quantity>0).map(([unit,quantity])=>`${text(quantity)} ${text(unit)}`).join(" · ")||"0 gp"}</dd></div>
+        <div><dt>Run XP</dt><dd>${text(character.delvePurse.xp??0)}</dd></div>
+      </dl>` : ""}
       ${character.roomInventoryEditable!==false ? `<div class="sheet-coin-actions">
         <button type="button" class="button outline small" data-action="add-gold">${icon("plus",14)} Add gold</button>
         ${character.gameActorId ? `<button type="button" class="button outline small" data-action="drop-coins">Drop coins</button>` : ""}
@@ -451,7 +455,7 @@ export function fillSheetResults(character, section) {
         <tbody>${items.map((item) => {
           const description = describe(itemIdentity(item));
           return `<tr>
-            <td>${text(description.name)}${notes(description)}${item.artificerInfusion ? `<small class="equipment-worn">${escape(item.artificerInfusion.name)}</small>` : ''}${equipmentPicker(character,item.originalIndex)}</td>
+            <td>${text(description.name)}${notes(description)}${item.delveLoot ? '<small class="equipment-worn">Run loot</small>' : ''}${item.artificerInfusion ? `<small class="equipment-worn">${escape(item.artificerInfusion.name)}</small>` : ''}${equipmentPicker(character,item.originalIndex)}</td>
             <td>
               <span class="qty-control">
                 <button type="button" class="qty-btn" data-action="dec-item-qty" data-index="${item.originalIndex}" aria-label="Decrease quantity">−</button>

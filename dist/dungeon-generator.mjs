@@ -1,3 +1,4 @@
+import {vaultChallenge} from './delve-puzzles.mjs';
 // Strings hand-built rooms into one dungeon floor (see DUNGEON_PLAN.md). The same seed, party and
 // difficulty always give the same floor. This only decides what is where; it draws nothing.
 import {readRoom,variants,MARKS} from './dungeon-rooms.mjs';
@@ -14,7 +15,7 @@ const THRESHOLDS=[[25,50,75,100],[50,100,150,200],[75,150,225,400],[125,250,375,
 const CR_XP={0.125:25,0.25:50,0.5:100,1:200,2:450,3:700,4:1100,5:1800,6:2300,7:2900,8:3900,9:5000,10:5900,11:7200};
 const MULTIPLIERS=[.5,1,1.5,2,2.5,3,4,5];
 /** Raise this whenever the same seed would build a different floor. A saved run keeps its floor, not just its seed. */
-export const GENERATOR_VERSION=9;
+export const GENERATOR_VERSION=10;
 // Rock between neighbouring rooms' slots: a two-wide passage with a square of wall on each side.
 const GAP=4,SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 const SIDE={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};
@@ -570,7 +571,8 @@ function furnishings(nodes,grid,props,{doors,chests,foes,start,depth,theme,seed,
   for(const room of new Set(fixtures.filter(entry=>entry.kind==='lever').map(entry=>entry.room))){
     const levers=fixtures.filter(entry=>entry.kind==='lever'&&entry.room===room),names=rng.shuffle(LEVERS);
     levers.forEach((lever,i)=>lever.symbol=names[i%3]);
-    puzzles.push({room,solution:rng.shuffle(LEVERS)});
+    const order=rng.shuffle(LEVERS);
+    puzzles.push({room,...vaultChallenge(names,order,seed+room)});
     // The levers hold this room's chest shut, and it is a better chest for it.
     for(const chest of chests.filter(chest=>chest.room===room))Object.assign(chest,{lock:'puzzle-'+room,grade:chest.grade==='gilded'?'gilded':'iron'});
   }

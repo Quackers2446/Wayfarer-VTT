@@ -2,6 +2,8 @@ import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 
 export const WELL_FARE = 100;
 export const DRIFTWOOD = 'driftwood-tavern';
+export const DELVE_DISCONNECT_MS = 120000;
+export const delvePresentPlayers = players => new Set((players??[]).filter(player=>player.delveOnline ?? player.online).map(player=>player.id));
 
 export const delveLevel = actor => Math.max(1, Number(actor.level) ||
   Object.values(actor.classRules?.levels ?? {}).reduce((sum, level) => sum + (Number(level) || 0), 0) || 1);

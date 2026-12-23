@@ -18,6 +18,7 @@ import {ruleKey} from './spell-rule-schema.mjs';
 import {flashOfGenius,infusedHitReaction,mindSharpener,rememberWindingPath,resistKnockdown,strengthArmorBonus} from './artificer-play.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {darknessTouchesLight,lightingZoneActive,perceivedLight,sceneLighting,settleLightingZone} from './adventure-lighting.mjs';
+import {creatureSense,senseReaches} from './creature-senses.mjs';
 import {canProvokeKennel, noteKennelAttack} from './kennel-wolves.mjs';
 import './cragmaw-adventure.mjs';
 import './adventure-effects.mjs';
@@ -46,7 +47,7 @@ import {detectCombatHide,hearsHiddenExplorer,hideBlocksSight,spendHideDistance} 
 import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {tokenSize,sizeRank,actorCells,containsCell,overlaps,spaceDistance,touchesArea,creatureSize} from './actor-space.mjs';
 import {captureImpact, captureMessage, captureRoll, captureSave, recordAction, withActionEvent} from "./action-events.mjs";
-import {deathBurst, doughy, followMonsterZones, furious, grabs, heatedBody, holdsAdvantage, letGo, monsterAuras, monsterHit, monsterMiss, specialRiders, strengthPenalty, stuckFast} from "./monster-specials.mjs";
+import {advanceMonsterDisease,deathBurst, doughy, followMonsterZones, furious, grabs, heatedBody, holdsAdvantage, letGo, monsterAuras, monsterHit, monsterMiss, specialRiders, strengthPenalty, stuckFast} from "./monster-specials.mjs";
 import {afflictionKind, modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, endStatuses, syncStatusHp, conditionTable} from "./conditions.mjs";
 import {fireReactions,reactToFalling,rerollSuccessfulD20,silveryBarbsRef} from "./reactions.mjs";
 import {forcedMove} from "./forced-movement.mjs";
@@ -131,12 +132,12 @@ export function rollDice(expression, {doubleDice = false, random = Math.random, 
   return result;
 }
 
-export function d20(modifier, {advantage = false, disadvantage = false, random = Math.random, label = "D20 roll", abilityFloor = 0, actor, check = false, battle, map} = {}) {
+export function d20(modifier, {advantage = false, disadvantage = false, random = Math.random, label = "D20 roll", abilityFloor = 0, actor, check = false, ability, battle, map} = {}) {
   if (!Number.isFinite(modifier)) error("Enter a numeric roll modifier.");
   if (check && actor) {
     const mods=modsOf(actor);
     advantage ||= mods.checkAdv;
-    disadvantage ||= mods.checkDis || (battle && seesMenacingSource(battle,actor,map));
+    disadvantage ||= mods.checkDis || ability==='str' && mods.strengthCheckDis || (battle && seesMenacingSource(battle,actor,map));
   }
   if (actor?.conditions?.some(entry=>entry.spell===silveryBarbsRef)) {
     advantage=true;
@@ -468,6 +469,7 @@ export function advanceTime(battle, seconds) {
     }
     if (creature.bladesong?.expires <= battle.elapsed || incapacitated(creature)) delete creature.bladesong;
     if (creature.concentration?.expires <= battle.elapsed) endConcentration(battle,creature);
+    advanceMonsterDisease(battle,creature);
     if (creature.conditions) creature.conditions = creature.conditions.filter((effect) => effect.expires > battle.elapsed);
     syncStatusHp(creature);
     if (creature.summonExpires != null && creature.summonExpires <= battle.elapsed) dismissSummons(battle,null,{only:creature.id});
@@ -1714,7 +1716,14 @@ export function escapeCondition(battle,actor,random = Math.random) {
       skill=modifier===athletics(actor) ? "athletics" : "acrobatics";
       ability=skill==="athletics" ? "str" : "dex";
     }
-    const roll = d20(modifier,{actor,check:true,battle,random,label:actor.name+" · "+(skill ?? ability.toUpperCase())+" check"});
+    if(effect.escape.chooseAbility) {
+      const athleticsBonus=athletics(actor);
+      const acrobaticsBonus=actor.skillBonuses?.acrobatics ?? actor.ability?.dex ?? 0;
+      skill=athleticsBonus>acrobaticsBonus ? 'athletics' : 'acrobatics';
+      ability=skill==='athletics' ? 'str' : 'dex';
+      modifier=Math.max(athleticsBonus,acrobaticsBonus);
+    }
+    const roll = d20(modifier,{actor,check:true,ability,disadvantage:effect.escape.disadvantage,battle,random,label:actor.name+" · "+(skill ?? ability.toUpperCase())+" check"});
     if (ability==='str') strengthArmorBonus(battle,actor,roll,dc);
     tryChronalShift(battle,actor,roll,roll.total>=dc,adventureBoard(battle),random);
     if (roll.total>=dc) rerollSuccessfulD20(battle,actor,roll,'checkSuccess',adventureBoard(battle),random);
@@ -2358,10 +2367,17 @@ export function addInspiration(actor,result,random = Math.random,spend = actor.i
 
 export function attackMode(battle, attacker, target, options, ranged, distance) {
   const obscured = options.map && (battle.spellZones?.length>0 || sceneLighting(battle,options.map).mode==='authored');
+  const invisibleAttacker=condition(attacker,'Invisible');
+  const invisibleTarget=condition(target,'Invisible');
+  const attackerCannotSee=(obscured || invisibleTarget || options.guessedSquare) && !canSee(battle,attacker,target,options.map);
+  const targetCannotSee=(obscured || invisibleAttacker) && !canSee(battle,target,attacker,options.map);
   const nearby = ranged && battle.actors.some((other) => other.side !== attacker.side && other.side !== "neutral" &&
-    actorIsUp(other) && !incapacitated(other) && !condition(attacker,"Invisible") && occupies(other) && distanceFt(attacker, other) <= 5 &&
-    (!obscured || canSee(battle,other,attacker,options.map)));
-  const own = modsOf(attacker), theirs = modsOf(target);
+    actorIsUp(other) && !incapacitated(other) && occupies(other) && distanceFt(attacker, other) <= 5 &&
+    (!(obscured || invisibleAttacker) || canSee(battle,other,attacker,options.map)));
+  const attackByBlindsight=(viewer,other)=>condition(viewer,'Blinded') && senseReaches(viewer,other,'blindsight') &&
+    canSee(battle,viewer,other,options.map);
+  const own=modsOf(attacker,{ignoreBlindness:attackByBlindsight(attacker,target),ignoreInvisibility:!targetCannotSee});
+  const theirs=modsOf(target,{ignoreBlindness:attackByBlindsight(target,attacker),ignoreInvisibility:!attackerCannotSee});
   // Vernal Bloom · Arrow of Renewal: those inside are concealed from outside — outsiders attack them at
   // disadvantage, while anyone fighting from inside the meadow (in or out) rolls normally.
   const coerced = (attacker.conditions ?? []).some(effect=>effect.goading && effect.source!==target.id) ||
@@ -2371,15 +2387,13 @@ export function attackMode(battle, attacker, target, options, ranged, distance) 
     // Any hit from within 5 ft on a paralyzed or unconscious creature (asleep, or down at 0 HP) is a critical hit.
     autoCrit: distance <= 5 && (theirs.autoCritNear || target.hp === 0 && !target.dead),
     advantage: Boolean(options.mode === "advantage" || attacker.steadyAim || target.helped?.side === attacker.side ||
-      condition(attacker,"Invisible") || incapacitated(target) || condition(target,"Stunned") || target.hp === 0 ||
+      targetCannotSee || incapacitated(target) || condition(target,"Stunned") || target.hp === 0 ||
       hasHighGround(battle,attacker,target) ||
       own.attackAdv || theirs.attackedAdv || distance <= 5 && theirs.attackedNearAdv || distance > 5 && theirs.attackedFarAdv ||
-      (obscured && !canSee(battle,target,attacker,options.map)) ||
       ((target.prone || target.hp === 0) && distance <= 5) ||
       (attacker.packTactics && battle.actors.some((other) => other.id !== attacker.id && other.id !== target.id && (attacker.side === "party" ? sameParty(attacker,other) : other.side === attacker.side) &&
         actorIsUp(other) && !incapacitated(other) && occupies(other) && distanceFt(target, other) <= 5))),
-    disadvantage: Boolean(options.mode === "disadvantage" || coerced || nearby || attacker.mocked || meadowShielded || condition(target,"Invisible") ||
-      (obscured && !canSee(battle,attacker,target,options.map)) ||
+    disadvantage: Boolean(options.mode === "disadvantage" || coerced || nearby || attacker.mocked || meadowShielded || attackerCannotSee ||
       (target.dodging && actorIsUp(target) && speedOf(target) > 0) ||
       ((target.prone || target.hp === 0 || condition(target,"Asleep")) && distance > 5) || attacker.prone ||
       own.attackDis || theirs.attackedDis || distance <= 5 && theirs.attackedNearDis || distance > 5 && theirs.attackedFarDis),
@@ -2421,12 +2435,13 @@ function obscuredCells(zones) {
 export function canSee(battle,from,to,map,{readLight,ignoreHidden=false}={}) {
   if(!from||!to||from.x==null||from.y==null||to.x==null||to.y==null)return false;
   if(map&&(from.sceneKey&&from.sceneKey!==map.key||to.sceneKey&&to.sceneKey!==map.key))return false;
-  if (from.id !== to.id && condition(to,'Invisible') && !from.conditions?.some(entry=>entry.seeInvisible)) return false;
   if(tokenSize(from)>1 || tokenSize(to)>1) return actorCells(from).some(a=>actorCells(to).some(b=>canSee(battle,{...from,...a,creatureSize:'M'},{...to,...b,creatureSize:'M'},map,{readLight,ignoreHidden})));
-  if (!lineClear(battle,from,to,map,{vision:true})) return false;
-  const blindsight=from.blindsight > 0 && distanceFt(from,to)<=from.blindsight;
+  const blindsight=senseReaches(from,to,'blindsight');
+  const truesight=senseReaches(from,to,'truesight');
   const sameSquare=from.x===to.x && from.y===to.y;
-  if (!blindsight && !sameSquare && condition(from,'Blinded')) return false;
+  if (!blindsight && !sameSquare && (condition(from,'Blinded') || creatureSense(from,'blindBeyond'))) return false;
+  if (from.id !== to.id && condition(to,'Invisible') && !blindsight && !truesight && !from.conditions?.some(entry=>entry.seeInvisible)) return false;
+  if (!lineClear(battle,from,to,map,{vision:true})) return false;
   const light=blindsight || sameSquare ? 'bright' : perceivedLight(battle,map,from,to,readLight);
   if (light==='dark') return false;
   if (!ignoreHidden && from.id!==to.id && from.side!==to.side && hideBlocksSight(map,from,to,light)) return false;
@@ -2434,7 +2449,8 @@ export function canSee(battle,from,to,map,{readLight,ignoreHidden=false}={}) {
   if (!battle.spellZones?.length || sameSquare) return true;
   const sightZones=battle.spellZones.filter(zone=>zoneBlocksVision(zone)&&lightingZoneActive(battle,map,zone));
   if (!sightZones.length) return true;
-  const zones = (from.astralVisage || hasFeature(from,"Devil's Sight")) && distanceFt(from,to) <= 120 ? sightZones.filter((zone) => zone.name !== "Darkness") : sightZones;
+  const magicalSight=truesight || (from.astralVisage || hasFeature(from,"Devil's Sight")) && distanceFt(from,to)<=120;
+  const zones=magicalSight ? sightZones.filter(zone=>!isMagicalDarkness(zone)) : sightZones;
   const areaZones = zones.filter((zone) => !isCenterlineVisionZone(zone));
   const wallZones = zones.filter(isCenterlineVisionZone);
   // Fog/darkness still hide whole tiles. Wall/ring tiles stay seeable; occlusion is the centerline.
@@ -2465,6 +2481,16 @@ export function canSee(battle,from,to,map,{readLight,ignoreHidden=false}={}) {
   return true;
 }
 
+export const isMagicalDarkness=zone=>['Darkness','Maddening Darkness'].includes(zone.name);
+
+export function sensesGroundedCreature(battle,viewer,target,map) {
+  return target.id!==viewer.id && viewer.x!=null && target.x!=null &&
+    (viewer.altitudeFt??0)===0 && (target.altitudeFt??0)===0 && !target.incorporeal &&
+    (viewer.sceneKey??map?.key)===(target.sceneKey??map?.key) &&
+    senseReaches(viewer,target,'tremorsense') && lineClear(battle,viewer,target,map,{vision:true}) &&
+    (viewer.side===target.side || !hideBlocksSight(map,viewer,target,'bright'));
+}
+
 /** First spell zone whose cells the line from→to enters, matching `predicate`, or null. */
 export function zoneAlongLine(battle, from, to, predicate) {
   if (!battle.spellZones?.length || from.x === to.x && from.y === to.y) return null;
@@ -2491,7 +2517,9 @@ export function rangedBlockedByZone(battle, from, to) {
 }
 
 // Tenser's Transformation gives two attacks to a creature without Extra Attack.
-export const swingsOf = actor => Math.max(actor.swings ?? 1, modsOf(actor).minSwings);
+// A beast form's Multiattack is part of its Attack action; the hotbar's Multiattack tile only fixes the order.
+export const beastSwings = actor => actor.wildShape && actor.beastMultiattack?.length ? actor.beastMultiattack.length : 0;
+export const swingsOf = actor => Math.max(actor.swings ?? 1, modsOf(actor).minSwings, beastSwings(actor));
 export function attacksLeft(battle,actor) {
   const budget = turnView(battle,actor);
   const swings = awakenedAstral(actor) && budget.astralOnly !== false && actor.swings === 2 ? 3 : swingsOf(actor);
@@ -2525,6 +2553,21 @@ export function rollStrike(battle, attacker, target, weapon, options = {}, rando
   return result;
 }
 
+/** A guessed square uses the same costs and reach as a creature attack. */
+export function rollStrikeAtSquare(battle, attacker, square, weapon, options = {}, random = Math.random) {
+  const {map} = options;
+  if (!map || !Number.isInteger(square?.x) || !Number.isInteger(square?.y) ||
+      square.x < 0 || square.y < 0 || square.x >= map.cols || square.y >= map.rows ||
+      containsCell(attacker,square.x,square.y)) error("Choose a different square on the grid.");
+  const target = battle.actors.find(actor => actor !== attacker && occupies(actor)
+    && (!actor.sceneKey || actor.sceneKey === map.key) && containsCell(actor,square.x,square.y)
+    && !actor.untargetable && !isSpectralSummon(actor) && !modsOf(actor).banished);
+  const guessedSquare = {...square,absoluteAltitudeFt:absoluteAltitude(battle,target ?? square)};
+  const result = rollStrike(battle,attacker,target ?? square,weapon,{...options,guessedSquare,emptySquare:!target},random);
+  if (battle.round && target && result.hit && isCombatFoe(attacker,target)) joinInitiative(battle,target,random);
+  return result;
+}
+
 function rollStrikeNow(battle,attacker,target,weapon,options,random) {
   if (condition(attacker,'Gaseous Form')) error('Gaseous Form can’t attack.');
   if (attacker.antimagic && weapon.spellAttack) error(attacker.name+' is inside an Antimagic Field.');
@@ -2534,12 +2577,14 @@ function rollStrikeNow(battle,attacker,target,weapon,options,random) {
   if (surge && options.thrown) weapon={...weapon,...weapon.thrown};
   battle=turnView(battle,attacker);
   const opening=!battle.round && actorIsUp(attacker) && !incapacitated(attacker) &&
-    !target?.dead && canProvokeKennel(attacker,target) && !options.bonusStrike;
+    (options.guessedSquare || !target?.dead && canProvokeKennel(attacker,target)) && !options.bonusStrike;
   if (!opening) assertTurn(battle,attacker);
   if (spectralSummonBlocked(battle, attacker)) error("The caster is unconscious; the spiritual weapon cannot attack.");
-  validTarget(attacker, target);
-  if (attacker.id === target.id) error("Choose a different target.");
-  if (charmedBy(attacker,target)) error("This character is charmed by the target.");
+  if (!options.emptySquare) {
+    validTarget(attacker, target);
+    if (attacker.id === target.id) error("Choose a different target.");
+    if (charmedBy(attacker,target)) error("This character is charmed by the target.");
+  }
   if (handsOccupied(attacker)) error("Dragging occupies your hands. Weapon attacks need a free hand — Drop the creature first.");
   if (weapon.equipmentId && slotItem(attacker,weapon.equipmentSlot)?.instanceId!==weapon.equipmentId) error("That weapon is no longer equipped.");
   if (!attacker.wildShape && attacker.items?.some(item=>item.curseBound && item.quantity>0) &&
@@ -2590,11 +2635,12 @@ function rollStrikeNow(battle,attacker,target,weapon,options,random) {
   if (options.maneuver && (weapon.spellAttack || !weaponManeuvers(attacker).some(({id}) => id === options.maneuver))) {
     error("Choose a learned maneuver with a superiority die remaining.");
   }
-  const distance = distanceFt(attacker, target);
+  const aim = options.guessedSquare ?? target;
+  const distance = distanceFt(attacker, aim);
   const ranged = !!weapon.normalRange;
   if (distance > (ranged ? weapon.longRange || weapon.normalRange : weapon.reach || 5)) error("The target is out of range.");
-  if (options.cover === "full" || !lineClear(battle,attacker,target,options.map) ||
-      zoneAlongLine(battle,attacker,target,(zone)=>zone.blocksMovement)) error("Full cover blocks the attack.");
+  if (options.cover === "full" || !lineClear(battle,attacker,aim,options.map) ||
+      zoneAlongLine(battle,attacker,aim,(zone)=>zone.blocksMovement)) error("Full cover blocks the attack.");
   if (bonusStrike) {
     if (battle.flurry && !options.kiFueled) battle.flurry -= 1;
     else battle.bonusUsed = true;
@@ -2619,7 +2665,7 @@ function rollStrikeNow(battle,attacker,target,weapon,options,random) {
   }
   if (surge && (options.thrown || / \(thrown\)$/i.test(weapon.name))) attacker.wildSurgeReturningWeapon=surge.weapon;
   const strike = resolveWeaponRoll(battle,attacker,target,weapon,{...options,stormExtra},random);
-  sentinelOpenings(battle,attacker,target,options.map,random);
+  if (!options.emptySquare) sentinelOpenings(battle,attacker,target,options.map,random);
   releaseReadied(battle,attacker,reactionWeaponsForReady,options.map,random);
   return strike;
 }
@@ -2639,7 +2685,10 @@ function resolveWeaponRoll(battle, attacker, target, weapon, options, random) {
       weapon={...weapon,damage:weapon.damage.replace(/\d*d\d+/i,'1d'+attacker.classRules.martialDie)};
     }
   }
-  return withActionEvent(battle,attacker,{action:weapon.name,kind:"attack",target:target.name,targetActor:target.id,melee:!weapon.normalRange&&!options.thrown,visualFrom:{x:attacker.x,y:attacker.y},visualPoint:{x:target.x,y:target.y},...attackVisual(weapon,attacker,target,distanceFt(attacker,target))},
+  const aim=options.guessedSquare ?? target;
+  return withActionEvent(battle,attacker,{action:weapon.name,kind:"attack",
+    target:options.guessedSquare ? "guessed square" : target.name,targetActor:options.guessedSquare ? undefined : target.id,
+    melee:!weapon.normalRange&&!options.thrown,visualFrom:{x:attacker.x,y:attacker.y},visualPoint:{x:aim.x,y:aim.y},...attackVisual(weapon,attacker,aim,distanceFt(attacker,aim))},
     () => weaponRoll(battle,attacker,target,weapon,options,random));
 }
 
@@ -2719,6 +2768,21 @@ export function resolveAttackHit(battle,attacker,target,roll,{cover=0,map,weapon
 
 function weaponRoll(battle, attacker, target, weapon, options, random) {
   spendAmmo(attacker,weapon);
+  if (options.emptySquare) {
+    const {mode,bonus}=weaponAttackProfile(battle,attacker,target,weapon,options);
+    const roll=d20(bonus,{...mode,disadvantage:true,random,label:"Attack roll",actor:attacker,battle,map:options.map});
+    breakInvisibility(battle,attacker);
+    attacker.steadyAim = false;
+    attacker.mocked = false;
+    delete attacker.smiteWindow;
+    endStatuses(attacker,'onAttack');
+    if (roll.kept===1) applyCombatFumble(battle,attacker,
+      weapon.spellAttack || weapon.attackAbility==='spell' ? 'spell' : weapon.normalRange ? 'ranged' : 'melee');
+    log(battle,attacker.name + " · " + weapon.name + " vs guessed square — " + roll.breakdown + " = " + roll.total + ", miss.");
+    recordAction(battle,attacker,{action:weapon.name,target:"guessed square",roll:roll.breakdown,total:roll.total,outcome:"Miss"});
+    return {hit:false,critical:false,roll,damage:null};
+  }
+  const targetLabel = options.guessedSquare ? "guessed square" : target.name;
   if (attacker.antimagic) weapon=mundaneWeapon(weapon);
   noteKennelAttack(battle,attacker,target);
   weapon = weaponProperties(weapon);
@@ -2731,9 +2795,9 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     breakInvisibility(battle, attacker);
     attacker.steadyAim = false;
     attacker.mocked = false;
-    log(battle, attacker.name + " · " + weapon.name + " vs " + target.name + " — deflected by " + deflect.name + ".");
+    log(battle, attacker.name + " · " + weapon.name + " vs " + targetLabel + " — deflected by " + deflect.name + ".");
     recordAction(battle, attacker, {
-      action: weapon.name, target: target.name, outcome: "Miss", blocked: true,
+      action: weapon.name, target: targetLabel, outcome: "Miss", blocked: true,
       messages: [deflect.name + " deflects the projectile."],
     });
     return {hit: false, critical: false, roll: {total: 0, breakdown: "deflected", kept: 0}, damage: null};
@@ -2805,7 +2869,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   const critical = hit && criticalLands(target,roll.kept === 20 || Boolean(mode.autoCrit));
   let damage;
   let prone;
-  log(battle, attacker.name + " · " + weapon.name + " vs " + target.name + " — " + roll.breakdown + " = " + roll.total +
+  log(battle, attacker.name + " · " + weapon.name + " vs " + targetLabel + " — " + roll.breakdown + " = " + roll.total +
     (critical ? ", critical hit." : hit ? ", hit." : ", miss."));
   const storm = stormRider(battle,attacker,target,weapon,{hit,critical,blocked:diverted,element:options.stormElement,random});
   if (!hit && storm) {
@@ -3049,7 +3113,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     }
   }
   recordAction(battle,attacker,{
-    action:weapon.name, target:target.name, roll:roll.breakdown, total:roll.total,blocked:!hit && armorClass(target,battle)>=16,
+    action:weapon.name, target:targetLabel, roll:roll.breakdown, total:roll.total,blocked:!hit && armorClass(target,battle)>=16,
     outcome:critical ? "Critical hit" : hit ? "Hit" : storm ? "Miss · Devastating Blasts" : "Miss", damage, type:!hit && storm ? storm.type : weapon.type, prone, reaction:options.reaction,
   });
   if (!hit && !diverted) monsterMiss(battle,attacker,target,weapon,{map:options.map,random});
@@ -3209,7 +3273,8 @@ export function spellcastingScores(caster,spell) {
 function spellSave(battle, caster, target, effect, options, random) {
   if (effect.carefulTargets?.includes(target.id)) return {saved:true};
   const dex = effect.save === "dex";
-  const cover = dex && !effect.ignoresCover ? coverBonus(battle,options.map,caster,target,options.cover,options) : 0;
+  const origin=options.coverSource ?? options.delivery ?? caster;
+  const cover = dex && !effect.ignoresCover ? coverBonus(battle,options.map,origin,target,options.delivery ? undefined : options.cover,options) : 0;
   const profile = spellSaveOptions(battle,caster,target,effect,options,cover);
   const result = profile.autoFail ? null : savingThrow(target,effect.save,{...profile,dc:caster.spellDC,map:options.map,random,frighten:effect.condition==='Frightened',
     damaging:Boolean(effect.damage || effect.faces)});
@@ -3409,11 +3474,12 @@ export function wakeCreature(battle,actor,target) {
 
 function areaDamage(battle,caster,source,square,effect,map,dice,random,options={}) {
   const area = spellCells(battle,caster,square,effect,map,options.spellRank);
+  const coverSource=effect.cone ? caster : square;
   const roll = rollDice(dice+"d"+effect.faces,{random,selectRerolls:options.empoweredRerolls});
   log(battle,effect.name+" damage roll — "+roll.breakdown+" = "+roll.total+".");
   for (const creature of battle.actors.filter((actor) => occupies(actor) && touchesArea(actor,area) &&
       !shelterBlocksPath(battle,map,effect.cone?caster:square,actor,options))) {
-    const save = spellSave(battle,source,creature,effect,{map,heightenedTarget:options.heightenedTarget},random);
+    const save = spellSave(battle,source,creature,effect,{map,coverSource,heightenedTarget:options.heightenedTarget},random);
     const {scale,note} = saveDamageOutcome(creature,effect.save,save,true);
     recordDamage(battle,creature,Math.floor(roll.total*scale),effect.type,note || "failed save",false,random,caster,{magical:true,spell:true,spellLevel:effect.level,map});
     if (creature.side === "hostile" && creature.side !== caster.side) joinInitiative(battle,creature,random);
@@ -3837,4 +3903,8 @@ function syncCarriedBody(battle,actor,previousSquare){
   }
 }
 
-function consumePotionInventory(actor,item){const stored=actor.items?.find(entry=>entry.name.toLowerCase()===item.name.toLowerCase());if(stored)stored.quantity=Math.max(0,(stored.quantity??0)-1);}
+function consumePotionInventory(actor,item){
+  const matches=actor.items?.filter(entry=>entry.name.toLowerCase()===item.name.toLowerCase()&&(entry.quantity??1)>0);
+  const stored=matches?.find(entry=>entry.delveLoot) ?? matches?.[0];
+  if(stored)stored.quantity=Math.max(0,(stored.quantity??1)-1);
+}

@@ -14,7 +14,7 @@ import {companionInitiativeOwner,ownInitiativeAlly,runHomunculusTurn} from "./cl
 import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
 import {overlaps} from './actor-space.mjs';
-import {canStrike,clingingTo,monsterAction} from './monster-specials.mjs';
+import {canStrike,clingingTo,monsterAction,reelRoper} from './monster-specials.mjs';
 import {crowding,freeWalk,noteTarget,noticed,rankTargets,roundStamp,tryLeap,tryOpenDoor,tryShove,tryShoveOff} from './enemy-tactics.mjs';
 import {
   AI_ROLES, checkMorale, chooseEnemyTile, classifyEnemyRole, fleeTowardExit, offerEnemyHelp,
@@ -243,6 +243,11 @@ function enemyTurn(battle, map, actor, heroes, random) {
   while (canAct(actor) && (!battle.action || battle.action === "attack") && battle.attacksMade < swingsOf(actor)) {
     // Imported multiattack can restrict the weapons used for each strike.
     const routine = actor.multiattack?.[battle.attacksMade];
+    if(routine?.reel) {
+      reelRoper(battle,actor,map,random);
+      battle.attacksMade++;
+      continue;
+    }
     const standingTargets = targets.filter(canAct);
     if (tryShoveOff(battle,map,actor,standingTargets,random) || tryShove(battle,map,actor,standingTargets,random)) continue;
     let pool = standingTargets;
@@ -261,6 +266,10 @@ function enemyTurn(battle, map, actor, heroes, random) {
       mine.filter(weapon=>!weapon.normalRange));
     let attack = inReach || findAttack(routine ? weaponsFor(routine) : strikeWeapons) || (routine ? findAttack(mine) : null);
     if (!attack && routine) {
+      if (routine.name==='Tendril') {
+        battle.attacksMade++;
+        continue;
+      }
       // A bite that cannot reach is forfeited; the tentacles after it still swing.
       if (actor.multiattack.slice(battle.attacksMade+1).some(entry => !entry.ifHit && findAttack(weaponsFor(entry)))) {
         battle.attacksMade++;

@@ -2,11 +2,12 @@ import {hasClassTrait,levelOf} from "./class-core.mjs";
 import {skillAbilities} from "./class-choice-rules.mjs";
 import {syncStatusHp} from "./conditions.mjs";
 import {forms} from "./wild-shape-forms.mjs";
+import {senseKeys} from "./creature-senses.mjs";
 
 const physical = ["str","dex","con"];
 const formFields = ["statName","source","tokenArt","creatureType","creatureSize","speed","swimSpeed","flySpeed",
   "strength","dex","ability","saves","resist","immune","vulnerable","conditionImmune","packTactics","ac","maxHp","hp",
-  "attacks","darkvision","skillBonuses","swings","maxHpBonusApplied","sleepImmune","beastMultiattack"];
+  "attacks",...senseKeys,"skillBonuses","swings","maxHpBonusApplied","sleepImmune","beastMultiattack"];
 
 export function eligibleWildShapes(actor,elemental = false) {
   const level = levelOf(actor,"Druid");
@@ -24,9 +25,10 @@ export function beastChoice([value,{name,cr,stats}]) {
   const sizes={T:'Tiny',S:'Small',M:'Medium',L:'Large',H:'Huge',G:'Gargantuan'};
   const movement=[[flySpeed,'Fly'],[swimSpeed,'Swim'],[climbSpeed,'Climb'],[burrowSpeed,'Burrow'],[speed,'Walk']]
     .filter(([feet])=>feet>0).map(([feet,mode])=>`${mode} ${feet} ft`);
+  const senses=senseKeys.filter(key=>Number.isFinite(stats[key])).map(key=>`${key} ${stats[key]} ft`);
   const rating=({0.125:'1/8',0.25:'1/4',0.5:'1/2'})[cr] ?? cr;
   return {value,label:[name,`CR ${rating}`,`${maxHp} HP`,...movement].join(' · '),
-    search:`${sizes[creatureSize]??''} AC ${ac} CR ${cr} ${flySpeed ? 'flying' : ''} ${swimSpeed ? 'swimming' : ''}`,
+    search:`${sizes[creatureSize]??''} AC ${ac} CR ${cr} ${flySpeed ? 'flying' : ''} ${swimSpeed ? 'swimming' : ''} ${senses.join(' ')}`,
     metrics:{cr,hp:maxHp,speed:Math.max(speed??0,flySpeed??0,swimSpeed??0,climbSpeed??0,burrowSpeed??0)}};
 }
 
@@ -78,7 +80,7 @@ export function applyPolymorph(actor,id,form,caster,expires) {
 export function revertWildShape(actor) {
   const form = actor.wildShape;
   if (!form) return null;
-  for (const key of form.fields ?? formFields) {
+  for (const key of new Set([...(form.fields ?? formFields),...senseKeys])) {
     if (form.normal[key] === undefined) delete actor[key];
     else actor[key] = form.normal[key];
   }

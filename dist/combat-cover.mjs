@@ -2,7 +2,7 @@ import {actorCells,tokenSize} from './actor-space.mjs';
 import {blockingSegments} from './dynamic-fog.mjs';
 import {getWallData} from './map-walls.mjs';
 import {segmentEnds,segmentIntersection} from './wall-geometry.mjs';
-import {lineClear} from './combat.mjs';
+import {lineClear,occupies} from './combat.mjs';
 
 function boundsOverlap(a,b) {
   return a.left<=b.right && b.left<=a.right && a.top<=b.bottom && b.top<=a.bottom;
@@ -20,11 +20,11 @@ export function createCoverReader(battle,map,segments=blockingSegments(battle,ma
     return {a,b,...segmentBounds(a,b)};
   });
   const blockers=battle.actors.filter(actor=>(!visible || visible.has(actor.id)) &&
-    (actor.sceneKey ?? map.key)===map.key && !actor.dead && actor.x!=null && actor.y!=null)
+    (actor.sceneKey ?? map.key)===map.key && !actor.dead && occupies(actor))
     .flatMap(actor=>actorCells(actor).map(cell=>{
       const a={x:cell.x+.12,y:cell.y+.12},b={x:cell.x+.88,y:cell.y+.88};
       const topRight={x:b.x,y:a.y},bottomLeft={x:a.x,y:b.y};
-      return {id:actor.id,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
+      return {id:actor.id,...cell,...segmentBounds(a,b),edges:[[a,topRight],[topRight,b],[b,bottomLeft],[bottomLeft,a]]};
     }));
   // Low furniture a map lists (coffins, tables): half cover for whoever is behind it, never more.
   const low=(getWallData(map,battle)?.cover ?? []).map(({x,y})=>{
@@ -46,9 +46,9 @@ export function createCoverReader(battle,map,segments=blockingSegments(battle,ma
         return hit?.t>0.001 && hit.t<.999;
       };
       behind ||= between.some(cell=>boundsOverlap(ray,cell) && cell.edges.some(([a,b])=>intersects(a,b)));
-      if (walls.some(wall=>boundsOverlap(ray,wall) && intersects(wall.a,wall.b)) ||
-          blockers.some(blocker=>blocker.id!==from.id && blocker.id!==to.id && boundsOverlap(ray,blocker) &&
-            blocker.edges.some(([a,b])=>intersects(a,b)))) {
+      behind ||= blockers.some(blocker=>blocker.id!==from.id && blocker.id!==to.id && !under(blocker) &&
+        boundsOverlap(ray,blocker) && blocker.edges.some(([a,b])=>intersects(a,b)));
+      if (walls.some(wall=>boundsOverlap(ray,wall) && intersects(wall.a,wall.b))) {
         if (++blocked===3) return 'threeQuarters';
       }
     }
@@ -60,10 +60,11 @@ export function tacticalCover(battle,map,from,to,segments,visible,path) {
   return createCoverReader(battle,map,segments,visible)(from,to,path);
 }
 
-export function coverBonus(battle,map,from,to,override,{tier,ignoreHalfCover=false}={}) {
+export function coverBonus(battle,map,from,to,override,{tier,ignoreHalfCover=false,reader,path}={}) {
   const selected=override==null||override==='' ? undefined : Number(override)||0;
-  const effective=tier ?? (selected===undefined&&map&&from?.id!==to?.id && Number.isFinite(from?.x)&&Number.isFinite(to?.x)
-    ? tacticalCover(battle,map,from,to) : 'none');
+  const separate=from?.id==null || from.id!==to?.id;
+  const effective=tier ?? (selected===undefined&&map&&separate&&Number.isFinite(from?.x)&&Number.isFinite(to?.x)
+    ? (reader ?? createCoverReader(battle,map))(from,to,path) : 'none');
   const bonus=selected ?? (effective==='half' ? 2 : effective==='threeQuarters' ? 5 : 0);
   return ignoreHalfCover && bonus===2 ? 0 : bonus;
 }

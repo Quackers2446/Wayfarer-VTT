@@ -11,7 +11,7 @@ import {captureSave,withActionEvent} from './action-events.mjs';
 import {cunning,tryOpenDoor} from './enemy-tactics.mjs';
 import {actorPartyId} from './parties.mjs';
 import {shapeCells} from './spell-shapes.mjs';
-import {createCoverReader} from './tactical-preview.mjs';
+import {coverBonus as rulesCoverBonus,createCoverReader} from './combat-cover.mjs';
 import {addEnvironmentZone, applyEnvironmentEffects, customZoneTriggers} from './custom-spells.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {regionAt, regionCells} from './encounters.mjs';
@@ -604,7 +604,8 @@ export function readyRechargeAbility(actor) {
   // (Frightful Presence, Leadership, etc.) keeps its passive cue but must not
   // burn the creature's action with no effect.
   return ensureRechargeActions(actor).find((action) =>
-    action.ready && (Number.isFinite(action.damage) || typeof action.damage==='string' && diceTerms(action.damage))) ?? null;
+    action.ready && (action.condition && action.save && action.dc ||
+      Number.isFinite(action.damage) || typeof action.damage==='string' && diceTerms(action.damage))) ?? null;
 }
 
 export function rechargeShape(ability) {
@@ -730,18 +731,24 @@ export function useRechargeAbility(battle,map,actor,targets,random=Math.random) 
     syncRechargeCue(actor);
     log(battle,actor.name+' uses '+ability.name+
       (victims.length ? ' on '+victims.map(entry=>entry.name).join(', ') : '')+'.');
-    const rolled=typeof ability.damage==='number' ? ability.damage :
+    const rolled=ability.damage==null ? null : typeof ability.damage==='number' ? ability.damage :
       rollDice(ability.damage,{random,label:ability.name+' damage'}).total;
+    const origin=rechargeShape(ability)==='radius' ? aim : actor;
+    const reader=ability.save==='dex' ? createCoverReader(battle,map) : null;
     for (const target of victims) {
       let save=null;
       if (ability.save && ability.dc) {
         const automatic=autoFailsSave(target,ability.save) || target.hp===0 && ['str','dex'].includes(ability.save);
-        if (!automatic) save=savingThrow(target,ability.save,{battle,map,dc:ability.dc,damaging:true,random});
+        const extra=reader ? rulesCoverBonus(battle,map,origin,target,undefined,{reader}) : 0;
+        if (!automatic) save=savingThrow(target,ability.save,{battle,map,dc:ability.dc,damaging:rolled!=null,extra,random});
         if (automatic) captureSave(battle,target,ability.save,false,ability.dc);
         log(battle,target.name+(save?.saved ? ' resists ' : ' fails the save against ')+ability.name+'.');
       }
       const {scale,note}=saveDamageOutcome(target,ability.save,save,ability.dc && ability.half);
-      recordDamage(battle,target,Math.floor(rolled*scale),ability.type || 'force',note || ability.name,false,random,actor,{map});
+      if (rolled!=null) recordDamage(battle,target,Math.floor(rolled*scale),ability.type || 'force',note || ability.name,false,random,actor,{map});
+      if (ability.condition && !save?.saved && actorIsUp(target)) {
+        addCondition(battle,target,ability.condition,12,{source:actor.id,until:{when:'end',actor:actor.id,round:battle.round+1}});
+      }
     }
     return {ability,aim,victims,cells};
   });

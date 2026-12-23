@@ -4,7 +4,10 @@ import {equipmentSlots} from './loadout-state.mjs';
 import {matchSpell,ruleKey,spellByKey,spellKey} from './rules-library.mjs';
 
 export const ATTUNEMENT_LIMIT = 3;
-export const inventoryKey = item => String(item?.instanceId ?? item?.reference ?? item?.name ?? '').toLowerCase();
+export const inventoryKey = item => {
+  const key=String(item?.instanceId ?? item?.reference ?? item?.name ?? '').toLowerCase();
+  return item?.delveLoot && !item.instanceId ? 'delve:'+item.delveLoot+':'+key : key;
+};
 export const inventoryQuantity = item => item?.quantity == null ? 1 : Math.max(0, Math.trunc(Number(item.quantity)) || 0);
 export const itemIdentity = item => item?.unidentified ? 'Unidentified magic item' : item?.artificerInfusion?.item ?? item?.name;
 export const attunedGear = actor => (actor.items ?? []).filter(item => inventoryQuantity(item)>0 && !item.unidentified && itemAttunedBy(item)===actor.id);

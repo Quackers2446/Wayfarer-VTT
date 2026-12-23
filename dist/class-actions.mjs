@@ -313,7 +313,7 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   const lorehold=loreholdCheck(battle,actor,name);
   const physical=name==='athletics' ? 'str' : ['acrobatics','stealth','sleight of hand'].includes(name) ? 'dex' : null;
   const spirit=name==='athletics' && spiritCheck(battle,actor,'Bear') || name==='perception' && spiritCheck(battle,actor,'Hawk');
-  const result = d20(modifier+lorehold.bonus,{actor,check:true,battle,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit),
+  const result = d20(modifier+lorehold.bonus,{actor,check:true,ability:physical,battle,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit),
     disadvantage:equipmentDisadvantage(actor,physical,{stealth:name==='stealth'}),
     random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.

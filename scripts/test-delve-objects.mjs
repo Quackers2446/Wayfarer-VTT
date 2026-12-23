@@ -11,6 +11,7 @@ import {performTavernChoice,tavernConversation} from '../dist/tavern-life.mjs';
 import {driftwoodMap} from '../dist/driftwood-tavern.mjs';
 import {seedYpHubScene} from '../dist/hub-quests.mjs';
 import {takeLoot} from '../dist/world-interactions.mjs';
+import {vaultControl,vaultMatches} from '../dist/delve-puzzles.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
 const hero=(name,extra={})=>makeActor({id:name,name,side:'party',level:3,hp:24,maxHp:24,ac:15,x:1,y:1,...extra});
@@ -137,23 +138,52 @@ for(const [kind,choice] of [['shrine','ward'],['fountain','drink']]){
   assert.deepEqual(fixtureCard(battle,map,aria).actions,[]);
 }
 
-// Levers: the wrong order snaps back and stings; the right one opens the vault's chest.
-{
-  const {map,battle,found}=await find('keep',floor=>floor.puzzles[0]);
+// Each lock has a reachable solution and checks it only when asked.
+for(const type of ['balance','circuit','rings']){
+  const {map,battle,found}=await find('keep',floor=>floor.puzzles.find(plan=>plan.type===type));
   const aria=battle.actors[0],levers=map.pixel.fixtures.filter(fixture=>fixture.room===found.room&&fixture.kind==='lever');
   const chest=battle.markers.find(marker=>marker.lock==='puzzle-'+found.room);
   assert.ok(chest,'the vault has a locked chest');
-  assert.match(delveLootBlock(battle,map,chest),/levers/);
-  const pull=symbol=>{
+  assert.ok(delveLootBlock(battle,map,chest));
+  const use=(symbol,choice)=>{
     const lever=levers.find(entry=>entry.symbol===symbol);
     beside(map,battle,aria,lever.x,lever.z);
-    useFixture(battle,map,aria,lever.id,'pull',()=>0);
+    useFixture(battle,map,aria,lever.id,choice,()=>0);
   };
-  pull(found.solution[1]);
+  const [first]=found.symbols;
+  use(first,'verify');
   assert.ok(aria.hp<24&&!puzzleSolved(battle,found.room));
-  for(const symbol of found.solution)pull(symbol);
+  const queue=[{values:found.initial,moves:[]}], seen=new Set([found.initial.join()]);
+  let solution;
+  for(const {values,moves} of queue){
+    if(vaultMatches(found,values)){solution=moves;break;}
+    for(const symbol of found.symbols){
+      const next=vaultControl(found,values,symbol),key=next.join();
+      if(seen.has(key))continue;
+      seen.add(key);
+      queue.push({values:next,moves:[...moves,symbol]});
+    }
+  }
+  assert.ok(solution?.length,`${type} has a reachable, nontrivial solution`);
+  for(const symbol of solution)use(symbol,'adjust');
+  assert.ok(!puzzleSolved(battle,found.room));
+  use(first,'verify');
   assert.ok(puzzleSolved(battle,found.room));
   assert.equal(delveLootBlock(battle,map,chest),'');
+}
+
+// A partially pulled lock from an old floor keeps its original rules.
+{
+  const {map,battle,found}=await find('keep',floor=>floor.puzzles[0]);
+  const solution=found.symbols,aria=battle.actors[0];
+  map.pixel.puzzles=[{room:found.room,solution}];
+  battle.delveFixtures={['puzzle-'+found.room]:{pulled:solution.slice(0,1)}};
+  for(const symbol of solution.slice(1)){
+    const lever=map.pixel.fixtures.find(entry=>entry.room===found.room&&entry.symbol===symbol);
+    beside(map,battle,aria,lever.x,lever.z);
+    useFixture(battle,map,aria,lever.id,'pull');
+  }
+  assert.ok(puzzleSolved(battle,found.room));
 }
 
 console.log('delve objects ok');

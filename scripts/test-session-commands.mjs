@@ -368,6 +368,8 @@ const attack = createAttackCommand('hero-1', { target: 'goblin', weapon: 'Longsw
 const spell = createSpellCommand('hero-1', { spell: 'phb|fireball', slot: 3, x: 4, y: 5, targets: ['b', 'a'] });
 const end = createEndTurnCommand('hero-1');
 assert.equal(attack.intent.action, 'attack');
+const guessed = createAttackCommand('hero-1', { weapon:'Longsword', x:0, y:5 });
+assert.deepEqual({x:guessed.intent.x,y:guessed.intent.y,target:guessed.intent.target}, {x:0,y:5,target:undefined});
 assert.equal(spell.intent.action, 'spell');
 assert.deepEqual(spell.intent.targets, ['a', 'b']);
 assert.equal(end.intent.action, 'end-turn');
