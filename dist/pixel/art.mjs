@@ -67,6 +67,7 @@ async function loadTiles(){
     const [name,...box]=line.trim().split(/\s+/);
     if(box.length===4)tiles.set(name,[...box.map(Number),image]);
   }
+  loadPrisonerFrames();
   // The party sheet has a pair of rows each, idle above run; Pebbly's come first, then Meelit's.
   if(party)Object.keys(SHEET).forEach((name,index)=>{
     for(const [row,action] of ['idle','run'].entries())for(let frame=0;frame<4;frame++){
@@ -249,6 +250,55 @@ const PEOPLE={
   rook:{base:'elf_m',human:true,cards:true,swap:{ee8e2e:'1c1a22',facb3e:'4a4452','314152':'15131a','4ba747':'a8323b','3d734f':'e0b552'}},
   sarith:{base:'elf_m',swap:{ee8e2e:'aab2c6',facb3e:'eef1fa',fccba3:'6a5a80',e2b694:'51446a','314152':'1d1a26','4ba747':'3a3448','3d734f':'2a2536','5698cc':'e0607a'}},
 };
+const prisonerLook={base:'elf_m',human:true,swap:{
+  ee8e2e:'644839',facb3e:'9b7654','314152':'504248','3d734f':'775f52','4ba747':'b99a75',
+}};
+export const prisonerFrames=[0,1,2,3].map(i=>'npc_prisoner_idle_anim_f'+i);
+export const cocoonFrames=prisonerFrames.map(name=>name.replace('prisoner','cocoon'));
+
+function loadPrisonerFrames(){
+  for(const [index,name] of prisonerFrames.entries()){
+    const original=prisonerLook.base+'_idle_anim_f'+index;
+    const {w,h}=size(original),canvas=document.createElement('canvas');
+    canvas.width=w;canvas.height=h;
+    const context=canvas.getContext('2d',{willReadFrequently:true});
+    tile(context,original,0,0);
+    dress(context,prisonerLook,w,h);
+    tiles.set(name,[0,0,w,h,canvas]);
+    tiles.set(cocoonFrames[index],[0,0,w,h,wrapPrisoner(canvas,w,h)]);
+  }
+}
+
+function wrapPrisoner(sprite,w,h){
+  const canvas=document.createElement('canvas');
+  canvas.width=w;canvas.height=h;
+  const context=canvas.getContext('2d',{willReadFrequently:true});
+  context.drawImage(sprite,0,0);
+  const {data}=context.getImageData(0,0,w,h);
+  let last=data.length-1;
+  while(last>3&&!data[last])last-=4;
+  const bottom=Math.floor(last/4/w);
+  // Draw the bundled silk below the face, on the same cutout as the prisoner.
+  const silk=[
+    '.ddddddd..',
+    'dmmmmhmmdd',
+    'dmmhhmmmmd',
+    'dhhmmmhmmd',
+    'dmmmhhmmmd',
+    'dmhhmmmmd.',
+    '.dhmmhmmd.',
+    '.dmmhmd...',
+    '..dddd....',
+  ];
+  const inks={d:'#6d6470',m:'#b0a2ae',h:'#e1d4cf'};
+  const top=bottom-silk.length+1;
+  context.clearRect(0,top,w,h-top);
+  silk.forEach((line,y)=>[...line].forEach((mark,x)=>{
+    if(inks[mark])box(context,inks[mark],x+3,y+top,1,1);
+  }));
+  return canvas;
+}
+
 export const person=actor=>PEOPLE[actor.hubId];
 const hex=(r,g,b)=>((r<<16)|(g<<8)|b).toString(16).padStart(6,'0');
 /** Repaint a just-drawn frame as this person. */

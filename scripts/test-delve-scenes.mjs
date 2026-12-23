@@ -118,16 +118,42 @@ const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile
   assert.ok(battle.wallData.doors.every(door=>!door.bar),'the bar has dropped');
 }
 
-// A prisoner: cut loose once.
+// The rescuer keeps the potion. Another party member can ask for the captive’s help after a reload.
 {
   const {map,battle,aria,floor}=await opened('underdark',floor=>floor.fixtures.some(fixture=>fixture.kind==='captive'));
   const captive=floor.fixtures.find(fixture=>fixture.kind==='captive');
   Object.assign(aria,{x:captive.x,y:captive.z});
   assert.equal(fixtureCard(battle,map,aria).actions[0].label,'Cut them loose');
+  assert.throws(()=>useFixture(battle,map,aria,captive.id,'ask-scout'),/nothing to say/);
   useFixture(battle,map,aria,captive.id,'free');
-  assert.ok(aria.items.some(item=>item.name==='Potion of Healing'));
-  assert.equal(fixtureCard(battle,map,aria).actions.length,0);
+  assert.equal(aria.items.find(item=>item.name==='Potion of Healing').delveLoot,battle.story.delveRun.id);
+  assert.equal(fixtureCard(battle,map,aria).title,'Tavi');
+  assert.match(fixtureCard(battle,map,aria).text,/guide mushroom pickers/);
   assert.throws(()=>useFixture(battle,map,aria,captive.id,'free'),/already free/);
+  const saved=JSON.parse(JSON.stringify(battle)),partner=saved.actors.find(actor=>actor.id==='Brom');
+  Object.assign(partner,{x:captive.x,y:captive.z});
+  assert.equal(fixtureCard(saved,map,partner).actions.length,2);
+  useFixture(saved,map,partner,captive.id,'ask-scout');
+  assert.match(saved.delveNews.at(-1).text,/I saw .+ guard.* in .+, to the (north|east|south|west) of here/);
+  assert.equal(saved.delveFixtures[captive.id].freed,true);
+  assert.equal(saved.delveFixtures[captive.id].awaitingThanks,undefined);
+  assert.throws(()=>useFixture(saved,map,partner,captive.id,'ask-aid'),/nothing to say/);
+  assert.equal(partner.tempHp??0,0);
+  assert.equal(saved.actors.find(actor=>actor.id==='Aria').items.filter(item=>item.name==='Potion of Healing').length,1);
+}
+
+// The aid branch has a distinct outcome and previously freed prisoners cannot give it again.
+{
+  const {map,battle,aria,floor}=await opened('forge',floor=>floor.fixtures.some(fixture=>fixture.kind==='captive'));
+  const captive=floor.fixtures.find(fixture=>fixture.kind==='captive');
+  Object.assign(aria,{x:captive.x,y:captive.z,tempHp:2});
+  useFixture(battle,map,aria,captive.id,'free');
+  assert.equal(fixtureCard(battle,map,aria).title,'Orin');
+  useFixture(battle,map,aria,captive.id,'ask-aid');
+  assert.equal(aria.tempHp,4);
+  assert.match(battle.delveNews.at(-1).text,/Orin heads for the way out/);
+  assert.deepEqual(battle.delveFixtures[captive.id],{freed:true});
+  assert.throws(()=>useFixture(battle,map,aria,captive.id,'ask-scout'),/nothing to say/);
 }
 
 // Push a column over, away from yourself, onto whoever is beyond it.

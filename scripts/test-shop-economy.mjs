@@ -4,6 +4,7 @@ import {readFile,readdir} from 'node:fs/promises';
 import {gearBonus,manageMagicItem} from '../dist/magic-inventory.mjs';
 import {applyShopReceipt} from '../dist/shop-economy.mjs';
 import {commitShopLedger,planShopCommit} from '../dist/shop-authority.mjs';
+import {copperBalance} from '../dist/coin-purse.mjs';
 import {sessionRequest} from '../worker/session.mjs';
 
 const potion = 'potion of healing|dmg';
@@ -44,6 +45,8 @@ function ledgerFrom(gold, revision = 0, workspaceRevision = -1) {
   }));
   assert.equal(sold.proceeds,2500);
   assert.equal(sold.goldCp,7500);
+  assert.equal(copperBalance(sold.coins),sold.proceeds);
+  assert.ok(Object.keys(sold.coins).length>1,'the sale receipt records the actual coin mix');
   assert.equal(sold.economy.items.some(item => item.name === 'Potion of Healing'), false);
 }
 

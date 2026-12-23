@@ -7,6 +7,7 @@ import {ammoLeft, carriedWeight, carryCapacity, closeDowntime, downtimeElapse, e
 import {planLevelUp} from '../dist/character-level-up.mjs';
 import {addableClasses, loadCharacterRules, enrichCharacter} from '../dist/character-rules.mjs';
 import {loadRules} from '../dist/rules-library.mjs';
+import {copperBalance} from '../dist/coin-purse.mjs';
 import {map, natural, fixed} from './spell-test-kit.mjs';
 
 const bow = {name: 'Longbow', bonus: 6, damage: '1d8+2', type: 'piercing', normalRange: 150, longRange: 600};
@@ -88,7 +89,7 @@ const fight = actors => {
   const hero = pc({skillBonuses: {athletics: 5}, items: [{name: "Smith's Tools", quantity: 1}, {name: 'Herbalism Kit', quantity: 1}]});
   const roll = bonus => ({total: 16 + bonus});
   assert.equal(performDowntime(hero, 'work', roll).days, 7);
-  assert.equal(hero.currency.gp, 150);
+  assert.equal(copperBalance(hero.currency),15000);
   performDowntime(hero, 'potion', roll);
   assert.ok(hero.items.some(item => item.name === 'Potion of Healing'));
   performDowntime(hero, 'craft:chain mail|phb', roll);

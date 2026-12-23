@@ -1,6 +1,6 @@
 // Exhaustion, ammunition, carrying capacity and downtime: the bookkeeping between and behind fights.
 import {modsOf, syncStatusHp} from './conditions.mjs';
-import {copperBalance, spendCopper} from './coin-purse.mjs';
+import {coinText,copperBalance,creditCoins,rewardCoins,spendCopper} from './coin-purse.mjs';
 import {shopOffers} from './shop-stock.mjs';
 
 const error = message => {throw new Error(message);};
@@ -144,11 +144,12 @@ export function performDowntime(actor, id, roll) {
     const bonus = Math.max(0, ...Object.values(actor.skillBonuses ?? {}).filter(Number.isFinite));
     const total = roll(bonus, actor.name + ' · a week’s work').total;
     const gold = total >= 21 ? 50 : total >= 15 ? 25 : total >= 10 ? 5 : 0;
+    const paid = rewardCoins(gold*100);
     if (gold) {
-      actor.currency = {...actor.currency, gp: (actor.currency?.gp ?? 0) + gold};
+      creditCoins(actor.currency ??= {},paid);
       actor.rewardsRevision = (actor.rewardsRevision ?? 0) + 1;
     }
-    return {days, message: actor.name + ' works for a week (' + total + ') and ' + (gold ? 'clears ' + gold + ' gp after expenses.' : 'only covers their keep.')};
+    return {days, message: actor.name + ' works for a week (' + total + ') and ' + (gold ? 'clears ' + coinText(paid) + ' after expenses.' : 'only covers their keep.')};
   }
   if (id === 'recover') {
     const before = exhaustionLevel(actor);

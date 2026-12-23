@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {currentActor, distanceFt, endTurn, escapeCondition, heal, joinInitiative, makeActor, moveToken, newBattle, rollStrike, startInitiative, turnAction, weaponTurnReason} from '../dist/combat.mjs';
+import {advanceTime,applyDamage,currentActor, distanceFt, endTurn, escapeCondition, heal, joinInitiative, makeActor, moveToken, newBattle, rollStrike, startInitiative, turnAction, weaponTurnReason} from '../dist/combat.mjs';
 import {doughy} from '../dist/monster-specials.mjs';
 import {syncCombatStates} from '../dist/maneuvers.mjs';
 import {restParty} from '../dist/class-actions.mjs';
@@ -33,6 +33,38 @@ async function fight(id, {x = 4, hero: extra, foe: foeExtra} = {}) {
 /** A save that fails: low rolls for everything that follows the attack. */
 const hitThenFail = () => {let n = 0; return () => n++ ? .05 : .7;};
 const logged = (battle, pattern) => battle.log.some(entry => pattern.test(entry.text ?? entry));
+
+{
+  const {battle,foe,hero,monsterTurn}=await fight('roper|mm',{x:8});
+  monsterTurn();
+  assert.equal(has(hero,'Grappled')?.escape.dc,15);
+  assert.equal(distanceFt(foe,hero),5);
+  assert.ok(hero.hp<hero.maxHp && logged(battle,/reels Hero in/));
+}
+{
+  const {battle,foe,hero,monsterTurn}=await fight('smoke mephit|mm');
+  monsterTurn(MISS);
+  assert.ok(has(hero,'Blinded'));
+  assert.equal(hero.hp,hero.maxHp);
+  applyDamage(battle,foe,100,'bludgeoning',false,HIT,hero,{map});
+  assert.ok(battle.spellZones.some(zone=>zone.name==='Smoke Cloud'&&zone.cells.includes('3:2')));
+}
+{
+  const {hero,monsterTurn}=await fight('gas spore|mm',{hero:{ac:8}});
+  monsterTurn(()=>.4);
+  assert.equal(hero.hp,hero.maxHp-1,'Touch deals its flat poison damage');
+  assert.ok(has(hero,'Gas Spore Infection'),'Touch infects the creature after a failed Constitution save');
+}
+{
+  const {battle,foe,hero}=await fight('gas spore|mm',{x:5});
+  applyDamage(battle,foe,100,'bludgeoning',false,MISS,hero,{map});
+  const infection=has(hero,'Gas Spore Infection');
+  assert.ok(infection && hero.hp<hero.maxHp);
+  advanceTime(battle,infection.gasSpores.poisonAt-battle.elapsed);
+  assert.ok(has(hero,'Poisoned'));
+  advanceTime(battle,infection.expires-battle.elapsed);
+  assert.ok(hero.dead);
+}
 
 // Riders read straight from the stat block.
 {

@@ -5,7 +5,7 @@ import {withActionEvent} from './action-events.mjs';
 import {spendStormAttack} from './thundersmith-play.mjs';
 import {resistKnockdown} from './artificer-play.mjs';
 import {grantInventoryItem,syncRewardSheets,takeLoot,withinReach} from './world-interactions.mjs';
-import {coinsFromCopper} from './coin-purse.mjs';
+import {coinText,coinValueText,creditCoins,rewardCoins} from './coin-purse.mjs';
 import {monsterParts} from './shop-stock.mjs';
 import {delveLevel} from './hub-expeditions.mjs';
 import {delveLootBlock} from './delve-result.mjs';
@@ -15,6 +15,7 @@ import {environmentRule} from './adventure-schema.mjs';
 import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
 import {vaultChallenge,vaultControl,vaultMatches,vaultReadout} from './delve-puzzles.mjs';
+import {tell} from './delve-scenes.mjs';
 
 const fail=message=>{throw Error(message);};
 const partNamed=new Map(monsterParts.map(offer=>[offer.item.name,offer]));
@@ -44,8 +45,8 @@ export function monsterLoot(name,{cr=1,leader=false,random=Math.random}={}){
 }
 
 // ---------- breaking things ----------
-// Small change only: gold is for chests.
-const coins=(random,level)=>({lootCurrency:random()<.5?{cp:whole(random,2,8)*level}:{sp:whole(random,1,2)*Math.ceil(level/2)}});
+// Small change found in breakable scenery.
+const coins=(random,level)=>({lootCurrency:rewardCoins(random()<.5?whole(random,2,8)*level:10*whole(random,1,2)*Math.ceil(level/2),random)});
 const potion={name:'Potion of Healing',reference:'dmg|potion of healing',magic:true,formula:'2d4+2',quantity:1};
 const ration={name:'Rations (1 day)',reference:'rations (1 day)|phb',weight:2,quantity:1};
 /** `loot` says what may fall out; `burst` is what happens to whoever is beside it. */
@@ -261,8 +262,30 @@ const stateOf=(battle,id)=>battle.delveFixtures?.[id]??{};
 const touch=(battle,id)=>((battle.delveFixtures??={})[id]??={});
 export const puzzleSolved=(battle,room)=>Boolean(stateOf(battle,'puzzle-'+room).solved);
 const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers',captive:'Prisoner'};
+const captives={
+  keep:{name:'Mara',line:'I came to copy the names off the old tombs. Then one of them answered.',aid:'An old watch trick. Plant your feet, then take one slow breath before you move.'},
+  underdark:{name:'Tavi',line:'I guide mushroom pickers through these tunnels. I ought to know better than to take a shortcut alone.',aid:'The dark makes every noise feel close. Count three breaths and listen again.'},
+  forge:{name:'Orin',line:'I used to mend bellows here. The new smiths wanted me to test their shackles.',aid:'My shop had a saying. Get your breath back before you go back to the anvil.'},
+};
+const captiveOf=map=>captives[map.pixel.theme]??captives.keep;
+const CAPTIVE_TEMP_HP=4;
+
+function captiveScout(battle,map,fixture){
+  const floor=map.pixel;
+  const encounterRooms=new Set((floor.fights??[]).map(fight=>fight.room));
+  const alive=new Set(battle.actors.filter(actor=>actor.side==='hostile'&&actorIsUp(actor)&&!actor.escaped&&!actor.surrendered).map(actor=>actor.id));
+  const distance=foe=>Math.abs(fixture.x-foe.x)+Math.abs(fixture.z-foe.z);
+  const guards=floor.foes.filter(foe=>foe.room!==fixture.room&&encounterRooms.has(foe.room)&&alive.has(floor.id+':'+foe.id));
+  const nearest=guards.reduce((best,foe)=>!best||distance(foe)<distance(best)?foe:best,null);
+  const room=nearest&&floor.rooms.find(room=>room.index===nearest.room);
+  if(!room)return 'I passed no other guards still on their feet. Follow the passage back to the entrance when you need air.';
+  const count=guards.filter(foe=>foe.room===nearest.room).length;
+  const east=room.x+room.w/2-fixture.x,south=room.z+room.d/2-fixture.z;
+  const direction=Math.abs(east)>Math.abs(south)?east>0?'east':'west':south>0?'south':'north';
+  return `I saw ${count===1?'one guard':count+' guards'} in ${room.name}, to the ${direction} of here. Watch for ${nearest.nickname??nearest.name}.`;
+}
 /** Copper as the coins it is paid in: 125 is "1 gp 2 sp 5 cp". */
-export const coinsText=cp=>[[Math.floor(cp/100),'gp'],[Math.floor(cp%100/10),'sp'],[cp%10,'cp']].filter(([n])=>n).map(([n,unit])=>n+' '+unit).join(' ')||'0 cp';
+export const coinsText=coinValueText;
 /** A peddler pays three quarters of what Mme Roseanne does. */
 const peddlerPrice=offer=>Math.floor(offer.sell*.75);
 
@@ -275,8 +298,8 @@ export function carriedParts(actor){
   }
   return [...counts];
 }
-/** Sell every part this character carries, each at `price(offer)`. Returns the copper paid. */
-export function sellParts(actor,price=offer=>offer.sell){
+/** Sell every part this character carries, each at `price(offer)`. Returns the coins paid. */
+export function sellParts(actor,price=offer=>offer.sell,random=Math.random){
   const carried=carriedParts(actor);
   if(!carried.length)fail('You have no monster parts to sell.');
   let paid=0,staged=0;
@@ -287,16 +310,13 @@ export function sellParts(actor,price=offer=>offer.sell){
     item.quantity=0;
   }
   actor.items=actor.items.filter(item=>!partNamed.has(item.name)||item.quantity>0);
-  if(paid)pay(actor,paid);
-  if(staged)addDelveCoins(actor,coinsFromCopper(staged),true);
-  return paid+staged;
-}
-function pay(actor,copper){
-  const currency=actor.currency??={},cp=(Number(currency.cp)||0)+copper;
-  currency.gp=(Number(currency.gp)||0)+Math.floor(cp/100);
-  currency.sp=(Number(currency.sp)||0)+Math.floor(cp%100/10);
-  currency.cp=cp%10;
-  actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+  const takeHome=rewardCoins(paid,random),found=rewardCoins(staged,random);
+  if(paid){
+    addDelveCoins(actor,takeHome,false);
+    actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+  }
+  if(staged)addDelveCoins(actor,found,true);
+  return creditCoins({...takeHome},found);
 }
 export const partsList=actor=>carriedParts(actor).map(([offer,count])=>count+' × '+offer.item.name).join(', ');
 export const partsWorth=(actor,price=offer=>offer.sell)=>carriedParts(actor).reduce((sum,[offer,count])=>sum+price(offer)*count,0);
@@ -329,10 +349,13 @@ function vaultDarts(battle,map,actor,random) {
 /** What a character standing by a fixture can do with it, or null. `id` in each action is `fixture|choice`. */
 export function fixtureCard(battle,map,actor){
   if(!actor||actor.x==null||!actorIsUp(actor)||incapacitated(actor)||(actor.sceneKey??map.key)!==map.key)return null;
-  const near=fixtureNear(map,actor),first=near[0];
+  const near=fixtureNear(map,actor),first=near.find(fixture=>{
+    const state=stateOf(battle,fixture.id);
+    return fixture.kind!=='captive'||!state.freed||state.awaitingThanks;
+  });
   if(!first)return null;
   const state=stateOf(battle,first.id),action=(fixture,choice,label,disabled=false)=>({id:fixture.id+'|'+choice,label,disabled:Boolean(battle.round)||disabled});
-  const card=(title,text,actions)=>({seat:actor.id+':'+first.id,title,text:battle.round?'Not while there is fighting to do.':text,actions});
+  const card=(title,text,actions)=>({seat:actor.id+':'+first.id+(state.awaitingThanks?':freed':''),title,text:battle.round?'Not while there is fighting to do.':text,actions});
   if(first.kind==='shrine'){
     if(state.used?.includes(actor.id))return card('A quiet shrine','It has given '+actor.name+' what it will.',[]);
     return card('A shrine','Each adventurer may ask it for one thing.',[action(first,'mend','Pray for mending',actor.hp>=actor.maxHp),action(first,'ward','Pray for warding')]);
@@ -342,7 +365,12 @@ export function fixtureCard(battle,map,actor){
     return card('A spring','The water glimmers. It may mend you, or it may not.',[action(first,'drink','Drink')]);
   }
   if(first.kind==='captive'){
-    if(state.freed)return card('A freed prisoner','They have gone, as fast as their legs would take them.',[]);
+    if(state.awaitingThanks){
+      const {name,line}=captiveOf(map);
+      return card(name,`“Thanks for getting me out. ${line} I can tell you what’s ahead, or help you catch your breath.”`,[
+        action(first,'ask-scout','Ask about nearby enemies'),action(first,'ask-aid',`Catch your breath · ${CAPTIVE_TEMP_HP} temporary HP`),
+      ]);
+    }
     return card('A prisoner',first.style==='cocoon'?'Something inside the silk is still breathing.':'“Please. Get me out of here.”',[action(first,'free','Cut them loose')]);
   }
   if(first.kind==='trader'){
@@ -402,19 +430,29 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
       log(battle,actor.name+' drinks from the spring.');
       SPRING[Math.floor(random()*SPRING.length)][1](battle,actor,random);
     }else if(fixture.kind==='captive'){
+      if((actor.sceneKey??map.key)!==map.key)fail('Stand beside the prisoner first.');
       const state=touch(battle,id);
-      if(choice!=='free'||state.freed)fail('They are already free.');
-      state.freed=true;
-      const runId=activeDelveId(battle);
-      grantInventoryItem(actor,{...structuredClone(potion),...(runId&&{delveLoot:runId})});actor.rewardsRevision=(actor.rewardsRevision??0)+1;
-      const lord=battle.actors.find(other=>other.side==='hostile'&&other.catchesLedges&&!other.dead);
-      const barred=battle.wallData?.doors?.some(door=>door.bar&&door.state==='locked');
-      log(battle,actor.name+' cuts the prisoner loose. They press a healing potion on their rescuer.'+
-        (lord?' “'+lord.name+' rules down here. Go carefully.”':'')+(barred?' “One of the doors is barred. It lifts from the far side.”':''));
+      if(choice==='free'){
+        if(state.freed)fail('They are already free.');
+        state.freed=state.awaitingThanks=true;
+        const runId=activeDelveId(battle);
+        grantInventoryItem(actor,{...structuredClone(potion),...(runId&&{delveLoot:runId})});actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+        log(battle,actor.name+' cuts the prisoner loose. They press a healing potion on their rescuer.');
+      }else{
+        if(!state.awaitingThanks)fail('The prisoner has nothing to say right now.');
+        const {name,aid}=captiveOf(map);
+        if(choice==='ask-scout')tell(battle,name,`“${captiveScout(battle,map,fixture)}” ${name} heads for the way out.`);
+        else if(choice==='ask-aid'){
+          const bonus=Math.max(0,CAPTIVE_TEMP_HP-(actor.tempHp??0));
+          actor.tempHp=Math.max(actor.tempHp??0,CAPTIVE_TEMP_HP);
+          tell(battle,name,`“${aid}” ${actor.name} ${bonus?'takes a breath and gains '+bonus+' temporary HP':'takes a breath and keeps their temporary HP'}. ${name} heads for the way out.`);
+        }else fail('Choose what to ask the prisoner.');
+        delete state.awaitingThanks;
+      }
     }else if(fixture.kind==='trader'){
       if(choice==='sell'){
-        const list=partsList(actor),paid=sellParts(actor,peddlerPrice);
-        log(battle,actor.name+' sells '+list+' to the peddler for '+coinsText(paid)+'.');
+        const list=partsList(actor),paid=sellParts(actor,peddlerPrice,random);
+        log(battle,actor.name+' sells '+list+' to the peddler for '+coinText(paid)+'.');
       }else{
         const index=Number(choice.slice(4)),entry=fixture.stock[index],state=touch(battle,id);
         if(!entry||(state.bought?.[index]??0)>=entry.quantity)fail('The peddler has none left.');

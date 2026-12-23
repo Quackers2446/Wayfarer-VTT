@@ -15,6 +15,7 @@ Each step ends with something you can play, so any of them can stop there.
 | 2 | First-person view as an option | Not started (start with the spike) |
 | 3 | Pixel effects: wire in as many of the 453 PVFX Foundry effects as we can | Not started (pack inspected, mapped below) |
 | 4 | Daily login rewards: a big calendar window, in the style of Realm of the Mad God | Not started (design below, a few choices to confirm) |
+| 5 | A UI theme that matches the game: try it on buttons, hotbar, panels and prompts | Not started (try it on a small slice first) |
 
 Suggested order: plan 3 steps 0 to 2 first (it is self-contained, small and shows on every screen), the
 first-person **spike** (2.0, cheap, tells us how much of plan 2 is real), then plan 1 steps 1 to 3, then the
@@ -637,6 +638,45 @@ phone, and with reduced motion the effects shrink to a single frame.
   before the system that shows it exists.
 - Not paid and not tradeable: nothing here is for sale or can be sent to another player. That keeps it simple
   and out of any store rules.
+
+---
+
+## 5. A UI theme that matches the game
+
+### The goal
+
+The buttons, hotbar, panels and prompts should look like part of a fantasy tavern adventure, not a generic
+dark web app. This is a **trial**: build one look on a small slice, play with it, then keep, change or drop it.
+
+### Starting points
+
+- `dist/game.css` holds most of the game chrome, built on the `--game-*` variables, which follow the display
+  themes in `dist/theme.mjs` (Grove, Dusk, Ember and the rest, plus custom colors).
+- The delve board already has a warm wood-and-gilt treatment (`.delve-board-panel`). Use it as the first
+  sample of the direction, and judge what works before copying it.
+
+### Direction to try
+
+Carved wood frames, iron or brass corners, parchment for reading surfaces, wax-seal or gilt primary buttons,
+and hotbar slots that look like pouches or inset plates. Keep edges crisp enough to sit beside the pixel art
+and effects. Readability comes before decoration.
+
+### Build order
+
+1. **Sample.** Skin only the hotbar, one standard button and one panel, behind a setting so the old and new
+   looks can be compared in the same game. *Playable:* switch between them mid-session and decide.
+2. **Shared pieces.** If it is kept, turn it into shared variables and classes (frame, button, slot, panel,
+   header) so screens don't each restyle themselves.
+3. **In-game screens.** Turn order, character panel, prompts, menus, shop, tavern conversations.
+4. **Outside the game.** Lobby, account, character builder and map studio, only if it suits them.
+
+### Rules it has to respect
+
+- Display themes keep working: the skin changes shapes and materials, the theme still supplies the colors.
+- Prompts stay obvious (on the map or top-center), and the hotbar keeps one button per verb.
+- Disabled, hover, focus and selected states stay easy to tell apart, and text keeps good contrast.
+- Works on a phone, and costs nothing noticeable in frame rate (CSS and small images, no heavy filters).
+- Any textures, icons or fonts are original or properly licensed, and recorded.
 
 ---
 

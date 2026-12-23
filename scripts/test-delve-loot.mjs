@@ -8,6 +8,7 @@ import {generateFloor} from '../dist/dungeon-generator.mjs';
 import {keep} from '../dist/dungeon-rooms-keep.mjs';
 import {scrollSpells} from '../dist/magic-inventory.mjs';
 import {loadRules} from '../dist/rules-library.mjs';
+import {copperBalance,rewardCoins} from '../dist/coin-purse.mjs';
 
 globalThis.fetch=async()=>new Response(await readFile(new URL('../dist/rules.json',import.meta.url)));
 await loadRules();
@@ -48,7 +49,7 @@ await loadRules();
   assert.ok(of('gilded').permanent>of('iron').permanent&&of('iron').permanent>of('wooden').permanent);
   const [wooden,gilded]=chestMarkers({seed:1,step:0,chests:['wooden','gilded'].map(grade=>({id:grade,x:0,z:0,gp:100,level:3,grade}))});
   assert.deepEqual([wooden.name,gilded.name],['Wooden chest','Gilded chest']);
-  assert.ok(gilded.lootCurrency.gp>wooden.lootCurrency.gp);
+  assert.ok(copperBalance(gilded.lootCurrency)>copperBalance(wooden.lootCurrency));
   const grades=[];
   for(let seed=1;seed<=200;seed++)grades.push(...generateFloor({theme:keep,seed,levels:[3,3,3]}).chests.filter(chest=>!chest.lock).map(chest=>chest.grade));
   const count=grade=>grades.filter(entry=>entry===grade).length;
@@ -63,7 +64,17 @@ await loadRules();
     assert.ok(chests.every(chest=>chest.gp===(chest.boss?gold*2:gold)),JSON.stringify(levels));
   }
   const marks=chestMarkers({seed:1,step:0,chests:['wooden','iron','gilded'].map(grade=>({id:grade,x:0,z:0,gp:5,level:1,grade}))});
-  assert.deepEqual(marks.map(mark=>mark.lootCurrency.gp),[5,8,10]);
+  assert.deepEqual(marks.map(mark=>copperBalance(mark.lootCurrency)),[500,800,1000]);
+  assert.ok(marks.every(mark=>Object.keys(mark.lootCurrency).length>1));
+  const random=seeded(82),purses=new Set(),denominations=new Set();
+  for(let index=0;index<40;index++){
+    const mixed=rewardCoins(5000,random);
+    assert.equal(copperBalance(mixed),5000);
+    purses.add(JSON.stringify(mixed));
+    for(const unit of Object.keys(mixed))denominations.add(unit);
+  }
+  assert.ok(purses.size>1,'equal rewards can have different coin mixes');
+  assert.deepEqual([...denominations].sort(),['cp','ep','gp','pp','sp']);
 }
 
 // The same seed finds the same things; over many chests, one-use finds far outnumber gear early on.

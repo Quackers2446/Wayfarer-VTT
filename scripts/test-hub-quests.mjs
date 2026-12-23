@@ -4,6 +4,7 @@ import { applySceneFogDefault, isBuiltinModule, mapFogDefault, moduleMapsOrBuilt
 import { AMBUSH_ID, triboarAmbushMap } from "../dist/goblin-ambush.mjs";
 import { enterSavedTavern, expeditionStateForParties, hubPartyQuest, hubActions, hubDepartureActions, runHubAction, seedYpHubScene, tavernEntrance, YP_FIRST, YP_SECOND } from "../dist/hub-quests.mjs";
 import { commitRoomState, travelExpedition, travelRoom } from "../dist/room-state.mjs";
+import { copperBalance } from "../dist/coin-purse.mjs";
 
 assert.equal(isBuiltinModule("YPHub"), true);
 assert.equal(isBuiltinModule("training"), true);
@@ -302,7 +303,7 @@ say(rival,"mira","tally-mira");
 rival.classRules = {levels:{Rogue:1}};
 assert.match(say(rival,"pell","tally-forgery",()=>.99),/Investigation.*DC 10/);
 say(rival,"cass","tally-report");
-assert.equal(rival.currency.gp,7);
+assert.equal(copperBalance(rival.currency),700);
 assert.match(say(rival,"torvin","bones",()=>.5),/returned/);
 assert.throws(() => say(rival,"torvin","bones",()=>.5),/unavailable/);
 const rivalCompanion=makeActor({id:"life-c",name:"Juniper",side:"party",partyId:rival.partyId,hp:20,currency:{gp:1}});

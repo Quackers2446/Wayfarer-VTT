@@ -186,6 +186,16 @@ try {
   if (root.querySelector('#game-map-status').textContent !== 'ally moved') throw new Error('status did not update');
   if (!root.querySelector('.game-save-status')?.textContent.includes('Offline')) throw new Error('save status did not update');
 
+  template.innerHTML = gameScreen({ ...next, canPause: true, battle: { ...battle, pausedAt: Date.now() } });
+  if (!patchGameScreen(root, template.content) || !root.querySelector('.game-hud').inert ||
+      root.querySelector('[data-play="game-pause"]')?.getAttribute('aria-label') !== 'Resume game') {
+    throw new Error('paused room still has live actions or no Resume control');
+  }
+  if (root.querySelector('.board-frame') !== board || root.querySelector('.map-controls') !== mapControls ||
+      board.closest('[inert]') || mapControls.closest('[inert]')) throw new Error('pause interferes with camera controls');
+  template.innerHTML = gameScreen(next);
+  if (!patchGameScreen(root, template.content) || root.querySelector('.game-hud').inert) throw new Error('actions did not resume');
+
   const defeated = document.createElement('template');
   defeated.innerHTML = gameScreen({ ...next, defeated: true });
   if (!patchGameScreen(root, defeated.content)) throw new Error('defeated patch returned false');

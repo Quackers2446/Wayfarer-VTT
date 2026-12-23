@@ -1,6 +1,6 @@
 // Authoritative quartermaster trades. Coin is tracked as copper (`gold_cp`) so two rooms
 // cannot both spend the same balance. Inventory math matches the client shop ledger.
-import {copperBalance,spendCopper} from './coin-purse.mjs';
+import {copperBalance,creditCoins,receiptCoins,spendCopper} from './coin-purse.mjs';
 import {shopOffers} from './shop-stock.mjs';
 import {cleanLoadout} from './loadout-state.mjs';
 
@@ -58,10 +58,9 @@ export function tradeEconomy(economy, {kind,offerId,key,quantity}, receiptId) {
   economy.items = economy.items.filter(entry => entry !== item || item.quantity > 0);
   if (economy.loadout) economy.loadout=cleanLoadout(economy.loadout,economy.items);
   const proceeds = offer.sell * quantity;
-  const cp = (Number(economy.currency.cp) || 0) + proceeds;
-  economy.currency.gp = (Number(economy.currency.gp) || 0) + Math.floor(cp / 100);
-  economy.currency.cp = cp % 100;
-  return {economy,cost:0,proceeds,item:item.name,quantity,kind};
+  const coins = receiptCoins(proceeds,receiptId);
+  creditCoins(economy.currency,coins);
+  return {economy,cost:0,proceeds,coins,item:item.name,quantity,kind};
 }
 
 function snapshot(source) {
@@ -100,6 +99,7 @@ export function planShopCommit({character,purse,workspaceRevision,command,receip
     quantity:quote.quantity,
     cost:quote.cost,
     proceeds:quote.proceeds,
+    coins:quote.coins,
     before:stored,
     economy:quote.economy,
     expectedGold:purseGold,
@@ -125,7 +125,7 @@ export function commitShopLedger(ledger, plan) {
   purse.workspaceRevision = plan.nextWorkspaceRevision;
   const payload = {
     receiptId:plan.receiptId,characterId:plan.characterId,kind:plan.kind,item:plan.item,quantity:plan.quantity,
-    cost:plan.cost,proceeds:plan.proceeds,before:plan.before,economy:plan.economy,
+    cost:plan.cost,proceeds:plan.proceeds,coins:plan.coins,before:plan.before,economy:plan.economy,
     revision:plan.nextPurseRevision,goldCp:plan.nextGold,workspaceRevision:plan.nextWorkspaceRevision,
   };
   ledger.receipts.set(plan.receiptId,payload);

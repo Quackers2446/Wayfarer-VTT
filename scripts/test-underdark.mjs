@@ -9,6 +9,7 @@ import {checkRoom,variants} from '../dist/dungeon-rooms.mjs';
 import {underdark} from '../dist/dungeon-rooms-underdark.mjs';
 import {adjustedXP,floorTerrain,generateFloor,roomFloor,DIFFICULTIES} from '../dist/dungeon-generator.mjs';
 import {floorMap} from '../dist/floor-map.mjs';
+import {creatureActor} from '../dist/encounters.mjs';
 import {forcedMove} from '../dist/forced-movement.mjs';
 import {crossesMapWall} from '../dist/map-walls.mjs';
 import {delveDeparture,delveMap,delveState,seedDelve,setDelveReady} from '../dist/delve.mjs';
@@ -33,7 +34,8 @@ for(const monster of underdark.monsters){
   const [a,b]=String(data.cr?.cr??data.cr).split('/');
   assert.equal(b?a/b:Number(a),monster.cr,monster.name+' rating');
   assert.equal(data.size.includes('L'),monster.size==='L',monster.name+' size');
-  assert.ok(data.attacks.length,monster.name+' can attack');
+  const actor=await creatureActor({name:monster.name,source:'MM',data});
+  assert.ok(actor.attacks.length,monster.name+' can attack after its stat block is loaded');
 }
 
 /** A floor as the game holds it, every door open. */

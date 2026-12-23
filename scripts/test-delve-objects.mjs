@@ -12,6 +12,7 @@ import {driftwoodMap} from '../dist/driftwood-tavern.mjs';
 import {seedYpHubScene} from '../dist/hub-quests.mjs';
 import {takeLoot} from '../dist/world-interactions.mjs';
 import {vaultControl,vaultMatches} from '../dist/delve-puzzles.mjs';
+import {coinText,copperBalance} from '../dist/coin-purse.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
 const hero=(name,extra={})=>makeActor({id:name,name,side:'party',level:3,hp:24,maxHp:24,ac:15,x:1,y:1,...extra});
@@ -53,7 +54,7 @@ const find=async(theme,pick)=>{
   const commit=kind=>planShopCommit({character,purse,workspaceRevision:1,receiptId:'receipt-'+kind,command:{kind,offerId:'spider eye|wayfarer',key:'spider eye|wayfarer',quantity:1,characterId:'Aria'}});
   assert.throws(()=>commit('buy'),/not in stock/);
   assert.equal(commit('sell').proceeds,15);
-  assert.equal(sellParts(character),45);
+  assert.deepEqual(sellParts(character,undefined,()=>0),{sp:4,cp:5});
   assert.deepEqual(carriedParts(character),[]);
   assert.equal(character.currency.sp,4);
   assert.equal(character.currency.cp,5);
@@ -68,8 +69,9 @@ const find=async(theme,pick)=>{
   const patron=battle.actors.find(actor=>actor.hubId==='roseanne'),aria=battle.actors.find(actor=>actor.id==='Aria');
   Object.assign(aria,{x:patron.x+1,y:patron.y});
   assert.ok(tavernConversation(battle,driftwoodMap,aria,'roseanne').choices.some(choice=>choice.id==='sell-parts'));
-  assert.match(performTavernChoice(battle,driftwoodMap,aria,'roseanne','sell-parts','Sell'),/ 5 gp/);
-  assert.equal(aria.currency.gp,5);
+  const paid=performTavernChoice(battle,driftwoodMap,aria,'roseanne','sell-parts','Sell');
+  assert.equal(copperBalance(aria.currency),500);
+  assert.ok(paid.includes(coinText(aria.currency)));
   assert.ok(!tavernConversation(battle,driftwoodMap,aria,'roseanne').choices.some(choice=>choice.id==='sell-parts'));
 }
 

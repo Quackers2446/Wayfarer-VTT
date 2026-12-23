@@ -143,9 +143,12 @@ export function delveCall(battle,actor,scope){
   const check=delveCheck(battle,actor,scope);
   const levels=check.roster.map(entry=>entry.level),holder=battle.controllers?.[actor.id];
   const mine=check.members.filter(member=>battle.controllers?.[member.id]===holder);
+  const avg=Math.max(1,Math.round(levels.reduce((sum,level)=>sum+level,0)/(levels.length||1)));
+  const at=Math.max(1,avg+check.step);
   return {key:partyId+':'+proposal.id,by:proposal.by,place:themeOf(check.theme).name,step:check.step,
     difficulty:DIFFICULTIES.find(entry=>entry.step===check.step).name,
-    level:Math.max(1,Math.round(levels.reduce((sum,level)=>sum+level,0)/(levels.length||1))+check.step),
+    level:at,avgLevel:avg,partySize:levels.length,
+    partyLabel:levels.length+' level-'+at+' '+(levels.length===1?'character':'characters'),
     people:delveReadyPeople(battle,check,scope?.players),
     ready:mine.length>0&&mine.every(member=>check.ready.includes(member.id)),
     canVote:!check.away.length&&check.members.some(member=>member.id===actor.id)&&!(scope?.shared&&!holder)};

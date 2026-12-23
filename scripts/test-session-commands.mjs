@@ -13,8 +13,8 @@ import {undermountainMap} from '../dist/adventure-library/wdmm/dungeon-level.mjs
 import { makeActor, moveToken, newBattle } from '../dist/combat.mjs';
 import { commitRoomState, compactRoomSnapshot, roomBattle, travelExpedition, travelRoom } from '../dist/room-state.mjs';
 import {DELVE_BOARD,driftwoodMap} from '../dist/driftwood-tavern.mjs';
-import {delveDeparture,delveMap,delvePlan,seedDelve,setDelveReady,setDelveStaying} from '../dist/delve.mjs';
-import {delveResult,finishDelve,voteToExtract} from '../dist/delve-result.mjs';
+import {deeperDelveMap,delveDeparture,delveMap,delvePlan,seedDelve,setDelveReady,setDelveStaying} from '../dist/delve.mjs';
+import {delveResult,finishDelve,voteToDescend,voteToExtract} from '../dist/delve-result.mjs';
 import {expeditionStateForParties} from '../dist/hub-quests.mjs';
 import { arcaneLanding } from '../dist/adventure-library/wdmm/arcane-landing.mjs';
 import { gameScreen } from '../dist/game-screen.mjs';
@@ -560,11 +560,43 @@ console.log('Undermountain toll charges the saved party size exactly once and sh
   const repeated=await api('/api/sessions','POST',request);
   assert.equal(repeated.status,200);
   assert.equal((await repeated.json()).id,plan.id);
-  const reopened=await (await api('/api/sessions/'+plan.id)).json();
+  const delvePath='/api/sessions/'+plan.id;
+  const reopened=await (await api(delvePath)).json();
   assert.deepEqual(reopened.state.battle.actors.map(actor=>actor.id),active.actors.map(actor=>actor.id));
   assert.ok(delvePlan((await (await api(path)).json()).state.battle,'party-1').openedAt);
+  const savedMap=()=>JSON.parse(sqlite.prepare('SELECT map FROM game_sessions WHERE id=?').get(plan.id).map);
+  assert.equal(savedMap().pixel,undefined,'D1 stores only searchable map metadata alongside the room state');
+  assert.deepEqual(reopened.map.pixel,map.pixel,'the API still reads the exact saved floor');
+  const present=new Set(people.map(person=>person.id));
+  for(const person of people)sqlite.prepare('INSERT INTO session_players (session_id,controller,username,username_key,joined_at,last_seen) VALUES (?,?,?,?,?,?)')
+    .run(plan.id,person.id,person.name,person.name.toLowerCase(),Date.now(),Date.now());
+  const putFloor=(person,revision,state)=>{
+    cookies.set('__Host-wayfarer-account',person.token);
+    return api(delvePath,'PUT',{revision,state,controller:person.id});
+  };
+  const current=reopened.state;
+  const secondMap=deeperDelveMap(current.battle,map);
+  const advance=()=>travelRoom(current,secondMap);
+  assert.match(await (await putFloor(initiator,0,advance())).text(),/cannot descend/);
+  for(const foe of current.battle.actors.filter(actor=>actor.side==='hostile'))foe.hp=0;
+  current.battle.markers.find(marker=>marker.name==="The lord's chest").looted=true;
+  assert.equal((await putFloor(initiator,0,current)).status,200);
+  assert.match(await (await putFloor(initiator,1,advance())).text(),/rest of the party/);
+  const [first,second]=current.battle.actors;
+  assert.equal(voteToDescend(current.battle,map,first,present),false);
+  assert.equal((await putFloor(initiator,1,current)).status,200);
+  assert.equal(voteToDescend(current.battle,map,second,present),true);
+  const advanced=advance();
+  await seedDelve(secondMap,advanced.battle,monsters);
+  const accepted=await putFloor(companion,2,commitRoomState(advanced,secondMap,advanced.battle));
+  assert.equal(accepted.status,200,await accepted.clone().text());
+  const floorTwo=await (await api(delvePath)).json();
+  assert.equal(savedMap().pixel,undefined);
+  assert.deepEqual(floorTwo.map.pixel,secondMap.pixel);
+  assert.equal(floorTwo.state.world.maps[map.key],undefined);
+  assert.equal(floorTwo.state.battle.story.delveRun.id,plan.id);
 }
-console.log('Two ready votes rebase into one saved delve. A split party cannot deploy an outdated roster.');
+console.log('Two ready votes rebase into one saved delve. The Worker checks descent votes and saves each floor exactly once.');
 
 {
   const hubId=crypto.randomUUID(),path='/api/sessions/'+hubId;
@@ -581,16 +613,25 @@ console.log('Two ready votes rebase into one saved delve. A split party cannot d
   const [leader,late]=state.battle.actors;
   const scope={shared:true,online:new Set([initiator.id])};
   assert.equal(setDelveReady(state.battle,leader,true,Math.random,scope),null);
-  setDelveStaying(state.battle,leader,late.id,true,scope);
+  const timedOut=structuredClone(state),timeoutScope={...scope,voting:scope.online};
+  const timeoutPlan=setDelveReady(timedOut.battle,timedOut.battle.actors[0],true,()=>.27,timeoutScope);
+  assert.deepEqual(timeoutPlan.staying,[late.id]);
   cookies.set('__Host-wayfarer-account',initiator.token);
-  const put=(revision)=>api(path,'PUT',{revision,state,controller:initiator.id});
+  const put=(revision,stateToSave=state)=>api(path,'PUT',{revision,state:stateToSave,controller:initiator.id});
+  sqlite.prepare('UPDATE session_players SET last_seen=? WHERE session_id=? AND controller=?').run(now-61000,hubId,companion.id);
+  assert.equal((await put(0,timedOut)).status,400,'an absent player can still block automatic departure during the grace period');
+  setDelveStaying(state.battle,leader,late.id,true,scope);
+  sqlite.prepare('UPDATE session_players SET last_seen=? WHERE session_id=? AND controller=?').run(now,hubId,companion.id);
   assert.equal((await put(0)).status,400,'the Worker rejects leaving behind an online player');
   sqlite.prepare('UPDATE session_players SET last_seen=? WHERE session_id=? AND controller=?').run(now-61000,hubId,companion.id);
   assert.equal((await put(0)).status,200);
   assert.deepEqual(state.battle.story.delve['party-1'].ready,[]);
-  const plan=setDelveReady(state.battle,leader,true,()=>.27,scope);
-  assert.deepEqual(plan.staying,[late.id]);
+  setDelveStaying(state.battle,leader,late.id,false,scope);
   assert.equal((await put(1)).status,200);
+  sqlite.prepare('UPDATE session_players SET last_seen=? WHERE session_id=? AND controller=?').run(now-121000,hubId,companion.id);
+  const plan=setDelveReady(state.battle,leader,true,()=>.27,timeoutScope);
+  assert.deepEqual(plan.staying,[late.id]);
+  assert.equal((await put(2)).status,200,'the Worker accepts automatic departure after the full grace period');
   const map=delveMap(delveDeparture(state.battle,leader,plan));
   const moved=travelExpedition(expeditionStateForParties(state,plan,'Delve'),map);
   const active=roomBattle(moved,map);

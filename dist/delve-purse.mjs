@@ -1,11 +1,11 @@
-import {copperBalance,spendCopper} from './coin-purse.mjs';
+import {copperBalance,creditCoins,spendCopper} from './coin-purse.mjs';
 
 export const activeDelveId = battle => battle.story?.delveRun?.result ? null : battle.story?.delveRun?.id;
 
 const purse = actor => actor.delvePurse ??= {currency:{},xp:0};
 export function addDelveCoins(actor,coins,duringDelve){
   const wallet=duringDelve ? purse(actor).currency : (actor.currency ??= {});
-  for(const [unit,amount] of Object.entries(coins)) wallet[unit]=(Number(wallet[unit])||0)+amount;
+  creditCoins(wallet,coins);
 }
 
 export function addDelveXp(battle,actor,amount){

@@ -1,3 +1,5 @@
+import {rewardCoins} from './coin-purse.mjs';
+
 // What a creature does with its voice when its nerve breaks.
 // Something that speaks Common can plead, and bargain. Something with a language of its own gabbles in it
 // and bolts. Something with no language at all screeches, squeals or hisses, and bolts.
@@ -111,5 +113,5 @@ export function pleaOf(actor,random=Math.random){
 export function purseOf(actor,random=Math.random){
   const level=Math.max(1,Math.ceil(Number(String(actor.cr).includes('/')?1:actor.cr)||1));
   const silver=1+Math.floor(random()*2)+Math.floor(level/2);
-  return {sp:silver};
+  return rewardCoins(silver*10,random);
 }

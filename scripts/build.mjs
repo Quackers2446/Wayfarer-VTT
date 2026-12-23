@@ -118,7 +118,7 @@ const spellMaterialsCode = await readFile(new URL('../dist/spell-materials.mjs',
 const coinPurseCode = await readFile(new URL("../dist/coin-purse.mjs",import.meta.url),"utf8");
 const shopStockCode = await readFile(new URL("../dist/shop-stock.mjs",import.meta.url),"utf8");
 const inlinedShop = shopAuthorityCode
-  .replace("import {copperBalance,spendCopper} from './coin-purse.mjs';","")
+  .replace(/import \{[^\n]*\} from '\.\/coin-purse\.mjs';/,"")
   .replace("import {cleanLoadout} from './loadout-state.mjs';",loadoutStateCode)
   .replace("import {shopOffers} from './shop-stock.mjs';",shopStockCode.replace(/export /g,""))
   .replace(/export /g,"");

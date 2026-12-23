@@ -38,7 +38,7 @@ import {metamagicChoices,transmutableTypes} from "./metamagic.mjs";
 import { canWithdrawDefeatedParty, fallenSeats, partyHasRecoveryTurn, replaceFallenCharacter, resurrectFallenCharacter } from "./party-recovery.mjs";
 import {applyEconomy,applyReturnedTavernHealth,applyReturnedTavernResources,applyRoomInventory,applyRoomVitals,economyOf,healingItems,recordTavernReturnHealth,recordTavernReturnResources} from './character-sync.mjs';
 import {mergeSheetChanges,roomBuildFields,roomCharacterRecord} from './shared-character-sheet.mjs';
-import {addGold} from './coin-purse.mjs';
+import {addGold,coinText,coinValueText} from './coin-purse.mjs';
 import {COIN_UNITS, TRADE_REACH_FT, cancelTrade, dropItems, itemKey, normalizeBundle, pruneTrades, setTradeAccepted, setTradeOffer, startTrade, tradeBlocker, tradeFor, tradePartner} from './item-exchange.mjs';
 import {upgradeOpenedRoom, upgradeRoomState, upgradeUndermountainOpening} from './room-upgrades.mjs';
 import {resolveWitheredHeart} from './undermountain-puzzles.mjs';
@@ -2007,7 +2007,7 @@ function currentTacticalSight(viewer=tacticalViewer(), fog) {
 
 function tacticalEnemies(visible,sight) {
   return new Set(battle.actors.filter(actor=>visible?.has(actor.id) && onViewerFloor(actor) &&
-    !actor.dead && !condition(actor,'Invisible') && !condition(actor,'Hidden') && actor.x!=null && touchesArea(actor,sight)).map(actor=>actor.id));
+    !actor.dead && !condition(actor,'Hidden') && actor.x!=null && touchesArea(actor,sight)).map(actor=>actor.id));
 }
 
 function tacticalTarget(cell, visible, sight) {
@@ -2289,7 +2289,7 @@ function paintBoard(fog) {
     listener: selectedActor(),
     actorDetails: actor => {
       const foe=isCombatFoe(selectedActor(),actor);
-      if ((foe || actor.side!=='party') && (condition(actor,'Hidden') || condition(actor,'Invisible') ||
+      if ((foe || actor.side!=='party') && (condition(actor,'Hidden') || !visible?.has(actor.id) ||
         !onViewerFloor(actor) || !tacticalSight || !touchesArea(actor,tacticalSight))) return null;
       return {chance:foe ? targetChance(actor.id) : '',conditions:activeConditionNames(actor)};
     },
@@ -3389,7 +3389,9 @@ async function buyFromQuartermaster(kind, id, quantity) {
     const committed=receipt.account.workspace.characters.find(character=>character.id===characterId);
     applyShopReceipt(current,receipt,committed,receipt.revision);
    }else applyEconomy(current,trade.economy);
-   log(battle,current.name+(trade.kind==='sell'?' sells ':' buys ')+trade.quantity+' × '+trade.item+'.');
+   const sale=trade.kind==='sell';
+   log(battle,current.name+(sale?' sells ':' buys ')+trade.quantity+' × '+trade.item+
+    (sale?' for '+(coinText(trade.coins)||coinValueText(trade.proceeds)):'')+'.');
    status=trade.recovered?'Recovered the previous trade.':battle.log.at(-1);
   },{retryMove:stillHere});
   if(saved)shopQuantities.delete(kind+':'+id);
@@ -4898,7 +4900,10 @@ function syncGameFlyout({ paint = false } = {}) {
   else if (tableOpen) {
     html = `<aside class="game-flyout tools-flyout session-panel" aria-label="Multiplayer">${tablePanel(table, context.characters, battle, tableMessage, needsHostSignIn, controller)}</aside>`;
   }
-  if (html) stage.insertAdjacentHTML("beforeend", html);
+  if (html) {
+    stage.insertAdjacentHTML("beforeend", html);
+    floatingPanels.refresh();
+  }
   if (paint) paintBoard();
   return true;
 }
@@ -7295,7 +7300,7 @@ function inspectActor(id) {
   const actor=battle.actors.find(entry=>entry.id===id);
   if(!actor)return;
   const enemy=isCombatFoe(selectedActor(),actor);
-  if (enemy && (condition(actor,'Hidden') || condition(actor,'Invisible') ||
+  if (enemy && (condition(actor,'Hidden') ||
       !visibleTokens()?.has(id) || !touchesArea(actor,currentTacticalSight()))) return;
   prepareHealth();
   const presented=displayedActor(actor);
@@ -8230,10 +8235,10 @@ document.addEventListener("click", async (event) => {
     return interact(() => {
       const actor = selectedActor();
       requireControl(actor);
-      const before = battle.log.at(-1);
+      const before = battle.log.at(-1), newsBefore = battle.delveNews?.length;
       useFixture(battle, map, actor, id, choice);
       status = battle.log.at(-1);
-      delveNotice(actor.name, before);
+      if(battle.delveNews?.length===newsBefore)delveNotice(actor.name, before);
     });
   }
   if (play === "delve-snooze") { delveSnoozed = button.dataset.id; redraw({soft:true}); return; }

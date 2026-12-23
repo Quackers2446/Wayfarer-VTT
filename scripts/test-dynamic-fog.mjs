@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {newBattle,makeActor} from '../dist/combat.mjs';
+import {canSee,newBattle,makeActor,sensesGroundedCreature} from '../dist/combat.mjs';
+import {forms} from '../dist/wild-shape-forms.mjs';
+import {applyWildShape,revertWildShape} from '../dist/wild-shape.mjs';
 import {mapLineClear,crossesMapWall} from '../dist/map-walls.mjs';
 import {nearestVertex,moveVertex,splitWall,wallVertices,segmentIntersection} from '../dist/wall-geometry.mjs';
 import {createMovingFog,viewerVision,viewerMemory,rememberDynamicVision,visionData} from '../dist/dynamic-fog.mjs';
@@ -7,6 +9,29 @@ import {hasExplored,forgetExploration} from '../dist/fog-memory.mjs';
 import {drawVisibleDoorHints} from '../dist/grid-view.mjs';
 import {createHealthPresentation} from '../dist/health-presentation.mjs';
 const map={key:'fog-test',cols:20,rows:12,width:1000,height:600,size:50,offsetX:0,offsetY:0,regions:[]};
+
+{
+ const druid=makeActor({id:'shaped',name:'Druid',side:'party',x:3,y:4,darkvision:30});
+ const other=makeActor({id:'invisible',name:'Invisible',x:4,y:4,conditions:[{name:'Invisible'}]});
+ const state={...newBattle(),actors:[druid,other],spellZones:[{name:'Fog Cloud',cells:['3:4','4:4'],sceneKey:map.key}]};
+ applyWildShape(druid,'mm|bat',forms['mm|bat'],0);
+ assert.equal(druid.blindsight,60);
+ assert.equal(druid.darkvision,undefined);
+ assert.ok(canSee(state,druid,other,map));
+ assert.ok(viewerVision(state,map).visible.has('4:4'));
+ assert.equal(viewerVision(state,map).polygons.length,2,'the rendered fog includes the blindsight beyond the fog boundary');
+ druid.conditions=[{name:'Deafened'}];
+ assert.equal(canSee(state,druid,other,map),false);
+ revertWildShape(druid);
+ assert.equal(druid.darkvision,30);
+ assert.equal(druid.blindsight,undefined);
+ druid.conditions=[];
+ applyWildShape(druid,'mm|earth elemental',forms['mm|earth elemental'],0);
+ assert.equal(canSee(state,druid,other,map),false);
+ assert.ok(sensesGroundedCreature(state,druid,other,map));
+ other.altitudeFt=5;
+ assert.equal(sensesGroundedCreature(state,druid,other,map),false);
+}
 
 {
  const hero=makeActor({id:'viewing',name:'Viewing',side:'party',hp:12,x:3,y:4});

@@ -184,7 +184,7 @@ export const underdarkRooms=[
 export const underdarkMonsters=[
   {name:'Stirge',cr:.125},{name:'Violet Fungus',cr:.25},{name:'Goblin',cr:.25,ranged:true},
   {name:'Troglodyte',cr:.25},{name:'Kuo-toa',cr:.25,boss:'The Wet Prophet'},{name:'Drow',cr:.25,ranged:true},{name:'Giant Wolf Spider',cr:.25},
-  {name:'Rust Monster',cr:.5},{name:'Myconid Adult',cr:.5,boss:'The Elder Cap'},{name:'Darkmantle',cr:.5},
+  {name:'Rust Monster',cr:.5},{name:'Myconid Adult',cr:.5,boss:'The Elder Cap'},{name:'Darkmantle',cr:.5},{name:'Gas Spore',cr:.5,size:'L'},
   {name:'Giant Spider',cr:1,size:'L',boss:'The Silk Mother'},{name:'Quaggoth Spore Servant',cr:1,boss:'The Hollow One'},
   {name:'Kuo-toa Whip',cr:1,boss:'The Netkeeper'},{name:'Duergar',cr:1,ranged:true},
   {name:'Grick',cr:2},{name:'Gibbering Mouther',cr:2},{name:'Quaggoth',cr:2,boss:'The White Chief'},
@@ -192,6 +192,7 @@ export const underdarkMonsters=[
   {name:'Hook Horror',cr:3,size:'L',boss:'The Knocker'},{name:'Grell',cr:3},{name:'Phase Spider',cr:3,size:'L',boss:'The Pale Weaver'},
   {name:'Chuul',cr:4,size:'L',boss:'The Pool Warden'},
   {name:'Umber Hulk',cr:5,size:'L',boss:'The Burrower'},{name:'Drow Elite Warrior',cr:5,boss:'The Blade Below',ranged:true},
+  {name:'Roper',cr:5,size:'L',boss:'The Hanging Spire'},
   {name:'Drider',cr:6,size:'L',boss:'The Cast-Out',ranged:true},{name:'Grick Alpha',cr:7,size:'L',boss:'The Rift Hunter'},
 ];
 export const underdark={id:'underdark',name:'The Underdark',rooms:underdarkRooms,monsters:underdarkMonsters,

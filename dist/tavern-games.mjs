@@ -1,5 +1,6 @@
 import { log } from "./combat.mjs";
-import { creditTavern, payTavern, tavernWallet } from "./tavern-life.mjs";
+import { payTavern, tavernWallet } from "./tavern-life.mjs";
+import {coinValueText,creditCoins,receiptCoins} from "./coin-purse.mjs";
 import { syncRewardSheets } from "./world-interactions.mjs";
 
 export const ROULETTE_WHEEL = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
@@ -18,15 +19,10 @@ export const ROULETTE_OUTSIDE = {
 const ranks = ["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
 const deck = ["♠","♥","♦","♣"].flatMap(suit => ranks.map(rank => rank+suit));
 
-/** Format copper pieces as the largest whole coin unit (gp / sp / cp). */
+/** Format a signed coin value. */
 export function formatCp(cp) {
   const amount = Math.round(Number(cp) || 0);
-  if (amount === 0) return "0 cp";
-  const sign = amount < 0 ? "−" : "";
-  const abs = Math.abs(amount);
-  if (abs % 100 === 0) return sign + (abs / 100) + " gp";
-  if (abs % 10 === 0) return sign + (abs / 10) + " sp";
-  return sign + abs + " cp";
+  return (amount < 0 ? "−" : "") + coinValueText(Math.abs(amount));
 }
 
 function randomIndex(length) {
@@ -158,14 +154,13 @@ function syncLegacy(hand) {
   hand.totalStake = hand.hands.reduce((sum,entry) => sum + entry.stake,0);
 }
 
-function settleBlackjack(actor,hand) {
+function settleBlackjack(hand) {
   const dealer = blackjackValue(hand.dealer);
   const dealerNatural = hand.dealer.length === 2 && dealer === 21;
   for (const entry of hand.hands) settleHand(entry,dealer,dealerNatural);
   hand.payout = hand.hands.reduce((sum,entry) => sum + (entry.payout ?? 0),0);
   hand.outcome = aggregateOutcome(hand.hands);
   hand.done = true;
-  if (hand.payout) creditTavern(actor,"cp",hand.payout);
   syncLegacy(hand);
 }
 
@@ -173,7 +168,7 @@ function advanceBlackjack(hand) {
   while (hand.active < hand.hands.length && hand.hands[hand.active]?.done) hand.active += 1;
 }
 
-function finishBlackjack(actor,hand,random) {
+function finishBlackjack(hand,random) {
   if (!hand.hands.every(entry => entry.done)) {
     syncLegacy(hand);
     return false;
@@ -183,7 +178,7 @@ function finishBlackjack(actor,hand,random) {
   if (hand.hands.some(entry => blackjackValue(entry.cards) <= 21 && !isNatural(entry))) {
     while (blackjackValue(hand.dealer) < 17) draw(hand,hand.dealer,random);
   }
-  settleBlackjack(actor,hand);
+  settleBlackjack(hand);
   return true;
 }
 
@@ -251,7 +246,7 @@ export function runTavernGame(battle,actor,move,{stake,bet} = {},random = random
       };
       for (let i=0;i<2;i++) { draw(result,currentHand(result).cards,random); draw(result,result.dealer,random); }
       syncLegacy(result);
-      if (blackjackValue(result.player)===21 || blackjackValue(result.dealer)===21) settleBlackjack(actor,result);
+      if (blackjackValue(result.player)===21 || blackjackValue(result.dealer)===21) settleBlackjack(result);
       break;
     }
     case "hit":
@@ -293,18 +288,21 @@ export function runTavernGame(battle,actor,move,{stake,bet} = {},random = random
         }
       }
       advanceBlackjack(result);
-      finishBlackjack(actor,result,random);
+      finishBlackjack(result,random);
       break;
     }
     case "spin": {
       payTavern(actor,stake*10);
       const pocket = ROULETTE_WHEEL[random(ROULETTE_WHEEL.length)];
       const payout = stake*10*rouletteMultiplier(bet,pocket);
-      if (payout) creditTavern(actor,"cp",payout);
       result = {id:crypto.randomUUID(),bet,stake:stake*10,pocket,payout};
       break;
     }
     default: throw new Error("Choose a table action.");
+  }
+  if (result.payout && (move === "spin" || result.outcome)) {
+    result.paidCoins = receiptCoins(result.payout,result.id);
+    creditCoins(actor.currency ??= {},result.paidCoins);
   }
   battle.story ??= {};
   battle.story.tavernGames ??= {};

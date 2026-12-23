@@ -10,6 +10,7 @@ import {cardBackCell,cardCell,cardName,cardStyle,CARD_HEIGHT,CARD_WIDTH} from '.
 import {runTavernGame,stakeLabel,TAVERN_STAKES} from '../dist/tavern-games.mjs';
 import {tavernGamesPanel} from '../dist/tavern-games-view.mjs';
 import {applyRecordEconomy,mergeEconomy,recordEconomy,stageRoomEconomy,syncActorEconomy} from '../dist/character-sync.mjs';
+import {copperBalance} from '../dist/coin-purse.mjs';
 
 // The deck: 52 faces on a 15 x 6 sheet of 56 x 80 cards, plus its backs.
 {
@@ -121,6 +122,8 @@ import {applyRecordEconomy,mergeEconomy,recordEconomy,stageRoomEconomy,syncActor
   const finish=stageRoomEconomy(hero,record);
   const result=runTavernGame(battle,hero,'stand',{},length=>length-1);
   assert.equal(result.payout,2000);
+  assert.equal(copperBalance(result.paidCoins),2000);
+  assert.ok(Object.keys(result.paidCoins).length>1);
   const {before,after}=finish();
   assert.equal(tavernWallet(record),272,'the sheet waits for the room commit');
   assert.equal(tavernWallet(hero),2272);

@@ -720,19 +720,18 @@ function placeFixtures(){
   }
   sorted=0;shadowsDirty=true;
 }
-/** The torches, lanterns and glows that burn on this map right now. */
-/** Whoever is caged or wrapped: a figure of their own, so cutting them loose takes it away. */
-function held(x,z,parent,prop,wrapped){
-  const who=new THREE.Group();who.userData.moving=true;parent.add(who);
-  if(wrapped){
-    mesh(new THREE.SphereGeometry(.26,9,8).scale(1,2.1,1).translate(x,.56,z),mat.cream,who);
-    mesh(mergeGeometries([.3,.56,.82].map(y=>new THREE.TorusGeometry(.25,.018,4,12).rotateX(Math.PI/2).rotateZ(.2).translate(x,y,z))),mat.bone,who,{cast:false});
-  }else{
-    mesh(new THREE.ConeGeometry(.26,.72,8).translate(x,.44,z),mat.cream,who);
-    mesh(new THREE.SphereGeometry(.18,9,7).translate(x,.94,z),mat.bread,who);
-    mesh(new THREE.SphereGeometry(.19,9,4,0,Math.PI*2,0,Math.PI/2).translate(x,.98,z),mat.red,who,{cast:false});
-  }
-  if(prop.id)captives.set(prop.id,who);
+/** Show a living figure inside the cage or above the tied silk. */
+function held(x,z,parent,prop,{wrapped=false,door=null}={}){
+  const who=new THREE.Group();
+  who.position.set(x,wrapped ? .015 : .08,z);
+  who.userData.moving=true;
+  if(prop.id)who.name=prop.id;
+  parent.add(who);
+  const frames=wrapped?art.cocoonFrames:art.prisonerFrames;
+  const tile=sceneryTile(who,frames[0],0,0,0,{scale:.78});
+  const idle={tile,frames,phase:0};
+  idlers.push(idle);
+  if(prop.id)captives.set(prop.id,{who,idle,wrapped,door,x,z,exit:door?awayFrom(prop):null,freed:false});
 }
 /** Something tall in the rock behind the lord's room, lit from itself: it shows however dark the way there is. */
 function landmark({x,z,kind}){
@@ -1482,17 +1481,24 @@ const FURNITURE={
     lamp(area,x,1,z,{power:7,reach:6});
   },
   cage(x,z,area,prop){
-    const g=groupAt(x,z),posts=[];
-    for(const a of [-.38,0,.38])for(const b of [-.38,.38])posts.push(box(.05,1.05,.05,x+a,.08,z+b),box(.05,1.05,.05,x+b,.08,z+a));
-    // Bars round an open top, so whoever is inside can be seen from above.
-    for(const b of [-.38,.38])posts.push(box(.82,.06,.06,x,1.13,z+b),box(.06,.06,.82,x+b,1.13,z));
-    mesh(mergeGeometries([...posts,box(.86,.08,.86,x,0,z)]),mat.steel,g);
-    held(x,z,g,prop,false);
+    const room=groupAt(x,z),cage=new THREE.Group(),door=new THREE.Group(),posts=[];
+    const [dx,dz]=awayFrom(prop);
+    cage.position.set(x,0,z);cage.rotation.y=Math.atan2(dx,dz);room.add(cage);
+    for(const side of [-.38,.38]){
+      for(const along of [-.38,0,.38])posts.push(box(.05,1.05,.05,side,.08,along));
+      posts.push(box(.82,.06,.06,0,1.13,side),box(.06,.06,.82,side,1.13,0));
+    }
+    posts.push(box(.05,1.05,.05,0,.08,-.38),box(.86,.08,.86,0,0,0));
+    mesh(mergeGeometries(posts),mat.steel,cage);
+    door.position.set(-.38,.08,.38);door.userData.moving=true;cage.add(door);
+    mesh(mergeGeometries([.17,.38,.59].map(at=>box(.034,1.02,.034,at,0,0))
+      .concat(box(.72,.045,.04,.38,.17,0),box(.72,.045,.04,.38,.87,0))),mat.steel,door);
+    held(x+.12,z-.05,room,prop,{door});
   },
   cocoon(x,z,area,prop){
     const g=groupAt(x,z);
     mesh(new THREE.CircleGeometry(.44,10).rotateX(-Math.PI/2).translate(x,.014,z),mat.web,g,{cast:false});
-    held(x,z,g,prop,true);
+    held(x,z,g,prop,{wrapped:true});
   },
   column(x,z){
     // Leaning, split, and its foot half gone: it would not take much.
@@ -1838,9 +1844,22 @@ export function setDrops(spots=[]){
 }
 /** Levers flip with shared puzzle state, including a reset after a wrong pull. */
 export function setLevers(states={}){
-  for(const [id,who] of captives){
-    const here=!states[id]?.freed;
-    if(who.visible!==here){who.visible=here;shadowsDirty=true;}
+  for(const [id,captive] of captives){
+    const {who,idle,wrapped,door,x,z,exit}=captive;
+    const {freed=false,awaitingThanks=false}=states[id]??{};
+    const here=!freed||awaitingThanks;
+    if(who.visible===here&&captive.freed===freed)continue;
+    who.visible=here;captive.freed=freed;
+    if(wrapped){
+      idle.frames=freed?art.prisonerFrames:art.cocoonFrames;
+      idle.tile.material.map=tileTexture(idle.frames[0]);
+    }
+    if(door){
+      door.rotation.y=freed?-Math.PI/2:0;
+      who.position.x=x+(freed?exit[0]*.48:0);
+      who.position.z=z+(freed?exit[1]*.48:0);
+    }
+    shadowsDirty=true;
   }
   for(const {tile,room,symbol} of levers){
     const pulled=states['puzzle-'+room]?.pulled?.includes(symbol);

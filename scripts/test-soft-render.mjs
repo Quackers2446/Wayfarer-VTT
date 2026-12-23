@@ -8,7 +8,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -54,11 +54,12 @@ const server = createServer(async (request, response) => {
 
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const { port } = server.address();
+const profile = await mkdtemp(join(tmpdir(), 'wayfarer-perf-chrome-'));
 
 try {
   const child = spawn(chrome, [
     '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
-    '--user-data-dir=' + join(tmpdir(), 'wayfarer-perf-chrome'),
+    '--user-data-dir=' + profile,
     '--virtual-time-budget=5000', '--dump-dom',
     `http://127.0.0.1:${port}/scripts/soft-render-harness.html`,
   ], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -77,4 +78,5 @@ try {
   console.log('Soft render keeps the board, canvas, chat, and voice mounted while the chrome updates.');
 } finally {
   server.close();
+  await rm(profile,{recursive:true,force:true,maxRetries:2});
 }

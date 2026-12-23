@@ -198,6 +198,15 @@ const eq = (actual, expected, message) => {checks++; assert.equal(actual, expect
   assert.match(messages, /Target 8 is immune to lightning damage/);
   assert.match(messages, /Target 9 takes 12 lightning damage .*12 absorbed by temp HP/);
 }
+{
+  const roll=fixed(natural(13));
+  const exposed=setup('phb|lightning bolt',{random:roll});
+  const sheltered=setup('phb|lightning bolt',{random:roll});
+  sheltered.battle.wallData={manual:true,walls:[],doors:[],cover:[{x:5,y:10}]};
+  for(const state of [exposed,sheltered]) state.cast(null,{square:{x:10,y:10}});
+  eq(exposed.targets[0].hp,168,'Dexterity save of 13 fails without cover');
+  eq(sheltered.targets[0].hp,184,'half cover against the line raises the save to 15');
+}
 
 // ───────── Faerie Fire: cube at a point, status grants advantage against ─────────
 {

@@ -26,6 +26,7 @@ import {joinInitiative} from './combat.mjs';
 import {mimicAdhesion} from './monster-specials.mjs';
 import {tell} from './delve-scenes.mjs';
 import {roomSheetEconomy} from './shared-character-sheet.mjs';
+import {copperBalance,receiptCoins} from './coin-purse.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
@@ -131,10 +132,16 @@ export function openChest(battle,actor,source,map){
  if(!withinChestReach(battle,actor,source,map))fail('Move next to the chest to open it.');
  return withActionEvent(battle,actor,{action:'Open '+source.name,kind:'loot',target:source.name},()=>{
   if(source.mimic)return springMimic(battle,actor,source,map);
-  const {items,currency}=lootContents(source);
+  const {items,currency:storedCoins}=lootContents(source);
+  let currency=storedCoins;
   if(items.length||Object.keys(currency).length){
    if(actor.dragging)fail('Drop the dragged body before looting with your hands.');
    spendObjectAction(battle,actor,'loot');
+  }
+  // Older saved delve chests stored their whole purse in gold. Convert it once on opening.
+  if(storedCoins.gp&&Object.keys(storedCoins).length===1&&map?.module==='Delve'&&map.pixel?.chests?.some(chest=>chest.id===source.id)){
+   currency=receiptCoins(copperBalance(storedCoins),map.key+':'+source.id);
+   source.lootCurrency={...currency};
   }
   delete source.sealed;
   source.openedBy=actor.name;

@@ -20,14 +20,14 @@ function resolve(m,depth=0){if(!m||depth>12)return null;const parent=m._copy?res
 const reference=({name})=>name.toLowerCase()+'|mm';
 const delveRoster=new Set([...keepMonsters,...underdarkMonsters,...forgeMonsters,...forgeSleepers].map(reference));
 for(const id of delveRoster)required.add(id);
-const forgeBreath=new Set(['Magma Mephit','Steam Mephit','Hell Hound','Red Dragon Wyrmling','Black Dragon Wyrmling','Young Red Dragon']
+const breathMonsters=new Set(['Ice Mephit','Magma Mephit','Smoke Mephit','Steam Mephit','Hell Hound','Red Dragon Wyrmling','Black Dragon Wyrmling','Young Red Dragon']
   .map(name=>reference({name})));
 // A chest in a delve's treasure rooms is now and then a mimic.
 required.add('mimic|mm');
 for(const id of required){const m=resolve(raw.get(id));if(!m?.hp?.average||!m.ac?.[0]){if(delveRoster.has(id))throw Error('Missing delve stat block '+id);continue;}const keys=['name','source','size','hp','ac','speed','str','dex','con','int','wis','cha','save','cr','type','attachedItems','resist','immune','vulnerable','conditionImmune','senses','passive','tokenHref','hasToken','token','isNpc','restXpMultiplier'];const attacks=m.action?.flatMap(monsterAttack)??[];
- const breath=forgeBreath.has(id)?monsterRechargeActions(m.action).filter(action=>action.damage):[];
+ const breath=breathMonsters.has(id)?monsterRechargeActions(m.action).filter(action=>action.damage||action.condition):[];
  monsters[id]={...Object.fromEntries(keys.filter(k=>m[k]!=null).map(k=>[k,m[k]])),...(breath.length&&{rechargeActions:breath}),attacks,multiattack:repeatedAttacks(m.action,attacks),// Only the traits the combat engine reads. Regeneration needs its wording for the amount and what stops it.
-  trait:(m.trait??[]).filter(t=>/^(Pack Tactics|Nimble Escape|Magic Resistance|Undead Fortitude|Regeneration|Legendary Resistance.*)$/.test(t.name)).map(t=>t.name==='Regeneration'?{name:t.name,entries:t.entries}:{name:t.name})};}
+  trait:(m.trait??[]).filter(t=>/^(Pack Tactics|Nimble Escape|Magic Resistance|Undead Fortitude|Echolocation|Incorporeal Movement|Regeneration|Legendary Resistance.*)$/.test(t.name)).map(t=>t.name==='Regeneration'?{name:t.name,entries:t.entries}:{name:t.name})};}
 for(const policy of Object.values(policies))for(const row of policy.rows){
  if(row.none)row.text='No encounter.';
  else if(row.creatures.length)row.text=row.creatures.map(c=>c.count+' × '+c.name).join(', ');

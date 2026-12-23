@@ -237,7 +237,7 @@ export const accounts=(()=>{
   if(nextCharacter.sheetEdits&&Object.hasOwn(nextCharacter.sheetEdits,'xp'))nextCharacter.sheetEdits={...nextCharacter.sheetEdits,xp:plan.economy.xp};
   const nextLibrary={...library,characters:library.characters.map((character,at)=>at===index?nextCharacter:character)};
   if(!validWorkspace(nextLibrary))return response({message:'This purchase would make the character library invalid.'},400);
-  const payload={receiptId:plan.receiptId,characterId:plan.characterId,kind:plan.kind,item:plan.item,quantity:plan.quantity,cost:plan.cost,proceeds:plan.proceeds,before:plan.before,economy:plan.economy,revision:plan.nextPurseRevision,goldCp:plan.nextGold,workspaceRevision:plan.nextWorkspaceRevision};
+  const payload={receiptId:plan.receiptId,characterId:plan.characterId,kind:plan.kind,item:plan.item,quantity:plan.quantity,cost:plan.cost,proceeds:plan.proceeds,coins:plan.coins,before:plan.before,economy:plan.economy,revision:plan.nextPurseRevision,goldCp:plan.nextGold,workspaceRevision:plan.nextWorkspaceRevision};
   try{
    await env.DB.batch([
     // The workspace's CAS also guards funding transferred from the latest room sync.

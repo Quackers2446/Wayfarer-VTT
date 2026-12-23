@@ -13,6 +13,7 @@ import {expeditionStateForParties,hubActions,hubPrompts,isYpHub,PORTAL_DOOR,runH
 import {performTavernChoice,tavernConversation} from '../dist/tavern-life.mjs';
 import {openChest,resolveLootRolls,searchRegion,takeLoot,useFeature} from '../dist/world-interactions.mjs';
 import {actorPartyId} from '../dist/parties.mjs';
+import {copperBalance} from '../dist/coin-purse.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
 const hero=(name,extra={})=>makeActor({id:name,name,side:'party',level:3,hp:24,maxHp:24,ac:15,x:9,y:12,...extra});
@@ -244,7 +245,8 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   const [aria,,cyn]=battle.actors;
   const chest=battle.markers.find(marker=>marker.name==="The lord's chest");
   Object.assign(aria,{x:chest.x,y:chest.y});
-  const gold=chest.lootCurrency.gp;
+  const gold=copperBalance(chest.lootCurrency)/100;
+  chest.lootCurrency={gp:gold}; // Legacy saved, sealed chest.
   assert.throws(()=>takeLoot(battle,aria,chest,map),/Defeat the lord/);
   assert.equal(chest.lootCurrency.gp,gold);
   for (const foe of battle.actors.filter(actor=>actor.side==='hostile')) foe.hp=0;
@@ -254,6 +256,10 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   openChest(battle,aria,chest,map);
   const foundCoins=aria.delvePurse.currency;
   assert.ok(foundCoins.gp>0);
+  assert.ok(Object.keys(foundCoins).length>1,'a saved chest pays out mixed coins when opened');
+  assert.equal(battle.actors.filter(actor=>actor.side==='party')
+    .reduce((sum,actor)=>sum+copperBalance(actor.delvePurse?.currency),0),gold*100);
+  assert.doesNotMatch(battle.log.find(line=>line.includes(' finds '))??'',/\b0 (?:pp|gp|ep|sp|cp)\b/);
   assert.equal(aria.currency?.gp??0,0);
   assert.ok(battle.lootRolls.length);
   assert.throws(()=>runHubAction('delve-return',battle,map,aria),/Finish the pending loot/);
@@ -263,7 +269,7 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.equal(runHubAction('delve-return',battle,map,cyn).travelExpedition.key,driftwoodMap.key);
   const result=delveResult(battle);
   assert.equal(result.status,'cleared');
-  assert.equal(result.members[0].copper,foundCoins.gp*100+(foundCoins.sp??0)*10+(foundCoins.cp??0));
+  assert.equal(result.members[0].copper,copperBalance(foundCoins));
   const hauled=result.members.flatMap(member=>(member.items??[]).map(([name])=>name));
   assert.ok(found.every(name=>hauled.includes(name)||hauled.includes('Unidentified magic item')),hauled.join(', '));
   assert.equal(finishDelve(battle,map,'withdrawn'),result);

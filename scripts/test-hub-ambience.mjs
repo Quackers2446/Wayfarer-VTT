@@ -78,7 +78,7 @@ const preSpin=tavernWallet(bettor);
 const result=runTavernGame(casino,bettor,"spin",{stake:1,bet:0},()=>0);
 assert.equal(result.pocket,0);
 assert.equal(tavernWallet(bettor),preSpin+350);
-assert.ok(casino.log.some(line=>/wins roulette.*pocket 0 green.*\+35 sp/i.test(line)), "roulette win logs stake and payout");
+assert.ok(casino.log.some(line=>/wins roulette.*pocket 0 green.*\+3 gp 5 sp/i.test(line)), "roulette win logs stake and payout");
 assert.ok(casino.log.some(line=>/blackjack/i.test(line)), "blackjack settlement is logged");
 assert.throws(()=>runTavernGame(casino,bettor,"spin",{stake:1000,bet:0}),/wager/);
 console.log("Blackjack dealing, double down, roulette zero, and saved wagers verified.");

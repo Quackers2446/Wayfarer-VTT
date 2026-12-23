@@ -4,7 +4,7 @@ import {actorCells, creatureSize, overlaps, tokenSize} from './actor-space.mjs';
 import {hazardMatchesEncounter, runAdventureHooks, writeSceneFlag} from './adventure-triggers.mjs';
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {
-  actorIsUp, approachPath, joinInitiative, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
+  actorIsUp, addCondition, approachPath, joinInitiative, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
   occupies, recordDamage, rollDice, saveDamageOutcome, savingThrow, scoredApproach, speedOf, threatensOpportunity, turnAction,
 } from './combat.mjs';
 import {captureSave,withActionEvent} from './action-events.mjs';

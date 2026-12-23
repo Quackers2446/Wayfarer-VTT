@@ -1,4 +1,5 @@
 import {scrollCastingStats} from './magic-inventory.mjs';
+import {rewardCoins} from './coin-purse.mjs';
 
 // What is in a delve's chests: a few rolls on a rarity table that grows richer with the dungeon's level
 // and with the chest's own grade.
@@ -151,6 +152,6 @@ export const chestChances=marker=>marker?.odds?[
 export const chestMarkers=(floor,party=[])=>floor.chests.map((chest,i)=>{
   const grade=chest.boss?'lord':chest.grade??'wooden';
   return {id:chest.id,type:'treasure',name:GRADES[grade].name,grade,x:chest.x,y:chest.z,...(chest.lock&&{lock:chest.lock}),
-    lootInitialized:true,sealed:true,lootCurrency:{gp:Math.round(chest.gp*GRADES[grade].coins)},
+    lootInitialized:true,sealed:true,lootCurrency:rewardCoins(100*Math.round(chest.gp*GRADES[grade].coins),seeded(floor.seed*41+i)),
     ...rollChest({level:chest.level??1,grade,step:floor.step,random:seeded(floor.seed*31+i),party})};
 });

@@ -10,6 +10,7 @@ import { withActionEvent } from "./action-events.mjs";
 import { grantInventoryItem, skillModifier, syncRewardSheets } from "./world-interactions.mjs";
 import { buyScrapMeat, MEAT_COST_SP, MEAT_NAME } from "./kennel-wolves.mjs";
 import {inventoryKey,itemIdentity,manageMagicItem} from "./magic-inventory.mjs";
+import {coinText,coinValueText,creditCoins,rewardCoins} from "./coin-purse.mjs";
 
 const first = "yp-first";
 const second = "yp-second";
@@ -84,9 +85,10 @@ export function payTavern(actor, price, message = "You don’t have enough coin.
   actor.currency = {...actor.currency,...held};
 }
 
-export function creditTavern(actor, unit, amount) {
-  actor.currency ??= {};
-  actor.currency[unit] = (Number(actor.currency[unit]) || 0) + amount;
+export function creditTavern(actor, amount, random) {
+  const paid = rewardCoins(amount,random);
+  creditCoins(actor.currency ??= {},paid);
+  return paid;
 }
 
 function tavernState(battle, actor, create = false) {
@@ -169,7 +171,6 @@ const leads = {
 };
 
 const choice = (id,label,detail = "") => ({id,label,detail});
-const priceText = copper => copper % 100 === 0 ? copper / 100 + " gp" : copper % 10 === 0 ? copper / 10 + " sp" : copper + " cp";
 export function tavernConversation(battle,map,actor,place,scope) {
   const token = tavernContact(battle,map,actor,place);
   if (!token) return null;
@@ -177,10 +178,10 @@ export function tavernConversation(battle,map,actor,place,scope) {
   const {tally, bells} = state;
   const classes = actor.classRules?.levels ?? {};
   const trainedInForgeries = Boolean(classes.Rogue || actor.proficientSkills?.includes("investigation"));
-  let text, choices, receipt, supplies, readyPeople;
+  let text, choices, receipt, supplies, readyPeople, board;
   switch (place) {
     case "delve-board":
-      ({text, choices, receipt, supplies, readyPeople} = delveBoard(battle,actor,scope));
+      ({text, choices, receipt, supplies, readyPeople, board} = delveBoard(battle,actor,scope));
       break;
     case "roseanne":
     case "henry":
@@ -196,7 +197,7 @@ export function tavernConversation(battle,map,actor,place,scope) {
       if (place === "aneirin") choices.unshift(choice("request-song","Ask for a tune"));
       if (place === "roseanne") {
         const worth = partsWorth(actor);
-        if (worth) choices.unshift(choice("sell-parts","Sell her what you brought back · "+priceText(worth),partsList(actor)));
+        if (worth) choices.unshift(choice("sell-parts","Sell her what you brought back · "+coinValueText(worth),partsList(actor)));
         choices.push(choice("buy-rations","Buy a packed supper","5 sp · one day of rations"));
       }
       break;
@@ -319,7 +320,7 @@ export function tavernConversation(battle,map,actor,place,scope) {
       else if (item.attunement && item.attunedBy !== actor.id) choices.push(choice("attune:"+key,"Attune to "+item.name,"Uses one of three attunement slots"));
     }
   }
-  return {place,name:token.name,role:contacts[place].role,text,choices,receipt,supplies,readyPeople,casino:place==="sable"||place==="rook"};
+  return {place,name:token.name,role:contacts[place].role,text,choices,receipt,supplies,readyPeople,board,casino:place==="sable"||place==="rook"};
 }
 
 const signed = step => step > 0 ? "+" + step : String(step);
@@ -343,17 +344,16 @@ function delveBoard(battle,actor,scope) {
   const name = member => member.name;
   const receipt = delveReceipt(delveState(battle,partyId).lastResult);
   const pitch = {
-    keep:"The Count’s Keep has one floor, with its lord guarding the final chest. ",
-    underdark:"The Underdark: one floor of caverns, black but for the fungus. A torch shows you the way and shows them where you are. Chasms, webs, and spores that burst underfoot. ",
-    forge:"Dragon’s Forge: one floor of dwarf-cut halls. Channels of lava, vents that spit fire, and a dragon asleep on a chest you can rob if you are quiet enough. ",
+    keep:"One floor, with its lord guarding the final chest.",
+    underdark:"Caverns black but for the fungus. A torch shows the way — and shows you. Chasms, webs, and bursting spores.",
+    forge:"Dwarf-cut halls of lava and fire vents. A dragon sleeps on a chest you can rob, if you’re quiet enough.",
   }[theme];
-  // A delve left open can be resumed, or replaced by readying for another.
-  const open = plan ? "Your party has an open delve in " + where(plan.theme ?? "keep").replace("'","’") + ". Or plan a new one, which replaces it. " : "";
-  let text = open + pitch
-    + "Difficulty: " + difficulty.name + (step ? " (" + signed(step) + ")" : "") + ", built for a party of level "
-    + Math.max(1,average+step) + " characters.";
+  const open = plan ? "An open delve waits in " + where(plan.theme ?? "keep").replace("'","’") + ". Planning a new one replaces it." : "";
+  const at = Math.max(1,average+step);
+  let text = (open ? open + " " : THEMES[theme].name + ". ") + pitch;
   // Fifth level is where characters jump in power, so a floor built across it is a cliff.
-  if (average < 5 && average + step >= 5) text += " Careful: fifth level is a big jump.";
+  const cliff = average < 5 && average + step >= 5;
+  const cliffNote = cliff ? "Fifth level is a big jump in power." : "";
   if (away.length) text += " Return to Driftwood before departing: " + away.map(name).join(", ") + ".";
   if (staying.length) text += " Staying at the tavern: " + staying.map(name).join(", ") + ".";
   const needsClaim = scope?.shared && !battle.controllers?.[actor.id];
@@ -367,9 +367,10 @@ function delveBoard(battle,actor,scope) {
       ...Object.entries(member.slots ?? {}).filter(([,pool])=>pool.maximum>0).map(([rank,pool])=>`Level ${rank} slots ${pool.current ?? 0}/${pool.maximum}`),
       ...Object.entries(member.resources ?? {}).filter(([,pool])=>pool.maximum>0&&!pool.unlimited).map(([key,pool])=>`${pool.name ?? key} ${pool.current ?? 0}/${pool.maximum}`),
     ].join(' · ')}))};
+  const canReady = !away.length && !needsClaim && members.some(member=>member.id===actor.id);
   const choices = [
     ...(plan && !needsClaim ? [choice("delve-rejoin",joining ? "Join active delve" : "Resume delve")] : []),
-    ...(!away.length && !needsClaim && members.some(member=>member.id===actor.id) ? [readied ? choice("delve-unready","Withdraw ready vote")
+    ...(canReady ? [readied ? choice("delve-unready","Withdraw ready vote")
       : choice("delve-ready",plan || receipt && !ready.length ? "Ready for a new delve" : "Ready to delve","Each player readies the characters they control")] : []),
     ...delveStayingChoices(battle,actor,scope).map(member=>choice(
       (member.staying ? 'delve-include:' : 'delve-stay:')+member.id,
@@ -380,7 +381,25 @@ function delveBoard(battle,actor,scope) {
     ...DIFFICULTIES.filter(entry => entry.step !== step).map(entry =>
       choice("delve-step:"+entry.step,"Make it "+entry.name,entry.step ? levelsFrom(entry.step) : "Matched to your party")),
   ];
-  return {text,choices,receipt,supplies,readyPeople:delveReadyPeople(battle,check,scope?.players)};
+  const board = {
+    theme, step, at, average, partySize: levels.length, cliffNote, open: Boolean(plan), joining,
+    themes: Object.entries(THEMES).map(([id,t])=>({id,name:t.name,blurb:{
+      keep:"Stone halls and a lord’s hoard.",
+      underdark:"Dark caverns, spores, and chasms.",
+      forge:"Lava, fire vents, and a dragon.",
+    }[id],selected:id===theme})),
+    difficulties: DIFFICULTIES.map(entry=>({step:entry.step,name:entry.name,selected:entry.step===step,
+      detail:entry.step ? levelsFrom(entry.step) : "Matched to your party"})),
+    canReady, readied, needsClaim, away: away.map(name), staying: staying.map(name),
+    resume: plan && !needsClaim ? {id:"delve-rejoin",label: joining ? "Join active delve" : "Resume delve"} : null,
+    readyAction: canReady ? (readied ? {id:"delve-unready",label:"Withdraw"} : {id:"delve-ready",label: plan || receipt && !ready.length ? "Ready for a new delve" : "Ready up"}) : null,
+    stayChoices: delveStayingChoices(battle,actor,scope).map(member=>({
+      id:(member.staying ? 'delve-include:' : 'delve-stay:')+member.id,
+      label: member.staying ? `Include ${member.name}` : `Leave ${member.name} behind`,
+      detail: member.staying ? 'Everyone confirms' : "Disconnected · can join later",
+    })),
+  };
+  return {text,choices,receipt,supplies,readyPeople:delveReadyPeople(battle,check,scope?.players),board};
 }
 
 function runDelveChoice(battle,actor,id,random,scope) {
@@ -496,8 +515,8 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
       result = buyScrapMeat(battle,actor).status;
       break;
     case "sell-parts": {
-      const list = partsList(actor), paid = sellParts(actor);
-      result = "Roseanne counts "+list+" into a ledger for the Guild and pays "+actor.name+" "+priceText(paid)+". “Don’t tell me how you got them.”";
+      const list = partsList(actor), paid = sellParts(actor,undefined,random);
+      result = "Roseanne counts "+list+" into a ledger for the Guild and pays "+actor.name+" "+coinText(paid)+". “Don’t tell me how you got them.”";
       break;
     }
     case "record-lead":
@@ -521,8 +540,8 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
     case "cask-supplies":
       state.cask = "done";
       if (id === "cask-coin") {
-        creditTavern(actor,"sp",5);
-        result = "Nella counts out 5 sp and sends a ladleful of stew down to Bram.";
+        const paid = creditTavern(actor,50,random);
+        result = "Nella counts out "+coinText(paid)+" and sends a ladleful of stew down to Bram.";
       } else {
         grantInventoryItem(actor,{name:"Rations (1 day)",quantity:1,weight:2});
         grantInventoryItem(actor,{name:MEAT_NAME,quantity:1,weight:1});
@@ -557,11 +576,12 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
       state.receipt = true;
       result = "At the mention of the red gloves, Pell slides the receipt out of his coat.";
       break;
-    case "tally-report":
+    case "tally-report": {
       state.tally = "reported";
-      creditTavern(actor,"gp",5);
-      result = "Cass takes the receipt and pays you 5 gp. The Watch will recover the families’ supplies.";
+      const paid = creditTavern(actor,500,random);
+      result = "Cass takes the receipt and pays you "+coinText(paid)+". The Watch will recover the families’ supplies.";
       break;
+    }
     case "tally-settle":
       state.tally = "settled";
       grantInventoryItem(actor,{name:"Potion of Healing",formula:"2d4+2",quantity:1});
@@ -584,19 +604,20 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
       grantInventoryItem(actor,{name:"Healer's Kit",quantity:1,weight:3});
       result = "Lirael reads the names at the well. Afterwards, Bran sends you a healer’s kit.";
       break;
-    case "bells-quiet":
+    case "bells-quiet": {
       state.bells = "quiet";
-      creditTavern(actor,"gp",3);
-      result = "Osric promises to deliver the names quietly. He presses 3 gp into your hand for tracking them down.";
+      const paid = creditTavern(actor,300,random);
+      result = "Osric promises to deliver the names quietly. He presses "+coinText(paid)+" into your hand for tracking them down.";
       break;
+    }
     case "bones": {
       payTavern(actor,10);
       const player = rollDice("2d6",{random,label:"Your dice"});
       const torvin = rollDice("2d6",{random,label:"Torvin’s dice"});
-      if (player.total >= torvin.total) creditTavern(actor,"sp",player.total > torvin.total ? 2 : 1);
+      const paid = player.total >= torvin.total ? creditTavern(actor,player.total > torvin.total ? 20 : 10,random) : {};
       actor.tavernBones = player.total > torvin.total ? "win" : player.total === torvin.total ? "tie" : "loss";
       result = "Delver’s Bones. You roll " + player.total + ", Torvin rolls " + torvin.total + ". " +
-        {win:"You take the 2 sp pot.",tie:"Your stake is returned.",loss:"Torvin takes the pot."}[actor.tavernBones];
+        {win:"You take the pot of "+coinText(paid)+".",tie:"Your stake is returned.",loss:"Torvin takes the pot."}[actor.tavernBones];
       break;
     }
     case "treatment": {

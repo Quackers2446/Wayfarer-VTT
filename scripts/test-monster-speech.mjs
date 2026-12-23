@@ -9,6 +9,7 @@ import {fleeingCry,noiseOf,pleaOf,purseOf,speechOf} from '../dist/monster-speech
 import {regionAt,regionCells} from '../dist/encounters.mjs';
 import {putToSleep,slumbers} from '../dist/sleepers.mjs';
 import {cellCenter} from '../dist/map-grid.mjs';
+import {copperBalance} from '../dist/coin-purse.mjs';
 
 const kind=(name,type)=>speechOf({name,creatureType:type}).kind;
 assert.equal(kind('Goblin','humanoid'),'common');
@@ -43,7 +44,8 @@ assert.equal(pleaOf(goblin,()=>.5).offer,'secret');
 assert.equal(pleaOf(goblin,()=>.9).offer,null);
 assert.match(pleaOf(goblin,()=>.9).line,/No kill|Spare|Yield/);
 assert.match(pleaOf({name:'Barbed Devil',creatureType:'fiend'},()=>.9).line,/terms|bargain/i);
-assert.ok(purseOf({cr:'1/4'},()=>0).sp<=3&&purseOf({cr:5},()=>0).sp>purseOf({cr:'1/4'},()=>0).sp,'a small purse that grows a little with the foe');
+assert.equal(copperBalance(purseOf({cr:'1/4'},()=>0)),10);
+assert.equal(copperBalance(purseOf({cr:5},()=>0)),30,'a small purse that grows a little with the foe');
 
 // A delve with a chest to tell of, and somewhere to run to.
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url)));

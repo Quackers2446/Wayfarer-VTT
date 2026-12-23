@@ -6479,3 +6479,676 @@ body:has(.shop-flyout) .story-toast-hud { visibility: hidden; }
 body:has(.game-fixture) .story-toast-hud { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 188px); }
 .game-fixture { width: min(560px, calc(100vw - 24px)); }
 .game-fixture p { flex: 1 1 100%; text-align: center; }
+
+/* ---------- Delve board ---------- */
+.delve-board-panel {
+  width: min(980px, calc(100% - 24px));
+  max-height: calc(100% - 56px);
+  padding: 18px 20px 16px;
+  background:
+    radial-gradient(120% 80% at 10% -10%, #e8c97a14, transparent 55%),
+    linear-gradient(180deg, #2a2118f5, #1a1612f7);
+  border: 1px solid #8a6a3a88;
+  box-shadow: 0 14px 40px #000a, inset 0 1px 0 #f2d89a22;
+}
+.delve-board-header { align-items: flex-start; margin-bottom: 10px; padding-bottom: 10px; border-bottom: 1px solid #8a6a3a44; }
+.delve-board-eyebrow { margin: 0 0 2px; font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; color: #c9a86a; }
+.delve-board-panel h2 { font-size: 1.7rem; color: #f0d9a0; letter-spacing: .01em; }
+.delve-board-sub { margin: 4px 0 0; color: var(--game-muted); font-size: .9rem; }
+.delve-board-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 18px; align-items: start; }
+.delve-board-pitch { margin: 0 0 10px; line-height: 1.55; color: #e7dcc8; font-size: .98rem; }
+.delve-board-cliff { margin: 0 0 12px; padding: 8px 10px; font-size: .86rem; color: #f2c36b; background: #a05a1822; border: 1px solid #c88a3a55; border-radius: 6px; }
+.delve-board-block { margin-bottom: 14px; }
+.delve-board-block-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; margin-bottom: 8px; }
+.delve-board-block-label { font-size: .72rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #c9a86a; }
+.delve-board-built { font-size: .88rem; color: #ddd0b8; }
+.delve-board-built strong { color: #f0d9a0; font-size: 1rem; }
+.delve-board-muted { color: var(--game-muted); font-size: .84rem; }
+
+.delve-board-dests { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.delve-dest {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  min-height: 112px; padding: 12px 12px 10px; text-align: left;
+  color: #e6dcc8; background: linear-gradient(180deg, #3a2f22, #262019);
+  border: 1px solid #7a634444; border-radius: 8px; cursor: pointer;
+  transition: border-color .15s, transform .1s, box-shadow .15s;
+}
+.delve-dest:hover:not(:disabled), .delve-dest:focus-visible:not(:disabled) {
+  border-color: #d4a85a99; box-shadow: 0 4px 14px #0006; transform: translateY(-1px);
+}
+.delve-dest.is-selected {
+  background: linear-gradient(180deg, #4a3a24, #2f2618);
+  border-color: #d4a85a; box-shadow: 0 0 0 1px #d4a85a55, 0 6px 18px #0007, inset 0 1px 0 #f2d89a18;
+  cursor: default;
+}
+.delve-dest-name { font: 600 1.05rem/1.2 var(--display); color: #f0d9a0; }
+.delve-dest-blurb { font-size: .8rem; line-height: 1.4; color: #cfc2a8; }
+.delve-dest-mark {
+  margin-top: auto; padding: 2px 8px; font-size: .67rem; font-weight: 700;
+  letter-spacing: .08em; text-transform: uppercase; color: #1a160f; background: #d4a85a; border-radius: 999px;
+}
+
+.delve-board-diffs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.delve-diff {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 10px 6px; text-align: center; color: #ddd0b8;
+  background: #2a241c; border: 1px solid #6a5a4444; border-radius: 7px; cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.delve-diff:hover:not(:disabled), .delve-diff:focus-visible:not(:disabled) { border-color: #b9945a88; background: #332b20; }
+.delve-diff.is-selected {
+  color: #f3e6c8; background: #3a2f1e; border-color: #d4a85a; box-shadow: inset 0 0 0 1px #d4a85a44; cursor: default;
+}
+.delve-diff-name { font-weight: 700; font-size: .9rem; color: #f0ddb0; }
+.delve-diff-detail { font-size: .68rem; line-height: 1.3; color: #b8ab92; }
+.delve-diff.is-selected .delve-diff-detail { color: #d8c89a; }
+
+.delve-board-stay { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 4px; font-size: .82rem; }
+.delve-board-link {
+  padding: 2px 0; color: #d8c090; background: none; border: 0; border-bottom: 1px solid #d8c09055; cursor: pointer; font: inherit;
+}
+.delve-board-link:hover, .delve-board-link:focus-visible { color: #f0d9a0; border-bottom-color: #f0d9a0; }
+
+.delve-board-side { display: grid; gap: 10px; align-content: start; }
+.delve-board-ready-card {
+  padding: 12px; background: #16130fcc; border: 1px solid #8a6a3a55; border-radius: 8px;
+}
+.delve-board-ready-card .delve-ready-roster { margin: 10px 0; }
+.delve-board-note { margin: 8px 0; font-size: .82rem; color: #d8c89a; line-height: 1.4; }
+.delve-board-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.delve-board-btn {
+  padding: 9px 14px; font: 600 .9rem/1 var(--ui); color: #eadfca;
+  background: #332b20; border: 1px solid #8a6a3a77; border-radius: 6px; cursor: pointer;
+}
+.delve-board-btn:hover:not(:disabled), .delve-board-btn:focus-visible:not(:disabled) { border-color: #d4a85a; color: #fff3d8; }
+.delve-board-btn.is-primary {
+  color: #1c160d; background: linear-gradient(180deg, #e8c878, #c89a48);
+  border-color: #e8c878; box-shadow: 0 2px 10px #d4a85a33;
+}
+.delve-board-btn.is-primary:hover:not(:disabled), .delve-board-btn.is-primary:focus-visible:not(:disabled) {
+  filter: brightness(1.06);
+}
+.delve-board-btn:disabled { opacity: .55; cursor: default; }
+
+.delve-board-resources {
+  padding: 8px 10px; font-size: .82rem; color: #d8ccb4;
+  background: #1a1713cc; border: 1px solid #6a5a4433; border-radius: 6px;
+}
+.delve-board-resources summary { cursor: pointer; color: #d8c090; font-weight: 600; }
+.delve-board-resources[open] summary { margin-bottom: 8px; }
+.delve-board-res-list { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 4px 10px; margin: 0; }
+.delve-board-res-list dd { margin: 0; color: #cfc2a8; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .delve-board-layout { grid-template-columns: 1fr; }
+  .delve-board-side { order: -1; }
+}
+@media (max-width: 700px) {
+  .delve-board-panel { width: calc(100% - 16px); padding: 14px 14px 12px; }
+  .delve-board-dests { grid-template-columns: 1fr; }
+  .delve-board-diffs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .delve-board-diffs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---------- Unified fantasy skin: leather folios, brass trim, carved corners ----------
+   Shared by every in-game popup (dock chat/activity, flyouts, shop, rest, story,
+   tavern conversations, Delve board, casino, parley, party/session, chronicle) and
+   the notice toasts. Colours are derived from the active theme slots. */
+:root {
+  --wp-leather: color-mix(in srgb, var(--theme-panel, #24352a) 76%, #2a1a0e 24%);
+  --wp-leather-raised: color-mix(in srgb, var(--theme-panel, #24352a) 78%, #705331 22%);
+  --wp-leather-deep: color-mix(in srgb, var(--theme-ground, #17231d) 72%, #120b06 28%);
+  --wp-brass: color-mix(in srgb, var(--theme-accent, #edcf90) 68%, #c18b3f 32%);
+  --wp-brass-bright: color-mix(in srgb, var(--wp-brass) 62%, #fff0c4 38%);
+  --wp-brass-soft: color-mix(in srgb, var(--wp-brass) 58%, var(--theme-text, #f4efdf) 42%);
+  --wp-brass-dim: color-mix(in srgb, var(--wp-brass) 46%, transparent);
+  --wp-rule: color-mix(in srgb, var(--wp-brass) 30%, var(--theme-line, #4b5b48) 70%);
+  --wp-muted: color-mix(in srgb, var(--theme-muted, #b9c8b6) 80%, var(--wp-brass-soft) 20%);
+  --wp-title: color-mix(in srgb, var(--wp-brass) 48%, var(--theme-text, #f4efdf) 52%);
+  --wp-ink: color-mix(in srgb, var(--theme-ground, #17231d) 58%, #0b0704 42%);
+  --wp-input: color-mix(in srgb, var(--theme-ground, #17231d) 80%, #0b0704 20%);
+  --wp-panel-bg:
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) left 7px top 7px / 12px 2px no-repeat,
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) left 7px top 7px / 2px 12px no-repeat,
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) right 7px top 7px / 12px 2px no-repeat,
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) right 7px top 7px / 2px 12px no-repeat,
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) left 7px bottom 7px / 12px 2px no-repeat,
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) left 7px bottom 7px / 2px 12px no-repeat,
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) right 7px bottom 7px / 12px 2px no-repeat,
+    linear-gradient(var(--wp-brass-bright), var(--wp-brass-bright)) right 7px bottom 7px / 2px 12px no-repeat,
+    radial-gradient(120% 90% at 12% 0%, color-mix(in srgb, var(--wp-brass) 11%, transparent), transparent 55%),
+    linear-gradient(180deg, var(--wp-leather-raised) 0%, var(--wp-leather) 46%, var(--wp-leather-deep) 100%);
+}
+
+/* One surface + palette for stage popups and the dock panels. */
+.game-screen :is(.game-stage > [data-floating-panel], .game-social-dock [data-floating-panel]) {
+  --game-panel: var(--wp-leather);
+  --game-top: var(--wp-leather-raised);
+  --game-raised: var(--wp-leather-raised);
+  --game-raised-2: color-mix(in srgb, var(--wp-leather-raised) 86%, var(--wp-brass) 14%);
+  --game-raised-3: color-mix(in srgb, var(--wp-leather-raised) 74%, var(--wp-brass) 26%);
+  --game-line: var(--wp-rule);
+  --game-gold: var(--wp-brass-bright);
+  --game-gold-soft: var(--wp-title);
+  --game-gold-dim: var(--wp-brass-dim);
+  --game-gold-deep: color-mix(in srgb, var(--wp-brass) 42%, var(--wp-ink) 58%);
+  --game-muted: var(--wp-muted);
+  --game-button-bg: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 90%, #fff 10%), var(--wp-leather-raised));
+  --game-button-border: var(--wp-rule);
+  --game-button-hover: color-mix(in srgb, var(--wp-leather-raised) 70%, var(--wp-brass) 30%);
+  --game-input-bg: var(--wp-input);
+  --game-input-border: color-mix(in srgb, var(--wp-rule) 72%, var(--wp-brass) 28%);
+  --game-border-soft: color-mix(in srgb, var(--wp-brass) 22%, transparent);
+  --game-glass: var(--wp-leather);
+  --game-glass-strong: var(--wp-leather-deep);
+  --game-glass-soft: var(--wp-leather-raised);
+  --game-paper: var(--wp-leather-raised);
+  --game-paper-ink: var(--game-text);
+  --game-shadow: color-mix(in srgb, #000 55%, transparent);
+  --game-shadow-deep: color-mix(in srgb, #000 72%, transparent);
+  color: var(--game-text) !important;
+  background: var(--wp-panel-bg) !important;
+  border: 1px solid var(--wp-rule) !important;
+  border-radius: 12px !important;
+  box-shadow:
+    0 18px 42px #000b,
+    0 2px 0 #0006,
+    inset 0 1px 0 color-mix(in srgb, #fff 10%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--wp-brass) 10%, transparent) !important;
+}
+
+/* Stage popups: absolute, movable by floating-panels; reset every staggered default. */
+.game-screen .game-stage > [data-floating-panel] {
+  position: absolute !important;
+  inset: auto !important;
+  inset-inline-start: var(--panel-left, 8px) !important;
+  inset-block-start: var(--panel-top, 8px) !important;
+  inset-inline-end: auto !important;
+  inset-block-end: auto !important;
+  left: var(--panel-left, 8px) !important;
+  top: var(--panel-top, 8px) !important;
+  right: auto !important;
+  bottom: auto !important;
+  margin: 0 !important;
+  transform: none !important;
+  max-height: var(--panel-max-height, calc(100% - 16px)) !important;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--wp-rule) transparent;
+}
+
+/* Preserve the compact/mobile height caps on the taller tavern panels. */
+.game-screen.game-compact .game-stage > .tavern-conversation[data-floating-panel]:not(.delve-board-panel) {
+  max-height: min(var(--panel-max-height, calc(100% - 16px)), 54dvh) !important;
+}
+.game-screen.game-compact .game-stage > .tavern-casino-panel[data-floating-panel] {
+  max-height: min(var(--panel-max-height, calc(100% - 16px)), var(--casino-height-limit, 54dvh)) !important;
+}
+@media (max-width: 650px) {
+  .game-screen.game-compact .game-stage > .tavern-casino-panel[data-floating-panel] {
+    max-height: min(var(--panel-max-height, calc(100% - 16px)), 68dvh) !important;
+  }
+}
+
+/* Dock panels keep the floating-panels geometry; the chat shell is just the slot surface. */
+.game-screen .game-social-dock .game-chat-slot .game-chat {
+  height: 100%;
+  border: 0 !important;
+  border-radius: inherit;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+.game-screen .game-social-dock .chat-open .chat-header,
+.game-screen .game-social-dock .game-event-header {
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--wp-rule) !important;
+  background: linear-gradient(180deg, var(--wp-leather-raised), color-mix(in srgb, var(--wp-leather) 86%, var(--wp-leather-deep))) !important;
+}
+
+/* Header rows: drag grip + title + controls all share a brass-ruled band. */
+.game-screen :is(.panel-sheet-header, .story-heading, .rest-panel-heading, .shop-heading, .delve-board-header, .session-chronicle > header, .tavern-conversation > header) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.panel-sheet-header {
+  margin: 0 0 10px;
+  padding: 0 0 9px;
+  border-bottom: 1px solid var(--wp-rule);
+}
+.panel-sheet-header h2 { flex: 1; min-width: 0; margin: 0; font-size: 1.24rem; line-height: 1.2; }
+
+.game-screen .game-social-dock :is(.chat-header h2, .event-log-toggle, .event-log-toggle span),
+.game-screen :is(.game-stage > [data-floating-panel]) :is(.panel-sheet-header h2, .panel-sheet-title, .story-heading h2, .rest-panel-heading h2, .shop-heading h2, .delve-board-panel h2, .session-chronicle h2, .tavern-conversation h2) {
+  font-family: var(--display, Georgia, serif) !important;
+  font-weight: 600;
+  color: var(--wp-title) !important;
+  letter-spacing: .015em;
+  margin: 0;
+  text-shadow: 0 1px 0 #000a;
+}
+
+/* Story journal */
+.game-screen .story-flyout .story-heading {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--wp-rule);
+}
+.game-screen .story-flyout .story-heading h2 { flex: 1 1 auto; min-width: 100px; font-size: 1.24rem; }
+.game-screen .story-flyout .story-heading .panel-move { order: -1; }
+.game-screen .story-flyout .story-heading .panel-reset { order: 1; margin-left: auto; }
+.game-screen .story-flyout .story-heading > .game-button { order: 2; min-height: 29px; padding: 4px 8px; font-size: .76rem; }
+.game-screen .story-flyout section { border-top-color: var(--wp-rule) !important; }
+.game-screen .story-flyout h3 { color: var(--wp-title) !important; letter-spacing: .02em; font-size: .95rem; }
+.game-screen .story-flyout p,
+.game-screen .story-flyout .story-journal-note { color: var(--wp-muted) !important; }
+.game-screen .story-flyout .story-find {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--wp-rule);
+  border-radius: 8px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 82%, transparent), color-mix(in srgb, var(--wp-leather-deep) 86%, transparent));
+}
+.game-screen .story-flyout .story-find strong { color: var(--wp-title) !important; }
+
+/* Rest panel */
+.game-screen .rest-flyout .rest-panel-heading {
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--wp-rule);
+  border-radius: 11px 11px 0 0;
+  background: linear-gradient(180deg, var(--wp-leather-raised), var(--wp-leather)) !important;
+}
+.game-screen .rest-flyout .rest-panel-heading h2 { flex: 1; min-width: 0; font-size: 1.26rem; }
+.game-screen .rest-panel-body { gap: 10px; padding: 12px 14px 14px; }
+.game-screen .rest-flyout :is(.rest-site, .rest-choice) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 82%, transparent), color-mix(in srgb, var(--wp-leather-deep) 88%, transparent));
+  border-color: var(--wp-rule);
+  border-radius: 9px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 6%, transparent), 0 2px 6px #0004;
+}
+.game-screen .rest-flyout .rest-site[data-unsecured] { border-color: var(--wp-brass); }
+.game-screen .rest-flyout .rest-choice:hover { border-color: var(--wp-brass-dim); }
+.game-screen .rest-flyout .rest-check { border-color: var(--wp-rule); border-radius: 8px; }
+.game-screen .rest-flyout .rest-check:hover,
+.game-screen .rest-flyout .rest-check:has(input:checked) { border-color: var(--wp-brass); }
+.game-screen .rest-flyout .rest-risk-details summary { color: var(--wp-brass-soft); }
+.game-screen .rest-flyout .rest-start:not(:disabled) { border-color: var(--wp-brass-dim); }
+
+/* Quartermaster shop */
+.game-screen .shop-flyout .shop-header {
+  padding: 13px 14px 11px;
+  border-bottom: 1px solid var(--wp-rule);
+  border-radius: 11px 11px 0 0;
+  background: linear-gradient(180deg, var(--wp-leather-raised), var(--wp-leather)) !important;
+}
+.game-screen .shop-flyout .shop-heading { align-items: center; gap: 8px; }
+.game-screen .shop-flyout .shop-heading h2 { flex: 1; min-width: 0; font-size: 1.3rem; }
+.game-screen .shop-flyout .shop-modes,
+.game-screen .shop-flyout .shop-stepper { border-color: var(--wp-rule); background: var(--wp-input); }
+.game-screen .shop-flyout .shop-modes button[aria-pressed="true"] {
+  border-color: var(--wp-brass-dim);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 76%, var(--wp-brass) 24%), var(--wp-leather-raised));
+  color: var(--wp-title);
+}
+.game-screen .shop-flyout .shop-category {
+  border-color: var(--wp-rule);
+  border-radius: 9px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--wp-leather-deep) 82%, transparent);
+}
+.game-screen .shop-flyout .shop-category h3 {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 86%, var(--wp-brass) 14%), var(--wp-leather-raised)) !important;
+  border-bottom-color: var(--wp-rule) !important;
+  color: var(--wp-title) !important;
+  letter-spacing: .11em;
+}
+.game-screen .shop-flyout .shop-item strong { color: var(--game-text); }
+.game-screen .shop-flyout .shop-item small { color: var(--wp-muted); }
+.game-screen .shop-flyout .shop-submit {
+  border-color: var(--wp-brass-dim);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 78%, var(--wp-brass) 22%), var(--wp-leather-raised));
+  color: var(--wp-title);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent), 0 1px 2px #0006;
+}
+.game-screen .shop-flyout .shop-submit:hover:not(:disabled) {
+  border-color: var(--wp-brass);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 66%, var(--wp-brass) 34%), var(--wp-leather-raised));
+}
+.game-screen .shop-flyout .shop-submit [data-shop-total] { color: var(--wp-brass-bright); }
+
+/* Tavern conversations, Delve board, casino */
+.game-screen .tavern-conversation > header {
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--wp-rule);
+}
+.game-screen .tavern-conversation > header > div { flex: 1; min-width: 0; }
+.game-screen .tavern-conversation > header p {
+  margin: 0 0 2px;
+  font-size: .69rem;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  color: var(--wp-brass-soft) !important;
+}
+.game-screen .tavern-conversation > header h2 { margin: 0; font-size: 1.38rem; line-height: 1.15; }
+.game-screen .tavern-dialogue { color: color-mix(in srgb, var(--game-text) 90%, var(--wp-muted)); }
+.game-screen .tavern-reply {
+  margin: 10px 0 0;
+  padding: 8px 11px;
+  border-inline-start: 3px solid var(--wp-brass);
+  border-radius: 0 8px 8px 0;
+  background: color-mix(in srgb, var(--wp-leather-deep) 72%, transparent);
+  color: var(--wp-title);
+}
+.game-screen .tavern-delve-receipt {
+  border-color: var(--wp-rule);
+  border-radius: 9px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 78%, transparent), color-mix(in srgb, var(--wp-leather-deep) 86%, transparent));
+}
+.game-screen .tavern-delve-receipt strong { color: var(--wp-title); }
+.game-screen .tavern-delve-receipt p,
+.game-screen .tavern-delve-receipt dd { color: var(--wp-muted); }
+.game-screen .tavern-conversation li button {
+  border-color: var(--wp-rule);
+  border-radius: 8px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 86%, #fff 7%), var(--wp-leather-raised));
+  color: var(--game-text);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 7%, transparent), 0 1px 2px #0006;
+}
+.game-screen .tavern-conversation li button:hover,
+.game-screen .tavern-conversation li button:focus-visible {
+  border-color: var(--wp-brass);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 78%, var(--wp-brass) 22%), var(--wp-leather-raised));
+  color: var(--wp-title);
+}
+.game-screen .tavern-conversation small { color: var(--wp-muted); }
+
+/* Delve board keeps its wider layout, recoloured to the shared leather/brass tokens. */
+.game-screen .delve-board-panel > .delve-board-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 0 12px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--wp-rule);
+}
+.game-screen .delve-board-title { flex: 1; min-width: 0; }
+.game-screen .delve-board-panel > .delve-board-header .delve-board-eyebrow {
+  margin: 0 0 1px;
+  font-size: .7rem;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--wp-brass-soft) !important;
+}
+.game-screen .delve-board-panel > .delve-board-header h2 { font-size: 1.65rem; }
+.game-screen .delve-board-panel > .delve-board-header .delve-board-sub {
+  margin: 4px 0 0;
+  font-size: .87rem;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--wp-muted) !important;
+}
+.game-screen .delve-board-panel :is(.delve-board-pitch) { color: color-mix(in srgb, var(--game-text) 90%, var(--wp-muted)); }
+.game-screen .delve-board-panel .delve-board-cliff {
+  color: var(--wp-brass-soft);
+  background: color-mix(in srgb, var(--wp-leather-deep) 76%, #7a2d14 24%);
+  border-color: var(--wp-brass-dim);
+}
+.game-screen .delve-board-panel .delve-board-block-label { color: var(--wp-brass-soft); }
+.game-screen .delve-board-panel .delve-board-built { color: var(--game-text); }
+.game-screen .delve-board-panel .delve-board-built strong { color: var(--wp-title); }
+.game-screen .delve-board-panel .delve-board-muted { color: var(--wp-muted); }
+.game-screen .delve-board-panel .delve-dest {
+  color: var(--game-text);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 88%, #fff 5%), var(--wp-leather-deep));
+  border-color: var(--wp-rule);
+  border-radius: 9px;
+}
+.game-screen .delve-board-panel .delve-dest:hover:not(:disabled),
+.game-screen .delve-board-panel .delve-dest:focus-visible:not(:disabled) {
+  border-color: var(--wp-brass);
+  box-shadow: 0 4px 14px #0007, inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent);
+}
+.game-screen .delve-board-panel .delve-dest.is-selected {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 72%, var(--wp-brass) 28%), var(--wp-leather-deep));
+  border-color: var(--wp-brass);
+  box-shadow: 0 0 0 1px var(--wp-brass-dim), 0 6px 18px #0008;
+}
+.game-screen .delve-board-panel .delve-dest-name { color: var(--wp-title); }
+.game-screen .delve-board-panel .delve-dest-blurb { color: var(--wp-muted); }
+.game-screen .delve-board-panel .delve-dest-mark { color: var(--wp-ink); background: var(--wp-brass); }
+.game-screen .delve-board-panel .delve-diff {
+  color: var(--wp-muted);
+  background: color-mix(in srgb, var(--wp-leather-deep) 86%, transparent);
+  border-color: var(--wp-rule);
+  border-radius: 8px;
+}
+.game-screen .delve-board-panel .delve-diff:hover:not(:disabled),
+.game-screen .delve-board-panel .delve-diff:focus-visible:not(:disabled) {
+  border-color: var(--wp-brass-dim);
+  background: color-mix(in srgb, var(--wp-leather-raised) 70%, var(--wp-leather-deep));
+  color: var(--game-text);
+}
+.game-screen .delve-board-panel .delve-diff.is-selected {
+  color: var(--game-text);
+  background: color-mix(in srgb, var(--wp-leather-raised) 82%, var(--wp-brass) 18%);
+  border-color: var(--wp-brass);
+  box-shadow: inset 0 0 0 1px var(--wp-brass-dim);
+}
+.game-screen .delve-board-panel .delve-diff-name { color: var(--wp-title); }
+.game-screen .delve-board-panel .delve-diff-detail { color: var(--wp-muted); }
+.game-screen .delve-board-panel .delve-diff.is-selected .delve-diff-detail { color: var(--wp-brass-soft); }
+.game-screen .delve-board-panel .delve-board-link { color: var(--wp-title); border-bottom-color: var(--wp-brass-dim); }
+.game-screen .delve-board-panel .delve-board-link:hover,
+.game-screen .delve-board-panel .delve-board-link:focus-visible { color: var(--wp-brass-bright); border-bottom-color: var(--wp-brass-bright); }
+.game-screen .delve-board-panel .delve-board-ready-card {
+  background: color-mix(in srgb, var(--wp-leather-deep) 88%, transparent);
+  border-color: var(--wp-rule);
+}
+.game-screen .delve-board-panel .delve-board-note { color: var(--wp-brass-soft); }
+.game-screen .delve-board-panel .delve-board-btn {
+  color: var(--game-text);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 88%, #fff 6%), var(--wp-leather-raised));
+  border-color: var(--wp-rule);
+  border-radius: 7px;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent), 0 1px 2px #0006;
+}
+.game-screen .delve-board-panel .delve-board-btn:hover:not(:disabled),
+.game-screen .delve-board-panel .delve-board-btn:focus-visible:not(:disabled) {
+  border-color: var(--wp-brass);
+  color: var(--wp-title);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 78%, var(--wp-brass) 22%), var(--wp-leather-raised));
+}
+.game-screen .delve-board-panel .delve-board-btn.is-primary {
+  color: var(--wp-ink);
+  background: linear-gradient(180deg, var(--wp-brass-bright), var(--wp-brass));
+  border-color: var(--wp-brass-bright);
+  box-shadow: 0 2px 10px var(--wp-brass-dim), inset 0 1px 0 #fff8;
+}
+.game-screen .delve-board-panel .delve-board-btn.is-primary:hover:not(:disabled),
+.game-screen .delve-board-panel .delve-board-btn.is-primary:focus-visible:not(:disabled) {
+  color: var(--wp-ink);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-brass-bright) 82%, #fff 18%), var(--wp-brass-bright));
+  border-color: var(--wp-brass-bright);
+}
+.game-screen .delve-board-panel .delve-board-resources {
+  color: var(--wp-muted);
+  background: color-mix(in srgb, var(--wp-leather-deep) 80%, transparent);
+  border-color: var(--wp-rule);
+}
+.game-screen .delve-board-panel .delve-board-resources summary { color: var(--wp-title); }
+.game-screen .delve-board-panel .delve-board-res-list dt { color: var(--wp-brass-soft); }
+.game-screen .delve-board-panel .delve-board-res-list dd { color: color-mix(in srgb, var(--game-text) 88%, var(--wp-muted)); }
+.game-screen .delve-board-panel .delve-ready-roster li {
+  background: color-mix(in srgb, var(--wp-leather-raised) 55%, transparent);
+  border: 1px solid color-mix(in srgb, var(--wp-rule) 55%, transparent);
+}
+
+/* Parley */
+.game-screen .game-parley { padding: 12px 14px; }
+.game-screen .game-parley details { color: var(--game-text); }
+.game-screen .game-parley summary { color: var(--wp-title); font-family: var(--display, Georgia, serif); font-size: 1.15rem; }
+.game-screen .game-parley details > p { color: color-mix(in srgb, var(--game-text) 90%, var(--wp-muted)); }
+.game-screen .game-parley-reply { color: var(--wp-brass-soft); }
+.game-screen .game-parley small { color: var(--wp-muted); }
+.game-screen .game-parley .game-button { width: 100%; justify-content: flex-start; margin-top: .4rem; text-align: left; }
+
+/* Session chronicle */
+.game-screen .session-chronicle { padding: 14px 16px; }
+.game-screen .session-chronicle > header {
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--wp-rule);
+}
+.game-screen .session-chronicle-title { flex: 1; min-width: 0; }
+.game-screen .session-chronicle-title p {
+  margin: 0;
+  font-size: .68rem;
+  letter-spacing: .13em;
+  text-transform: uppercase;
+  color: var(--wp-brass-soft);
+}
+.game-screen .session-chronicle-title h2 { margin: 2px 0 0; font-size: 1.35rem; line-height: 1.15; }
+.game-screen .session-chronicle h3 { margin: 12px 0 4px; font-size: 1rem; color: var(--wp-brass-soft); }
+.game-screen .session-chronicle p,
+.game-screen .session-chronicle li { font-size: .88rem; line-height: 1.5; color: color-mix(in srgb, var(--game-text) 88%, var(--wp-muted)); }
+.game-screen .session-chronicle ul { margin: 4px 0 0; padding-left: 1.15rem; }
+
+/* Draggable / resettable chrome on every panel header. */
+:is(.panel-sheet-header, .story-heading, .rest-panel-heading, .shop-heading, .delve-board-header, .session-chronicle > header, .tavern-conversation > header, .chat-header, .game-event-header) :is(.panel-move, .panel-reset) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  min-height: 26px;
+  padding: 0;
+  border: 1px solid var(--wp-rule);
+  border-radius: 6px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 82%, var(--wp-brass) 10%), var(--wp-leather-deep));
+  color: var(--wp-brass-soft);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 8%, transparent), 0 1px 2px #0008;
+  font-size: 15px;
+  line-height: 1;
+  cursor: grab;
+  touch-action: none;
+}
+:is(.panel-sheet-header, .story-heading, .rest-panel-heading, .shop-heading, .delve-board-header, .session-chronicle > header, .tavern-conversation > header, .chat-header, .game-event-header) .panel-reset {
+  cursor: pointer;
+}
+:is(.panel-sheet-header, .story-heading, .rest-panel-heading, .shop-heading, .delve-board-header, .session-chronicle > header, .tavern-conversation > header, .chat-header, .game-event-header) :is(.panel-move, .panel-reset):hover {
+  border-color: var(--wp-brass);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 74%, var(--wp-brass) 26%), var(--wp-leather-raised));
+  color: var(--wp-brass-bright);
+}
+:is(.panel-move, .panel-reset, .panel-resize):focus-visible {
+  outline: 2px solid var(--wp-brass-bright);
+  outline-offset: 1px;
+}
+.panel-interacting :is(.panel-move, .panel-reset, .panel-resize) { cursor: grabbing; }
+.panel-resize-corner {
+  background: linear-gradient(135deg, transparent 52%, var(--wp-brass-soft) 54%, transparent 59%, transparent 68%, var(--wp-brass-soft) 70%, transparent 76%);
+}
+
+/* Shared button & input language inside panels (beats earlier flyout !important rules). */
+.game-screen :is(.game-stage > [data-floating-panel], .game-social-dock [data-floating-panel]) :is(.game-button, .button),
+.game-screen .game-notices :is(.game-button, .button),
+.game-screen .game-defeated-card :is(.game-button, .button) {
+  border: 1px solid var(--wp-rule) !important;
+  border-radius: 7px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 90%, #fff 8%), var(--wp-leather-raised)) !important;
+  color: var(--game-text) !important;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 10%, transparent), 0 1px 2px #0008 !important;
+  text-shadow: 0 1px 0 #0008;
+  transition: border-color .14s ease, background .14s ease, color .14s ease, box-shadow .14s ease;
+}
+.game-screen :is(.game-stage > [data-floating-panel], .game-social-dock [data-floating-panel]) :is(.game-button, .button):hover:not(:disabled),
+.game-screen .game-notices :is(.game-button, .button):hover:not(:disabled),
+.game-screen .game-defeated-card :is(.game-button, .button):hover:not(:disabled) {
+  border-color: var(--wp-brass) !important;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-leather-raised) 76%, var(--wp-brass) 24%), var(--wp-leather-raised)) !important;
+  color: var(--wp-title) !important;
+}
+.game-screen :is(.game-stage > [data-floating-panel], .game-social-dock [data-floating-panel]) :is(.game-button, .button):is(.primary, .gold, [aria-pressed="true"]),
+.game-screen .game-notices :is(.game-button, .button):is(.primary, .gold, [aria-pressed="true"], .game-truce-accept, .game-darkness-light),
+.game-screen .game-defeated-card :is(.game-button, .button):is(.primary, .gold, .game-defeated-retry) {
+  border-color: var(--wp-brass-bright) !important;
+  background: linear-gradient(180deg, var(--wp-brass-bright), var(--wp-brass)) !important;
+  color: var(--wp-ink) !important;
+  box-shadow: inset 0 1px 0 #fff8, 0 2px 9px var(--wp-brass-dim) !important;
+  text-shadow: none;
+}
+.game-screen :is(.game-stage > [data-floating-panel], .game-social-dock [data-floating-panel]) :is(.game-button, .button):is(.primary, .gold, [aria-pressed="true"]):hover:not(:disabled),
+.game-screen .game-notices :is(.game-button, .button):is(.primary, .gold, [aria-pressed="true"], .game-truce-accept, .game-darkness-light):hover:not(:disabled),
+.game-screen .game-defeated-card :is(.game-button, .button):is(.primary, .gold, .game-defeated-retry):hover:not(:disabled) {
+  border-color: var(--wp-brass-bright) !important;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wp-brass-bright) 82%, #fff 18%), var(--wp-brass-bright)) !important;
+  color: var(--wp-ink) !important;
+}
+.game-screen :is(.game-stage > [data-floating-panel], .game-social-dock [data-floating-panel]) :is(input:not([type=checkbox]):not([type=radio]), select, textarea):not(.shop-qty) {
+  border: 1px solid var(--game-input-border);
+  border-radius: 7px;
+  background: var(--wp-input);
+  color: var(--game-text);
+  box-shadow: inset 0 1px 2px #0008;
+}
+.game-screen :is(.game-stage > [data-floating-panel], .game-social-dock [data-floating-panel]) :is(input, select, textarea, button):focus-visible {
+  outline: 2px solid var(--wp-brass-bright);
+  outline-offset: 1px;
+}
+
+/* Notice cards, toasts, and the recovery card match the leather/brass kit. */
+.game-screen .game-notices > * {
+  color: var(--theme-text, #f4efdf);
+  background: var(--wp-panel-bg);
+  border: 1px solid var(--wp-rule);
+  border-radius: 12px;
+  box-shadow: 0 14px 34px #000b, inset 0 1px 0 color-mix(in srgb, #fff 9%, transparent);
+}
+.game-screen .game-truce { border-color: var(--wp-brass) !important; box-shadow: 0 14px 34px #000b, 0 0 0 3px var(--wp-brass-dim); }
+.game-screen .game-notices :is(small, .game-loot-roll small) { color: var(--wp-muted); }
+.game-screen .game-notices .game-loot-awarded > .icon { color: var(--wp-brass-bright); }
+.game-screen .game-notices .game-loot-timer { background: var(--wp-brass-bright); }
+.game-screen .game-notices .game-truce-flag { filter: drop-shadow(0 1px 2px #000a); }
+
+.story-toast-card {
+  border: 1px solid var(--wp-rule);
+  border-radius: 12px;
+  background: var(--wp-panel-bg);
+  color: var(--theme-text, #f4efdf);
+  box-shadow: 0 14px 34px #000b, inset 0 1px 0 color-mix(in srgb, #fff 9%, transparent);
+  backdrop-filter: blur(4px);
+}
+.story-toast-label {
+  border-color: var(--wp-brass-dim);
+  color: var(--wp-brass-soft);
+}
+.story-toast-card > header strong { color: var(--wp-title); }
+.story-toast-card > p { color: color-mix(in srgb, var(--theme-text, #f4efdf) 88%, var(--wp-muted)); }
+.story-toast-dismiss { color: var(--wp-muted); }
+.story-toast-dismiss:hover { background: color-mix(in srgb, var(--wp-brass) 16%, transparent); color: var(--wp-title); }
+
+.game-screen .game-defeated-card {
+  color: var(--game-text);
+  background: var(--wp-panel-bg);
+  border: 1px solid var(--wp-rule);
+  border-radius: 14px;
+  box-shadow: 0 20px 50px #000c, inset 0 1px 0 color-mix(in srgb, #fff 9%, transparent);
+}
+.game-screen .game-defeated-card h2 { color: var(--wp-title); }
+.game-screen .game-defeated-card p { color: var(--wp-muted); }

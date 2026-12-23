@@ -72,7 +72,7 @@ function list(title, items) {
 export function chronicleCard(card) {
   if (!card) return '';
   return `<article class="session-chronicle" aria-label="Session chronicle">
-    <header><p>Previously on…</p><h2>${escape(card.location)}</h2>
+    <header><div class="session-chronicle-title"><p>Previously on…</p><h2>${escape(card.location)}</h2></div>
       <button type="button" class="game-button" data-play="dismiss-chronicle" aria-label="Dismiss the session chronicle">Dismiss</button></header>
     <p>${escape(card.objective)}</p>
     ${list('Places explored',card.rooms)}

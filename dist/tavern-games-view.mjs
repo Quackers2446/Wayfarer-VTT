@@ -1,16 +1,12 @@
 import { escape } from "./format.mjs";
 import { CARD_SHEET_URL, cardBackCell, cardCell, cardName, cardStyle } from "./card-faces.mjs";
+import {coinText,coinValueText as money} from "./coin-purse.mjs";
 import { blackjackActive, blackjackCanSplit, blackjackHands, blackjackPair, blackjackValue, rouletteColor, ROULETTE_OUTSIDE, ROULETTE_WHEEL, stakeLabel, TAVERN_STAKES } from "./tavern-games.mjs";
 
 export const ROULETTE_DURATION = 4300;
 const step = 360 / ROULETTE_WHEEL.length;
 const wheelGradient = "conic-gradient(from " + (-step/2) + "deg," +
   ROULETTE_WHEEL.map((number,index) => "var(--wheel-"+rouletteColor(number)+") "+index*step+"deg "+(index+1)*step+"deg").join(",") + ")";
-
-function money(copper) {
-  return [[Math.floor(copper/100),"gp"],[Math.floor(copper/10)%10,"sp"],[copper%10,"cp"]]
-    .filter(([amount]) => amount).map(([amount,unit]) => amount+" "+unit).join(" ") || "0 cp";
-}
 
 function tableButton(action,label,disabled = false) {
   return `<button type="button" class="game-button" data-play="tavern-game" data-id="${action}" ${disabled ? "disabled" : ""}>${label}</button>`;
@@ -86,6 +82,7 @@ function blackjack(hand,stake,balance,busy,animations) {
     </div>`).join("") || '<p class="casino-felt-empty-note">Pick a wager and deal the first hand.</p>'}
     </div>
     <p class="casino-outcome${verdict ? " casino-outcome-" + verdict : ""}" role="status">${text ? `${escape(text)} <span class="casino-receipt">${escape(receipt)}</span>` : active ? (hands.length > 1 ? `Hand ${activeIndex+1} of ${hands.length} · ` : "") + "Stake "+money(totalStake) : ""}</p>
+    ${hand?.paidCoins ? `<p class="casino-rule">Coins paid · ${escape(coinText(hand.paidCoins))}</p>` : ""}
     <p class="casino-rule">Dealer stands on all 17s. Split pairs up to four hands; split aces take one card each.</p>
     ${active ? `<div class="casino-controls">
       ${tableButton("hit","Hit",busy)}${tableButton("stand","Stand",busy)}
@@ -127,7 +124,8 @@ function roulette(result,stake,bet,balance,elapsed,pending,busy) {
     <div class="roulette-readout">
       ${landed}
       <p class="casino-outcome${settled ? (result.payout > result.stake ? " casino-outcome-won" : result.payout === result.stake ? " casino-outcome-push" : " casino-outcome-lost") : ""}" role="status">${spinning || pending ? "Wheel spinning…" : pocket == null ? "Place a bet and spin the wheel." :
-        `${pocket} ${rouletteColor(pocket)} · ${result.payout ? "Returned "+money(result.payout) : "No payout"}`}</p>
+        `${pocket} ${rouletteColor(pocket)} · ${result.payout ? "Payout "+money(result.payout) : "No payout"}`}</p>
+      ${settled && result.paidCoins ? `<p class="casino-rule">Coins paid · ${escape(coinText(result.paidCoins))}</p>` : ""}
       <p class="casino-rule">${outsideHelp}</p>
     </div>
     <div class="roulette-betting" role="group" aria-label="Roulette layout">

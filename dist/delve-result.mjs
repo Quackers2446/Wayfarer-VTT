@@ -1,6 +1,6 @@
 import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 import {economyOf,healingItems} from './character-sync.mjs';
-import {coinsFromCopper,copperBalance} from './coin-purse.mjs';
+import {coinText,coinValueText,copperBalance} from './coin-purse.mjs';
 import {hubExpeditionKey} from './hub-expeditions.mjs';
 import {endConcentration,endInitiative} from './combat.mjs';
 import {cleanLoadout} from './loadout-state.mjs';
@@ -37,7 +37,7 @@ export const delveResult = battle => battle.story?.delveRun?.result;
 export function delveLootBlock(battle,map,source){
   if(map?.module!=='Delve')return '';
   if(delveResult(battle))return 'This delve has ended.';
-  if(source?.lock&&!battle.delveFixtures?.[source.lock]?.solved)return 'The levers still hold it shut.';
+  if(source?.lock&&!battle.delveFixtures?.[source.lock]?.solved)return 'The vault mechanism holds it shut.';
   return map.pixel?.chests?.some(chest=>chest.id===source?.id&&chest.boss)&&!delveWon(battle,map)?
     'Defeat the lord to open this chest.':'';
 }
@@ -67,7 +67,7 @@ export function finishDelve(battle,map,status){
       Object.assign(actor,{dead:false,hp:1,tempHp:0,stable:false,successes:0,failures:0,prone:false});
       actor.conditions=(actor.conditions??[]).filter(effect=>effect.name!=='Unconscious' && !effect.grappler && !effect.source);
     }
-    if(run.purseVersion || purse || items.length)return {...member,copper:now.copper,xp:now.xp,items:Object.entries(now.items),
+    if(run.purseVersion || purse || items.length)return {...member,copper:now.copper,...(now.copper&&{currency:payout.currency}),xp:now.xp,items:Object.entries(now.items),
       ...(lost && {lostCopper:lost.copper,lostItems:Object.entries(lost.items)})};
     if(!before)return member;
     const legacy=haul(actor);
@@ -178,8 +178,7 @@ export function delveReceipt(result){
   const delta=(amount,unit)=>amount?(amount>0?'+':'−')+Math.abs(amount)+' '+unit:'';
   const rows=(result.members??[]).map(member=>{
     if(member.copper==null)return {name:member.name,summary:'Haul unavailable'};
-    const coins=Object.entries(coinsFromCopper(Math.abs(member.copper))).filter(([,amount])=>amount)
-      .map(([unit,amount])=>amount+' '+unit).join(' ');
+    const coins=member.copper && (coinText(member.currency)||coinValueText(Math.abs(member.copper)));
     const changes=[coins?(member.copper>0?'+':'−')+coins:'',delta(member.xp,'XP'),
       ...(member.items??[]).map(([name,count])=>name+' × '+count)].filter(Boolean);
     if(member.lostCopper || member.lostItems?.length)changes.push('Run gold and items lost');

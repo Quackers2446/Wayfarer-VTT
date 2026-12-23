@@ -178,6 +178,16 @@ function actorVision(battle,map,actor,segments,position) {
   const polygon=inZone
     ? [{x:ox,y:oy},{x:ox+1,y:oy},{x:ox+1,y:oy+1},{x:ox,y:oy+1}]
     : polygonFor(origin,zones.length ? [...segments,...zones.flatMap(visionSegmentsForZone)] : segments);
+  const sensePolygon=(range,walls)=>polygonFor({...origin,vision:{range,angle:360,facing:0}},walls);
+  const blindRange=creatureSense(actor,'blindsight');
+  const trueRange=creatureSense(actor,'truesight');
+  const extraPolygons=[];
+  if(blindRange && zones.length) extraPolygons.push(sensePolygon(blindRange,segments));
+  if(trueRange && !condition(actor,'Blinded') && zones.some(isMagicalDarkness)) {
+    const otherWalls=zones.filter(zone=>!isMagicalDarkness(zone)).flatMap(visionSegmentsForZone);
+    extraPolygons.push(sensePolygon(trueRange,otherWalls.length ? [...segments,...otherWalls] : segments));
+  }
+  const view={polygon,extraPolygons};
   const visible=new Set(),r=Math.ceil(clamp(Number(visionSettings(actor).range)||0,0,300)/5)+4;
   for(let y=Math.max(0,Math.floor(oy)-r);y<Math.min(map.rows,oy+r+1);y++) {
     // Reuse the polygon intersections across this row; tile-center visibility stays exact.
@@ -205,12 +215,12 @@ function actorVision(battle,map,actor,segments,position) {
     }
   }
   if(polygon.length)visible.add(keyAt(rulesActor.x,rulesActor.y));
-  if (!authored) return {polygon,visible};
+  if (!authored) return {...view,visible};
   const dim=new Set([...visible].filter(key=>{
     const [x,y]=key.split(':').map(Number);
     return perceivedLight(battle,map,rulesActor,{x,y},readLight)==='dim';
   }));
-  return {polygon,visible,dim};
+  return {...view,visible,dim};
 }
 export function visionData(battle,map) {
   const actors=visionActors(battle,null,map),positions=actors.map(viewerPosition);
@@ -240,11 +250,12 @@ function mergeViews(actors,viewFor) {
     const view=viewFor(actor);
     if(!view)continue;
     if (view.polygon.length) polygons.push(view.polygon);
-    if (view.dim) usesLighting=true;
+    if (view.extraPolygons?.length) polygons.push(...view.extraPolygons);
+    if (view.dim || view.extraPolygons?.length) usesLighting=true;
     for(const cell of view.visible) {
       visible.add(cell);
       if (view.dim?.has(cell)) dim.add(cell);
-      else if (view.dim) bright.add(cell);
+      else bright.add(cell);
     }
   }
   for (const cell of bright) dim.delete(cell);

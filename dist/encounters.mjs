@@ -425,12 +425,14 @@ export function monsterRechargeActions(actions = []) {
     const save = saveWord ? saveWord.slice(0, 3).toLowerCase() : null;
     const half = /half (?:as much |that |the )?damage/i.test(body);
     const name = label.replace(/\s*\{@recharge[^}]*\}/gi, "").replace(/\s*\(Recharge[^)]*\)/gi, "").trim() || "Recharge ability";
+    const blindsUntilNextTurn=name==='Cinder Breath' && /\{@condition blinded\} until the end of the mephit's next turn/i.test(body);
     return [{
       name, recharge: `${min}-${max}`, ready: true, radius,
       ...(shape ? {shape, ...(shape === "radius" ? {range} : {length: radius})} : {}),
       ...(width && shape === "line" ? {width} : {}),
       ...(damages[0] ? {damage: damages[0][1], type: damages[0][2].toLowerCase()} : {}),
       ...(save && dc ? {save, dc} : {}),
+      ...(blindsUntilNextTurn ? {condition:'Blinded'} : {}),
       ...(half ? {half: true} : {}),
     }];
   });
@@ -553,6 +555,7 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     cr:data.cr,rewardXp:Math.floor(xpForCR(data.cr)*(data.restXpMultiplier??1)),loot:disarmed ? [] : (data.attachedItems ?? []).filter(item=>typeof item==='string').map(itemFromReference),lootInitialized:true,rewardsPrepared:true,
     statName:data.name, source:data.source, tokenArt,creatureSize:data.size?.[0],
     ...creatureSenses(data.senses),passivePerception:Number.isFinite(data.passive) ? data.passive : undefined,
+    ...(data.trait?.some(trait=>trait.name==='Echolocation') ? {echolocation:true} : {}),
     ...(data.trait?.some(trait=>trait.name==='Incorporeal Movement') ? {incorporeal:true} : {}),
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
     ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),

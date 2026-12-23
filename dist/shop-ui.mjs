@@ -1,14 +1,11 @@
-import {copperBalance} from './coin-purse.mjs';
+import {coinValueText,copperBalance} from './coin-purse.mjs';
 import {escape} from './format.mjs';
 import {inventoryQuantity} from './magic-inventory.mjs';
 import {resaleOffer} from './shop-authority.mjs';
 import {shopOffers} from './shop-stock.mjs';
 
 export function formatPrice(copper) {
-  const amount = Math.max(0, Math.trunc(Number(copper) || 0));
-  if (amount % 100 === 0) return (amount / 100) + ' gp';
-  if (amount % 10 === 0) return (amount / 10) + ' sp';
-  return amount + ' cp';
+  return coinValueText(Math.max(0,Math.trunc(Number(copper) || 0)));
 }
 
 function shopQuantity(value, limit) {

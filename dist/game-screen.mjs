@@ -105,7 +105,74 @@ function delveReadyRoster(people) {
       <span class="delve-ready-status">${labels[person.state]}</span></li>`).join("")}</ul>`;
 }
 
+function delveBoardPanel(conversation,busy){
+  const {name,role,text,reply,receipt,supplies,readyPeople,board}=conversation;
+  const b=board;
+  const diff=(b.step||0)===0?'Matched':(b.step<0?'Easier':'Harder')+' ('+(b.step>0?'+':'')+b.step+')';
+  const actionBtn=(id,label,kind='')=>id?`<button type="button" class="delve-board-btn ${kind}" data-play="tavern-choice" data-id="${escape(id)}" data-label="${escape(label)}"${busy?' disabled':''}>${escape(label)}</button>`:'';
+  return `<aside class="tavern-conversation delve-board-panel" aria-labelledby="tavern-contact-name">
+    <header class="delve-board-header">
+      <div class="delve-board-title">
+        <p class="delve-board-eyebrow">${escape(role)}</p>
+        <h2 id="tavern-contact-name">${escape(name)}</h2>
+        <p class="delve-board-sub">Choose a destination and a difficulty, then ready up.</p>
+      </div>
+      <button type="button" class="game-button" data-play="tavern-close" aria-label="End conversation">${icon("close",16)}</button>
+    </header>
+    <div class="delve-board-layout">
+      <section class="delve-board-main">
+        <p class="tavern-dialogue delve-board-pitch">${escape(text)}</p>
+        ${b.cliffNote?`<p class="delve-board-cliff" role="note">⚠ ${escape(b.cliffNote)}</p>`:''}
+        <div class="delve-board-block">
+          <div class="delve-board-block-head"><span class="delve-board-block-label">Destination</span></div>
+          <div class="delve-board-dests">
+            ${b.themes.map(t=>`<button type="button" class="delve-dest${t.selected?' is-selected':''}" data-play="tavern-choice" data-id="${t.selected?'':('delve-theme:'+escape(t.id))}" data-label="${escape(t.name)}"${busy||t.selected?' disabled':''} aria-pressed="${t.selected}">
+              <span class="delve-dest-name">${escape(t.name)}</span>
+              <span class="delve-dest-blurb">${escape(t.blurb)}</span>
+              ${t.selected?'<span class="delve-dest-mark">Chosen</span>':''}
+            </button>`).join('')}
+          </div>
+        </div>
+        <div class="delve-board-block">
+          <div class="delve-board-block-head">
+            <span class="delve-board-block-label">Difficulty</span>
+            <span class="delve-board-built">Built for <strong>${b.partySize} level-${b.at}</strong> character${b.partySize===1?'':'s'}${b.partySize>1?` <span class="delve-board-muted">(avg level ${b.average})</span>`:''}</span>
+          </div>
+          <div class="delve-board-diffs" role="radiogroup" aria-label="Difficulty">
+            ${b.difficulties.map(d=>`<button type="button" class="delve-diff${d.selected?' is-selected':''}" data-play="tavern-choice" data-id="${d.selected?'':('delve-step:'+d.step)}" data-label="${escape(d.name)}"${busy||d.selected?' disabled':''} aria-pressed="${d.selected}" title="${escape(d.detail)}">
+              <span class="delve-diff-name">${escape(d.name)}</span>
+              <span class="delve-diff-detail">${escape(d.detail)}</span>
+            </button>`).join('')}
+          </div>
+        </div>
+        ${b.stayChoices.length?`<div class="delve-board-stay"><span class="delve-board-muted">Roster:</span> ${b.stayChoices.map(c=>`<button type="button" class="delve-board-link" data-play="tavern-choice" data-id="${escape(c.id)}" data-label="${escape(c.label)}"${busy?' disabled':''} title="${escape(c.detail)}">${escape(c.label)}</button>`).join('')}</div>`:''}
+      </section>
+      <aside class="delve-board-side">
+        <div class="delve-board-ready-card">
+          <div class="delve-board-block-head"><span class="delve-board-block-label">Party</span><span class="delve-board-muted">${escape(supplies?.rests||'')}</span></div>
+          ${readyPeople?.length?`<ul class="delve-ready-roster" aria-label="Player readiness" aria-live="polite">${readyPeople.map(person =>
+            `<li data-ready-state="${person.state}"><span class="delve-ready-mark" aria-hidden="true">${person.state === "ready" ? icon("check",14) : person.state === "waiting" ? "○" : "—"}</span>
+              <span class="delve-ready-player"><strong>${escape(person.name)}</strong>${person.characters ? `<small>${escape(person.characters)}</small>` : ""}</span>
+              <span class="delve-ready-status">${ ({ready:"Ready",waiting:"Waiting",away:"Away",along:"Comes along",staying:"Staying"})[person.state]||person.state}</span></li>`).join("")}</ul>`:''}
+          ${b.away.length?`<p class="delve-board-note">Away from tavern: ${escape(b.away.join(', '))}</p>`:''}
+          ${b.staying.length?`<p class="delve-board-note">Staying behind: ${escape(b.staying.join(', '))}</p>`:''}
+          ${b.needsClaim?`<p class="delve-board-note">Claim a character to join the ready check.</p>`:''}
+          <div class="delve-board-actions">
+            ${actionBtn(b.resume?.id,b.resume?.label,'')}
+            ${actionBtn(b.readyAction?.id,b.readyAction?.label,b.readied?'':'is-primary')}
+          </div>
+          ${reply ? `<p class="tavern-reply" role="status">${escape(reply)}</p>` : ""}
+        </div>
+        ${supplies?.members?.length?`<details class="delve-board-resources"><summary>Party resources</summary><dl class="delve-board-res-list">${supplies.members.map(member=>`<dt>${escape(member.name)}</dt><dd>${escape(member.detail)}</dd>`).join("")}</dl></details>`:''}
+        ${receipt ? `<details class="delve-board-resources"><summary>Last delve: ${escape(receipt.title)}</summary>
+          ${receipt.rows.length ? `<dl class="delve-board-res-list">${receipt.rows.map(row=>`<dt>${escape(row.name)}</dt><dd>${escape(row.summary)}</dd>`).join("")}</dl>` : "<p class=\"delve-board-muted\">No haul recorded.</p>"}</details>` : ""}
+      </aside>
+    </div>
+  </aside>`;
+}
+
 function tavernConversationPanel(conversation, busy) {
+  if (conversation.board) return delveBoardPanel(conversation, busy);
   const {name,role,text,reply,choices,games,receipt,supplies,readyPeople} = conversation;
   return `<aside class="tavern-conversation${games ? " tavern-casino-panel" : ""}" aria-labelledby="tavern-contact-name">
     <header><div><p>${escape(role)}</p><h2 id="tavern-contact-name">${escape(name)}</h2></div>
@@ -348,7 +415,7 @@ export function gameScreen({
     </div>` : ""}
     ${delveCall ? `<div class="game-delve-call" role="alertdialog" aria-label="Delve ready check">
       <p><strong>Delve ${escape(delveCall.place)}?</strong>
-        <small>${escape(delveCall.difficulty)} · built for level ${delveCall.level} · asked by ${escape(delveCall.by)}</small></p>
+        <small>${escape(delveCall.difficulty)} · ${escape(delveCall.partyLabel ?? ('level '+delveCall.level))}${delveCall.partySize>1 && delveCall.avgLevel!==delveCall.level ? ` (avg level ${delveCall.avgLevel}, party of ${delveCall.partySize})` : ''} · asked by ${escape(delveCall.by)}</small></p>
       ${delveReadyRoster(delveCall.people)}
       <div class="game-delve-call-actions">
         ${delveCall.canVote ? `<button type="button" class="game-button game-truce-accept" data-play="delve-vote" data-id="${delveCall.ready ? "delve-unready" : "delve-ready"}"${busy ? " disabled" : ""}>${icon(delveCall.ready ? "close" : "check",16)}<span>${delveCall.ready ? "Withdraw" : "Ready"}</span></button>`
@@ -599,7 +666,15 @@ function patchStage(liveStage, nextStage) {
     const liveRisk=liveCamp.querySelector('.rest-risk-details'),nextRisk=nextCamp.querySelector('.rest-risk-details');
     if (liveRisk && nextRisk) nextRisk.open=liveRisk.open;
   }
-  const keepRest=liveRest && nextRest && liveRest.isEqualNode(nextRest);
+  const restComparable = node => {
+    if (!node) return node;
+    const copy = node.cloneNode(true);
+    copy.removeAttribute("style");
+    copy.removeAttribute("data-floating-panel");
+    for (const control of copy.querySelectorAll("[data-panel-move],[data-panel-reset],[data-panel-resize]")) control.remove();
+    return copy;
+  };
+  const keepRest=liveRest && nextRest && restComparable(liveRest).isEqualNode(restComparable(nextRest));
   if (keepRest) nextRest.remove();
   for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley, :scope > .session-chronicle")) {
     if (keepRest && flyout===liveRest) continue;
