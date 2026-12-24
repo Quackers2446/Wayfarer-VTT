@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>First-person delve demo · Wayfarer</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:14px;text-align:center;background:#171210;color:#eadfc8;font:16px/1.5 Georgia,serif;padding:24px}
+  p{max-width:34em;margin:0}
+  div{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+  button{font:inherit;padding:10px 18px;border:1px solid #a9793f;border-radius:6px;background:#3a2a1c;color:inherit;cursor:pointer}
+  kbd{border:1px solid #a9793f88;border-radius:4px;padding:0 5px;font:inherit}
+</style>
+<h1>First-person delve</h1>
+<p>Three level 3 heroes walk into a freshly made delve, seen through your character’s eyes. The rules are the same as ever: click to move, open and fight; initiative works as usual.</p>
+<p>Drag to look, <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, <kbd>Q</kbd> <kbd>E</kbd> to turn, <kbd>V</kbd> (or the game’s Menu) to switch back to the map view.</p>
+<div>
+  <button data-theme="keep">The keep</button>
+  <button data-theme="underdark">The Underdark</button>
+  <button data-theme="forge">The forge</button>
+</div>
+<p>The solo room you had before is kept.</p>
+<button id="restore">Put my own room back</button>
+<p id="note" role="status"></p>
+<script type="module">
+  import {makeActor,newBattle} from './combat.mjs';
+  import {delveMap,seedDelve} from './delve.mjs';
+  import {commitRoomState,compactRoomSnapshot} from './room-state.mjs';
+  import {chooseFirstPerson} from './pixel/eyes-choice.mjs';
+
+  const KEY='wayfarer-preview-room-v2',KEPT=KEY+':before-first-person',note=document.querySelector('#note');
+  const read=key=>{try{return JSON.parse(localStorage.getItem(key));}catch{return null;}};
+  const hero=(id,name,extra)=>makeActor({id,name,side:'party',level:3,speed:30,successes:0,
+    ability:{str:14,dex:14,con:14,int:10,wis:12,cha:10},...extra});
+  const blade=(name,damage,type)=>({name,bonus:5,damage,type,reach:5});
+  const bow=(name,bonus,damage,normalRange,longRange)=>({name,bonus,damage,type:'piercing',normalRange,longRange});
+  const heroes=()=>[
+    hero('fp-fighter','Brannoc',{hp:31,maxHp:31,ac:17,attacks:[blade('Longsword','1d8+3','slashing'),bow('Longbow',4,'1d8+2',150,600)]}),
+    hero('fp-rogue','Sable',{hp:24,maxHp:24,ac:15,dex:16,attacks:[blade('Shortsword','1d6+3','piercing'),bow('Shortbow',5,'1d6+3',80,320)]}),
+    hero('fp-cleric','Odette',{hp:24,maxHp:24,ac:16,attacks:[blade('Mace','1d6+2','bludgeoning')]}),
+  ];
+
+  for(const button of document.querySelectorAll('[data-theme]'))button.onclick=async()=>{
+    try{
+      note.textContent='Digging the delve…';
+      const own=read(KEY);
+      if(own&&!own.currentMap?.key?.startsWith('delve-fpdemo'))localStorage.setItem(KEPT,JSON.stringify(own));
+      const seed=1+Math.floor(Math.random()*2e9),id='fpdemo'+seed.toString(36);
+      const map=delveMap({plan:{id,seed,step:-1,theme:button.dataset.theme},levels:[3,3,3]});
+      const battle=newBattle();
+      battle.actors=heroes();
+      await seedDelve(map,battle);
+      localStorage.setItem(KEY,JSON.stringify(compactRoomSnapshot(commitRoomState(null,map,battle))));
+      chooseFirstPerson(true);
+      location.href='index.html#game';
+    }catch(error){console.error(error);note.textContent='Could not open it: '+error.message;}
+  };
+  document.querySelector('#restore').onclick=()=>{
+    const kept=localStorage.getItem(KEPT);
+    if(kept){localStorage.setItem(KEY,kept);localStorage.removeItem(KEPT);note.textContent='Your own room is back.';}
+    else note.textContent='There is no kept room to put back.';
+  };
+</script>
+</html>

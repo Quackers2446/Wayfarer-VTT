@@ -21,11 +21,14 @@ export const BIOME_SOUNDTRACKS=Object.freeze({
   keep:tabletopAudio('delve-keep.mp3','Barovian Castle'),
   underdark:tabletopAudio('delve-underdark.mp3','The Underdark'),
   forge:tabletopAudio('delve-forge.mp3','Forge of Fury'),
+  // The Reach has no music of its own yet, so it borrows the Underdark's.
+  get frost(){return this.underdark;},
 });
 const BIOME_COMBAT=Object.freeze({
   keep:incompetech('delve-keep-combat.mp3','Clash Defiant','USUAN1600003'),
   underdark:incompetech('delve-underdark-combat.mp3','The Descent','USUAN1200094'),
   forge:incompetech('delve-forge-combat.mp3','Volatile Reaction','USUAN1400039'),
+  get frost(){return this.underdark;},
 });
 const UNDERMOUNTAIN=incompetech('undermountain-ambient.mp3','Darkest Child','USUAN1100783');
 const UNDERMOUNTAIN_COMBAT=incompetech('undermountain-combat.mp3','Crusade','USUAN1100884');

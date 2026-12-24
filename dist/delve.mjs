@@ -1,5 +1,5 @@
 // A delve: a party picks a difficulty at the tavern, everyone readies up, and one saved floor opens for them all.
-import {actorIsUp,log} from './combat.mjs';
+import {actorIsUp,log,settleHeights} from './combat.mjs';
 import {actorPartyId} from './parties.mjs';
 import {creatureActor} from './encounters.mjs';
 import {isLanternItem,isTorchItem} from './carried-light.mjs';
@@ -8,6 +8,7 @@ import {DIFFICULTIES,floorTerrain,generateFloor} from './dungeon-generator.mjs';
 import {keep} from './dungeon-rooms-keep.mjs';
 import {underdark} from './dungeon-rooms-underdark.mjs';
 import {forge} from './dungeon-rooms-forge.mjs';
+import {frost} from './dungeon-frost.mjs';
 import {putToSleep} from './sleepers.mjs';
 import {tell} from './delve-scenes.mjs';
 import {addEnvironmentZone} from './custom-spells.mjs';
@@ -24,7 +25,9 @@ export const DELVE_FLOORS=3;
 export const isDelve=map=>map?.module===DELVE;
 export {DIFFICULTIES,delveLevel};
 /** Where the board can send you, in the order it offers them. */
-export const THEMES={keep,underdark,forge};
+export const THEMES={keep,underdark,forge,frost};
+/** How many floors a delve in this place goes down. An open one is a single big floor. */
+const floorsOf=id=>themeOf(id).floors??DELVE_FLOORS;
 const themeOf=id=>THEMES[id]??keep;
 export {delveWon} from './delve-result.mjs';
 
@@ -199,7 +202,7 @@ export function delveMap({plan,levels,depth=1}){
 
 export function deeperDelveMap(battle,map){
   const depth=(map.delveDepth??1)+1;
-  if(depth>DELVE_FLOORS)throw Error('This is the last floor of the delve.');
+  if(depth>floorsOf(map.pixel.theme))throw Error('This is the last floor of the delve.');
   const floor=map.pixel,id=battle.story?.delveRun?.id??map.key.replace(/^delve-/,'');
   const levels=battle.actors.filter(actor=>actor.side==='party'&&!actor.removedByHost).map(delveLevel);
   return delveMap({plan:{id,seed:map.delveSeed??floor.seed,step:floor.step,theme:floor.theme},levels,depth});
@@ -208,7 +211,7 @@ export function deeperDelveMap(battle,map){
 export function canDelveDeeper(battle,map){
   if(!isDelve(map)||!map.pixel||battle.pausedAt||battle.round||battle.movement||battle.classReaction||
       battle.playerInspiration||battle.enemyInspiration||battle.story?.delveRun?.result||battle.lootRolls?.length||
-      (map.delveDepth??1)>=DELVE_FLOORS||!delveWon(battle,map))return false;
+      (map.delveDepth??1)>=floorsOf(map.pixel.theme)||!delveWon(battle,map))return false;
   const boss=map.pixel.chests.find(chest=>chest.boss);
   return !boss||Boolean(battle.markers?.find(marker=>marker.id===boss.id)?.looted);
 }
@@ -249,6 +252,7 @@ export async function seedDelve(map,battle,monsters){
   });
   hazards(battle,map);
   darkness(battle,map);
+  settleHeights(battle);
   // Who built the place, who has it now, and the thing to steer by.
   const {history,landmark}=themeOf(floor.theme);
   if(history)tell(battle,floor.title,history+(floor.landmark?' '+landmark.line:''));

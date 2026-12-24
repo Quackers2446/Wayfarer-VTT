@@ -3,7 +3,8 @@ import {tokenSize} from './actor-space.mjs';
 import {actorIsUp,condition,hasFeature,occupies,keyAt,canSee,isMagicalDarkness} from './combat.mjs';
 import {creatureSense,senseKeys,senseReaches} from './creature-senses.mjs';
 import {doorBlocksVision,getWallData,mapWalls,mapFloor} from './map-walls.mjs';
-import {segmentBoundsIndex,segmentIntersection,segmentEnds,visitSegmentBounds} from './wall-geometry.mjs';
+import {groundBlocksSight,squareLevels} from './sight-height.mjs';
+import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {exploredCells,rememberCells,saveExplored} from './fog-memory.mjs';
 import {actorPartyId} from './parties.mjs';
 import {darkvisionRange} from './equipment.mjs';
@@ -87,15 +88,29 @@ const viewerPosition=actor=>JSON.stringify([actor.id,actor.x,actor.y,tokenSize(a
 const rayGeometry=new WeakMap();
 function sightEdges(segments) {
   if (rayGeometry.has(segments)) return rayGeometry.get(segments);
-  let longest=0;
   const edges=segments.map(segment=>{
     const ends=segmentEnds(segment),[a,b]=ends;
-    longest=Math.max(longest,Math.abs(a.x-b.x),Math.abs(a.y-b.y));
-    return {...segment,ends,left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y)};
+    return {ends,left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y)};
   });
-  const geometry={edges,index:edges.length>=48 ? segmentBoundsIndex(edges) : null,longest,viewers:new Map()};
+  const geometry={edges,viewers:new Map()};
   rayGeometry.set(segments,geometry);
   return geometry;
+}
+
+// Walls are matched to rays rather than rays to walls: each wall is tried only against the rays that point
+// somewhere along it, a handful of the several hundred. The slack covers the tolerance of
+// segmentIntersection at a wall's ends; an eye all but touching a wall tries it against every ray.
+const RAY_SLACK=.001,TOUCHING=.01,TURN=Math.PI*2;
+const wrapped=angle=>Math.atan2(Math.sin(angle),Math.cos(angle));
+function distanceTo(point,a,b) {
+  const dx=b.x-a.x,dy=b.y-a.y,t=clamp(((point.x-a.x)*dx+(point.y-a.y)*dy)/(dx*dx+dy*dy||1),0,1);
+  return Math.hypot(a.x+dx*t-point.x,a.y+dy*t-point.y);
+}
+/** Run `visit` for each index of the sorted `angles` between `low` and `high`. */
+function between(angles,low,high,visit) {
+  let start=0,end=angles.length;
+  while(start<end){const middle=(start+end)>>1;if(angles[middle]<low)start=middle+1;else end=middle;}
+  for(;start<angles.length && angles[start]<=high;start++)visit(start);
 }
 
 function polygonFor(actor,segments) {
@@ -108,37 +123,35 @@ function polygonFor(actor,segments) {
   const prior=geometry.viewers.get(actor.id);
   // Light can change which parts are visible without changing the walls a ray hits.
   if (prior?.position===position) return prior.polygon;
-  const inRange=edge=>edge.left<=origin.x+radius && edge.right>=origin.x-radius &&
-    edge.top<=origin.y+radius && edge.bottom>=origin.y-radius;
-  const edges=geometry.edges.filter(inRange);
-  // Include the tolerance of segmentIntersection for endpoints and collinear rays.
-  const margin=(1+radius+geometry.longest+1/radius)*1e-7;
-  const angles=[];
-  for(let i=0;i<=128;i++)angles.push(-half+i*half*2/128);
+  const edges=geometry.edges.filter(edge=>edge.left<=origin.x+radius && edge.right>=origin.x-radius &&
+    edge.top<=origin.y+radius && edge.bottom>=origin.y-radius);
+  const bearings=[];
+  for(let i=0;i<=128;i++)bearings.push(-half+i*half*2/128);
   for(const {ends} of edges)for(const p of ends) {
     if(Math.hypot(p.x-origin.x,p.y-origin.y)>radius+1)continue;
     const angle=Math.atan2(p.y-origin.y,p.x-origin.x)-facing;
-    for(const offset of [-.00001,0,.00001]) {let a=Math.atan2(Math.sin(angle+offset),Math.cos(angle+offset));if(Math.abs(a)<=half)angles.push(a);}
+    for(const offset of [-.00001,0,.00001]) {const a=wrapped(angle+offset);if(Math.abs(a)<=half)bearings.push(a);}
   }
-  angles.sort((a,b)=>a-b);
-  let previousPoint;
-  const points=angles.map((angle,index)=>{
-    if (index>0 && angle===angles[index-1]) return {...previousPoint};
-    const to={x:origin.x+Math.cos(angle+facing)*radius,y:origin.y+Math.sin(angle+facing)*radius};let best=to,distance=1;
-    const left=Math.min(origin.x,to.x)-margin,right=Math.max(origin.x,to.x)+margin;
-    const top=Math.min(origin.y,to.y)-margin,bottom=Math.max(origin.y,to.y)+margin;
-    const cast=edge=>{
-      if (right<edge.left || left>edge.right || bottom<edge.top || top>edge.bottom || !inRange(edge)) return false;
-      const [a,b]=edge.ends;
-      const hit=segmentIntersection(origin,to,a,b);
-      if(hit && hit.t>1e-7 && hit.t<distance){distance=hit.t;best=hit;}
-      return false;
+  const angles=Float64Array.from(bearings).sort(); // several times quicker than sorting with a comparator
+  // Where each ray ends: at full range, until a wall stops it sooner.
+  const points=Array.from(angles,angle=>({x:origin.x+Math.cos(angle+facing)*radius,y:origin.y+Math.sin(angle+facing)*radius}));
+  const targets=points.slice(),reach=new Float64Array(angles.length).fill(1);
+  for(const {ends:[a,b]} of edges) {
+    const cast=ray=>{
+      const hit=segmentIntersection(origin,targets[ray],a,b);
+      if(hit && hit.t>1e-7 && hit.t<reach[ray]){reach[ray]=hit.t;points[ray]=hit;}
     };
-    if (geometry.index) visitSegmentBounds(geometry.index,left,top,right,bottom,cast);
-    else edges.forEach(cast);
-    return previousPoint={x:best.x,y:best.y};
-  });
-  const polygon=half<Math.PI ? [origin,...points] : points;
+    const near=distanceTo(origin,a,b);
+    // Out of reach altogether: the corners of the square above lie past the end of every ray.
+    if(near>radius+TOUCHING)continue;
+    if(near<TOUCHING){for(let ray=0;ray<angles.length;ray++)cast(ray);continue;}
+    const one=wrapped(Math.atan2(a.y-origin.y,a.x-origin.x)-facing),other=wrapped(Math.atan2(b.y-origin.y,b.x-origin.x)-facing);
+    const sweep=wrapped(other-one),low=(sweep<0?other:one)-RAY_SLACK,high=low+Math.abs(sweep)+2*RAY_SLACK;
+    // A wall behind the eye spans the point where the angles start over.
+    for(const turn of [-TURN,0,TURN])between(angles,low+turn,high+turn,cast);
+  }
+  const ends=points.map(({x,y})=>({x,y}));
+  const polygon=half<Math.PI ? [origin,...ends] : ends;
   if (actor.id!=null) geometry.viewers.set(actor.id,{position,polygon});
   return polygon;
 }
@@ -195,13 +208,13 @@ function actorVision(battle,map,actor,segments,position) {
     let edge=0;
     for(let x=Math.max(0,Math.floor(ox)-r);x<Math.min(map.cols,ox+r+1);x++) {
       while(edge<crossings.length && crossings[edge]<=x+.5) edge++;
-      const square={x,y};
+      const square={x,y},levels=squareLevels(battle,map,x,y);
       const specialSight=zones.length && (senseReaches(rulesActor,square,'blindsight') || senseReaches(rulesActor,square,'truesight'));
       // The fractional raycast already checks physical walls for the presentation frame.
       if(((crossings.length-edge)%2 || specialSight) && mapFloor(map,x,y,battle) &&
-        (position && !zones.length && !hasShelter
-          ? !authored || perceivedLight(battle,map,rulesActor,square,readLight)!=='dark'
-          : canSee(battle,rulesActor,square,map,{readLight}))) visible.add(keyAt(x,y));
+        levels.some(level=>position && !zones.length && !hasShelter
+          ? !groundBlocksSight(battle,map,rulesActor,level) && (!authored || perceivedLight(battle,map,rulesActor,level,readLight)!=='dark')
+          : canSee(battle,rulesActor,level,map,{readLight}))) visible.add(keyAt(x,y));
     }
   }
   // Wall/ring tiles sit on the occluder centerline and remain visible at their near face.
@@ -218,7 +231,9 @@ function actorVision(battle,map,actor,segments,position) {
   if (!authored) return {...view,visible};
   const dim=new Set([...visible].filter(key=>{
     const [x,y]=key.split(':').map(Number);
-    return perceivedLight(battle,map,rulesActor,{x,y},readLight)==='dim';
+    // Under a bridge and on it may be lit differently: the better of the two is what shows.
+    const lights=squareLevels(battle,map,x,y).map(level=>perceivedLight(battle,map,rulesActor,level,readLight));
+    return !lights.includes('bright') && lights.includes('dim');
   }));
   return {...view,visible,dim};
 }

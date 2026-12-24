@@ -11,6 +11,7 @@ import {creatureSenses,senseReaches} from './creature-senses.mjs';
 import {carriedLights} from './weapon-effects.mjs';
 import {changeStamp} from './change-stamp.mjs';
 import {sceneFixtures} from './adventure-library/wdmm/level-1-lights.mjs';
+import {EYE_FT,footFt,hasHeights,heightBlocks} from './sight-height.mjs';
 
 const defaultLighting={mode:'legacy',ambient:'bright',regions:{},sources:[]};
 const presets=new WeakMap(),cellCache=new WeakMap(),motionBoards=new WeakMap();
@@ -63,19 +64,21 @@ function heldLights(battle,map){
   const list=[];
   for(const actor of battle.actors??[]){
     if(!occupies(actor)||actor.dead||actor.carriedBy||(actor.sceneKey??map.key)!==map.key)continue;
+    // A light carried on a bridge or through the air shines from up there.
+    const at={x:actor.x,y:actor.y,...(actor.onDeck&&{onDeck:true}),...(actor.altitudeFt>0&&{altitudeFt:actor.altitudeFt})};
     if(!actor.wildShape){
       const curseLight=actor.items?.find(item=>item.lightRadius>0 && item.quantity>0);
-      if (curseLight) list.push({holder:actor.id,x:actor.x,y:actor.y,bright:0,dim:curseLight.lightRadius,color:"#a7aabc"});
+      if (curseLight) list.push({holder:actor.id,...at,bright:0,dim:curseLight.lightRadius,color:"#a7aabc"});
       const torch=activeHandLight(actor,battle);
-      if(torch)list.push({...torch,holder:actor.id,x:actor.x,y:actor.y});
-      for(const item of carriedLights(actor))list.push({holder:actor.id,x:actor.x,y:actor.y,bright:item.radius,dim:item.dimRadius??item.radius*2,color:item.color??'#ffa856'});
+      if(torch)list.push({...torch,holder:actor.id,...at});
+      for(const item of carriedLights(actor))list.push({holder:actor.id,...at,bright:item.radius,dim:item.dimRadius??item.radius*2,color:item.color??'#ffa856'});
     }
     for(const light of actor.spellLights??[]){
-      if(light.expires>(battle.elapsed??0))list.push({...light,holder:actor.id,x:actor.x,y:actor.y});
+      if(light.expires>(battle.elapsed??0))list.push({...light,holder:actor.id,...at});
     }
   }
   for(const marker of battle.markers??[]){
-    if(!marker.looted&&marker.light?.expires>(battle.elapsed??0))list.push({...marker.light,x:marker.x,y:marker.y});
+    if(!marker.looted&&marker.light?.expires>(battle.elapsed??0))list.push({...marker.light,x:marker.x,y:marker.y,...(marker.onDeck&&{onDeck:true})});
   }
   return list;
 }
@@ -112,12 +115,13 @@ function lightingForBoard(battle,map,config) {
     .flatMap(zone=>zone.cells??[]);
   // Walls, doors and terrain are large and rarely change, so they contribute a stamp instead of their text.
   const signature=JSON.stringify([map.key,map.offsetX,map.offsetY,map.cellWidth??map.size,map.cellHeight??map.size,battle.wallRevision,
-    changeStamp(config),battle.flags?.wdmm_candles_dispelled,changeStamp(battle.terrain),changeStamp(walls?.walls),changeStamp(walls?.doors),
+    changeStamp(config),battle.flags?.wdmm_candles_dispelled,changeStamp(battle.terrain),changeStamp(walls?.walls),changeStamp(walls?.doors),changeStamp(walls?.floorBands),
     sources,darkness,[...zLights.footprint]]);
   if(old?.signature===signature&&old.walls===walls)return old;
   // A map's own torches never move, so the signature (which names the map) need not list them.
   const lit=sceneFixtures(map).filter(light=>light.dim>0);
-  const next={signature,walls,sources:lit.length?[...lit,...sources]:sources,darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
+  const heights=hasHeights(battle,map);
+  const next={signature,walls,heights,sources:(lit.length?[...lit,...sources]:sources).map(light=>heights?{...light,ft:footFt(battle,map,light)}:light),darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
   cellCache.set(battle,next);
   return next;
 }
@@ -162,25 +166,33 @@ export function sceneLightSources(battle,map){
   return config.mode==='authored'?lightingForBoard(battle,map,config).sources:[];
 }
 
+const flat=thing=>({...thing,altitudeFt:0,absoluteAltitudeFt:0});
 // Capture once for a visibility pass. Light rays obey the same wall and closed-door geometry as sight.
 export function sceneLightReader(battle,map) {
   const config=sceneLighting(battle,map);
   if (config.mode!=='authored') return ()=>'bright';
   const model=lightingForBoard(battle,map,config);
   return target=>{
-    const key=target.x+':'+target.y;
-    if(model.darkness.has(key))return 'magicalDark';
+    const square=target.x+':'+target.y;
+    if(model.darkness.has(square))return 'magicalDark';
+    // A square on a ledge or a bridge is lit apart from the ground under it.
+    const up=model.heights ? footFt(battle,map,target) : 0,key=up ? square+'@'+up : square;
     if (model.cells.has(key)) return model.cells.get(key);
     const region=regionAt(map,...cellCenter(map,target));
     const candleHall=map.module==='WDMM' && region?.id==='09b' && battle.flags?.wdmm_candles_dispelled;
     let level=candleHall ? 'dark' : config.regions?.[region?.key] ?? config.regions?.[region?.id] ?? config.ambient ?? 'bright';
-    const spellLevel=model.footprint.get(key);
+    const spellLevel=model.footprint.get(square);
     if (spellLevel==='bright' || spellLevel==='dim' && level==='dark') level=spellLevel;
     if (level!=='bright') {
       for (const light of lightsNear(model,target)) {
-        const distance=distanceFt(light,target);
+        // Up and down count as far as along: a lantern at the foot of a tall ledge may not reach its top.
+        const distance=model.heights
+          ? Math.max(distanceFt(flat(light),flat(target)),Math.abs(light.ft-up))
+          : distanceFt(light,target);
         // Once a square is dimly lit, only a light that would make it bright is worth tracing.
         if (distance>light.dim || level==='dim' && !(light.bright>0 && distance<=light.bright) || !mapLineClear(map,light,target,(x,y)=>battle.terrain?.[x+':'+y]==='wall',true,battle)) continue;
+        // Ledges and bridges cast shadows.
+        if (model.heights && heightBlocks(battle,map,light,target,light.ft+EYE_FT,up+EYE_FT)) continue;
         if (light.bright>0 && distance<=light.bright) {level='bright';break;}
         level='dim';
       }

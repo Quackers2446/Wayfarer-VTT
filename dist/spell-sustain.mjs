@@ -55,7 +55,7 @@ export function heatMetalContact(ctx,target,equipment,addStatus) {
     delete dropped.attunedBy;
     delete dropped.equipmentOrigin;
     (battle.markers ??= []).push({id:'drop:'+crypto.randomUUID(),type:'treasure',name:equipment.name,presentAs:'bag',dropped:true,
-      sceneKey:map?.key,x:target.x,y:target.y,items:[dropped],lootCurrency:{},lootInitialized:true,looted:false});
+      sceneKey:map?.key,x:target.x,y:target.y,...(target.onDeck?{onDeck:true}:{}),items:[dropped],lootCurrency:{},lootInitialized:true,looted:false});
     caster.concentration.sustain.equipment={...equipment,dropped:true};
     log(battle,target.name+' drops '+equipment.name+'.');
     return;

@@ -4,7 +4,7 @@ import { actorCells } from "./actor-space.mjs";
 import { conditionEntry, modsOf } from "./conditions.mjs";
 import { regionAt } from "./encounters.mjs";
 import { cellCenter } from "./map-grid.mjs";
-import { floorBandDeckAt, floorBandGroundAt } from "./map-walls.mjs";
+import { floorBandDeckAt, floorBandGroundAt, floorBandSteepAt } from "./map-walls.mjs";
 
 const occupies = (actor) => Number.isInteger(actor?.x) && Number.isInteger(actor?.y);
 
@@ -42,6 +42,11 @@ export function lowerGroundAt(battle, x, y) {
   const bandTop = floorBandGroundAt(battle?.wallData, x, y);
   if (bandTop != null) return bandTop;
   return featureGroundAt(battle, x, y);
+}
+
+/** True where climbing the ground costs extra movement. */
+export function steepAt(battle, x, y) {
+  return floorBandSteepAt(battle?.wallData, x, y);
 }
 
 /** Pass-under deck height at a cell, or null when none. */
@@ -152,6 +157,24 @@ export function syncAbsoluteAltitude(battle, actor) {
 /** On foot, the cached height is just the ground under the actor: drop one left over from another floor. */
 export function settleAltitude(battle, actor) {
   if (actor && altitudeOf(actor) === 0) syncAbsoluteAltitude(battle, actor);
+}
+
+/** How high something stands, worked out from where it is: nothing cached. A body lies on the ground. */
+export function standingHeight(battle, thing) {
+  return groundUnder(battle, thing) + (thing?.dead ? 0 : altitudeOf(thing));
+}
+
+/** The thing with its height written on it, so a distance to or from it counts the climb. */
+export const atHeight = (battle, thing) => ({ ...thing, absoluteAltitudeFt: standingHeight(battle, thing) });
+
+/**
+ * Write every creature's and every marker's height on it where the ground is raised. Distances read
+ * these, and a monster that has not moved yet, or a bag on a gallery, would otherwise count as on the floor.
+ */
+export function settleHeights(battle) {
+  if (!battle?.wallData?.floorBands?.length && !battle?.features?.some(feature => feature?.heightFt > 0)) return;
+  for (const actor of battle.actors ?? []) if (occupies(actor)) syncAbsoluteAltitude(battle, actor);
+  for (const marker of battle.markers ?? []) if (occupies(marker)) marker.absoluteAltitudeFt = standingHeight(battle, marker);
 }
 
 /** Ceiling in feet at a cell; Infinity when unlimited. */
@@ -341,9 +364,10 @@ export function setAltitude(battle, map, actor, nextAltitudeFt, {
   const deck = deckUnder(battle, actor);
   const ceiling = ceilingOverActor(battle, map, actor);
   const fromAbs = absoluteAltitude(battle, actor);
-  let targetAbs = ground + Math.max(0, Number(nextAltitudeFt) || 0);
+  // Altitude moves in 5 ft steps above whatever is underfoot, which may itself be a half step.
+  let targetAbs = ground + Math.round(Math.max(0, Number(nextAltitudeFt) || 0) / 5) * 5;
   if (Number.isFinite(ceiling)) targetAbs = Math.min(targetAbs, ceiling);
-  targetAbs = Math.max(lowerGroundUnder(battle, actor), Math.round(targetAbs / 5) * 5);
+  targetAbs = Math.max(lowerGroundUnder(battle, actor), targetAbs);
 
   const delta = Math.abs(targetAbs - fromAbs);
   if (!force && !canFly(actor) && targetAbs > ground) {
@@ -386,6 +410,7 @@ export function ensureElevationDefaults(battle, map) {
   }
   battle.regionCeilings ??= {};
   for (const actor of battle.actors ?? []) syncAbsoluteAltitude(battle, actor);
+  settleHeights(battle);
 }
 
 /** Normalize elevation block for templates. */
@@ -418,6 +443,7 @@ export function elevationLabel(battle, actor) {
   if (absolute <= 0) return "";
   if (alt > 0) return alt + " ft up";
   if (actorOnDeck(actor) && ground > 0) return ground + " ft deck";
-  if (ground > 0) return ground + " ft ledge";
+  // Whole rooms stand raised now, so this says how high rather than naming a ledge.
+  if (ground > 0) return ground + " ft up";
   return absolute + " ft";
 }

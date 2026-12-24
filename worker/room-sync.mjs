@@ -175,7 +175,7 @@ export class RoomSync {
     }
 
     const type = msg?.type;
-    if (type === 'ping' || type === 'intent' || type === 'tactical-view') {
+    if (type === 'ping' || type === 'intent' || type === 'emote' || type === 'tactical-view') {
       if (raw.length > tacticalBytes || new TextEncoder().encode(raw).byteLength > tacticalBytes) return;
       this.handleTactical(ws, msg, meta);
       return;
@@ -303,8 +303,8 @@ export class RoomSync {
     const payload = tacticalPayload(msg, meta);
     if (!payload) return;
     const now = Date.now();
-    const field = msg.type === 'ping' ? 'lastTacticalPing' : 'lastTacticalIntent';
-    const interval = msg.type === 'ping' ? 400 : 115;
+    const field = {ping:'lastTacticalPing', emote:'lastEmote'}[msg.type] ?? 'lastTacticalIntent';
+    const interval = {ping:400, emote:1000}[msg.type] ?? 115;
     if (this.ctx.getWebSockets().some(socket => {
       const other = socket.deserializeAttachment() || {};
       return other.controller === meta.controller && now - (other[field] ?? 0) < interval;

@@ -345,6 +345,7 @@ export function partyActor(record) {
     speed,
     ...(Number.isFinite(character.swimSpeed) && character.swimSpeed > 0 ? {swimSpeed: character.swimSpeed} : {}),
     ...(Number.isFinite(character.flySpeed) && character.flySpeed > 0 ? {flySpeed: character.flySpeed} : {}),
+    ...(Number.isFinite(character.climbSpeed) && character.climbSpeed > 0 ? {climbSpeed: character.climbSpeed} : {}),
     darkvision:character.rulesDetails.darkvision, attacks, potions:healingItems(character.items),resist:character.resistances,
     classRules:character.classRules,resources,swings:character.classRules?.swings ?? 1,
     feats:[...(character.rulesDetails?.feats ?? [])],
@@ -540,12 +541,14 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
   };
   const swimSpeed = modeSpeed("swim");
   const flySpeed = modeSpeed("fly");
+  const climbSpeed = modeSpeed("climb");
   const tokenArt = data.tokenHref?.type === "internal" ? data.tokenHref.path :
     data.hasToken || data.token ? bestiaryTokenPath(data.token ?? data) : null;
   const plain = disarmed ? [] : data.attacks ?? data.action?.flatMap(monsterAttack) ?? [];
   const {attacks, multiattack, special} = disarmed ? {attacks:plain, multiattack:null} :
     withSpecials(data, plain, data.multiattack ?? repeatedAttacks(data.action,plain));
-  const rechargeActions = disarmed ? [] : data.rechargeActions ?? monsterRechargeActions(data.action);
+  // Each creature gets its own copy: spending one wolf's breath must not spend the whole pack's.
+  const rechargeActions = disarmed ? [] : data.rechargeActions?.map(action=>({...action})) ?? monsterRechargeActions(data.action);
   const lair = data.legendaryGroup && !disarmed ? lairOptions(await monsterLegendaryGroup(data.legendaryGroup)) : [];
   const abilityTraits = disarmed ? {} : monsterTraitFields(data,{parseAttack:monsterAttack,lair});
   return makeActor({
@@ -560,6 +563,7 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
     ...(Number.isFinite(swimSpeed) && swimSpeed > 0 ? {swimSpeed} : {}),
     ...(Number.isFinite(flySpeed) && flySpeed > 0 ? {flySpeed} : {}),
+    ...(Number.isFinite(climbSpeed) && climbSpeed > 0 ? {climbSpeed} : {}),
     strength:data.str,dex:data.dex,intelligence:data.int, initiative:modifier(data.dex) ?? 0, level:null,
     ability:Object.fromEntries(abilities.map((key) => [key,modifier(data[key])])),
     saves:Object.fromEntries(Object.entries(data.save ?? {}).map(([key,value]) => [key,Number(value)])),

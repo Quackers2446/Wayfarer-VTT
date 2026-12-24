@@ -11,16 +11,16 @@ Each step ends with something you can play, so any of them can stop there.
 
 | # | Plan | Status |
 |---|------|--------|
-| 1 | More height in dungeons: slopes, stairs, ladders, climbing, tall rooms | Not started |
-| 2 | First-person view as an option | Not started (start with the spike) |
-| 3 | Pixel effects: wire in as many of the 453 PVFX Foundry effects as we can | Not started (pack inspected, mapped below) |
+| 1 | More height in dungeons: slopes, stairs, ladders, climbing, tall rooms | All 8 steps **done**, not yet deployed or playtested. No walk-under decks in delves |
+| 2 | First-person view as an option | **Demo playable** (`/first-person.html` locally; **V** in any delve), not yet deployed; see "The demo" |
+| 3 | Pixel effects: wire in as many of the 453 PVFX Foundry effects as we can | **Done**, steps 0 to 8: 425 of 453 effects wired; the old clips stay where they are the better picture. Not yet deployed |
 | 4 | Daily login rewards: a big calendar window, in the style of Realm of the Mad God | Not started (design below, a few choices to confirm) |
 | 5 | A UI theme that matches the game: try it on buttons, hotbar, panels and prompts | Not started (try it on a small slice first) |
 
-Suggested order: plan 3 steps 0 to 2 first (it is self-contained, small and shows on every screen), the
-first-person **spike** (2.0, cheap, tells us how much of plan 2 is real), then plan 1 steps 1 to 3, then the
-rest of plan 3 and plan 2. Height is what makes first person worth having: looking down from a gallery is
-the payoff. Plan 3 touches both: effects need a height offset (plan 1) and a billboard mode (plan 2).
+Suggested order, with plan 3 done: the first-person **spike** (2.0, cheap, tells us how much of plan 2 is
+real), then plan 1 steps 1 to 3, then the rest of plan 2. Height is what makes first person worth having:
+looking down from a gallery is the payoff. The pixel effects will need a height offset (plan 1) and a
+billboard mode (plan 2).
 Plan 4 (the login calendar) is mostly separate: its rules, server and window (steps 0 to 4) can be built
 any time, and its claim effects and cosmetic rewards use plan 3, so do those last.
 
@@ -60,8 +60,8 @@ Don't rebuild these. Most of the rules exist; what's missing is the shapes and t
 - **Stacked rooms**: a tall room with several galleries, bridges across a chasm, a shaft between levels.
 - **Height in the generator.** Every room is level except for the occasional dais. The paths *between*
   rooms (corridors, doors) are always flat, so there is no height "in travelling".
-- **Seeing height.** A tall block hides the squares behind it in the fixed camera. Line of sight and fog
-  are flat (2D), so a gallery cannot see over a rail and a cliff does not block a view.
+- **Seeing height.** A tall block hides the squares behind it in the fixed camera. (Sight and fog
+  count height since step 4.)
 - **Monsters that use it**: archers who take the gallery, things that pull a ladder up or drop on you.
 - Check whether distance for ranged attacks counts altitude (I haven't confirmed it does).
 
@@ -89,27 +89,93 @@ These are recommendations; change them here if you disagree.
    faces down to the lower floor), and let `floorBands` carry a slope or a `steep` flag. Pathing already
    works if each step is within `WALK_STEP_FT`. *Playable:* a hand-built test room with a stair and a ramp.
    Watch the worker's save validation, which may reject new band fields.
-2. **Ladders and climbing.** A climbable link between two squares that differ by more than 5 ft: a ladder
+
+   **Done.** A platform square can carry `way`, `kind` (`ramp` or `stairs`), `riseFt` and `steep`; its
+   shape is worked out in `pixel/relief.mjs`. Going up a steep square costs double. To try it, run
+   `python3 scripts/serve.py` and open `/height-test.html` (not published); the room is
+   `height-test-floor.mjs`. Daises in delves are now drawn taller (5 ft is half a square) with rock faces.
+
+   Left behind, for later steps:
+   - The generator places stairs (steps 5 and 6) but still no ramps or steep scrambles.
+   - The camera hides squares behind tall ground, and a stair climbing away from it looks flat, because
+     its risers face the other way (step 4; turning the camera shows them).
+   2. **Ladders and climbing.** A climbable link between two squares that differ by more than 5 ft: a ladder
    object, climbing movement cost, the Athletics check for bare rock, and enemies using them in
    `findPath`. A click-to-climb prompt on the ladder (obvious, on the map). *Playable:* climb to a gallery.
+
+   **Done.** A floor plan lists `climbs` (ladder, rope or rock); `climbing.mjs` has the rules. Ladders and
+   ropes are part of ordinary movement for heroes and monsters (each foot climbed costs one extra) and can
+   be burned or cut down. Rock is an Athletics check from the card at the top of the screen; a climbing
+   speed walks it. Reaching for things now counts height everywhere, so loot, chests, bodies and
+   monsters that are up high can be got at from up there and not through a ledge.
+
+   Left behind, for later steps:
+   - A climb is instant, so there is no being caught halfway and no choke point.
+   - Monsters never try bare rock without a climbing speed, and no character sheet feature grants one yet.
 3. **Edges and falls.** Shove or knock a creature off a ledge (hook into `forced-movement.mjs` and Shove),
    rope descents, a "jump down" prompt, falling onto someone. Most of the fall rules exist; this is
    wiring and checking.
+
+   **Done.** Shoving or pushing a creature off a drop of 10 ft or more makes it fall; if someone is
+   underneath, they make a DC 15 Dexterity save or take half the damage and go down too. Standing at an
+   edge, a card at the top of the screen offers "Jump down" (5 ft of movement). Leaping off raised ground
+   takes fall damage, and on floors built from a floor plan a leap only rises 5 ft (more with Jump or
+   Step of the Wind), so it no longer replaces stairs and ladders. Ropes came with step 2.
+
 4. **Seeing it right.** Fade or dither anything tall that stands between the camera and a token; show
    which level you're on; make the camera follow vertical moves; give fog and line of sight a height
    (a cell higher than the viewer's eye blocks the cells behind it; looking down from a gallery sees
    past low cover). Do this before the generator makes tall rooms common, or they will be unplayable.
+
+   **Done.** On floors built from a floor plan, sight runs straight from one pair of eyes to the other,
+   and ground above that line is in the way (`sight-height.mjs`): fog, targeting and monsters noticing
+   you all follow it, the same in both directions. So the foot of a ledge can't be seen from back on it,
+   or the reverse. The camera follows people up and down, and looping spell clips are drawn on the
+   ground they cover. Figures behind tall ground already showed as faint outlines, and name plates
+   already say how high someone is, so neither needed new work.
+
+   Left behind:
+   - Lantern and brazier light still spreads as if the floor were flat.
+   - A looping area that straddles a ledge is drawn at the height of its middle.
 5. **Generator, rooms.** More shapes in `dungeon-platforms.mjs`: sunken floor with a stair, mezzanine
    over a lower floor (deck plus stair), bridge across a pit, stepped pyramid. Keep the existing
    guarantee that enough level floor remains to fight on.
+
+   **Done.** Raised furnishings now come as a dais, a stepped gallery, a gallery up a flight of stairs or
+   a sheer loft with a ladder or rope. New room shapes: a sunken cistern, stepped terraces, a causeway
+   between cuts of lava, and the three set pieces below. No furnishing may cut off a square, for one-square
+   creatures or for large ones.
+
+   Left behind:
+   - The mezzanine is a solid gallery and the bridges cross pits and lava. Nothing in a delve can be
+     walked *under*: each square still has one surface.
 6. **Generator, travelling.** Give each room a base height and let corridors and doors slope or stair
    between rooms, so loops can join a low route to an upper gallery. This changes the graph in
    `dungeon-generator.mjs`; the connectivity check must become height-aware, and every room must be
    reachable by walking with no climbing check (shortcuts may need one).
+
+   **Done.** Rooms sit at 0, 5 or 10 ft, a child room within 5 ft of its parent and a lord's room usually
+   5 ft above it, with stairs in the corridors between. Every floor is checked in the tests to be
+   walkable to every square, chest and monster without a roll (ladders, ropes and lifts count).
 7. **Set pieces per theme.** At most one tall room a floor: the Underdark's chasm cavern with ledges and
    ropes, the Forge's gantries and lifts over lava, the Keep's tower stair with galleries.
+
+   **Done.** The great stair, the chasm cavern and the gantries, on about three floors in five. A chain lift
+   is a new kind of climb: anyone rides it, hands full or not, for 5 ft of movement.
 8. **Monsters use height.** Ranged foes prefer galleries (`enemy-tactics`, `enemy-ai-roles`), brutes drop
    onto the party, foes pull ladders. Re-check difficulty: high ground helps both sides.
+
+   **Done.** Shooters start on the high ground and step up to it when nobody gets a free swing for it.
+   Smart foes already shove people off ledges. A brute that cannot walk to anyone this turn jumps down.
+   A shooter at the head of a ladder or rope can haul it up (bonus action, once a fight for each); it drops
+   back after a round, when the fight ends or when the holder goes down, so nothing up there is lost.
+   Where shooters may start high, the floor brings about a tenth less. Large monsters start at doorway
+   level or on a dais, and flyers now cross drops.
+
+   Left behind:
+   - The difficulty figure is a guess. Nobody has played these fights yet.
+   - In 116 simulated fights ladders were pulled 10 times and brutes jumped 3 times, so both are rare.
+   - Lantern and brazier light is still flat, and the Driftwood tavern and painted maps have no new height.
 
 ### Risks
 
@@ -190,6 +256,35 @@ Keep the rules exactly; choose the controls to fit them.
 
 ### Build order
 
+### The demo (24 December 2026)
+
+Built in `dist/pixel/first-person.mjs` and `eyes-math.mjs`, with a second camera in `scene.mjs`. It covers
+the spike and most of steps 1 to 4. `dist/first-person.html` opens a solo delve in it (local only, keeps
+your room); **V**, or the game Menu, switches any delve.
+
+**Works, checked in a muted headless Chrome at 1440×900, 60 fps:** walking and turning with the keys,
+drag to look, click to move, opening a door, a chest, a monster's body and a dropped purse, longbow
+attack and monster turns, ceilings per room, name tags hidden behind walls, a small map, markers for foes
+out of view, all three themes, raised ground (walking up a ramp onto the height test room's dais), switching back to the
+map view. Each new character or fight opens facing the nearest foe.
+
+**Walking smoothness (same day):** the eyes cross a keyboard step at an even pace (`walkEye`), a held key
+steps every 205 ms rather than 205 ms plus the step's own work (both views), ceiling heights are kept
+instead of rebuilt every frame. To shorten each step's stall in both views, sight now tries each wall only
+against the rays pointing at it (same polygons as trying every wall, over 3,900 viewpoints), dark floor is
+shaded in one draw, and unchanged map notes are kept. Sixteen steps went from 26 stalls over 50 ms to 5,
+on a busy machine both times; not re-measured on a quiet one.
+
+**What broke, and what is left**
+- Flat spell clips (zones) are hidden: they cannot follow a floor in perspective. The floor markings still
+  show the area. Spell and attack effects are otherwise **not checked**; they are sized for one distance.
+- No camera cut to a foe's turn, no field of view slider (scroll or − / + instead).
+- A party member one square ahead fills much of the view and blocks that step.
+- Rock walls, levers and loot marks are blocky up close; the art was drawn to be seen from above.
+- Generated floors only: painted maps, the tavern included, keep the map view.
+- **Not checked:** phones, a shared table with a second player, large creatures, flying, and stairs,
+  ladders, ropes or rock faces through the eyes.
+
 0. **Spike (do first, small).** A key toggles a perspective camera at the selected token's eye height,
    free look only, on a generated delve. No new rules, no clicking. Output: a screenshot, a frame rate and a
    list of what broke, written into this section. This decides how much of the rest is real.
@@ -220,6 +315,41 @@ Keep the rules exactly; choose the controls to fit them.
 
 ## 3. Pixel effects: PVFX Foundry 1.4
 
+### Status: Done (steps 0 to 8), not yet deployed
+
+**425 of 453 effects are wired**, plus 87 of the 207 colour variants. `node scripts/pvfx-coverage.mjs --list`
+shows what plays each one. 14 were not imported: the 13 sci-fi weapon effects under P, and
+`crafting/fishing-bobber-splash`, because the game has no fishing. Another 13 are imported but switched off:
+scenery loops (torch, candle, lantern, dust, spores, haze, crystal glow, water shine, chimney smoke,
+pot and trough steam, sparking wires). They were tried and read as random clutter. One more,
+`holy/barrier-block`, lost its only spell when Wall of Force went back to its video.
+
+"Wired" means a rule plays the effect when its name, event or board state turns up. It does not mean that
+today's content sets off all 439: many hazard, monster-move and feature effects wait for something with a
+matching name, and no new traps or hazards were added to the delve generator.
+
+**Old clips are kept on purpose** where the pack has no close match (your call, 24 December 2026): they
+play even on a pixel board. `KEEP_CLIP` and `KEEP_CLIP_ZONES` in `pvfx-map.mjs` list the spells and lasting
+areas, judged clip beside effect; add or remove a name to switch it. The same rule covers spells and weapons
+with no pixel entry of their own, a sphere or whirlwind being moved, summoned weapons, the wall aiming
+preview, and any clip (or "no animation") a player picks in the editor.
+
+Left behind:
+
+- Atmosphere is deliberately sparse and replaces section I: the Driftwood hearth fire, coals kicked out of a
+  brazier, embers over a standing brazier, steam from Forge floor vents (with the art's nozzle rubbed out, see
+  `BARE` in `pvfx.mjs`), motes on a shrine, bubbles on Forge lava, the way out once a floor is won, and
+  weather you choose.
+  The board already draws its own fires, lamps and water. **Ambient effects** is now just On or Off.
+- `dist/pvfx-map.mjs` is now the truth for what plays where. It differs from the lists under A to O in places.
+- Most mappings have not been watched in play. Check them in `pvfx-gallery.html` (local only) and at the table.
+- Effects are 24 dots to a square, the board's own size. One-shots on creatures are capped in width, and big
+  areas are drawn with larger, chunkier dots.
+- Only the lit tier was imported (15 MB in `dist/assets/pvfx/`). The strict, retro tier was not.
+- The arena still uses `damage-effects.mjs`, as do boards set to Cinematic.
+- The emote wheel has not been tried between two live players.
+- Deploying needs both Pages and the RoomSync Worker (the emote message).
+
 ### The goal
 
 Use as many of the pack's 453 pixel-art effects as make sense, so that every hit, spell, condition, trap,
@@ -249,8 +379,8 @@ zip out of the repo; the import script (step 0) reads it from wherever it is.
   need only `pack.json`); packed sheets need the manifests.
 - **Two tiers.** `lit` is full colour with soft glows. `strict` is a limited palette with hard alpha. Use
   lit; keep strict as an option for a retro or low-power setting.
-- **Sizes run 12x20 to 180x136 px.** The board draws 32 dots to a square (5 ft), so a fireball impact
-  (96x64) is about 3 squares wide. I looked at three sheets (an area warning ring, a spike trap, a dagger
+- **Sizes run 12x20 to 180x136 px.** The board draws 24 dots to a square (5 ft), so a fireball impact
+  (96x64) is about 4 squares wide. I looked at three sheets (an area warning ring, a spike trap, a dagger
   slash): the ground effects are already drawn at an oblique angle, close to the board's 42 degrees, so
   they should sit on the floor without re-projecting.
 
@@ -467,41 +597,41 @@ or write down why not.
 
 ### Build order
 
-0. **Import the pack.** `scripts/import-pvfx.mjs <path to zip>`: unzip into a fresh folder, refuse any path
+0. **Done. Import the pack.** `scripts/import-pvfx.mjs <path to zip>`: unzip into a fresh folder, refuse any path
    that escapes it, verify `CHECKSUMS.sha256`, then copy the lit grid sheets and write one compact index
    (id, size, pivot, frames, frame_ms, loop, impact_ms, tags) to `dist/assets/pvfx/`. Add the credits entry.
    Copy colour variants only for effects that use them. No code from the pack is used. *Playable:* nothing
    yet; the files are in place and a test checks every index entry has its sheet.
-1. **The player and a gallery.** `dist/pvfx.mjs`: lazy image loading with a small cache, a pure
+1. **Done. The player and a gallery.** `dist/pvfx.mjs`: lazy image loading with a small cache, a pure
    `frameAt(effect, elapsed)` (unit tested), and `play(id, {at, scale, flip, speed, onImpact})` that draws
    onto a canvas overlay placed with `boardProjection`, like `damage-effects.mjs`. Integer, nearest-neighbour
    scale. Reduced motion shows one frame. Cap at 10 one-shots and about 24 loops, skip anything under fog.
    Add `pvfx-gallery.html`, modelled on `attack-fx-gallery.html` and `spell-fx-gallery.html`, to preview
    every effect at game scale and tune the scale and anchor. Add `scripts/pvfx-coverage.mjs`, which lists
    used and unused effects from the mapping tables and fails if a mapping names an id that doesn't exist.
-2. **The mapping tables.** `dist/pvfx-map.mjs` holds sections A to O above as data: each entry is
+2. **Done. The mapping tables.** `dist/pvfx-map.mjs` holds sections A to O above as data: each entry is
    `{id, scale, anchor: target | caster | ground | above, variant, delay}`. Weapon, damage type, condition,
    spell key and hazard kind are the lookups. Tests: every built-in spell resolves to something; every
    damage type and condition does too.
-3. **Hits and strikes (A, B, C, M).** The effects every fight shows, first. Start with damage types, crits,
+3. **Done. Hits and strikes (A, B, C, M).** The effects every fight shows, first. Start with damage types, crits,
    resistance, deaths and weapon swings, then ranged shots and broken doors. Use `impact_ms` so numbers and
    sounds land on the hit.
-4. **Statuses (E).** Auras on tokens by priority, with the caps above; the icons stay as the readable
+4. **Done. Statuses (E).** Auras on tokens by priority, with the caps above; the icons stay as the readable
    summary.
-5. **Spells (D, F).** Add an "Effects" setting: Pixel or Cinematic (the JB2A clips). Pixel is the default on
+5. **Done** (spells were not compared one by one). **Spells (D, F).** Add an "Effects" setting: Pixel or Cinematic (the JB2A clips). Pixel is the default on
    the pixel board; painted maps and the flat board keep Cinematic until decided. Compare each spell side by
    side in the spell gallery before switching it. Zones follow.
-6. **Delve world (G, H, I).** Traps and hazards in the generator, surge and lair telegraphs, and
+6. **Done** for what the generator already makes. **Delve world (G, H, I).** Traps and hazards in the generator, surge and lair telegraphs, and
    per-theme atmosphere. Atmosphere loops live in the 3D scene as depth-tested sprites, behind walls and
    under fog (see risks).
-7. **Interface, movement, speech, emotes (J, K, L).** Loot, level-ups, progress and prompts, movement and
+7. **Done. Interface, movement, speech, emotes (J, K, L).** Loot, level-ups, progress and prompts, movement and
    water, and the monster-speech and Talk bubbles. The multiplayer emote wheel is last, since it needs a
    small new message.
-8. **Leftovers and the report (N, O, P).** Wire what remains, review the coverage report, justify every unused
+8. **Done. Leftovers and the report (N, O, P).** Wire what remains, review the coverage report, justify every unused
    effect, and update this section with the final count.
-9. **Optional: retire JB2A.** When every built-in spell and weapon has a pixel effect, delete
-   `dist/assets/animations/` (255 MB), clear its credits entry and update `NONCOMMERCIAL_ASSETS.md`. Do
-   this only when you decide; it is the commercial-licence win.
+9. **Dropped for now: retire JB2A.** The old clips are still wanted where no pixel effect matches, so
+   `dist/assets/animations/` stays, along with its CC BY-NC-SA licence. Retiring it would first need new or
+   better art for everything on the keep lists.
 
 ### Risks and open questions
 

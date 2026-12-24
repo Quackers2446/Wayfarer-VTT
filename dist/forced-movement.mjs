@@ -1,12 +1,14 @@
 // Forced movement (push / pull).  Moves the creature square by square along a straight line, stopping at walls,
 // creatures and edges, and fires zone triggers for every square entered.
 import {recordAction} from './action-events.mjs';
-import {actorIsUp, applyDamage, canStand, fallingDamage, log, rollDice} from './combat.mjs';
+import {actorIsUp, applyDamage, canStand, fallingDamage, log, recordDamage, rollDice, savingThrow} from './combat.mjs';
 import {crossesMapWall, mapFloor} from './map-walls.mjs';
 import {canFly, groundUnder, syncAbsoluteAltitude, WALK_STEP_FT} from './elevation.mjs';
-import {actorCells, tokenSize, creatureSize} from './actor-space.mjs';
+import {actorCells, overlaps, tokenSize, creatureSize} from './actor-space.mjs';
+import {modsOf} from './conditions.mjs';
 import {customZoneTriggers, refreshFollowZones} from './custom-spells.mjs';
 import {sizeAtMost} from './conditions.mjs';
+const occupies = actor => Number.isInteger(actor?.x) && Number.isInteger(actor?.y) && !actor.dead && !actor.carriedBy;
 
 const centre = actor => ({x: actor.x + (tokenSize(actor) - 1) / 2, y: actor.y + (tokenSize(actor) - 1) / 2});
 
@@ -38,6 +40,42 @@ function goOver(battle, target, origin, want, map, random) {
   target.prone = true;
 }
 
+/** Fall for someone already on the ground at 0 hit points too: the drop still hurts them. */
+function fall(battle, target, height, random) {
+  if (actorIsUp(target)) fallingDamage(battle, target, height, {inMotion: true}, random);
+  else if (height >= 10) applyDamage(battle, target, rollDice(Math.min(20, Math.floor(height / 10)) + 'd6', {random, label: 'Fall'}).total, 'bludgeoning', false, random);
+  target.prone = true;
+}
+
+/**
+ * Shoved off a ledge onto somebody: they have a DC 15 Dexterity save, or take half the fall and go down
+ * too. Whoever fell ends up in the nearest free square beside them. Returns false when there is no room.
+ */
+function fallOnto(battle, target, want, height, map, random) {
+  const below = battle.actors.find(other => other !== target && occupies(other) && overlaps({...target, ...want}, other) &&
+    (other.sceneKey ?? map.key) === (target.sceneKey ?? map.key));
+  if (!below) return false;
+  const level = groundUnder(battle, {...target, ...want});
+  const beside = [[0,1],[1,0],[0,-1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]].map(([dx,dy]) => ({x: want.x + dx, y: want.y + dy}))
+    .find(cell => canStand(battle, target, cell.x, cell.y, map) && !crossesMapWall(map, want, cell, battle) &&
+      groundUnder(battle, {...target, ...cell}) === level);
+  if (!beside) return false;
+  target.x = beside.x; target.y = beside.y;
+  syncAbsoluteAltitude(battle, target);
+  log(battle, target.name + ' comes down on top of ' + below.name + '.');
+  const clear = modsOf(target).negateFall || !actorIsUp(target) || !actorIsUp(below) ||
+    savingThrow(below, 'dex', {battle, random, dc: 15, map, damaging: true}).saved;
+  if (clear) fall(battle, target, height, random);
+  else {
+    const roll = rollDice(Math.min(20, Math.floor(height / 10)) + 'd6', {random, label: 'Falling damage'}), half = Math.floor(roll.total / 2);
+    for (const one of [below, target]) {
+      recordDamage(battle, one, half, 'bludgeoning', 'half of ' + roll.total, false, random);
+      one.prone = true;
+    }
+  }
+  return true;
+}
+
 // Returns the number of feet actually moved.
 export function forcedMove(battle, target, origin, feet, map, {mode = 'away', maxSize, random = Math.random} = {}) {
   if (!actorIsUp(target) && target.hp !== 0 || target.x == null) return 0;
@@ -60,6 +98,11 @@ export function forcedMove(battle, target, origin, feet, map, {mode = 'away', ma
         goOver(battle, target, origin, want, map, random);
         return moved + 5;
       }
+      const height = canFly(target) || crossesMapWall(map, here, want, battle) ? 0 : groundUnder(battle, target) - groundUnder(battle, {...target, ...want});
+      if (height >= 10 && fallOnto(battle, target, want, height, map, random)) {
+        recordAction(battle, target, {kind: 'forced-move', action: 'Pushed off a ledge', from: start, pushTo: {x: target.x, y: target.y}, sceneKey: map.key});
+        return moved + 5;
+      }
       break;
     }
     // Nobody is thrown up a wall, and a step down of 10 ft or more is a fall.
@@ -70,8 +113,7 @@ export function forcedMove(battle, target, origin, feet, map, {mode = 'away', ma
     if (before - after >= 10) {
       log(battle, target.name + ' tumbles off the ledge.');
       moved += 5;
-      fallingDamage(battle, target, before - after, {inMotion: true}, random);
-      target.prone = true;
+      fall(battle, target, before - after, random);
       recordAction(battle, target, {kind: 'forced-move', action: 'Pushed off a ledge', from: start, pushTo: want, sceneKey: map.key});
       return moved;
     }

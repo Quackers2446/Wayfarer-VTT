@@ -39,3 +39,18 @@
 .crypt-chip .chest-odds{flex-direction:column;align-items:stretch;gap:0;min-width:150px;font-size:12px}
 .crypt-chip .chest-odds>div{justify-content:space-between}
 dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background:#14221ef2}
+
+/* First person (dist/pixel/first-person.mjs): the switch, the little map and what is out of view. */
+.eyes-hud{position:absolute;inset:0;z-index:2;pointer-events:none;font-family:inherit}
+.eyes-map{position:absolute;right:12px;top:150px;width:176px;height:176px;border:1px solid #d9b56a88;border-radius:10px;background:#0d0b10dd;box-shadow:0 4px 16px #000a}
+.eyes-help{position:absolute;right:12px;top:332px;width:176px;margin:0;font-size:11px;line-height:1.35;color:#e8ddc3;text-align:center;text-shadow:0 1px 3px #000}
+.eyes-arrows>div{position:absolute;top:44%;display:grid;gap:5px}
+/* Clear of the party strip on the left, and under the little map on the right. */
+.eyes-arrows .eyes-left{left:96px;justify-items:start}
+.eyes-arrows .eyes-right{right:12px;top:60%;justify-items:end}
+.eyes-arrows span{padding:4px 10px;border:1px solid #ff7a6399;border-radius:999px;background:#2a1014e6;color:#ffd9d0;font-size:12px;font-weight:700;white-space:nowrap}
+.eyes-hud [hidden]{display:none}
+@media (max-width:700px),(max-height:520px){
+  .eyes-map{top:108px;width:112px;height:112px}
+  .eyes-help{display:none}
+}

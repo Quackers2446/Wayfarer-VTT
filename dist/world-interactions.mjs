@@ -5,6 +5,7 @@ import {discoverAdventureProps,useAdventureProp} from "./adventure-props.mjs";
 import {previewingInspiration} from "./inspiration-roll.mjs";
 import {automaticRoom} from './scene-data.mjs';
 import {cellCenter, creatureActor, regionAt, regionCells} from './encounters.mjs';
+import {atHeight,standingHeight,WALK_STEP_FT} from './elevation.mjs';
 import {mapFloor,crossesMapWall} from './map-walls.mjs';
 import {addInspiration,actorIsUp,canTakeTurn,incapacitated,distanceFt,lineClear,canStand,log,occupies,spendObjectAction,rollDice,applyDamage,d20,armorClass,placeToken,keyAt} from './combat.mjs';
 import {creatureSize,containsCell,actorCells} from './actor-space.mjs';
@@ -31,7 +32,10 @@ const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
 function awake(battle,actor){if(!actorIsUp(actor)||incapacitated(actor))fail('Choose a conscious character.');if(battle.movement||battle.classReaction)fail('Resolve the pending reaction first.');if(battle.round&&!canTakeTurn(battle,actor))fail('Wait for this character’s turn.');}
-export function withinReach(battle,actor,object,map){return object && object.x!=null && object.y!=null && distanceFt(actor,object)<=5 && lineClear(battle,actor,object,map);}
+export function withinReach(battle,actor,object,map){
+  return Boolean(object && object.x!=null && object.y!=null && actor?.x!=null &&
+    distanceFt(atHeight(battle,actor),atHeight(battle,object))<=5 && lineClear(battle,actor,object,map));
+}
 /**
  * A chest opens from any square beside it: no more than a step away on the map, however the raised ground
  * or a table corner confuses the line to it, so long as no wall or door stands between.
@@ -39,7 +43,9 @@ export function withinReach(battle,actor,object,map){return object && object.x!=
 export function withinChestReach(battle,actor,chest,map){
   if(!chest||chest.x==null||chest.y==null||!actor||actor.x==null)return false;
   if(withinReach(battle,actor,chest,map))return true;
-  return Math.max(Math.abs(actor.x-chest.x),Math.abs(actor.y-chest.y))<=1 && !crossesMapWall(map,actor,chest,battle);
+  return Math.max(Math.abs(actor.x-chest.x),Math.abs(actor.y-chest.y))<=1 && !crossesMapWall(map,actor,chest,battle) &&
+    // Beside it on the map is not enough from the foot of a ten-foot ledge.
+    Math.abs(standingHeight(battle,actor)-standingHeight(battle,chest))<=WALK_STEP_FT;
 }
 /** The lid snaps shut on a hand: it was a mimic. It grabs the one who touched it, and the fight is on. */
 function springMimic(battle,actor,chest,map){

@@ -1,5 +1,6 @@
 import {actorPartyId, isPlayerCharacter} from '../dist/parties.mjs';
 import {canTakeTurn, sharedTurnGroup} from '../dist/combat.mjs';
+import {EMOTES} from '../dist/pvfx-map.mjs';
 
 export const tacticalBytes = 8192;
 const maxCells = 256;
@@ -35,6 +36,7 @@ export function tacticalPayload(message, meta) {
   const point = (x,y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < scope.cols && y < scope.rows;
   const packet = {type:message.type, by:meta.controller, actorId:scope.actorId, roomId:meta.sessionId,
     sceneKey:scope.sceneKey, partyId:scope.partyId, revision:meta.tacticalRevision, source:meta.tacticalSource};
+  if (message.type === 'emote') return EMOTES.some(([name]) => name === message.emote) ? {...packet,emote:message.emote} : null;
   if (message.type === 'ping') {
     const color = pingStyles.get(message.kind);
     return color && point(message.x,message.y) ? {...packet,x:message.x,y:message.y,kind:message.kind,color,ttlMs:3000} : null;

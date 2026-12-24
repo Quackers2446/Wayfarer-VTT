@@ -1,4 +1,5 @@
 import {isMeelit} from "./thundersmith-rules.mjs";
+import {burstOn} from './pvfx.mjs';
 import {attackContext} from "./attack-scaling.mjs";
 import {openLevelUp} from "./level-up-view.mjs";
 import {canLevelUp,characterLevel,characterXp} from './campaign-progression.mjs';
@@ -792,6 +793,8 @@ document.addEventListener("wayfarer:request-level-up", async event => {
       }
       document.dispatchEvent(new CustomEvent("wayfarer:character-sheet-updated",{detail:{characterId:raw.id}}));
       notice(after.name+" reached level "+after.level+".");
+      // Once the wizard has closed.
+      setTimeout(()=>{burstOn(null,'ui/level-up',{scale:4});burstOn(null,'explosions/firework-burst',{scale:3,at:[.5,.3]});},120);
     },{campaign:true});
   } catch(error) { notice(error.message); }
 });

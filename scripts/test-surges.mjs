@@ -8,7 +8,9 @@ import {runEnemyTurns} from '../dist/enemy-turn.mjs';
 import {scoreEnemyTile} from '../dist/enemy-ai-roles.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url)));
-const raised=floor=>new Set((floor.platforms??[]).flatMap(platform=>platform.cells.map(({x,z})=>x+':'+z)));
+// Raised above the room's own floor, or on a stair; the floor of a high room is still floor.
+const raised=floor=>new Set((floor.platforms??[]).flatMap(platform=>platform.cells
+  .filter(cell=>cell.way||cell.ft>(floor.rooms[platform.room]?.base??0)).map(({x,z})=>x+':'+z)));
 
 for(const [key,theme] of Object.entries(THEMES)){
   let rooms=0,bosses=0;

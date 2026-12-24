@@ -4,6 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {makeActor,newBattle} from '../dist/combat.mjs';
 import {delveMap,seedDelve} from '../dist/delve.mjs';
 import {createArena,ROUND,spellCooldown,WINDUP} from '../dist/arena-sim.mjs';
+import {lowerGroundAt} from '../dist/elevation.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
 
@@ -20,6 +21,8 @@ async function arena(theme='keep',extra={}){
     spells:[spell('Fire Bolt',0),spell('Magic Missile',1),spell('Misty Step',2)],...extra});
   const battle={...newBattle(),actors:[hero]};
   await seedDelve(map,battle,monsters);
+  // Lit throughout: these checks are about the arena, and which rooms are dark varies with the floor plan.
+  battle.wallData.sceneLighting={mode:'authored',ambient:'bright',regions:{},sources:[]};
   return {map,battle,hero,game:createArena({map,battle,heroId:hero.id,random})};
 }
 const run=(game,seconds,input)=>{for(let t=0;t<seconds;t+=.05)game.update(.05,input);};
@@ -31,7 +34,8 @@ const away=(hero,foe)=>({x:2*hero.x-foe.x,y:2*hero.y-foe.y});
 function beside({map,battle,game,hero}){
   for(const foe of battle.actors.filter(actor=>actor.side==='hostile'))for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]]){
     const x=foe.x+dx,y=foe.y+dy;
-    if(!free(map,x,y)||battle.actors.some(other=>other!==hero&&other.x===x&&other.y===y))continue;
+    // The same level as the foe: a square across a ledge is not beside it.
+    if(!free(map,x,y)||lowerGroundAt(battle,x,y)!==lowerGroundAt(battle,foe.x,foe.y)||battle.actors.some(other=>other!==hero&&other.x===x&&other.y===y))continue;
     game.place(hero.id,x,y);
     return foe;
   }

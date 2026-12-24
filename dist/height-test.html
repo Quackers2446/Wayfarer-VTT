@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Height test room · Wayfarer</title>
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-content:center;gap:14px;text-align:center;background:#171210;color:#eadfc8;font:16px/1.5 Georgia,serif;padding:24px}
+  p{max-width:34em;margin:0}
+  button{font:inherit;padding:10px 18px;border:1px solid #a9793f;border-radius:6px;background:#3a2a1c;color:inherit;cursor:pointer}
+</style>
+<h1>Height test room</h1>
+<p>Opens a solo room with a stair, a ramp, a steep scramble, a ladder, a rope, a rock face, and loot up high. The solo room you had before is kept, and the second button puts it back.</p>
+<button id="open">Open the test room</button>
+<button id="restore">Put my own room back</button>
+<p id="note" role="status"></p>
+<script type="module">
+  import {makeActor,newBattle,settleHeights} from './combat.mjs';
+  import {seedDelve} from './delve.mjs';
+  import {floorMap} from './floor-map.mjs';
+  import {commitRoomState,compactRoomSnapshot} from './room-state.mjs';
+  import {heightTestFloor} from './height-test-floor.mjs';
+
+  const KEY='wayfarer-preview-room-v2',KEPT=KEY+':before-height-test',note=document.querySelector('#note');
+  const read=key=>{try{return JSON.parse(localStorage.getItem(key));}catch{return null;}};
+
+  document.querySelector('#open').onclick=async()=>{
+    try{
+      const own=read(KEY);
+      if(own&&own.currentMap?.key!=='delve-heighttest')localStorage.setItem(KEPT,JSON.stringify(own));
+      const floor=heightTestFloor();
+      const map=floorMap(floor,{module:'Delve',key:'delve-heighttest',id:'delve-heighttest',title:floor.title,delveDepth:1,delveSeed:floor.seed});
+      const battle=newBattle();
+      battle.actors=[makeActor({id:'height-tester',name:'Tester',side:'party',level:3,hp:28,maxHp:28,ac:16,speed:30,dex:14,
+        ability:{str:16,dex:14,con:14,int:10,wis:12,cha:10},
+        attacks:[{name:'Longsword',bonus:5,damage:'1d8+3',type:'slashing',reach:5},{name:'Longbow',bonus:4,damage:'1d8+2',type:'piercing',normalRange:150,longRange:600}]})];
+      await seedDelve(map,battle);
+      // A purse dropped on the gallery, to try picking something up there.
+      battle.markers.push({id:'height-purse',type:'treasure',drop:true,name:'Lost purse',x:5,y:1,lootInitialized:true,looted:false,
+        items:[{name:'Potion of Healing',quantity:1}],lootCurrency:{gp:3}});
+      settleHeights(battle);
+      // The whole room is in view: this is for looking at the ground.
+      Object.assign(battle,{fogEnabled:false});
+      localStorage.setItem(KEY,JSON.stringify(compactRoomSnapshot(commitRoomState(null,map,battle))));
+      location.href='index.html#game';
+    }catch(error){note.textContent='Could not open it: '+error.message;}
+  };
+  document.querySelector('#restore').onclick=()=>{
+    const kept=localStorage.getItem(KEPT);
+    if(kept){localStorage.setItem(KEY,kept);localStorage.removeItem(KEPT);note.textContent='Your own room is back.';}
+    else note.textContent='There is no kept room to put back.';
+  };
+</script>
+</html>

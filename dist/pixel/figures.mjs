@@ -1,5 +1,5 @@
 // The game's creatures as standing sprites or raised art tokens. Nothing here decides anything: it shows the battle state.
-import {THREE,art,DOTS,CELL,FACES,scene,view,mesh,bones,redrawShadows,setDetail,footing,isPainted} from './scene.mjs';
+import {THREE,art,DOTS,CELL,FACES,scene,view,lens,mesh,bones,redrawShadows,setDetail,isPainted,deckHeight,floorFoot,setBridgeUse} from './scene.mjs';
 import {paintTokenFace} from '../monster-art.mjs';
 import {figureScale,tokenSize} from '../actor-space.mjs';
 import {defeatedCreature} from '../grid-view.mjs';
@@ -238,7 +238,13 @@ export function moveFigures(dt,t){
     // Which way they face belongs to the room, not the screen: it is read against the camera every frame,
     // so a figure keeps looking at what it was looking at when the board is turned.
     figure.heading??=figure.actor.hubFacing?{x:figure.actor.hubFacing[0],z:figure.actor.hubFacing[1]}:{x:Math.cos(view.azimuth),z:-Math.sin(view.azimuth)};
-    const side=figure.heading.x*Math.cos(view.azimuth)-figure.heading.z*Math.sin(view.azimuth);
+    // The way round to the viewer: the board's camera, or the eyes standing on the floor.
+    const facing=lens.first?Math.atan2(lens.x-position.x,lens.z-position.z):view.azimuth;
+    const side=figure.heading.x*Math.cos(facing)-figure.heading.z*Math.sin(facing);
+    // Nobody sees their own token from inside it.
+    figure.group.visible=!(lens.first&&figure.id===lens.self);
+    // Sprites are drawn tall for a camera looking down; level eyes see them at their true height. Tokens are round.
+    figure.body.scale.y=lens.first&&!figure.flat&&!figure.token?.group.visible?1/UPRIGHT:1;
     if(Math.abs(side)>1e-4){figure.texture.repeat.x=side<0?-1:1;figure.texture.offset.x=side<0?1:0;}
     figure.walk=stepping?.15:Math.max(0,figure.walk-dt);
     figure.striking=Boolean(state.options.boardEffects?.striking?.(figure.actor.id));
@@ -247,12 +253,16 @@ export function moveFigures(dt,t){
     // The spell's own looping clip stands in for the drawn weapon once it is playing.
     if(figure.spectre)figure.material.visible=figure.hidden.visible=!state.options.hasSummonAnimation?.(figure.actor.id);
     // Anyone flying, levitating or up on something is drawn that much off the floor.
-    position.set(at.x,hop+footing(at.x,at.z)+Math.min(1.4,Math.max(0,altitudeOf(figure.actor))/15),at.z);
+    // On a bridge or under it: a step keeps the level it came from, and someone at rest is where the rules say.
+    const planks=deckHeight(at.x,at.z);
+    const up=planks!=null&&(stepping&&figure.foot!=null?figure.foot>=planks-.5:Boolean(figure.actor.onDeck));
+    figure.foot=up?planks:floorFoot(at.x,at.z);figure.aloft=up;
+    position.set(at.x,hop+figure.foot+Math.min(1.4,Math.max(0,altitudeOf(figure.actor))/15),at.z);
     const hover=figure.lift && figure.lift+Math.sin(t*3+figure.id.length)*.08;
     figure.body.position.y=figure.down||token?0:hover+(animateLift ? figure.frameLift : 0);
     figure.group.scale.setScalar(at.span);
     const share=figureScale(figure.actor);figure.blob.scale.setScalar(share);
-    figure.body.rotation.y=view.azimuth;
+    figure.body.rotation.y=facing;
     const fallen=figure.down?1:0;
     if(figure.fall!==fallen){figure.fall=THREE.MathUtils.clamp(figure.fall+Math.sign(fallen-figure.fall)*dt*1.8,0,1);redrawShadows();}
     figure.hurt=Math.max(0,figure.hurt-dt*2.5);
@@ -266,16 +276,26 @@ export function moveFigures(dt,t){
     if(token){
       const lit=1-figure.fall*.6,up=1-figure.fall;
       token.face.color.setRGB(lit,lit*(1-figure.hurt),lit*(1-figure.hurt));
-      token.group.rotation.x=TILT*up;token.group.scale.setScalar(share);token.group.position.y=REST*share*up;
+      // Seen level, a token stands upright on its rim, and smaller: at full width it fills the view from a square away.
+      const width=lens.first?share*.66:share;
+      token.group.rotation.x=(lens.first?Math.PI/2:TILT)*up;token.group.scale.setScalar(width);
+      token.group.position.y=(lens.first?RADIUS+.3:REST)*width*up;
     }
     figure.body.rotation.z=(token||figure.flat?0:figure.fall*figure.fall*1.45)+Math.sin(t*50)*(token?.05:.12)*figure.hurt;
     // The restless dead fall apart instead of lying there.
     const crumbles=figure.defeated&&figure.fall>=1&&String(figure.actor.creatureType).includes('undead');
-    if(crumbles&&!figure.crumbled){figure.crumbled=bones(at.x,at.z,9,1);redrawShadows();}
+    if(crumbles&&!figure.crumbled){figure.crumbled=bones(at.x,at.z,9,1);figure.crumbled.position.y=figure.foot;redrawShadows();}
     if(!crumbles&&figure.crumbled){clearBones(figure);redrawShadows();}
     figure.body.visible=!crumbles;
     if(figure.ring.visible)figure.ring.scale.setScalar(1+Math.sin(t*4)*.035);
   }
+  const over=new Set(),under=new Set();let chosen=null;
+  for(const figure of figures.values()){
+    const {x,z}=figure.group.position;
+    (figure.aloft?over:under).add(Math.floor(x)+':'+Math.floor(z));
+    if(figure.id===state.options.selected)chosen={x,z,foot:figure.foot};
+  }
+  setBridgeUse(over,under,chosen);
 }
 /** The figure under a ray, if any: the game then treats the click as that creature's square. */
 export function figureUnder(raycaster){
@@ -286,7 +306,7 @@ export function figureUnder(raycaster){
     const {canvas,texture}=found,x=Math.floor((texture.repeat.x<0?1-uv.x:uv.x)*canvas.width),y=Math.floor((1-uv.y)*canvas.height);
     return canvas.getContext('2d').getImageData(Math.max(0,x-1),Math.max(0,y-1),3,3).data.some((value,i)=>i%4===3&&value>128);
   };
-  const targets=[...figures.values()].filter(figure=>figure.body.visible).map(figure=>figure.token?.group.visible?figure.token.group:figure.card);
+  const targets=[...figures.values()].filter(figure=>figure.body.visible&&figure.group.visible).map(figure=>figure.token?.group.visible?figure.token.group:figure.card);
   const hit=raycaster.intersectObjects(targets,true).find(solid);
   const figure=hit&&figures.get(hit.object.userData.id);
   if(!figure)return null;

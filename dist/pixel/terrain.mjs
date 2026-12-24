@@ -173,6 +173,11 @@ const LOOKS={
     top:['#14121f','#242038','#2b2743','#332f4f','#3c375c','#47426b'],
     moss:{colours:['#123437','#1a5152','#247069','#3d9b87'],other:['#2c1c47','#42296a','#5b3a8c','#8259b5'],from:.61,glow:.18},
     brackets:{share:.07,colours:[[0x1f6b66,0x0a2e2b],[0x55b8aa,0x1a5a52],[0x533782,0x1f1040],[0x9a70c8,0x3a2262]]},toadstools:[[0x5fd0c0,0x1d6a60],[0xa77ad8,0x3c2468]],fungi:.07},
+  // Blue glacier ice for the Reach, with snow lying over the tops and down the faces.
+  ice:{face:['#1d2c44','#35547a','#44688f','#5580a6','#6c9abd','#8fbbd8'],
+    top:['#6d7f9c','#a9bbd3','#bccbe0','#cbd9ea','#dae6f2','#ecf4fb'],
+    moss:{colours:['#9fb4d0','#c3d3e8','#dfeaf7','#f6fbff'],other:['#93a9c6','#b7c9e0','#d3e2f2','#eaf3fc'],from:.52,glow:.08},
+    brackets:{share:0,colours:[]},toadstools:[],fungi:0},
   // Black basalt for the forge. Nothing grows: what creeps over the rock here is embers still alight.
   forge:{face:['#130f12','#221a1e','#2d2327','#382c2f','#45363a','#574447'],
     top:['#0f0c0f','#1c161a','#231c20','#2a2226','#32292c','#3d3235'],

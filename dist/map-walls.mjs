@@ -204,6 +204,13 @@ function clampAltitudeFt(value) {
   return Math.min(10000, Math.max(-10000, Math.round(n / 5) * 5));
 }
 
+/** Raised floor comes in half steps, so ramps and stairs can climb a few feet at a time. */
+function clampGroundFt(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(10000, Math.max(-10000, Math.round(n / 2.5) * 2.5));
+}
+
 export function normalizeDropEdge(segment, patch = {}) {
   const onJump = DROP_JUMP_OUTCOMES.includes(patch.onJump) ? patch.onJump
     : DROP_JUMP_OUTCOMES.includes(segment?.onJump) ? segment.onJump : "fall";
@@ -233,7 +240,7 @@ export function normalizeDropEdge(segment, patch = {}) {
 export function normalizeFloorBands(bands) {
   if (!Array.isArray(bands)) return [];
   return bands.slice(0, 40).map((band, index) => {
-    const groundFt = clampAltitudeFt(band?.groundFt);
+    const groundFt = clampGroundFt(band?.groundFt);
     const cells = Array.isArray(band?.cells)
       ? [...new Set(band.cells.map(String).filter((key) => /^\d+:\d+$/.test(key) || /^-?\d+:-?\d+$/.test(key)))].slice(0, 20000)
       : [];
@@ -245,22 +252,40 @@ export function normalizeFloorBands(bands) {
     };
     // Pass-under: groundFt is the deck; the cell still has a lower walkable surface beneath.
     if (band?.passUnder) next.passUnder = true;
+    // A scramble: going up it costs double.
+    if (band?.steep) next.steep = true;
     return next;
   }).filter((band) => band.cells.length);
 }
 
 /** Solid (non-pass-under) band top for a cell, or null. */
+/** Whether a band covers a square. A whole raised floor is a long list, so long ones are indexed once. */
+const bandIndex = new WeakMap();
+function covers(band, key) {
+  const cells = band?.cells;
+  if (!cells || cells.length < 24) return Boolean(cells?.includes(key));
+  let held = bandIndex.get(cells);
+  if (held?.length !== cells.length) bandIndex.set(cells, held = {length: cells.length, set: new Set(cells)});
+  return held.set.has(key);
+}
+
 export function floorBandGroundAt(wallData, x, y) {
   const key = `${x}:${y}`;
   let top = null;
   for (const band of wallData?.floorBands ?? []) {
     if (band?.passUnder) continue;
-    if (!band?.cells?.includes(key)) continue;
+    if (!covers(band, key)) continue;
     const ground = Number(band.groundFt);
     if (!Number.isFinite(ground)) continue;
     top = top == null ? ground : Math.max(top, ground);
   }
   return top;
+}
+
+/** True where the ground is a steep scramble. */
+export function floorBandSteepAt(wallData, x, y) {
+  const key = `${x}:${y}`;
+  return Boolean(wallData?.floorBands?.some(band => band?.steep && covers(band, key)));
 }
 
 /** Pass-under deck height for a cell, or null. */
@@ -269,7 +294,7 @@ export function floorBandDeckAt(wallData, x, y) {
   let top = null;
   for (const band of wallData?.floorBands ?? []) {
     if (!band?.passUnder) continue;
-    if (!band?.cells?.includes(key)) continue;
+    if (!covers(band, key)) continue;
     const ground = Number(band.groundFt);
     if (!Number.isFinite(ground)) continue;
     top = top == null ? ground : Math.max(top, ground);
@@ -295,7 +320,7 @@ export function toggleDoor(wallData, doorId, allowLocked = true) {
   const door = wallData?.doors?.find(d => d.id === doorId);
   if (!door) return null;
   if (door.state === "window" || door.broken) return door; // windows are not toggled, and a smashed door stays open
-  if (door.state === "locked" && !allowLocked) return door;
+  if (door.state === "locked" && (!allowLocked || door.warded)) return door;
   door.state = door.state === "open" ? "closed" : "open";
   return door;
 }
@@ -435,6 +460,7 @@ export function barredAgainst(door, actor) {
 export function doorInteractPrompt(door, { combat = false, inReach = true, barred = false } = {}) {
   if (!door || door.state === "window") return "";
   if (door.broken) return `${door.label || "Door"} — hangs open, smashed`;
+  if (door.warded) return `${door.label || "Door"} — sealed. It wants rime shards, not force`;
   if (barred) return `${door.label || "Door"} — barred from the other side · attack it to break it down`;
   const verb = door.state === "open" ? "Close" : door.state === "locked" ? door.bar ? "Unbar" : "Unlock" : "Open";
   const label = door.label || "Door";

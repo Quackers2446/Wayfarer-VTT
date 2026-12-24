@@ -4,6 +4,7 @@ import {beastChoice as beastChoiceOption,beastChoiceSorts} from './wild-shape.mj
 import {creatureSense,senseReaches} from './creature-senses.mjs';
 import {sensesGroundedCreature} from './combat.mjs';
 import {tellDelveRoom} from './delve-scenes.mjs';
+import {advanceQuest,questView} from './delve-quest.mjs';
 import {beginTurnClock,extendTurnClock,timeLeftOnTurn,TURN_START_MS} from './turn-clock.mjs';
 import {choiceFeedback,choiceOption,choiceSelect,choiceToolbar,longChoiceList,rememberChoicePickers,restoreChoicePickers} from './choice-picker.mjs';
 import {createBoardEffects} from './board-effects.mjs';
@@ -133,7 +134,11 @@ import { createSpatialVoice } from "./spatial-voice.mjs";
 import { recordAction,withActionEvent } from "./action-events.mjs";
 import { fogOfWarEnabled, readGameSettings } from "./game-settings.mjs";
 import { buildActionBar, entryReason, hotbarDetailModel, renderActionBar, renderActionResources, toggleHotbarFilter, parseHotbarFilters } from "./action-bar.mjs";
-import {useManeuver} from './maneuvers.mjs';
+import {inWater, useManeuver} from './maneuvers.mjs';
+import {AMBIENT_LEVELS, EFFECT_MODES, nextOf, pixelSettings, setPixelSettings} from './pvfx-settings.mjs';
+import {CARD_FLASH, WEATHER as PIXEL_WEATHER} from './pvfx-map.mjs';
+import {burstOn} from './pvfx.mjs';
+import {emoteWheel} from './pvfx-wheel.mjs';
 import { classActions, classSkillCheck, classWeapons, inspirationTarget, migrateDruidResources, migratePactResources, migrateSubclassResources, rollClassSkillCheck, hitDiceOpen, hitDicePool, spendHitDie, shortRestsLeft, syncClassResources, useClassAction } from "./class-actions.mjs";
 import { abilityFields, layOnHandsTarget, longDeathTarget, readAbilityOptions } from "./class-abilities.mjs";
 import {pendingWildSurgeAction,wildMagicTargets} from './wild-magic-barbarian.mjs';
@@ -163,6 +168,7 @@ import { boardMarkerPaintKey, defeatedCreature, drawGrid, gridPosition, nearestG
 import { createCamera, mapControls, mapHint, mapViewport } from "./map-camera.mjs";
 import { boardViewFor, openingBoardView } from "./board-views.mjs";
 import { monsterSprites, setMonsterSprites } from "./pixel/monster-tiles.mjs";
+import { chooseFirstPerson, firstPersonChosen, onFirstPersonChange } from "./pixel/eyes-choice.mjs";
 import { createAuthoredPixelCamera, createPaintedPixelCamera, createPixelCamera, hasPaintedPlan, releasePixelBoard, warmPixelBoard } from "./pixel/view.mjs";
 import { cleanPixelPalette, validPixelSprite } from "./character-sprites.mjs";
 import { cleanPixelArt } from "./pixel-art-schema.mjs";
@@ -196,8 +202,9 @@ import {
   endConcentration, endInitiative, endTurn, fallingDamage, helpAttack, hasFeature, incapacitated, joinInitiative, joinNearbyCombat, keyAt, moveLeft,
   approachForInteract, approachForStrike, approachSpot, canSee, canMoveThisTurn, exploreToken, exploringMovement, heal, jumpReachFt, jumpToken, jumpLandingCells, jumpReason, JUMP_MOVE_COST, lineClear, log, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
   rollStrike, sneakAttackStatus, slotRank, spellCells, spellHasAutomation, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, triggerCampAmbush, turnAction, wakeCreature,
-  canFly, changeAltitude, clampAltitude, settleAltitude, syncAbsoluteAltitude,
+  canFly, changeAltitude, clampAltitude, settleAltitude, settleHeights, syncAbsoluteAltitude, climbRock, dropDown, ledgeDrops,
 } from "./combat.mjs";
+import {climbCost,climbHeight,climbsAt,climbsFreely,handsFull, climbRaised } from "./climbing.mjs";
 import {
   altitudeOf,
   absoluteAltitude,
@@ -239,6 +246,8 @@ let paintedCameraKey = "";
 /** The picture to stand a planned map up with: its own address, or the art the game has loaded for it. */
 const paintingOf = entry => entry.asset?.startsWith("/assets/") ? undefined : art && artKeys.get(art) === entry.key ? art : null;
 const canPaint = entry => hasPaintedPlan(entry) && paintingOf(entry) !== null;
+// The menu names the view it would switch to, so it is redrawn when the V key switches too.
+onFirstPersonChange(() => queueMicrotask(redraw));
 function setDungeonView(on) {
   dungeonView = on;
   try { localStorage.setItem(dungeonViewKey, on ? "1" : "0"); } catch {}
@@ -1986,6 +1995,22 @@ function scheduleTacticalPaint() {
   });
 }
 
+const weatherLabel = chosen => chosen === "off" ? "Off" : PIXEL_WEATHER[chosen]?.[0] ??
+  "As the map (" + (PIXEL_WEATHER[battle?.weather]?.[0] ?? "none") + ")";
+const emotes = emoteWheel({onPick: sendEmote});
+let lastEmote = 0;
+/** Over your own character's head, for everyone who can see them. */
+function sendEmote(emote) {
+  const actor = viewerSceneActor();
+  if (!actor || performance.now() - lastEmote < 1200) return;
+  lastEmote = performance.now();
+  const viewer = table ? syncTacticalScope() : null;
+  if (table) {
+    if (viewer) table.live?.send({type: 'emote', emote, actorId: viewer.actorId, revision: table.revision});
+  }
+  else combatCues.emote(actor.id, emote);
+}
+
 function sendTacticalPing(kind,point) {
   if (!pingNames[kind] || !point) return;
   const viewer=syncTacticalScope();
@@ -2264,6 +2289,7 @@ function paintBoard(fog) {
   };
   animatedBoard = { camera, drawingMap, state: paintState, options };
   if (context.game) combatCues.zoneView(sight, visible);
+  if (context.game) combatCues.pixelSight(visible, new Set((options.markers ?? []).map(marker => marker.id)));
   camera.scene?.(drawingMap, paintState, options);
   camera.paint((canvas, view) => drawGrid(canvas, view, drawingMap, paintState, view.decal && hasDungeonView(drawingMap)
     ? {...options,art:null,roofArt:null,roofCutaway:false}
@@ -4280,6 +4306,8 @@ function trackBlackjackCards(talk, hand) {
   talk.blackjackActive = active;
   if (dealt.length || revealDealer) {
     talk.cardAnimation = {dealt,revealDealer};
+    talk.cardFlash = !hand.outcome ? CARD_FLASH.plain : hand.outcome === "blackjack" ? CARD_FLASH.blackjack :
+      {win: CARD_FLASH.win, push: CARD_FLASH.draw}[hand.outcome] ?? CARD_FLASH.lose;
     // One flick of the cards for each card laid down, in step with the deal animation.
     if (talk.cardSounds) {
       talk.cardSounds = false;
@@ -4642,7 +4670,7 @@ function redraw({ soft = false } = {}) {
     hubActions: nearbyPromptsOpen ? nearbyStoryActions : [], nearbyActions: tavernConversation ? 0 : nearbyPromptCount, hubActionsOpen: nearbyPromptsOpen,
     actionPanelOpen: Boolean(hotbarTools || selectedEntry && selectedEntry.mode !== 'move' || pendingSquare || pendingRoomInspiration() || battle.classReaction || battle.movement || ['investigate','use-feature','interact'].includes(category) || hotbarActorNow && (!actorIsUp(hotbarActorNow) || incapacitated(hotbarActorNow)) || altitudeControls(hudActor) || canControl(hudActor) && nearbyPromptsOpen),
     resourceControls: renderActionResources(hotbarActorNow, battle, hotbarFilter),
-    logOpen: eventLogPlacement !== 'hidden' && eventLogMode !== 'collapsed' && (eventLogPlacement !== 'chat' || !table || Boolean(table?.chat?.isOpen)), logHistory: healthPresentation.log(table?.state?.battle.log ?? battle.log), eventLogMode, eventLogPlacement, toolsOpen: showTools && toolsOpen, showTools, destination: previewMessage, cursor, hasToken: Boolean(cameraToken()),
+    logOpen: eventLogPlacement !== 'hidden' && eventLogMode !== 'collapsed' && (eventLogPlacement !== 'chat' || !table || Boolean(table?.chat?.isOpen)), logHistory: healthPresentation.log(table?.state?.battle.log ?? battle.log), eventLogMode, eventLogPlacement, toolsOpen: showTools && toolsOpen, showTools, destination: previewMessage, cursor, hasToken: Boolean(cameraToken()), canEmote: Boolean(viewerSceneActor()),
     storyOpen, storyContent: storyOpen ? roomStoryPanel() : "",
     shopOpen, shopContent: shopOpen ? shopLedger(hudActor,{mode:shopMode,quantities:shopQuantities,busy:shopBusy||Boolean(table?.writing),status}) : "",
     chronicle: chronicleOffer ? chronicleCard(chronicleOffer) : "",
@@ -4665,10 +4693,13 @@ function redraw({ soft = false } = {}) {
     darkness: context.game ? darknessCard() : null,
     stuck: context.game ? stuckCard() : null,
     fixture: context.game && map.pixel ? delveCard() : null,
+    quest: context.game && isDelve(map) && !delveResult(battle) ? questView(battle,map,selectedActor()) : null,
     delveCall: context.game ? delveCallCard() : null,
     delveExit: delveExitView(),
     monsterSprites: context.game && (map.pixel || useDungeonView) ? monsterSprites() : null,
     dungeonView: canUseDungeonView ? useDungeonView : null,
+    // Only floors laid square by square have walls fit to stand among.
+    firstPerson: context.game && map.pixel && !map.pixel.authored && !map.pixel.painted && !boardViewFor(map.key)?.createCamera ? firstPersonChosen() : null,
     compact, actionsSheetOpen: showActionsSheet, aiming, aimMessage,
   }) : playPage();
   if (softRender) {
@@ -4728,6 +4759,10 @@ function redraw({ soft = false } = {}) {
   }
   const casinoPanel = element.querySelector('.tavern-casino-panel');
   if (casinoPanel && casinoScroll != null) casinoPanel.scrollTop = casinoScroll;
+  if (casinoPanel && tavernTalk?.cardFlash) {
+    burstOn(casinoPanel.querySelector('.casino-felt'), tavernTalk.cardFlash);
+    tavernTalk.cardFlash = null;
+  }
   if (context.game) storyToasts.mount(element.querySelector(".game-stage"));
   if (context.game) void prepareMonsterRewards(battle).catch(() => { });
   if (advancedOpen) element.querySelector(".room-advanced")?.setAttribute("open", "");
@@ -4803,6 +4838,8 @@ function redraw({ soft = false } = {}) {
     sight: shownSight,
     memory: viewerMemory(committedBattle, map, table ? controller : null),
     fogEnabled: fogActive(), feed: element.querySelector(".game-live-log"), motion: tokenMotion, partyId: cueParty,
+    selected: viewerSceneActor()?.id,
+    isWater: (x, y, actor) => Boolean(actor && inWater(committedBattle, {...actor, x, y}, map)),
   } : null);
   endCues();
   if (context.game) announceCombatTurn(yourTurn && !combatCues.monsterActionsPending,{
@@ -4922,9 +4959,17 @@ function tableTools() {
     ["difficult", "Difficult terrain"],
     ["clear", "Clear terrain"]
   ];
+  const pixel = pixelSettings();
   const display = actionButton("Dice animations: " + (combatCues.diceEnabled ? "On" : "Off"), "dice-effects") +
+    actionButton("Spell and attack effects: " + {auto: "Auto", pixel: "Pixel", cinematic: "Cinematic"}[pixel.effects], "pixel-effects") +
+    '<p class="party-help">Auto draws pixel effects on the 2.5D pixel board and keeps the cinematic clips on painted and flat maps. A spell or area with no close pixel match keeps its clip either way.</p>' +
+    actionButton("Ambient effects: " + (pixel.ambient === "off" ? "Off" : "On"), "pixel-ambient") +
+    // Generated delve floors are underground: no sky to put weather in.
+    (map.pixel ? "" : actionButton("Weather here: " + weatherLabel(pixel.weather[map.key]), "pixel-weather") +
+      '<p class="party-help">Your own view of the weather. The map’s weather is set in Map Studio.</p>') +
     '<p class="party-help">Spell visuals by <a href="https://jb2a.com/" target="_blank" rel="noopener">JB2A — Jules &amp; Ben</a> · <a href="/assets/animations/credits.json" target="_blank" rel="noopener">CC BY-NC-SA 4.0 / credits</a></p>' +
     '<p class="party-help"><a href="/assets/pixel/credits.json" target="_blank" rel="noopener">Pixel art credits</a></p>' +
+    '<p class="party-help">Pixel effects from PVFX Foundry · <a href="/assets/pvfx/credits.json" target="_blank" rel="noopener">CC0 / credits</a></p>' +
     (canToggleFog()
       ? actionButton("Fog of War: " + ((battle.fogEnabled ?? fogOfWarEnabled) ? "On" : "Off"), "toggle-fog") +
         '<p class="party-help">Admin only — turn fog off for testing. Players always see fog.</p>'
@@ -5210,7 +5255,7 @@ function playHint(key,name,message) {
   playNotice(key,name,message);
 }
 
-function checkGameCell(x, y, region, token) {
+function checkGameCell(x, y, region, token, step = false) {
   const actor = selectedActor();
   if (category==='identify-scroll') return;
   if(category==='spell-zone'&&controlledZone){
@@ -5291,6 +5336,13 @@ function checkGameCell(x, y, region, token) {
     return;
   }
   requireControl(actor);
+  const chest = step ? null : chestClick(x, y);
+  if (chest) {
+    // Nobody has to stand on a chest: walk up to within 5 ft of it, and there it is.
+    if (approachThenAct(actor, who => withinChestReach(battle, who, chest, map), { kind: 'world-look', targetId: chest.id })) return;
+    lookAtTreasure(chest.id);
+    return;
+  }
   const choice = combatChoice === "" ? null : choices(actor)[Number(combatChoice)];
   const effect = choice?.mode === "spell" && choice.usable ? supportedSpell(choice.data.reference || choice.data.key) : null;
   pathPreview = null;
@@ -5721,7 +5773,24 @@ function canUseMapSquare(x, y) {
   return false;
 }
 
-function checkCell(x, y, region) {
+/** Bring up a chest or pile's card, with what can be done to it. */
+function lookAtTreasure(id) {
+  interactionPosition = null;
+  objectTarget = { type: 'treasure', id };
+  bodyPlacement = '';
+  category = 'interact';
+  hotbarSelection = 'common:interact';
+}
+
+/** The unemptied chest on this square, when a click on it means "open that" and not "walk there". */
+function chestClick(x, y) {
+  if (!context.game || !["move", "interact"].includes(category) || tool !== "move") return null;
+  const actor = selectedActor();
+  if (!actor || !occupies(actor) || (fogActive() && !displayVision().has(keyAt(x, y)))) return null;
+  return visibleMarkers().find(marker => marker.type === "treasure" && !marker.drop && !marker.looted && marker.x === x && marker.y === y) ?? null;
+}
+
+function checkCell(x, y, region, { step = false } = {}) {
   if (root()?.querySelector("#grid-settings")?.open && (gridDraft || artFitDraft)) {
     status = artFitDraft && !gridDraft
       ? "Save the image placement so rooms stay lined up with your map."
@@ -5749,7 +5818,7 @@ function checkCell(x, y, region) {
     return;
   }
   const token = battle.actors.find((actor) => onViewerFloor(actor) && occupies(actor) && containsCell(actor, x, y));
-  if (tool === "move" && context.game) return checkGameCell(x, y, region, token);
+  if (tool === "move" && context.game) return checkGameCell(x, y, region, token, step);
   if (tool === "move") {
     if (token) {
       if (battle.round) targetId = token.id;
@@ -6428,6 +6497,11 @@ function startSessionLive(connection) {
         if (context?.game && camera) scheduleBoardPaint();
         return;
       }
+      if (message.type==='emote') {
+        const viewer=tacticalViewer();
+        if (viewer && tacticalScopeKey(message)===tacticalScopeKey(viewer)) combatCues.emote(message.actorId,message.emote);
+        return;
+      }
       if (tacticalOverlays.receive(message)) scheduleTacticalPaint();
     },
     onStatus(value) {
@@ -6768,6 +6842,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
   clearTacticalInput();
   updateTacticalReadout();
   bindAdventureBoard(battle,map);
+  settleHeights(battle);
   let succeeded = true, floorTravel;
   const storyBefore = storyVersion(battle);
   const turnBefore = selectedActor()?.id;
@@ -6808,6 +6883,8 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
     }
     const movementCursor = battle.actionEvents?.at(-1)?.id ?? 0;
     const result=await run();
+    // Whatever the action put down, raised or spawned says how high it is before anyone reaches for it.
+    settleHeights(battle);
     if (result?.enemyResolutionCanceled) return finishCanceledAction();
     if(!cosmetic&&clockBefore&&battle.turnClock?.id===clockBefore&&canTakeTurn(battle,commandActor)&&
         turnBudgetStamp(battle,commandActor)!==budgetBefore)extendTurnClock(battle.turnClock,commandActor.id);
@@ -6870,6 +6947,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
           discoverStory(battle, map, actor);
           if(isDelve(map))tellDelveRoom(battle,map,actor);
         }
+        if(isDelve(map)&&advanceQuest(battle,map))tellScenes();
         // Exploration remembers each step as it discovers the map. Combat records the traversed path.
         const moves = roundBefore ? battle.actionEvents?.filter(event => event.id > movementCursor && (event.kind === "move" || event.kind === "jump")) : undefined;
         rememberVision(battle, map, moves);
@@ -7148,11 +7226,12 @@ function interactCell(x, y, region, { step = false } = {}) {
   const originX = mover?.x, originY = mover?.y;
   // Command id + immutable intent are fixed before interact()'s retry recursion.
   // Breaking something is not a walk, so it carries no move command.
-  const command = table && !smashClick(x, y) && !kindleClick(x, y) ? commandForBoardClick(mover, x, y, { step }) : undefined;
+  const command = table && !smashClick(x, y) && !kindleClick(x, y) && !(!step && chestClick(x, y))
+    ? commandForBoardClick(mover, x, y, { step }) : undefined;
   return interact(() => {
     // Direction keys take one adjacent step; never pathfind around a blocked edge.
     if (step && previewMovement(battle, selectedActor(), x, y, map)?.path.length !== 1) return;
-    return checkCell(x, y, region);
+    return checkCell(x, y, region, { step });
   }, { retryMove, remaining: 6, command });
 }
 
@@ -7885,6 +7964,17 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (play === "dice-effects") { combatCues.toggleDice(); redraw(); return; }
+  if (play === "pixel-effects") { setPixelSettings({effects: nextOf(EFFECT_MODES, pixelSettings().effects)}); redraw(); return; }
+  if (play === "pixel-ambient") { setPixelSettings({ambient: nextOf(AMBIENT_LEVELS, pixelSettings().ambient)}); redraw(); return; }
+  if (play === "pixel-weather") {
+    const weather = {...pixelSettings().weather};
+    const next = nextOf(["", "off", ...Object.keys(PIXEL_WEATHER)], weather[map.key] ?? "");
+    if (next) weather[map.key] = next; else delete weather[map.key];
+    setPixelSettings({weather});
+    redraw();
+    return;
+  }
+  if (play === "emote-toggle") { emotes.toggle(button); return; }
   if (play === "dice-preview") { combatCues.previewDice(viewerSceneActor()?.id); return; }
   if (play === 'game-rest') {
     restOpen = !restOpen; partyOpen = false; toolsOpen = false; tableOpen = false; storyOpen = false; shopOpen = false;
@@ -8230,6 +8320,51 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (play === "dismiss-fixture") { fixtureDismissed = button.dataset.id; redraw(); return; }
+  if (play === "quest-look") {
+    // Swing the camera over to a place the party has heard of; nobody moves.
+    const lead = questView(battle,map,selectedActor())?.leads.find(entry => entry.id === button.dataset.id);
+    const home = cameraToken() ?? cameraActorPoint({x:map.pixel.quest.camp.x,y:map.pixel.quest.camp.z});
+    camera?.control("token", lead ? cameraActorPoint({x:lead.x,y:lead.z}) : home);
+    redraw({soft:true});
+    return;
+  }
+  if (play === "fixture-use" && button.dataset.id.startsWith("chest|")) {
+    const id = button.dataset.id.slice(6);
+    return interact(() => {
+      const actor = selectedActor();
+      requireControl(actor);
+      const source = visibleMarkers().find(marker => marker.id === id && marker.type === 'treasure');
+      if (!source) throw new Error('That chest is gone.');
+      openChest(battle, actor, source, map);
+      status = battle.log.at(-1);
+    });
+  }
+  if (play === "fixture-use" && button.dataset.id.startsWith("climb|")) {
+    const id = button.dataset.id.slice(6), actor = selectedActor();
+    const found = actor && climbsAt(battle, actor.x, actor.y).find(entry => entry.link.id === id);
+    if (!found) return;
+    // A ladder or a rope is just a walk to its other end; rock is a roll.
+    if (climbsFreely(actor, found.link)) {
+      resetActionSelection();
+      category = "move";
+      return interactCell(found.to.x, found.to.y, regionAt(map, ...cellCenter(map, found.to)) ?? null);
+    }
+    return interact(() => {
+      const climber = selectedActor();
+      requireControl(climber);
+      climbRock(battle, climber, id, map);
+      status = battle.log.at(-1);
+    });
+  }
+  if (play === "fixture-use" && button.dataset.id.startsWith("drop|")) {
+    const [x, y] = button.dataset.id.slice(5).split(":").map(Number);
+    return interact(() => {
+      const actor = selectedActor();
+      requireControl(actor);
+      dropDown(battle, actor, x, y, map);
+      status = battle.log.at(-1);
+    });
+  }
   if (play === "fixture-use") {
     const [id, choice] = button.dataset.id.split("|");
     return interact(() => {
@@ -8268,6 +8403,11 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (play === "monster-style") { setMonsterSprites(!monsterSprites()); redraw(); return; }
+  if (play === "first-person") {
+    const switchView = root()?.querySelector('#play-grid')?.switchView;
+    if (switchView) switchView(); else chooseFirstPerson(!firstPersonChosen());
+    return;
+  }
   if (play === "dungeon-view" && hasDungeonView(map)) { setDungeonView(!dungeonView); redraw(); return; }
   if (play === "turn-alerts") {
     void turnNudge.toggle().then(state => {
@@ -8828,11 +8968,14 @@ function walkStep([dx, dy]) {
 }
 
 function moveWithKey(event) {
-  const key = walkName(event), direction = WALK_KEYS[key];
+  const key = walkName(event);
+  let direction = WALK_KEYS[key];
   if (!direction || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || walkShut(event.target)) return false;
   // Already walking on this key: the keyboard's repeats add nothing.
   if (event.repeat && key === walkKey) { event.preventDefault(); return true; }
   const round = battle.round;
+  // Seen from first person, the keys are ahead, back and aside: the board turns them into grid steps.
+  direction = root()?.querySelector('#play-grid')?.walkHeading?.(direction) ?? direction;
   if (!walkStep(direction)) return false;
   event.preventDefault();
   clearTimeout(walkTimer);
@@ -8840,9 +8983,11 @@ function moveWithKey(event) {
   const walker = selectedId;
   const again = () => {
     // A fight breaking out stops the walk, so a held key never spends combat movement.
-    if (walkKey !== key || battle.round !== round || selectedId !== walker || walkShut(document.activeElement) || !walkStep(direction)) return;
-    if (queuedMove?.step) queuedMove.held = true;
+    if (walkKey !== key || battle.round !== round || selectedId !== walker || walkShut(document.activeElement)) return;
+    // Timed from the start of a step, so the work a step takes does not stretch the gap to the next.
     walkTimer = setTimeout(again, WALK_EVERY);
+    if (!walkStep(direction)) return clearTimeout(walkTimer);
+    if (queuedMove?.step) queuedMove.held = true;
   };
   walkTimer = setTimeout(again, WALK_AFTER);
   return true;
@@ -9606,9 +9751,54 @@ function delveNotice(name, before) {
 function delveCard() {
   const actor = selectedActor();
   if (!isDelve(map) || !actor || !canControl(actor)) return null;
-  const card = fixtureCard(battle, map, actor);
-  if (!card) { fixtureDismissed = ""; return null; }
+  // A chest card waved away must not take the ladder beside it with it.
+  const chest = chestCard(actor);
+  const card = fixtureCard(battle, map, actor) ?? (chest?.seat === fixtureDismissed ? null : chest) ?? climbCard(actor) ?? ledgeCard(actor);
+  if (!card) { if (!chest) fixtureDismissed = ""; return null; }
   return fixtureDismissed === card.seat ? null : card;
+}
+
+/** A shut chest within 5 ft: open it from here, without standing on it. */
+function chestCard(actor) {
+  if (actor.x == null || !actorIsUp(actor) || incapacitated(actor)) return null;
+  const chest = visibleMarkers().find(marker => marker.type === 'treasure' && marker.sealed && !marker.drop && !marker.looted &&
+    (!fogActive() || displayVision().has(keyAt(marker.x, marker.y))) && withinChestReach(battle, actor, marker, map));
+  if (!chest) return null;
+  const blocked = delveLootBlock(battle, map, chest);
+  const coins = Object.entries(lootContents(chest).currency).map(([unit, n]) => n + ' ' + unit).join(', ');
+  return {seat: actor.id + ':chest:' + chest.id, title: chest.name, text: blocked || chest.rolls + ' rolls' + (coins && ' · ' + coins),
+    actions: blocked ? [] : [{id: 'chest|' + chest.id, label: 'Open chest'}]};
+}
+
+/** The way up or down from where the selected character stands: a ladder, a rope or a rock face. */
+function climbCard(actor) {
+  if (actor.x == null || !actorIsUp(actor) || incapacitated(actor) || canFly(actor)) return null;
+  const [found] = climbsAt(battle, actor.x, actor.y);
+  if (!found) {
+    const gone = (battle.wallData?.climbs ?? []).find(link => link.x === actor.x && link.y === actor.y && climbRaised(battle, link));
+    return gone ? {seat: actor.id + ':raised:' + gone.id, title: 'The ' + gone.kind + ' has been pulled up',
+      text: 'Somebody above hauled it out of reach. It comes back down next round, or sooner if they are dealt with.', actions: []} : null;
+  }
+  const {link, to} = found, height = climbHeight(battle, link), cost = climbCost(battle, actor, link);
+  const up = groundUnder(battle, {...actor, x: to.x, y: to.y, onDeck: false}) > groundUnder(battle, actor);
+  const rock = !climbsFreely(actor, link), short = Boolean(battle.round) && cost > moveLeft(battle, actor), lift = link.kind === 'lift';
+  const text = handsFull(actor, link) ? 'Climbing takes both hands. Put the body down first.'
+    : height + ' ft' + (battle.round ? ' · ' + cost + ' ft of movement' : '') + (rock ? ' · Athletics DC ' + (link.dc ?? 10) + ', a bad miss is a fall' : '') +
+      (short ? '. Not enough movement left this turn.' : '.');
+  return {seat: actor.id + ':climb:' + link.id + ':' + actor.x + ':' + actor.y,
+    title: {ladder: 'A ladder', rope: 'A rope', rock: 'A rock face you could climb', lift: 'A chain lift'}[link.kind], text,
+    actions: [{id: 'climb|' + link.id, label: (lift ? 'Ride ' : 'Climb ') + (up ? 'up' : 'down'), disabled: handsFull(actor, link) || short}]};
+}
+
+/** Standing at the edge of a drop: the quick way down, and what it costs. */
+function ledgeCard(actor) {
+  if (!actorIsUp(actor) || incapacitated(actor)) return null;
+  const [to] = ledgeDrops(battle, actor, map);
+  if (!to) return null;
+  const dice = Math.min(20, Math.floor(to.height / 10)), short = Boolean(battle.round) && moveLeft(battle, actor) < 5;
+  return {seat: actor.id + ':ledge:' + to.height, title: 'A ' + to.height + ' ft drop',
+    text: 'Jumping down takes ' + dice + 'd6 falling damage and leaves you prone. Jump picks another spot.' + (short ? ' No movement left this turn.' : ''),
+    actions: [{id: 'drop|' + to.x + ':' + to.y, label: 'Jump down', disabled: short}]};
 }
 
 /** Whether a click on this square lights a cold brazier or kicks over a burning one: standing beside it, with no weapon chosen. */
@@ -9724,6 +9914,7 @@ function applyDoorToggle(doorId, actor, previousState, {quiet=false}={}) {
     throw new Error('Hide beside a closed, unlocked door to open it quietly.');
   }
   if (target.broken) throw new Error("It hangs in pieces; there is nothing left to close.");
+  if (target.warded) throw new Error("The Rime Gate is sealed. It wants rime shards, not force.");
   if (barredAgainst(target,actor)) {
     playHint('barred-door','Barred door','Approach from the other side to unbar it, or select an attack and aim at the door to break it.');
     throw new Error("It is barred from the other side. Attack it with a weapon or a spell to break it down.");
@@ -9870,6 +10061,10 @@ function resumePendingInteract() {
       if (!featureReachCheck(feature, job.kind)(actor)) throw new Error("Still out of reach.");
       if (!resolveFeatureInteraction(actor,feature,job.kind)) return false;
       status = battle.log.at(-1) ?? status;
+      return true;
+    }
+    if (job.kind === "world-look") {
+      lookAtTreasure(job.targetId);
       return true;
     }
     if (job.kind === "loot-join") {

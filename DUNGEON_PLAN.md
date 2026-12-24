@@ -350,3 +350,18 @@ Each step ends with something you can play.
 
 Tomb of Annihilation is left out on purpose: your character sheets suggest you're playing
 that campaign, and I didn't want to spoil it.
+
+## The Frozen Reach: an open floor (built 2026-12-24)
+
+A fourth choice at the delve board, and a different format: one cavern of about 92×70 squares
+(`dist/dungeon-open.mjs`), not a chain of hand-built rooms, and one floor with no descent. Sites are
+spread over it and joined by trails; the lord waits behind the Rime Gate, which cannot be opened,
+picked or broken. A floor holds five of six events and **any three** shards open the gate
+(`dist/delve-quest.mjs`): a yeti larder (clear it), a lost caravan (free the captive), three signal
+fires (light them), a rune cairn (lever lock), a frozen warden (skill checks, each once; the third
+failure still yields the shard, at a price) and a sleeping beast (take the shard without waking it).
+Also a camp with a scout who knows the way, two of peddler, spring and shrine, and two wild bands.
+
+The count of shards, the events and the fail-forward are choices not yet confirmed. Still open: its
+own music (it borrows the Underdark's), winter wolf cold breath and other cold specials, encounters
+on the road, and a measure of its difficulty.

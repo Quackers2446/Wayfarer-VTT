@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Pixel effects preview · Wayfarer (local)</title>
+  <link rel="icon" href="assets/wayfarer.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="pvfx-gallery.css">
+</head>
+<body>
+  <header>
+    <h1>Pixel effects</h1>
+    <label>Search <input id="search" type="search" placeholder="name, family or hook"></label>
+    <label>Family <select id="family"><option value="">All</option></select></label>
+    <label>Dot size <select id="dot"><option>1</option><option selected>2</option><option>3</option></select></label>
+    <p id="count" role="status"></p>
+    <p class="note">The grey square is one board square at the chosen dot size. Click an effect to replay it.</p>
+  </header>
+  <main id="effects"></main>
+  <script type="module" src="pvfx-gallery.mjs"></script>
+</body>
+</html>

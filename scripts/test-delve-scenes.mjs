@@ -33,8 +33,11 @@ for(const [key,theme] of Object.entries(THEMES)){
       fights++;
     }
     const loops=floor.doors.filter(door=>door.loop);
-    assert.ok(loops.length>=1&&loops.length<=2,label+': there is a way round');
-    assert.ok(loops.filter(door=>door.barred).length<=1&&!loops[0].barred,label+': the first way round stands open');
+    // An open floor has no doors to loop through; its trails cross instead.
+    if(!theme.open){
+      assert.ok(loops.length>=1&&loops.length<=2,label+': there is a way round');
+      assert.ok(loops.filter(door=>door.barred).length<=1&&!loops[0].barred,label+': the first way round stands open');
+    }
     assert.ok(floor.landmark&&floor.grid[floor.landmark.z][floor.landmark.x]==='#',label+': the landmark stands in rock');
     for(const [room,line] of Object.entries(floor.scenes)){
       assert.ok(line&&['fight','elite'].includes(floor.rooms[room].type),label);

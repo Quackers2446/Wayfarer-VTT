@@ -4,6 +4,7 @@ import {adventureRestPolicies} from '../dist/rest-tables.mjs';
 import {keepMonsters} from '../dist/dungeon-rooms-keep.mjs';
 import {underdarkMonsters} from '../dist/dungeon-rooms-underdark.mjs';
 import {forgeMonsters,forgeSleepers} from '../dist/dungeon-rooms-forge.mjs';
+import {frostMonsters,frostSleepers} from '../dist/dungeon-frost.mjs';
 const root=new URL('../../5etools-v2.41.2/data/',import.meta.url),maps={},policies={},monsters={};
 for(const file of await readdir(new URL('adventure/',root))){if(!/^adventure-.*\.json$/.test(file))continue;const data=JSON.parse(await readFile(new URL('adventure/'+file,root))),module=data.id??file.slice(10,-5),result=adventureRestPolicies(data,module);Object.assign(maps,result.maps);Object.assign(policies,result.policies);}
 const required=new Set(Object.values(policies).flatMap(p=>p.rows.flatMap(r=>r.creatures.map(c=>c.name.toLowerCase()+'|'+c.source.toLowerCase()))));
@@ -18,9 +19,9 @@ function resolve(m,depth=0){if(!m||depth>12)return null;const parent=m._copy?res
  if(m._copy?._templates?.some(t=>t.name==='Reduced Threat')){result.hp.average=Math.floor(result.hp.average/2);if(['H','G'].includes(result.size?.[0]))result.size=['L'];for(const ability of ['str','dex','con','int','wis','cha'])(result.save??={})[ability]=String(Number(result.save?.[ability]??Math.floor((result[ability]-10)/2))-2);for(const field of ['action','trait'])if(result[field])result[field]=JSON.parse(JSON.stringify(result[field]).replace(/\{@(hit|dc) ([-+]?\d+)\}/g,(_,kind,n)=>'{@'+kind+' '+(Number(n)-2)+'}'));result.restXpMultiplier=.5;}
  return result;}
 const reference=({name})=>name.toLowerCase()+'|mm';
-const delveRoster=new Set([...keepMonsters,...underdarkMonsters,...forgeMonsters,...forgeSleepers].map(reference));
+const delveRoster=new Set([...keepMonsters,...underdarkMonsters,...forgeMonsters,...forgeSleepers,...frostMonsters,...frostSleepers].map(reference));
 for(const id of delveRoster)required.add(id);
-const breathMonsters=new Set(['Ice Mephit','Magma Mephit','Smoke Mephit','Steam Mephit','Hell Hound','Red Dragon Wyrmling','Black Dragon Wyrmling','Young Red Dragon']
+const breathMonsters=new Set(['Ice Mephit','Magma Mephit','Smoke Mephit','Steam Mephit','Hell Hound','Red Dragon Wyrmling','Black Dragon Wyrmling','Young Red Dragon','Winter Wolf','Abominable Yeti']
   .map(name=>reference({name})));
 // A chest in a delve's treasure rooms is now and then a mimic.
 required.add('mimic|mm');

@@ -31,8 +31,10 @@ export const planarDistance=(a,b)=>Math.max(0,a.x-(b.x+tokenSize(b)-1),b.x-(a.x+
 /** 3D Chebyshev: max(planar, |ΔabsoluteAltitude|). Uses cached absoluteAltitudeFt when set. */
 export function spaceDistance(a,b){
   const planar=planarDistance(a,b);
-  const az=Number.isFinite(a?.absoluteAltitudeFt)?a.absoluteAltitudeFt:(Number(a?.altitudeFt)||0);
-  const bz=Number.isFinite(b?.absoluteAltitudeFt)?b.absoluteAltitudeFt:(Number(b?.altitudeFt)||0);
+  // Heights are only compared when both say where they stand; otherwise take them to be on the same ground.
+  const both=Number.isFinite(a?.absoluteAltitudeFt)&&Number.isFinite(b?.absoluteAltitudeFt);
+  const az=both?a.absoluteAltitudeFt:(Number(a?.altitudeFt)||0);
+  const bz=both?b.absoluteAltitudeFt:(Number(b?.altitudeFt)||0);
   return Math.max(planar,Math.abs(az-bz));
 }
 export const touchesArea=(actor,area)=>actorCells(actor).some(({x,y})=>area.has(x+':'+y));

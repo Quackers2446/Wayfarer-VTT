@@ -18,7 +18,15 @@ const clearOf = (actor, targets, feet) => !targets.some(target => distanceFt(act
 // A drow keeps its darkness for when the fight has turned against it.
 function hurtAndClear(battle, actor, targets) {return !actor.concentration && actor.hp < actor.maxHp / 2 && clearOf(actor, targets, 15);}
 
+// A yeti's stare is part of its Multiattack, so it claws as well. It saves the turn for its breath when it has one.
+const chillingGaze = (dc, damage) => ({name: 'Chilling Gaze', range: 30, save: 'con', dc, damage, type: 'cold', condition: 'Paralyzed', gaze: true,
+  inures: 3600, repeat: true, free: true,
+  when: (battle, actor, targets) => !(actor.rechargeActions?.some(entry => entry.ready) && targets.some(target => distanceFt(actor, target) <= 30))});
+
 const MONSTERS = {
+  'yeti|mm': {fearsFire: true, actions: [chillingGaze(13, '3d6')]},
+  'abominable yeti|mm': {fearsFire: true, actions: [chillingGaze(18, '6d6')]},
+  'young remorhaz|mm': {heated: '2d6'},
   'azer|mm': {heated: '1d10'},
   'fire snake|mm': {heated: '1d6'},
   'magma mephit|mm': {deathBurst: {range: 5, dc: 11, dice: '2d6', half: true, type:'fire'}},
@@ -187,6 +195,15 @@ function sapStrength(battle, target, amount) {
   if (!entry) return;
   const penalty = modifier(score) - modifier(score - sap);
   Object.assign(entry, {sap, penalty, mods: {saveBonus: {str: -penalty}}});
+}
+
+// ── Fire a yeti cannot bear ──
+/** Burned, it swings wild until its next turn is over. */
+export function monsterScorched(battle, actor, amount) {
+  if (!(amount > 0) || !actorIsUp(actor) || !known(actor)?.fearsFire || condition(actor, 'Fear of Fire')) return;
+  const acted = battle.order && battle.order.indexOf(actor.id) <= battle.turn;
+  addCondition(battle, actor, 'Fear of Fire', 12, {statusOnly: true, mods: {attackDis: true, checkDis: true},
+    until: {when: 'end', actor: actor.id, round: (battle.round ?? 0) + (acted ? 1 : 0)}}, actor.name + ' flinches from the fire.');
 }
 
 // ── Fire that answers back ──
@@ -374,7 +391,9 @@ export function monsterAuras(battle, actor, map, random) {
 function victimsFor(battle, map, actor, action, targets) {
   const inRange = targets.filter(target => actorIsUp(target) && distanceFt(actor, target) <= action.range &&
     lineClear(battle, actor, target, map) && (!action.sight || canSee(battle,actor,target,map)));
-  if (action.glare) return inRange.filter(target => canSee(battle, target, actor, map) && !((target.inured?.[action.name] ?? -1) > (battle.elapsed ?? 0))).slice(0, 1);
+  // A glare or a gaze only takes someone who can see it, and nobody who has already shaken it off.
+  if (action.glare || action.gaze) return inRange.filter(target => canSee(battle, target, actor, map) && !condition(target, action.condition) &&
+    !((target.inured?.[action.name] ?? -1) > (battle.elapsed ?? 0))).slice(0, 1);
   const fresh = inRange.filter(target => !condition(target, action.condition));
   if (!action.burst) return fresh.slice(0, 1);
   // Catch as many foes as possible without splashing a friend.
@@ -552,6 +571,13 @@ function resolveAction(battle, actor, target, action, map, random) {
     addCondition(battle, target, 'Frightened', 12, {source: actor.id, ...until});
     if (save.total <= action.dc - 5) addCondition(battle, target, 'Paralyzed', 12, {source: actor.id, ...until});
     return;
+  }
+  if (save.saved && action.inures) (target.inured ??= {})[action.name] = (battle.elapsed ?? 0) + action.inures;
+  if (!save.saved && action.damage) {
+    const roll = rollDice(action.damage, {random, label: actor.name + ' · ' + action.name});
+    recordDamage(battle, target, roll.total, action.type, roll.breakdown, false, random, actor, {map});
+    // Something that doesn't feel the cold isn't frozen by it.
+    if ((target.immune ?? []).includes(action.type) || !actorIsUp(target)) return;
   }
   if (!save.saved) addCondition(battle, target, action.condition, 60, {source: actor.id, ...until, ...(action.mods ? {mods:action.mods} : {}),
     ...(action.repeat ? {repeatSave: action.save, dc: action.dc} : {})});

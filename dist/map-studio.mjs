@@ -53,6 +53,7 @@ import { createSpawnMarker, removeSpawnMarker, spawnMarkers } from "./spawn-poin
 import { listHomebrew } from "./homebrew-store.mjs?v=species-library";
 import { monsterStatBlock } from "./homebrew-schema.mjs?v=species-library";
 import { fogSettings } from "./dynamic-fog.mjs";
+import { WEATHER } from "./pvfx-map.mjs";
 import { populateScene } from "./scene-populate.mjs";
 import { applyBakedWalls } from "./baked-walls.mjs";
 import {runAdventureHooks} from "./adventure-triggers.mjs";
@@ -887,6 +888,10 @@ export function mountMapStudio(host) {
       return `
         <h2>Grid / size</h2>
         <p class="map-studio-hint">${g.cols}×${g.rows} cells · ${g.width}×${g.height}px artwork</p>
+        <label>Weather<select name="map-weather">
+          <option value="">None</option>
+          ${Object.entries(WEATHER).map(([v,[l]]) => `<option value="${v}"${battle.weather === v ? " selected" : ""}>${l}</option>`).join("")}
+        </select></label>
         <label>Overlay<select name="grid-overlay">
           ${[["artwork","Artwork only"],["printed","Artwork guides"],["tactical","5-foot cells"]].map(([v,l]) =>
             `<option value="${v}"${(battle.gridOverlay ?? "printed") === v ? " selected" : ""}>${l}</option>`).join("")}
@@ -1546,6 +1551,7 @@ export function mountMapStudio(host) {
     if (t.name === "feature-truth") featureDraft = { ...featureDraft, truthText: t.value };
     if (t.name === "template-notes") { notes = t.value; touchDirty(); }
     if (t.name === "grid-overlay") { battle.gridOverlay = t.value; markDirty(); }
+    if (t.name === "map-weather") { if (t.value) battle.weather = t.value; else delete battle.weather; markDirty(); }
   });
 
   host.addEventListener("click", async (event) => {

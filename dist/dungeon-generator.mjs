@@ -15,7 +15,7 @@ const THRESHOLDS=[[25,50,75,100],[50,100,150,200],[75,150,225,400],[125,250,375,
 const CR_XP={0.125:25,0.25:50,0.5:100,1:200,2:450,3:700,4:1100,5:1800,6:2300,7:2900,8:3900,9:5000,10:5900,11:7200};
 const MULTIPLIERS=[.5,1,1.5,2,2.5,3,4,5];
 /** Raise this whenever the same seed would build a different floor. A saved run keeps its floor, not just its seed. */
-export const GENERATOR_VERSION=10;
+export const GENERATOR_VERSION=11;
 // Rock between neighbouring rooms' slots: a two-wide passage with a square of wall on each side.
 const GAP=4,SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 const SIDE={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};
@@ -38,7 +38,7 @@ export function adjustedXP(crs,partySize){
   return crs.reduce((sum,cr)=>sum+CR_XP[cr],0)*MULTIPLIERS[shifted];
 }
 
-function random(seed){
+export function random(seed){
   let state=(seed>>>0)+0x6d2b79f5;
   const next=()=>{
     state=(state+0x6d2b79f5)>>>0;
@@ -110,7 +110,7 @@ const fitting=(room,joined)=>variants(room).filter(shape=>{
  */
 function loop(nodes,theme,rng){
   const depth=node=>node.from?depth(node.from)+1:0;
-  const takes=(node,side)=>theme.rooms.some(room=>room.type===node.type&&fitting(room,[...node.sides,side]).length);
+  const takes=(node,side)=>theme.rooms.some(room=>room.type===node.type&&!room.tall&&fitting(room,[...node.sides,side]).length);
   const pairs=[];
   for(const a of nodes)for(const b of nodes){
     const side=['east','south'].find(side=>a.x+SIDE[side][0]===b.x&&a.z+SIDE[side][1]===b.z);
@@ -131,7 +131,7 @@ function loop(nodes,theme,rng){
 /** Choose a room, turned so that it has a door on every side it is joined by. */
 function furnishSlot(node,theme,rng,used){
   const fits=room=>fitting(room,node.sides);
-  const options=rng.shuffle(theme.rooms.filter(room=>room.type===node.type)).sort((a,b)=>(used.get(a.id)??0)-(used.get(b.id)??0));
+  const options=rng.shuffle(theme.rooms.filter(room=>room.type===node.type&&!room.tall)).sort((a,b)=>(used.get(a.id)??0)-(used.get(b.id)??0));
   for(const room of options){
     const shapes=fits(room);
     if(!shapes.length)continue;
@@ -139,6 +139,45 @@ function furnishSlot(node,theme,rng,used){
     return rng.pick(shapes);
   }
   throw Error('No '+node.type+' room fits');
+}
+
+// ---------- how high it all stands ----------
+/** At most one tall room a floor: a fight turned into this theme's set piece. */
+function setPiece(nodes,theme,rng){
+  const tall=theme.rooms.filter(room=>room.tall);
+  if(!tall.length||rng.next()>=.6)return;
+  for(const node of rng.shuffle(nodes.filter(node=>node.type==='fight'||node.type==='elite'))){
+    const shapes=fitting(rng.pick(tall),node.sides);
+    if(shapes.length){node.shape=rng.pick(shapes);return;}
+  }
+}
+/**
+ * Each room's floor stands 0, 5 or 10 ft up, a step or two from the room before it. No two rooms are
+ * ever more than 10 ft apart, so a passage between any of them can be stairs.
+ */
+function settle(nodes,rng){
+  for(const node of nodes){
+    const base=node.from?node.from.base+(node.type==='boss'?5:rng.pick([-5,0,5,5])):0;
+    // A sunken room's doorways stand above its floor, which cannot go below the ground.
+    node.base=Math.max(readRoom(node.shape).doorFt,Math.min(10,Math.max(0,base)));
+  }
+}
+/**
+ * The heights along a passage: level with the room at each end, with a square of stair before the turn
+ * and after it, as the climb needs. `cells` are its own squares; the doorway beyond stands at `to`.
+ */
+function slope(from,to,side,cells){
+  const [dx,dz]=SIDE[side],axis=dx?'x':'z',sign=dx||dz,further=sign>0?to:from,mid=(dx?further.slotLeft:further.slotTop)-3;
+  const rise=to.base-from.base,step=Math.sign(rise)*5;
+  const run=keep=>[...new Set(cells.map(cell=>cell[axis]).filter(keep))].sort((a,b)=>sign*(a-b));
+  const before=run(u=>sign>0?u<mid:u>mid+1),after=run(u=>sign>0?u>mid+1:u<mid);
+  const halfway=list=>list[Math.floor(list.length/2)];
+  const flights=!rise?[]:Math.abs(rise)===10?[halfway(before),halfway(after)]:[halfway(after.length>=before.length?after:before)];
+  const way=(rise>0?side:OPPOSITE[side])[0];
+  return cell=>{
+    const at=sign*cell[axis],below=flights.filter(u=>sign*u<at).length,ft=from.base+below*step;
+    return flights.includes(cell[axis])?{ft:ft+step/2,way,kind:'stairs'}:{ft};
+  };
 }
 
 // ---------- putting it on the floor ----------
@@ -189,18 +228,20 @@ function propFor(theme,room,is){
 }
 
 /** Where each of a band goes, in order. A Large creature needs four squares together. */
-function deploy(group,spots,order=()=>spots){
+function deploy(group,spots,order=()=>spots,heightOf=()=>0,roams=()=>true){
   const free=new Set(spots.map(spot=>spot.x+','+spot.z));
   return group.map(monster=>{
     const cells=({x,z})=>monster.size==='L'?[[x,z],[x+1,z],[x,z+1],[x+1,z+1]]:[[x,z]];
-    const spot=order(monster).find(spot=>cells(spot).every(([x,z])=>free.has(x+','+z)));
+    // A big one needs all four squares on the same level, somewhere it can walk down from.
+    const spot=order(monster).find(spot=>cells(spot).every(square=>free.has(square[0]+','+square[1])&&heightOf(square)===heightOf([spot.x,spot.z])&&
+      (monster.size!=='L'||roams(square))));
     if(spot)for(const [x,z] of cells(spot))free.delete(x+','+z);
     return spot;
   });
 }
 
 // ---------- who is waiting ----------
-function muster(node,theme,rng,{levels,step,seen}){
+export function muster(node,theme,rng,{levels,step,seen,perch=false}){
   const bars=thresholds(levels,step),size=levels.length;
   const level=Math.max(1,Math.round(levels.reduce((a,b)=>a+b,0)/size)+step);
   const target=node.type==='boss'?bars.deadly:node.type==='elite'?bars.hard:bars.medium+(bars.hard-bars.medium)*rng.next()*.5;
@@ -225,7 +266,9 @@ function muster(node,theme,rng,{levels,step,seen}){
     while(group.length<count)group.push(mixed?kinds[group.length%2]:rng.pick(kinds));
     const worth=adjustedXP(group.map(monster=>monster.cr),size);
     const repeats=group.reduce((total,monster)=>total+Math.min(seen.get(monster.name)??0,2),0)/group.length;
-    const score=Math.abs(worth-target)/target+(worth>target*1.15?1+worth/target:0)+(group.length>6?.1*(group.length-6):0)+(group.length<2?.2:0)+repeats*.09;
+    // Shooters who start above the party are worth more than their challenge says: bring a little less.
+    const aim=perch&&group.some(monster=>monster.ranged)?target*.9:target;
+    const score=Math.abs(worth-aim)/aim+(worth>aim*1.15?1+worth/aim:0)+(group.length>6?.1*(group.length-6):0)+(group.length<2?.2:0)+repeats*.09;
     if(!best||score<best.score)best={score,group,worth};
   }
   return {target:Math.round(target),worth:best.worth,group:best.group.sort((a,b)=>b.cr-a.cr)};
@@ -255,8 +298,15 @@ function standing(node,grid,doors){
  * Squares are [x,z]; `grid` rows use the room marks, with '#' for everything solid between rooms.
  */
 export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
+  // An open floor lays itself out its own way; what it returns has the same shape.
+  if(theme.generate)return theme.generate({theme,seed,levels,step});
   const rng=random(seed),{nodes,road,loops}=layout(rng,theme),used=new Map();
   for(const node of nodes)node.shape=furnishSlot(node,theme,rng,used);
+  // Heights come off their own stream of chance.
+  const lie=seeded(seed*31+7),high={next:lie,pick:list=>list[Math.floor(lie()*list.length)],
+    shuffle:list=>{const out=[...list];for(let i=out.length-1;i>0;i--){const j=Math.floor(lie()*(i+1));[out[i],out[j]]=[out[j],out[i]];}return out;}};
+  setPiece(nodes,theme,high);
+  settle(nodes,high);
   const {cols,rows}=place(nodes);
   const grid=Array.from({length:rows},()=>Array(cols).fill('#'));
   /** Which room or corridor each open square belongs to, so it can be shown when first seen. */
@@ -270,13 +320,34 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
     }));
   });
   const doors=[],halls=[];
+  /** Every square that stands above the ground, by 'x,z'. */
+  const ground=new Map(),climbs=[],bridges=[];
+  const put=(x,z,cell)=>{if(cell.ft||cell.way)ground.set(x+','+z,cell);else ground.delete(x+','+z);};
+  const climb=(link,dx=0,dz=0)=>climbs.push({id:link.kind+'-'+climbs.length,kind:link.kind,x:link.x+dx,z:link.z+dz,tx:link.tx+dx,tz:link.tz+dz,
+    ...(link.kind==='rock'&&{dc:12})});
+  for(const node of nodes){
+    const read=readRoom(node.shape);
+    for(const cell of read.cells){
+      if(cell.is==='wall'||cell.is==='door'||cell.is==='chasm')continue;
+      const tier=read.heights.get(cell.x+','+cell.z);
+      put(node.left+cell.x,node.top+cell.z,{ft:node.base-read.doorFt+(tier?.ft??0),...(tier?.way&&{way:tier.way,kind:'stairs'})});
+    }
+    for(const link of read.links)climb(link,node.left,node.top);
+    if(read.decks.size)bridges.push({kind:'bridge',name:'a bridge',room:node.index,cells:[...read.decks].map(([key,ft])=>{
+      const [x,z]=key.split(',').map(Number);
+      return {x:node.left+x,z:node.top+z,ft:node.base-read.doorFt+ft};
+    })});
+  }
   /** A passage between two rooms, with its door at the far end. */
   const join=(from,to,side,door)=>{
     const hall=nodes.length+halls.length,far=OPPOSITE[side];
     const out=doorway(doorOn(from,side),side),into=doorway(doorOn(to,far),far);
-    for(const {x,z} of out){grid[z][x]='.';area[z][x]=from.index;}
-    const cells=[...corridor(from,to,side),...into].filter(({x,z})=>!out.some(cell=>cell.x===x&&cell.z===z));
+    for(const {x,z} of out){grid[z][x]='.';area[z][x]=from.index;put(x,z,{ft:from.base});}
+    const way=corridor(from,to,side).filter(({x,z})=>!out.some(cell=>cell.x===x&&cell.z===z)),heightOf=slope(from,to,side,way);
+    const cells=[...way,...into];
     for(const {x,z} of cells){grid[z][x]='.';area[z][x]=hall;}
+    for(const cell of way)put(cell.x,cell.z,heightOf(cell));
+    for(const {x,z} of into)put(x,z,{ft:to.base});
     halls.push({index:hall,cells});
     for(const {x,z} of into)grid[z][x]='D';
     doors.push({...door,room:to.index,cell:into[0],cells:into,side:far,...doorEdge(into[0],far)});
@@ -285,7 +356,7 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
   loops.forEach(({from,to,side,barred},i)=>join(from,to,side,{id:'door-loop-'+i,loop:true,...(barred&&{barred:true})}));
 
   const rooms=nodes.map(node=>({index:node.index,type:node.type,id:node.shape.id,name:node.shape.name,text:node.shape.text,
-    x:node.left,z:node.top,w:node.w,d:node.d,from:node.from?.index??null,road:road.includes(node)}));
+    x:node.left,z:node.top,w:node.w,d:node.d,from:node.from?.index??null,road:road.includes(node),base:node.base,...(node.shape.tall&&{tall:true})}));
 
   // Cover takes the shape the room names; marks elsewhere are what they say.
   const props=[],chests=[];
@@ -300,36 +371,59 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
   }
 
   // Raised ground: the lord's dais, and now and then a gallery over a fight, so there is high ground to hold.
-  const platforms=[],height=new Map();
+  const furnished=[],onTop=new Set(),daises=new Set();
   for(const node of nodes){
-    if(!['fight','elite','boss'].includes(node.type)||node.type!=='boss'&&rng.next()>=.55)continue;
+    if(node.shape.tiers||!['fight','elite','boss'].includes(node.type)||node.type!=='boss'&&rng.next()>=.55)continue;
     const platform=raise(node,{grid,area,doors,rng,theme,entry:doorOn(node,node.entry),boss:node.type==='boss'});
     if(!platform)continue;
-    platforms.push(platform);
-    for(const {x,z,ft} of platform.cells)height.set(x+','+z,ft);
+    const {climbs:ways=[],...rest}=platform;
+    rest.cells=rest.cells.map(cell=>({...cell,ft:node.base+cell.ft}));
+    furnished.push(rest);
+    for(const {x,z,...cell} of rest.cells){put(x,z,cell);onTop.add(x+','+z);if(rest.kind==='dais')daises.add(x+','+z);}
+    for(const link of ways)climb(link);
     rooms[node.index].text+=' There is '+platform.name+' here: climb it, and you hold the high ground.';
   }
-  const highest=spot=>(height.get(spot.x+','+spot.z)??0)/5;
+  /** Squares that are not simply their room's own floor, where nothing is strewn or set down. */
+  const uneven=new Set();
+  for(const node of nodes)for(let z=node.top;z<node.top+node.d;z++)for(let x=node.left;x<node.left+node.w;x++){
+    const cell=ground.get(x+','+z);
+    if(area[z]?.[x]===node.index&&(cell?.way||grid[z][x]!=='~'&&(cell?.ft??0)!==node.base))uneven.add(x+','+z);
+  }
+  // Nothing is strewn under a bridge either: it would poke up through the planks.
+  for(const bridge of bridges)for(const {x,z} of bridge.cells)uneven.add(x+','+z);
+  const stair=spot=>Boolean(ground.get(spot.x+','+spot.z)?.way);
+  /** How many steps a square stands above its room's floor. */
+  const highest=spot=>((ground.get(spot.x+','+spot.z)?.ft??0)-(nodes[area[spot.z][spot.x]]?.base??0))/5;
+  // Everything else that is raised: the floors of upper rooms, their tiers, and the stairs between.
+  const floors=new Map();
+  for(const [key,cell] of ground){
+    if(onTop.has(key))continue;
+    const [x,z]=key.split(',').map(Number),room=area[z][x];
+    if(!floors.has(room))floors.set(room,{kind:'floor',name:'the upper floor',room,cells:[]});
+    floors.get(room).cells.push({x,z,...cell});
+  }
+  const platforms=[...floors.values(),...furnished,...bridges];
 
   const foes=[],fights=[],count=new Map(),seen=new Map(),scenes={},captives=[];
   for(const node of nodes){
-    const spots=standing(node,grid,doors.flatMap(door=>door.cells));
+    const spots=standing(node,grid,doors.flatMap(door=>door.cells)).filter(spot=>!stair(spot));
     if(node.type==='boss'){
       // The prize sits at the back, as far from the way in as the room allows.
       const way=doorOn(node,node.entry),far=cell=>Math.abs(cell.x-way.x)+Math.abs(cell.z-way.z);
       const back=[];
       for(let z=node.top+1;z<node.top+node.d-1;z++)for(let x=node.left+1;x<node.left+node.w-1;x++)
-        if(grid[z][x]==='.'&&!spots.slice(0,8).some(spot=>spot.x===x&&spot.z===z))back.push({x,z});
+        if(grid[z][x]==='.'&&!stair({x,z})&&!spots.slice(0,8).some(spot=>spot.x===x&&spot.z===z))back.push({x,z});
       // On the lord's dais if there is one, else at the very back.
       const prize=back.sort((a,b)=>highest(b)*40+far(b)-highest(a)*40-far(a))[0];
       grid[prize.z][prize.x]='C';chests.push({room:node.index,x:prize.x,z:prize.z,boss:true});
     }
     if(!['fight','elite','boss'].includes(node.type))continue;
-    const fight=muster(node,theme,rng,{levels,step,seen});
+    const perch=spots.some(spot=>highest(spot)>0);
+    const fight=muster(node,theme,rng,{levels,step,seen,perch});
     for(const name of new Set(fight.group.map(monster=>monster.name)))seen.set(name,(seen.get(name)??0)+1);
     fights.push({room:node.index,target:fight.target,worth:fight.worth});
     // What they are busy with when the party finds them. A lord waits for no one.
-    const scene=node.type==='boss'?null:stage(node,fight.group,{theme,grid,doors,props,chests,rng,captive:!captives.length});
+    const scene=node.type==='boss'?null:stage(node,fight.group,{theme,grid,doors,props,chests,uneven,rng,captive:!captives.length});
     if(scene){
       scenes[node.index]=scene.line;
       if(scene.captive)captives.push({...scene.pieces[0],room:node.index,style:scene.pieces[0].kind});
@@ -342,7 +436,10 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
     const rear=[...open].sort((a,b)=>from(b)+behind(b)+highest(b)*4-from(a)-behind(a)-highest(a)*4);
     // The lord holds the top of their own dais.
     const throne=node.type==='boss'?[...open].sort((a,b)=>highest(b)-highest(a)):null;
-    const places=deploy(fight.group,open,monster=>monster.ranged?rear:monster.boss&&throne&&highest(throne[0])?throne:near??open);
+    const places=deploy(fight.group,open,monster=>monster.ranged?rear:monster.boss&&throne&&highest(throne[0])?throne:near??open,
+      spot=>ground.get(spot[0]+','+spot[1])?.ft??0,
+      // A loft or a gallery on a ladder is a trap for something ten feet across: doorway level, or a stepped dais.
+      spot=>(ground.get(spot[0]+','+spot[1])?.ft??0)===node.base||daises.has(spot[0]+','+spot[1]));
     // In a band of three or more, now and then one has nodded off.
     const dozer=scene&&fight.group.length>=3&&rng.next()<.35?fight.group.length-1:-1;
     fight.group.forEach((monster,i)=>{
@@ -353,7 +450,7 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
       foes.push({id:'foe-'+foes.length,name:monster.name,cr:monster.cr,nickname:leader?monster.boss:monster.name+' '+number,room:node.index,x:spot.x,z:spot.z,leader,
         ...(monster.size==='L'&&{size:'L'}),...(i===dozer?{asleep:true,dozing:true}:scene&&{offGuard:true})});
     });
-    if(node.type!=='fight'||rng.next()<.5)column(node,{theme,grid,doors,props,chests,foes,rng});
+    if(node.type!=='fight'||rng.next()<.5)column(node,{theme,grid,doors,props,chests,uneven,foes,rng});
   }
   const depth=Math.max(1,Math.round(levels.reduce((a,b)=>a+b,0)/levels.length)+step);
   // Whatever sleeps on a hoard is not part of any fight: it is there to be crept past.
@@ -375,7 +472,7 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
   for(let z=gate.top+1;z<gate.top+gate.d-1;z++)for(let x=gate.left+1;x<gate.left+gate.w-1;x++)if(grid[z][x]==='.')start.push([x,z]);
   start.sort((a,b)=>(Math.abs(b[0]-way.x)+Math.abs(b[1]-way.z))-(Math.abs(a[0]-way.x)+Math.abs(a[1]-way.z)));
 
-  const extra=furnishings(nodes,grid,props,{doors,chests,foes,start:start.slice(0,Math.max(4,levels.length)),depth,theme,seed});
+  const extra=furnishings(nodes,grid,props,{doors,chests,foes,uneven,start:start.slice(0,Math.max(4,levels.length)),depth,theme,seed});
   // Now and then a plain chest in a treasure room is no chest at all. The lord's, the locked and the hoards never are.
   const lies=seeded(seed*6151+17);
   for(const chest of chests)if(!chest.boss&&!chest.lock&&chest.grade!=='gilded'&&rooms[chest.room].type==='chest'&&lies()<.35)chest.mimic=true;
@@ -405,14 +502,14 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
   const surges=[];
   for(const node of nodes){
     if(!['fight','elite','boss'].includes(node.type)||node.type!=='boss'&&rng.next()>=.5)continue;
-    const surge=planSurge(node,{grid,area,doors,props,height,rng,theme});
+    const surge=planSurge(node,{grid,area,doors,props,height:uneven,rng,theme});
     if(!surge)continue;
     surges.push(surge);
     rooms[node.index].text+=' '+SURGES[theme.id].warn;
   }
   return {version:GENERATOR_VERSION,id:theme.id+'-'+seed+'-'+step+'-v'+GENERATOR_VERSION,seed,step,theme:theme.id,title:theme.name,cols,rows,grid:grid.map(line=>line.join('')),area,rooms,halls,doors,props,chests,foes,fights,
     start:start.slice(0,Math.max(4,levels.length)),scenes,...(landmark&&{landmark:{...landmark,kind:theme.landmark.kind}}),
-    ...(traps.length&&{traps}),...(platforms.length&&{platforms}),...(surges.length&&{surges}),...extra,...(gloom.length&&{gloom}),...dim(levelLitter(dressing(grid,area,rooms,rng,props),height),area,gloom)};
+    ...(traps.length&&{traps}),...(platforms.length&&{platforms}),...(climbs.length&&{climbs}),...(surges.length&&{surges}),...extra,...(gloom.length&&{gloom}),...dim(levelLitter(dressing(grid,area,rooms,rng,props),uneven),area,gloom)};
 }
 
 /** A lone room with its own door shut, for looking at one before it goes into a floor. */
@@ -445,7 +542,10 @@ export function roomFloor({theme,room,seed=1}){
   for(let z=rows-2;z>0&&start.length<4;z--)for(let x=1;x<cols-1&&start.length<4;x++)
     if(grid[z][x]==='.'&&!foes.some(foe=>foe.x===x&&foe.z===z))start.push([x,z]);
   const rooms=[{index:0,type:room.type,id:room.id,name:room.name,text:room.text,x:1,z:1,w:read.cols,d:read.rows,from:null,road:true}];
+  const raised=[...read.heights].map(([key,{ft,way}])=>{const [x,z]=key.split(',').map(Number);return {x:x+1,z:z+1,ft,...(way&&{way,kind:'stairs'})};});
+  const climbs=read.links.map((link,i)=>({id:link.kind+'-'+i,kind:link.kind,x:link.x+1,z:link.z+1,tx:link.tx+1,tz:link.tz+1,...(link.kind==='rock'&&{dc:12})}));
   return {version:GENERATOR_VERSION,id:theme.id+'-room',seed,step:0,theme:theme.id,title:room.name,cols,rows,grid:grid.map(line=>line.join('')),area,rooms,halls:[],doors,props,chests,foes,fights:[],start,
+    ...(raised.length&&{platforms:[{kind:'floor',name:'the upper floor',room:0,cells:raised}]}),...(climbs.length&&{climbs}),
     ...furnishings([{index:0,left:1,top:1,w:read.cols,d:read.rows,type:room.type}],grid,props,{doors,chests,foes,start,depth:3,theme,seed,dressed:false}),
     ...dressing(grid,area,rooms,rng,props)};
 }
@@ -456,19 +556,19 @@ const BULKY=new Set(['crate','keg','barrel','rack','bench','trough','crucible','
 const away=(cell,pieces)=>Math.min(...pieces.map(piece=>Math.abs(piece.x-cell.x)+Math.abs(piece.z-cell.z)));
 const touching=(list,x,z,reach=1)=>list.some(cell=>Math.max(Math.abs(cell.x-x),Math.abs(cell.z-z))<=reach);
 /** Bare floor in this room, clear of its doorways and of anything already there. */
-function spare(node,{grid,doors,props,chests},x,z){
-  return x>node.left&&z>node.top&&x<node.left+node.w-1&&z<node.top+node.d-1&&grid[z][x]==='.'&&
+function spare(node,{grid,doors,props,chests,uneven},x,z){
+  return !uneven?.has(x+','+z)&&x>node.left&&z>node.top&&x<node.left+node.w-1&&z<node.top+node.d-1&&grid[z][x]==='.'&&
     !touching(doors.flatMap(door=>door.cells),x,z,2)&&!touching(chests,x,z)&&!props.some(prop=>prop.x===x&&prop.z===z);
 }
 
 /** What the band was doing: something its leader would do, set out toward the back of the room. */
-function stage(node,group,{theme,grid,doors,props,chests,rng,captive}){
+function stage(node,group,{theme,grid,doors,props,chests,uneven,rng,captive}){
   const known=(theme.scenes??[]).filter(scene=>captive||!scene.captive);
   let fit=known.filter(scene=>scene.for.includes(group[0].name));
   if(!fit.length)fit=known.filter(scene=>group.some(monster=>scene.for.includes(monster.name)));
   if(!fit.length)return null;
   const scene=rng.pick(fit),way=doorOn(node,node.entry),runs=[];
-  const free=(x,z)=>spare(node,{grid,doors,props,chests},x,z);
+  const free=(x,z)=>spare(node,{grid,doors,props,chests,uneven},x,z);
   for(let z=node.top+1;z<node.top+node.d-1;z++)for(let x=node.left+1;x<node.left+node.w-1;x++)for(const [dx,dz] of [[1,0],[0,1]]){
     const cells=scene.pieces.map((_,i)=>({x:x+dx*i,z:z+dz*i}));
     if(cells.every(cell=>free(cell.x,cell.z)))runs.push({cells,far:Math.abs(x-way.x)+Math.abs(z-way.z),along:dx});
@@ -481,13 +581,13 @@ function stage(node,group,{theme,grid,doors,props,chests,rng,captive}){
 }
 
 /** A cracked column standing where it can be pushed over onto somebody. */
-function column(node,{theme,grid,doors,props,chests,foes,rng}){
+export function column(node,{theme,grid,doors,props,chests,uneven,foes,rng}){
   const kind=theme.props?.column??'column',mine=foes.filter(foe=>foe.room===node.index);
   const inside=(x,z)=>grid[z]?.[x]!==undefined&&!'#p'.includes(grid[z][x]);
-  const held=(x,z)=>mine.some(foe=>{const side=foe.size==='L'?1:0;return x>=foe.x&&x<=foe.x+side&&z>=foe.z&&z<=foe.z+side;});
+  const held=(x,z)=>mine.some(foe=>{const side=foe.size==='H'?2:foe.size==='L'?1:0;return x>=foe.x&&x<=foe.x+side&&z>=foe.z&&z<=foe.z+side;});
   const spots=[];
   for(let z=node.top+1;z<node.top+node.d-1;z++)for(let x=node.left+1;x<node.left+node.w-1;x++){
-    if(!spare(node,{grid,doors,props,chests},x,z)||held(x,z)||SIDES.some(([dx,dz])=>!inside(x+dx,z+dz)))continue;
+    if(!spare(node,{grid,doors,props,chests,uneven},x,z)||held(x,z)||SIDES.some(([dx,dz])=>!inside(x+dx,z+dz)))continue;
     // Room to stand behind it, and someone in front who would be under it.
     if(SIDES.some(([dx,dz])=>grid[z-dz][x-dx]==='.'&&!held(x-dx,z-dz)&&inside(x+dx*2,z+dz*2)&&(held(x+dx,z+dz)||held(x+dx*2,z+dz*2))))spots.push({x,z});
   }
@@ -516,14 +616,14 @@ function facing(grid,x,z){
  * Each set a room names is a few things that belong together (a smith's corner, a cart beside its ore),
  * stood side by side along one wall, in a corner where there is one. A room with no room for them goes bare.
  */
-function dressRooms(nodes,grid,props,{doors,chests,fixtures,foes,start,theme,rng}){
+function dressRooms(nodes,grid,props,{doors,chests,fixtures,foes,start,uneven,theme,rng}){
   const near=(list,x,z,reach=1)=>list.some(cell=>Math.max(Math.abs(cell.x-x),Math.abs(cell.z-z))<=reach);
   const kept=[...chests,...fixtures],ways=doors.flatMap(door=>door.cells),placed=[];
   const wall=(x,z)=>(grid[z]?.[x]??'#')==='#';
   for(const node of nodes){
     for(const name of theme.dress?.[node.shape.id]??[]){
       const pieces=theme.sets[name];
-      const free=(x,z)=>grid[z]?.[x]==='.'&&!near(ways,x,z)&&!near(kept,x,z)&&!near(placed,x,z)&&
+      const free=(x,z)=>grid[z]?.[x]==='.'&&!uneven?.has(x+','+z)&&!near(ways,x,z)&&!near(kept,x,z)&&!near(placed,x,z)&&
         !foes.some(foe=>foe.x===x&&foe.z===z||foe.size==='L'&&x-foe.x>=0&&x-foe.x<2&&z-foe.z>=0&&z-foe.z<2)&&
         !start.some(([sx,sz])=>sx===x&&sz===z)&&!props.some(prop=>prop.x===x&&prop.z===z);
       let run=null;
@@ -551,7 +651,7 @@ function dressRooms(nodes,grid,props,{doors,chests,fixtures,foes,start,theme,rng
 // ---------- things to use and things to break ----------
 const LEVERS=['Moon','Sun','Star'];
 /** What a peddler has in the pack: more, and better, the deeper the floor. */
-function stock(depth){
+export function stock(depth){
   const potion=(name,formula,price,quantity)=>({name,price,quantity,item:{name,reference:'dmg|'+name.toLowerCase(),magic:true,formula}});
   return [potion('Potion of Healing','2d4+2',5000,3),...(depth>=3?[potion('Potion of Greater Healing','4d4+4',15000,1)]:[]),
     {name:'Torch',price:2,quantity:6,item:{name:'Torch',reference:'phb|torch',weight:1,valueCp:1}},
@@ -559,7 +659,7 @@ function stock(depth){
 }
 
 /** Fixtures for the quiet rooms, the lever locks, and loose things along the walls. Its own stream of chance. */
-function furnishings(nodes,grid,props,{doors,chests,foes,start,depth,theme,seed,dressed=true}){
+function furnishings(nodes,grid,props,{doors,chests,foes,start,uneven,depth,theme,seed,dressed=true}){
   const rng=random(seed*13+5),fixtures=[],puzzles=[];
   for(const prop of props){
     if(!['shrine','crystals','trader','lever','fountain'].includes(prop.kind))continue;
@@ -576,7 +676,7 @@ function furnishings(nodes,grid,props,{doors,chests,foes,start,depth,theme,seed,
     // The levers hold this room's chest shut, and it is a better chest for it.
     for(const chest of chests.filter(chest=>chest.room===room))Object.assign(chest,{lock:'puzzle-'+room,grade:chest.grade==='gilded'?'gilded':'iron'});
   }
-  if(dressed&&theme.sets)dressRooms(nodes,grid,props,{doors,chests,fixtures,foes,start,theme,rng});
+  if(dressed&&theme.sets)dressRooms(nodes,grid,props,{doors,chests,fixtures,foes,start,uneven,theme,rng});
   return {fixtures,puzzles};
 }
 
@@ -614,7 +714,7 @@ export function floorTerrain({grid}){
     // chest or shrine must stay in reach, so those only slow.
     if(mark==='p')terrain[x+':'+z]='wall';
     else if(mark==='~')terrain[x+':'+z]='chasm';
-    else if('cCSTLWw'.includes(mark))terrain[x+':'+z]='difficult';
+    else if('cCSTLWwik'.includes(mark))terrain[x+':'+z]='difficult';
   }));
   return terrain;
 }
@@ -623,7 +723,7 @@ export function floorTerrain({grid}){
  * The game's wall data: edges between floor and rock, the doors, what a pillar or brazier stops,
  * and the low furniture that gives cover. Every board reads the same squares.
  */
-export function floorWalls({grid,doors,cols,rows,platforms}){
+export function floorWalls({id:floorId,grid,doors,cols,rows,platforms,climbs}){
   const open=(x,z)=>x>=0&&z>=0&&x<cols&&z<rows&&grid[z][x]!=='#',walls=[],cover=[];
   const around=(x,z)=>[{x1:x,y1:z,x2:x,y2:z+1},{x1:x+1,y1:z,x2:x+1,y2:z+1},{x1:x,y1:z,x2:x+1,y2:z},{x1:x,y1:z+1,x2:x+1,y2:z+1}];
   for(let z=0;z<rows;z++)for(let x=0;x<cols;x++){
@@ -641,6 +741,8 @@ export function floorWalls({grid,doors,cols,rows,platforms}){
   }
   // A barred door remembers which side of it the bar is on: the side of the room it shuts.
   const floorBands=platformBands(platforms);
-  return {manual:true,walls,cover,...(floorBands.length&&{floorBands}),doors:doors.map(({id,x1,y1,x2,y2,side,barred})=>
-    ({id,x1,y1,x2,y2,state:barred?'locked':'closed',...(barred&&{bar:side,label:'Barred door'})}))};
+  // Ids carry the floor's, so a ladder burned on one floor is not burned on the next.
+  const links=climbs?.map(({id,kind,x,z,tx,tz,dc})=>({id:floorId+':'+id,kind,x,y:z,tx,ty:tz,...(dc&&{dc})}));
+  return {manual:true,walls,cover,...(floorBands.length&&{floorBands}),...(links?.length&&{climbs:links}),doors:doors.map(({id,x1,y1,x2,y2,side,barred,warded,label})=>
+    ({id,x1,y1,x2,y2,state:barred||warded?'locked':'closed',...(barred&&{bar:side,label:'Barred door'}),...(warded&&{warded:true,label})}))};
 }

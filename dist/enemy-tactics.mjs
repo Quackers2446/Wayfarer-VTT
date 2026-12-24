@@ -1,11 +1,12 @@
 // Judgement for monster turns. Everything here uses only what a fair DM would play on: what the
 // creature can see, who is visibly hurt or concentrating, and its own wits. Downed heroes and
 // undetected ones are left alone, and attackers spread out instead of piling onto one hero.
-import {actorIsUp, approachPath, canSee, condition, distanceFt, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, lineClear, log, moveLeft, moveToken, occupies, previewMovement, speedOf, swingsOf, threatensOpportunity, turnAction} from './combat.mjs';
+import {actorIsUp, approachPath, canSee, condition, distanceFt, dropDown, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, ledgeDrops, lineClear, log, moveLeft, moveToken, occupies, previewMovement, speedOf, swingsOf, threatensOpportunity, turnAction} from './combat.mjs';
+import {climbLinks} from './climbing.mjs';
 import {athletics, escapeBonus, shove} from './maneuvers.mjs';
 import {doorAdjacentCells,doorSideAt,getWallData,jumpFallHeight,setDoorState} from './map-walls.mjs';
 import {sizeRank} from './actor-space.mjs';
-import {canFly, groundUnder} from './elevation.mjs';
+import {canFly, groundUnder, hasHighGround, lowerGroundAt} from './elevation.mjs';
 import {campDoorBarricaded} from './rest-manager.mjs';
 import {recordAction} from './action-events.mjs';
 import {doorFoley} from './foley.mjs';
@@ -76,6 +77,63 @@ export function freeWalk(battle, map, actor, canAttackFrom) {
     from = to;
   }
   return end;
+}
+
+/** A shooter that can get above its targets without giving anybody a free swing goes up before it shoots. */
+export function tryPerch(battle, map, actor, targets, weapons, canAttackFrom) {
+  if (!map?.pixel || cunning(actor) === 'instinct' || !weapons.length || !weapons.every(weapon => weapon.normalRange)) return false;
+  const above = cell => targets.some(target => hasHighGround(battle,cell,target));
+  if (!moveLeft(battle,actor) || above(actor)) return false;
+  const step = freeWalk(battle,map,actor,cell => above(cell) && canAttackFrom(cell));
+  if (!step) return false;
+  moveToken(battle,actor,step.x,step.y,map);
+  return true;
+}
+
+/** A brute that cannot walk to anyone this turn jumps down on them, and takes the knock. */
+export function tryDrop(battle, map, actor, canAttackFrom, walkCanAttack, random) {
+  if (!map?.pixel || cunning(actor) === 'instinct' || actor.prone || actor.hp <= 10 || walkCanAttack()) return false;
+  const spare = moveLeft(battle,actor)-5;
+  if (spare < 0) return false;
+  const landing = from => ledgeDrops(battle,{...actor,...from},map).find(to => to.height <= 20 &&
+    canAttackFrom({...actor, x: to.x, y: to.y, absoluteAltitudeFt: lowerGroundAt(battle,to.x,to.y)}));
+  let walked = false;
+  if (!landing(actor)) {
+    const path = spare ? approachPath(battle,actor,map,cell => Boolean(landing(cell)),{budget:spare}) : null;
+    if (!path?.cost) return false;
+    const edge = path.path.at(-1);
+    moveToken(battle,actor,edge.x,edge.y,map);
+    walked = true;
+    if (battle.movement) return true;
+  }
+  const to = landing(actor);
+  if (!to || moveLeft(battle,actor) < 5) return walked;
+  dropDown(battle,actor,to.x,to.y,map,random);
+  if (actorIsUp(actor) && actor.prone && moveLeft(battle,actor) >= speedOf(actor)/2) turnAction(battle,actor,'stand');
+  return true;
+}
+
+/**
+ * A shooter at the head of a ladder or rope hauls it up while there is somebody below to climb it.
+ * It takes the bonus action, works once a fight for each way up, and it drops back a round later.
+ */
+export function tryPullUp(battle, map, actor, targets) {
+  if (!map?.pixel || cunning(actor) === 'instinct' || battle.bonusUsed || incapacitated(actor)) return false;
+  if (!(actor.attacks ?? []).some(weapon => weapon.normalRange) && !actor.spells?.length) return false;
+  const level = thing => lowerGroundAt(battle,thing.x,thing.y), combat = battle.combatId ?? '';
+  for (const link of climbLinks(battle)) {
+    if (link.kind !== 'ladder' && link.kind !== 'rope' || battle.raisedClimbs?.[link.id]?.combat === combat) continue;
+    const top = {x: link.tx, y: link.ty}, foot = {x: link.x, y: link.y};
+    if (Math.max(Math.abs(actor.x-top.x),Math.abs(actor.y-top.y)) > 1 || level(actor) !== level(top) || level(top) <= level(foot)) continue;
+    if (!targets.some(target => level(target) < level(top) && distanceFt(target,foot) <= 30)) continue;
+    // Nothing to be gained with the party already up here.
+    if (targets.some(target => level(target) >= level(top) && distanceFt(actor,target) <= 10)) continue;
+    battle.raisedClimbs = {...battle.raisedClimbs, [link.id]: {actor: actor.id, combat, until: battle.round+1}};
+    battle.bonusUsed = true;
+    log(battle, actor.name + ' hauls the ' + link.kind + ' up out of reach!');
+    return true;
+  }
+  return false;
 }
 
 /** A foe standing at the edge of a drop of ten feet or more, with the shover on the far side of it. */

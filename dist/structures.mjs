@@ -11,6 +11,7 @@ import {rummage} from './sleepers.mjs';
 import {spendStormAttack} from './thundersmith-play.mjs';
 import {spendAmmo} from './survival.mjs';
 import {pointToSegmentDistance,segKey} from './map-walls.mjs';
+import {CLIMB_NAMES,climbBroken,climbLinks} from './climbing.mjs';
 import {setAuthoredPropState} from './adventure-props.mjs';
 import {unbarDoor} from './rest-manager.mjs';
 import {formRule,resolveSpellAnimation,spellVisualEvent} from './spell-animation-library.mjs';
@@ -26,6 +27,7 @@ export const MATERIALS={
   iron:{name:'iron',ac:19,vulnerable:['acid','thunder'],resist:['piercing','slashing','fire','cold','lightning']},
   stone:{name:'stone',ac:17,vulnerable:['bludgeoning','thunder'],resist:['piercing','slashing','fire','cold','lightning','acid']},
   glass:{name:'glass',ac:13,vulnerable:['bludgeoning','thunder'],resist:[]},
+  rope:{name:'hempen',ac:11,vulnerable:['slashing','fire'],resist:['bludgeoning','piercing']},
 };
 /** Hit points by size (DMG: Medium 18, Large 27); a plain door is Medium, a barred or locked one Large. */
 const DOOR_HP={door:18,heavy:27,roots:9,window:5};
@@ -57,7 +59,8 @@ function build(battle,id,kind,name,material,{max,threshold=0,solid=false,segment
 
 /** A door or window as a thing that can be struck. Open and broken ones are not. */
 export function doorStructure(battle,map,door){
-  if(!door||door.broken||door.state==='open'||door.state==='secret')return null;
+  // A warded gate is not a thing to be chopped down.
+  if(!door||door.warded||door.broken||door.state==='open'||door.state==='secret')return null;
   const window=door.state==='window',underdark=map?.pixel?.theme==='underdark';
   const material=window?'glass':MATERIALS[door.material]?door.material:underdark?'roots':'wood';
   const heavy=Boolean(door.bar)||door.state==='locked';
@@ -73,7 +76,15 @@ export function wallStructure(battle,map,wall){
   return build(battle,id,'wall',solid?'Stone wall':'Partition wall','stone',{max:PARTITION.hp,threshold:solid?Infinity:PARTITION.threshold,solid,segment:wall});
 }
 
-/** What is struck by a click on a board point: a door or window first, then the wall under it. */
+/** A ladder or rope as a thing that can be burned or cut down. It hangs on the face between its two squares. */
+export function climbStructure(battle,link){
+  if(!link||link.kind==='rock'||link.kind==='lift'||climbBroken(battle,link))return null;
+  const x=Math.max(link.x,link.tx),y=Math.max(link.y,link.ty);
+  const segment=link.x===link.tx?{x1:link.x,y1:y,x2:link.x+1,y2:y}:{x1:x,y1:link.y,x2:x,y2:link.y+1};
+  return build(battle,'climb:'+link.id,link.kind,CLIMB_NAMES[link.kind],link.kind==='rope'?'rope':'wood',{max:link.kind==='rope'?5:12,segment});
+}
+
+/** What is struck by a click on a board point: a door or window first, then a ladder, then the wall under it. */
 export function structureAt(battle,map,wallData,gx,gy,{radius=.3,visible=()=>true}={}){
   let best=null,gap=radius;
   for(const door of wallData?.doors??[]){
@@ -83,6 +94,12 @@ export function structureAt(battle,map,wallData,gx,gy,{radius=.3,visible=()=>tru
     if(distance<=gap){best=found;gap=distance;}
   }
   if(best)return best;
+  for(const link of climbLinks(battle)){
+    const found=climbStructure(battle,link);
+    if(!found||!visible(found.segment))continue;
+    const distance=Math.hypot(gx-found.at.x,gy-found.at.y);
+    if(distance<=Math.max(radius,.35))return found;
+  }
   gap=Math.min(radius,.22);
   for(const wall of wallData?.walls??[]){
     if(wall.kind==='drop'||wall.blocksMovement===false)continue;
@@ -96,6 +113,7 @@ export function structureAt(battle,map,wallData,gx,gy,{radius=.3,visible=()=>tru
 export function structureById(battle,map,wallData,id){
   const door=wallData?.doors?.find(entry=>entry.id===id);
   if(door)return doorStructure(battle,map,door);
+  if(String(id).startsWith('climb:'))return climbStructure(battle,wallData?.climbs?.find(link=>'climb:'+link.id===id));
   return wallStructure(battle,map,wallData?.walls?.find(wall=>'wall:'+segKey(wall)===id));
 }
 
@@ -133,7 +151,9 @@ function wear(battle,map,structure,amount,actor,random){
   structure.hp=left;
   if(left>0)return false;
   const wallData=ownWalls(battle,map);
-  if(structure.kind==='wall'){
+  if(structure.kind==='ladder'||structure.kind==='rope'){
+    log(battle,structure.kind==='rope'?'The rope parts and drops.':'The ladder splinters and comes down.');
+  }else if(structure.kind==='wall'){
     wallData.walls=(wallData.walls??[]).filter(wall=>segKey(wall)!==segKey(structure.segment));
     log(battle,'The '+structure.name.toLowerCase()+' crumbles, and the way is open.');
   }else{

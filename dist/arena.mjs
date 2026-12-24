@@ -77,7 +77,7 @@ function setup(){
     <div class="arena-heroes">${records.map(entry=>pick('hero',entry.record.id,entry.record.name??'Unnamed',
       entry.problem??`Level ${delveLevel(entry.actor)} · ${entry.actor.maxHp} HP · AC ${entry.actor.ac}`,entry.record.id===chosen.hero,!entry.actor)).join('')}</div>
     ${records.length?'':'<p>No characters here yet. <a href="./">Make or import one</a>, then come back.</p>'}
-    <div class="arena-row">${Object.values(THEMES).map(theme=>pick('theme',theme.id,theme.name,'',theme.id===chosen.theme)).join('')}</div>
+    <div class="arena-row">${Object.values(THEMES).filter(theme=>!theme.open).map(theme=>pick('theme',theme.id,theme.name,'',theme.id===chosen.theme)).join('')}</div>
     <div class="arena-row">${DIFFICULTIES.map(entry=>pick('step',entry.step,entry.name,'',entry.step===chosen.step)).join('')}</div>
     <button type="button" class="arena-go" data-go${chosen.hero?'':' disabled'}>Enter</button>
     <p class="arena-problem"></p>

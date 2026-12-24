@@ -41,13 +41,14 @@ import {castCustomSpell,customZoneTriggers,expireCustomZones,refreshFollowZones,
 import {defaultSpellAnimation,resolveSpellAnimation,breathAnimation,spellVisualEvent,formRule} from './spell-animation-library.mjs';
 import {needsEndpoint,isCenterlineVisionZone,visionSegmentsForZone,zoneBlocksVision} from './spell-shapes.mjs';
 import {awardDefeatXP} from "./encounter-rewards.mjs";
+import {groundBlocksSight} from "./sight-height.mjs";
 import {crossesMapWall, jumpFallHeight, jumpLandAltitude, mapFloor, mapLineClear, mapWalls} from "./map-walls.mjs";
 import {movementPoints,narrowPassageStep,passageOnRoute} from './narrow-movement.mjs';
 import {detectCombatHide,hearsHiddenExplorer,hideBlocksSight,spendHideDistance} from './stealth-engine.mjs';
 import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {tokenSize,sizeRank,actorCells,containsCell,overlaps,spaceDistance,touchesArea,creatureSize} from './actor-space.mjs';
 import {captureImpact, captureMessage, captureRoll, captureSave, recordAction, withActionEvent} from "./action-events.mjs";
-import {advanceMonsterDisease,deathBurst, doughy, followMonsterZones, furious, grabs, heatedBody, holdsAdvantage, letGo, monsterAuras, monsterHit, monsterMiss, specialRiders, strengthPenalty, stuckFast} from "./monster-specials.mjs";
+import {advanceMonsterDisease,deathBurst, doughy, followMonsterZones, furious, grabs, heatedBody, holdsAdvantage, letGo, monsterAuras, monsterHit, monsterMiss, monsterScorched, specialRiders, strengthPenalty, stuckFast} from "./monster-specials.mjs";
 import {afflictionKind, modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, endStatuses, syncStatusHp, conditionTable} from "./conditions.mjs";
 import {fireReactions,reactToFalling,rerollSuccessfulD20,silveryBarbsRef} from "./reactions.mjs";
 import {forcedMove} from "./forced-movement.mjs";
@@ -73,6 +74,9 @@ import {
   groundUnder,
   hasHighGround,
   lowerGroundAt,
+  settleHeights,
+  standingHeight,
+  steepAt,
   resolveElevationAfterMove,
   setAltitude as setAltitudeFt,
   settleAltitude,
@@ -81,7 +85,8 @@ import {
   WALK_STEP_FT,
 } from "./elevation.mjs";
 export {modsOf, canReact, autoFailsSave, conditionTable};
-export {canFly, clampAltitude, settleAltitude, syncAbsoluteAltitude} from "./elevation.mjs";
+export {canFly, clampAltitude, settleAltitude, settleHeights, syncAbsoluteAltitude} from "./elevation.mjs";
+import {CLIMB_NAMES,climbCost,climbHeight,climbLinks,climbsAt,climbsFreely,handsFull} from "./climbing.mjs";
 
 const storedDamageTypes = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 const error = (message) => {throw new Error(message);};
@@ -971,8 +976,12 @@ export function moveLeft(battle,actor) {
 export function placeToken(battle, actor, x, y, board) {
   if (actor.dead) error("This token is defeated.");
   if(!canStand(battle,actor,x,y,board)) error("The token's full space must fit inside the grid without walls or other creatures.");
+  const was = occupies(actor) ? groundUnder(battle, actor) : 0;
   actor.x = x;
   actor.y = y;
+  // Set down on a bridge from its own height or higher, you are on it; from below, under it.
+  if (deckAt(battle, x, y) != null && was >= deckAt(battle, x, y) - WALK_STEP_FT) actor.onDeck = true;
+  else delete actor.onDeck;
   syncAbsoluteAltitude(battle, actor);
   clampAltitude(battle, board, actor);
   expireShelters(battle);
@@ -1006,6 +1015,18 @@ export function jumpReachFt(actor) {
   const base = Math.min(30, 15 + 5 * Math.max(0, strength));
   const multiplier = (hasFeat(actor,'Athlete') ? 1.5 : 1) * (actor.stepOfTheWind ? 2 : 1) * (modsOf(actor).jumpMultiplier || 1);
   return Math.floor(base * multiplier / 5) * 5;
+}
+
+/**
+ * On a dungeon floor a leap clears gaps but does not scale walls: up one step, more with the Jump spell
+ * or Step of the Wind. Anything higher is what the stairs, ladders and rock are for.
+ */
+const jumpRiseFt=actor=>WALK_STEP_FT*((actor.stepOfTheWind ? 2 : 1)*(modsOf(actor).jumpMultiplier || 1));
+/** Feet fallen by coming down off raised ground on a dungeon floor, when it is far enough to hurt. */
+function dropFt(battle,actor,board,from) {
+  if (!board?.pixel || canFly(actor) || from?.x == null) return 0;
+  const height=(from.onDeck && deckAt(battle,from.x,from.y) || lowerGroundAt(battle,from.x,from.y))-groundUnder(battle,actor);
+  return height>=10 ? height : 0;
 }
 
 /** Why this creature cannot leap right now, or '' when it can. */
@@ -1045,10 +1066,13 @@ function leapPath(battle, actor, x, y, board) {
   const drag = tethered ? stormMoveCost(battle,actor,{...actor},landing,board) : 1;
   if (!Number.isFinite(drag)) return null;
   const fromAbs = absoluteAltitude(battle,actor);
-  const surface = walkSurfaceAt(battle,x,y,fromAbs,{onDeck:actorOnDeck(actor),jump:true});
+  let surface = walkSurfaceAt(battle,x,y,fromAbs,{onDeck:actorOnDeck(actor),jump:true});
+  const deck = deckAt(battle,x,y);
+  // A bridge too high to leap onto is leapt under.
+  if (board.pixel && !canFly(actor) && deck != null && surface === deck && deck-fromAbs > jumpRiseFt(actor)) surface = lowerGroundAt(battle,x,y);
   // Higher than you can leap, unless the map author says where this ledge crossing lands.
   if (surface == null || surface-fromAbs > reach && jumpLandAltitude(board,actor,[{x,y}],battle) == null) return null;
-  const deck = deckAt(battle,x,y);
+  if (board.pixel && !canFly(actor) && surface-fromAbs > jumpRiseFt(actor)) return null;
   return {
     distance: steps*5,
     cost: exploringMovement(battle,actor) ? 0 : JUMP_MOVE_COST*drag,
@@ -1071,6 +1095,8 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   const origin = keyAt(actor.x, actor.y);
   const destination = keyAt(x, y);
   const blockers = new Set(), impassable = new Set();
+  // On a bridge and under it are two places: whoever is on the other one is walked past, not through.
+  const over = new Set(), under = new Set();
   const width=tokenSize(actor),rank=sizeRank(actor),flying=canFly(actor);
   const others=battle.actors.filter(entry=>entry.id!==actor.id && !isRidingPair(actor,entry) && onBoardFloor(entry,board) && occupies(entry));
   const passage=narrow ? narrowPassageStep(battle,board,actor,others) : null;
@@ -1082,13 +1108,16 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
       const key=keyAt(cell.x,cell.y);
       blockers.add(key);
       if(blocks) impassable.add(key);
+      const deck=deckAt(battle,cell.x,cell.y);
+      if(deck!=null) (standingHeight(battle,entry)>=deck-WALK_STEP_FT ? over : under).add(key);
     }
   }
-  function covers(cells,col,row) {
+  function covers(cells,col,row,apart) {
     if(fractional.length && fractional.some(({entry,blocks})=>(cells===blockers || blocks) && overlaps({...actor,x:col,y:row},entry))) return true;
     if (!cells.size) return false;
     for(let dy=0;dy<width;dy++) for(let dx=0;dx<width;dx++) {
-      if(cells.has(keyAt(col+dx,row+dy))) return true;
+      const key=keyAt(col+dx,row+dy);
+      if(cells.has(key) && !apart?.has(key)) return true;
     }
     return false;
   }
@@ -1107,8 +1136,14 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   const compare=(a,b)=>a.cost-b.cost||a.diagonals-b.diagonals||a.bends-b.bends;
   // A cached height can outlive the floor it was earned on (a dais, the last level); on foot, the ground under us is the truth.
   const startAbs=Number(actor.altitudeFt)>0 ? absoluteAltitude(battle,actor) : groundUnder(battle,actor);
-  const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs,onDeck:actorOnDeck(actor)};
-  const known = new Map([[origin,start]]);
+  const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs,absoluteAltitudeFt:startAbs,onDeck:actorOnDeck(actor)};
+  // A bridge square is searched once for the bridge and once for the ground under it.
+  const levelKey=(col,row,onDeck)=>keyAt(col,row)+(onDeck?':over':'');
+  const known = new Map([[levelKey(start.x,start.y,start.onDeck),start]]);
+  // Picking a bridge square means the level you are already on, or the other when that cannot be reached.
+  const destDeck = x!=null && y!=null ? deckAt(battle,x,y) : null;
+  const wantOver = destDeck!=null && startAbs>=destDeck-WALK_STEP_FT;
+  let otherLevel = null;
   const pending = [start];
   let best = pending[0];
   let bestScore = score ? score({...actor,...best}) : -Infinity;
@@ -1116,7 +1151,7 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   const trace = (cell) => {
     const path = [];
     for (let step = cell; step.previous; step = step.previous) {
-      path.push({x:step.x,y:step.y,cost:step.cost,onDeck:Boolean(step.onDeck),absolute:step.absolute,...(step.difficult ? {difficult:true} : {}),...(step.via ? {via:step.via} : {})});
+      path.push({x:step.x,y:step.y,cost:step.cost,onDeck:Boolean(step.onDeck),absolute:step.absolute,absoluteAltitudeFt:step.absolute,...(step.difficult ? {difficult:true} : {}),...(step.via ? {via:step.via} : {}),...(step.climb ? {climb:step.climb} : {})});
     }
     return {cost:cell.cost,path:path.reverse()};
   };
@@ -1125,8 +1160,12 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
     if (!exploration) pending.sort((a,b) => compare(b,a));
     const cell = exploration ? pending[nextUnvisited++] : pending.pop();
     const here = keyAt(cell.x, cell.y);
-    if (cell !== known.get(here)) continue;
-    if (here === destination || (goal && !covers(blockers,cell.x,cell.y) && goal({...actor,...cell}))) return trace(cell);
+    if (cell !== known.get(levelKey(cell.x,cell.y,cell.onDeck))) continue;
+    if (here === destination) {
+      if (destDeck==null || Boolean(cell.onDeck)===wantOver) return trace(cell);
+      otherLevel ??= cell;
+    }
+    if (goal && !covers(blockers,cell.x,cell.y) && goal({...actor,...cell})) return trace(cell);
     if (score && cell!==start && !covers(blockers,cell.x,cell.y)) {
       const value=score({...actor,...cell});
       if (value>bestScore) {
@@ -1137,9 +1176,8 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
     for (const [dx,dy] of [[1,0],[0,1],[-1,0],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]) {
         const col = cell.x + dx;
         const row = cell.y + dy;
-        const next = keyAt(col,row);
         if (menacing.some(source=>distanceFt({...actor,x:col,y:row},source)<distanceFt({...actor,x:cell.x,y:cell.y},source))) continue;
-        if (!clearAt(col,row) || covers(impassable,col,row)) continue;
+        if (!clearAt(col,row)) continue;
         const target={x:col,y:row};
         const crosses=width===1 ? crossesMapWall(board,cell,target,battle)
           : actorCells({...actor,...cell}).some(c=>crossesMapWall(board,c,{x:c.x+dx,y:c.y+dy},battle));
@@ -1152,30 +1190,46 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
           ? cell.absolute
           : (absoluteAltitude(battle, {...actor, x: cell.x, y: cell.y}));
         const onDeck = Boolean(cell.onDeck) || (actorOnDeck(actor) && !cell.previous);
-        const toSurface = walkSurfaceAt(battle, col, row, fromAbs, { onDeck });
+        // A flyer is never stopped by a drop: walkSurfaceAt has no footing to offer it there, but it needs none.
+        const toSurface = walkSurfaceAt(battle, col, row, fromAbs, { onDeck }) ?? (flying ? lowerGroundAt(battle, col, row) : null);
         if (toSurface == null) continue;
         if (!flying && !canStepUp(actor, fromAbs, toSurface)) continue;
-        const difficult = actorCells({...actor,x:col,y:row}).some(c=>{
-          const terrain=battle.terrain[keyAt(c.x,c.y)];
-          return terrain==='difficult'||terrain==='water'||doughy(battle,actor,c)||surgeTerrain.some(source=>distanceFt(source,c)<=15)||battle.spellZones?.some(zone=>zone.difficult&&(zone.difficultFor!=='enemies'||actor.side!==zone.side)&&zone.cells.includes(keyAt(c.x,c.y)));
-        }) || covers(blockers,col,row);
-        const tether=tethered ? stormMoveCost(battle,actor,{...actor,x:cell.x,y:cell.y},{...actor,x:col,y:row},board) : 1;
-        if (!Number.isFinite(tether)) continue;
-        const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0))*tether;
         const nextDeck = deckAt(battle, col, row);
         const nextLower = lowerGroundAt(battle, col, row);
-        const nextAbsolute = flying && flyingAbs(cell) > toSurface
+        // Only a creature that is actually up in the air holds its height; one on the ground follows the ground.
+        const nextAbsolute = flying && Number(actor.altitudeFt) > 0 && flyingAbs(cell) > toSurface
           ? flyingAbs(cell)
           : toSurface;
         const nextOnDeck = nextDeck != null && Math.abs(nextAbsolute - nextDeck) <= WALK_STEP_FT
           && (onDeck || nextAbsolute > nextLower + WALK_STEP_FT || Math.abs(fromAbs - nextDeck) <= WALK_STEP_FT);
-        const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell,absolute:nextAbsolute,onDeck:nextOnDeck,difficult,via};
+        const next = levelKey(col,row,nextOnDeck), apart = nextOnDeck ? under : over;
+        if (covers(impassable,col,row,apart)) continue;
+        const difficult = actorCells({...actor,x:col,y:row}).some(c=>{
+          const terrain=battle.terrain[keyAt(c.x,c.y)];
+          return terrain==='difficult'||terrain==='water'||doughy(battle,actor,c)||surgeTerrain.some(source=>distanceFt(source,c)<=15)||battle.spellZones?.some(zone=>zone.difficult&&(zone.difficultFor!=='enemies'||actor.side!==zone.side)&&zone.cells.includes(keyAt(c.x,c.y)));
+        }) || covers(blockers,col,row,apart) || !flying && toSurface>fromAbs && steepAt(battle,col,row);
+        const tether=tethered ? stormMoveCost(battle,actor,{...actor,x:cell.x,y:cell.y},{...actor,x:col,y:row},board) : 1;
+        if (!Number.isFinite(tether)) continue;
+        const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0))*tether;
+        const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell,absolute:nextAbsolute,absoluteAltitudeFt:nextAbsolute,onDeck:nextOnDeck,difficult,via};
         if (cost > budget || known.has(next)&&compare(step,known.get(next))>=0) continue;
         known.set(next,step);
         pending.push(step);
     }
+    // Ladders, ropes and, for a climber, bare rock: from one end straight to the other.
+    if (!flying) for (const {link,to} of climbsAt(battle,cell.x,cell.y)) {
+      const next = levelKey(to.x,to.y,false);
+      if (handsFull(actor,link) || !climbsFreely(actor,link) || !clearAt(to.x,to.y) || covers(impassable,to.x,to.y)) continue;
+      const surface = lowerGroundAt(battle,to.x,to.y);
+      const cost = cell.cost + (exploration ? 5 : climbCost(battle,actor,link) + (actor.prone ? 5 : 0));
+      const step={x:to.x,y:to.y,cost,diagonals:cell.diagonals,bends:cell.bends,dx:to.x-cell.x,dy:to.y-cell.y,previous:cell,
+        absolute:surface,absoluteAltitudeFt:surface,onDeck:false,climb:link.id};
+      if (cost > budget || known.has(next)&&compare(step,known.get(next))>=0) continue;
+      known.set(next,step);
+      pending.push(step);
+    }
   }
-  return score ? trace(best) : null;
+  return score ? trace(best) : otherLevel ? trace(otherLevel) : null;
 }
 
 function destinationPath(battle,actor,x,y,board,exploring,options={}) {
@@ -1243,8 +1297,12 @@ export function approachForStrike(battle, attacker, target, weapon, map) {
  * Exploration walks with exploreToken (full path budget).
  */
 /** Where an exploring character would stop to satisfy a reach check, without moving them. */
+// A square tried as a place to stand, with its level: up on a bridge or a ledge, or down under it.
+const standingAt = (actor, cell) => ({ ...actor, x: cell.x, y: cell.y,
+  ...(cell.onDeck !== undefined && { onDeck: cell.onDeck, absoluteAltitudeFt: cell.absoluteAltitudeFt }) });
+
 export function approachSpot(battle, actor, map, inReach) {
-  const goal = cell => inReach({ ...actor, x: cell.x, y: cell.y });
+  const goal = cell => inReach(standingAt(actor, cell));
   const free = cell => !battle.actors.some(other =>
     other.id !== actor.id && !isRidingPair(actor, other) && occupies(other) && overlaps({ ...actor, ...cell }, other));
   const path = findPath(battle, actor, null, null, map, true, { goal, budget: Infinity });
@@ -1267,7 +1325,7 @@ export function approachForInteract(battle, actor, map, inReach) {
     if (!moveLeft(battle, actor)) error("Not enough movement to get within reach.");
   }
 
-  const goal = (cell) => inReach({ ...actor, x: cell.x, y: cell.y });
+  const goal = (cell) => inReach(standingAt(actor, cell));
   const path = exploration
     ? findPath(battle, actor, null, null, map, true, { goal, budget: Infinity })
     : approachPath(battle, actor, map, goal);
@@ -1327,7 +1385,7 @@ export function exploreToken(battle, actor, x, y, board, stopAt) {
     hideEnded=spendHideDistance(battle,board,actor,previousSquare,hidden) || hideEnded;
     resolveElevationAfterMove(battle, board, actor, {
       prevAbsolute,
-      falling: true,
+      falling: !step.climb,
       preferDeck: Boolean(step.onDeck),
       fall: (b, a, height, opts) => fallingDamage(b, a, height, opts, random),
     });
@@ -1489,8 +1547,8 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
     resolveElevationAfterMove(battle, board, actor, {
       prevAbsolute,
       // Jump applies authored drop-edge fall after the path; don't double-dip elevation falls mid-leap.
-      falling: walk.jump ? false : true,
-      preferDeck: Boolean(next.onDeck) || (walk.jump && deckAt(battle, next.x, next.y) != null),
+      falling: !(walk.jump || next.climb),
+      preferDeck: Boolean(next.onDeck),
       fall: (b, a, height, opts) => fallingDamage(b, a, height, {...opts,inMotion:true}, random),
     });
     if (condition(actor,'Hidden')) {
@@ -1562,6 +1620,50 @@ export function moveToken(battle, actor, x, y, board) {
   walkRemaining(battle,actor,board);
 }
 
+/** The squares beside this creature that are a fall below it. */
+export function ledgeDrops(battle, actor, board) {
+  if (!board?.pixel || !occupies(actor) || canFly(actor) || tokenSize(actor) > 1) return [];
+  const from = groundUnder(battle, actor);
+  // Off the side of a bridge is down; further along it is just walking.
+  const along = to => actorOnDeck(actor) && deckAt(battle, to.x, to.y) != null && Math.abs(deckAt(battle, to.x, to.y)-from) <= WALK_STEP_FT;
+  return [[0,1],[1,0],[0,-1],[-1,0]].map(([dx,dy]) => ({x: actor.x+dx, y: actor.y+dy}))
+    .filter(to => canStand(battle, actor, to.x, to.y, board) && !crossesMapWall(board, actor, to, battle) && !along(to))
+    .map(to => ({...to, height: from-lowerGroundAt(battle, to.x, to.y)}))
+    .filter(to => to.height >= 10);
+}
+
+/** Step off a ledge to the square below: five feet of movement, and the fall that comes with it. */
+export function dropDown(battle, actor, x, y, board, random = scopedRollRandom()) {
+  bindAdventureBoard(battle, board);
+  battle = turnView(battle, actor);
+  if (battle.movement) error("Resolve the opportunity attack before continuing.");
+  if (battle.classReaction) error("Resolve Deflect Missiles before moving.");
+  if (!actorIsUp(actor) || incapacitated(actor) || !canMoveThisTurn(battle, actor)) error("This character cannot move.");
+  const to = ledgeDrops(battle, actor, board).find(cell => cell.x === x && cell.y === y);
+  if (!to) error("There is no drop there to step off.");
+  const exploring = exploringMovement(battle, actor), from = {x: actor.x, y: actor.y};
+  const surface = lowerGroundAt(battle, x, y);
+  const step = {x, y, cost: 5, drop: true, onDeck: false, absolute: surface, absoluteAltitudeFt: surface};
+  log(battle, actor.name + " jumps down " + to.height + " ft.");
+  if (!exploring) {
+    if (moveLeft(battle, actor) < 5) error("Jumping down needs 5 ft of movement.");
+    battle.movement = {actor: actor.id, path: [step], index: 0, passed: []};
+    walkRemaining(battle, actor, board, random);
+    return;
+  }
+  const prevAbsolute = absoluteAltitude(battle, actor);
+  actor.x = x; actor.y = y; syncCarriedBody(battle, actor, from);
+  spendHideDistance(battle, board, actor, from);
+  resolveElevationAfterMove(battle, board, actor, {prevAbsolute, falling: true,
+    fall: (b, a, height, opts) => fallingDamage(b, a, height, opts, random)});
+  recordAction(battle, actor, {action: "Jumped down " + to.height + " ft", kind: "jump", explorationMovement: true, distance: 5, from, path: [{x, y}]});
+  if (!actorIsUp(actor)) return;
+  customZoneTriggers(battle, actor, "enter", from, random); refreshFollowZones(battle, actor, board);
+  dispatchAdventureEvent("onEnterZone", battle, board, {actor, previous: from, random});
+  fireAdventureTraps(battle, board, actor, from, random);
+  if (actorIsUp(actor)) runAdventureHooks('step', battle, board, {actor, random});
+}
+
 function applyJumpLanding(battle, actor, landAbs) {
   if (!Number.isFinite(landAbs)) return;
   bindStandingSurface(battle, actor, landAbs, { preferDeck: true });
@@ -1574,22 +1676,19 @@ function applyJumpLanding(battle, actor, landAbs) {
 }
 
 function applyJumpFall(battle, actor, board, from, path) {
-  const height = jumpFallHeight(board, from, path, battle);
+  const edge = jumpFallHeight(board, from, path, battle), height = edge || dropFt(battle, actor, board, from);
   const land = jumpLandAltitude(board, from, path, battle);
   const announceLanding = height > 0 || !exploringMovement(battle,actor);
   let outcome = null;
   if (height > 0) {
-    log(battle, actor.name + " leaps past a drop edge and falls " + height + " ft.");
+    log(battle, actor.name + (edge ? " leaps past a drop edge and falls " : " jumps down and falls ") + height + " ft.");
     outcome = fallingDamage(battle, actor, height, { slowFall: true });
   }
   if (Number.isFinite(land) && !actor.dead) {
     applyJumpLanding(battle, actor, land);
     if (announceLanding) log(battle, actor.name + " lands at " + land + " ft.");
-  } else if (!actor.dead && deckAt(battle, actor.x, actor.y) != null) {
-    // Jump onto a pass-under deck with no authored land altitude still mounts the bridge.
-    const deck = deckAt(battle, actor.x, actor.y);
-    bindStandingSurface(battle, actor, deck, { preferDeck: true });
-    if (announceLanding) log(battle, actor.name + " lands on the deck at " + deck + " ft.");
+  } else if (!actor.dead && actorOnDeck(actor) && deckAt(battle, actor.x, actor.y) != null) {
+    if (announceLanding) log(battle, actor.name + " lands on the deck at " + deckAt(battle, actor.x, actor.y) + " ft.");
   }
   return outcome;
 }
@@ -1608,7 +1707,7 @@ export function jumpToken(battle, actor, x, y, board) {
   if (x === actor.x && y === actor.y) return;
   const leap = leapPath(battle,actor,x,y,board);
   if (!leap) error("That square is out of jump range, behind a wall, occupied, or across an edge that forbids jumping.");
-  const from = { x: actor.x, y: actor.y };
+  const from = { x: actor.x, y: actor.y, ...(actorOnDeck(actor) ? {onDeck:true} : {}) };
   if (!exploring) {
     if (leap.cost > moveLeft(battle,actor)) error("Jumping needs " + leap.cost + " ft of movement.");
     // Step of the Wind already paid the bonus action.
@@ -1622,7 +1721,7 @@ export function jumpToken(battle, actor, x, y, board) {
     resolveElevationAfterMove(battle, board, actor, {
       prevAbsolute,
       falling: false,
-      preferDeck: leap.step.onDeck || deckAt(battle, x, y) != null,
+      preferDeck: leap.step.onDeck,
       fall: (b, a, height, opts) => fallingDamage(b, a, height, opts),
     });
     customZoneTriggers(battle, actor, "enter", from); refreshFollowZones(battle, actor, board);
@@ -1952,6 +2051,7 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
   }
   const regrowth=damage>0 && regeneration(actor);
   if (regrowth && regrowth.stoppedBy.some(kind=>amounts.get(kind)>0)) actor.regenStopped=true;
+  if (damage>0) monsterScorched(battle,actor,amounts.get('fire'));
   if (!actor.hp) {clearAstralForm(actor);delete actor.bladesong;}
   if (!actor.hp && actor.historyWhims) {
     delete actor.historyWhims;
@@ -2090,6 +2190,46 @@ export function fallingDamage(battle,actor,height,{slowFall=true,inMotion=false}
 }
 
 /** Raise/lower altitude in 5 ft steps (flight). Spends remaining movement in combat. */
+/**
+ * Go up or down bare rock from one end of a climb to the other. It takes the movement either way; an
+ * Athletics check decides whether the creature gets there, and missing by 5 or more is a fall.
+ */
+export function climbRock(battle, actor, id, board, random = Math.random) {
+  bindAdventureBoard(battle, board);
+  const view = turnView(battle, actor);
+  if (!actorIsUp(actor) || incapacitated(actor) || !occupies(actor)) error("Choose a conscious character.");
+  if (view.movement || view.classReaction) error("Resolve the pending reaction first.");
+  if (handsFull(actor)) error("Climbing takes both hands. Put the body down first.");
+  const link = climbLinks(battle).find(entry => entry.id === id && entry.kind === "rock");
+  const from = link && climbsAt(battle, actor.x, actor.y).find(entry => entry.link.id === id);
+  if (!from) error("Stand at the foot or the head of the climb.");
+  const to = from.to;
+  if (battle.actors.some(other => other.id !== actor.id && occupies(other) && overlaps({...actor, ...to}, other))) error("Somebody is at the other end.");
+  const exploring = exploringMovement(battle, actor);
+  if (!exploring && !canMoveThisTurn(battle, actor)) error("Wait for this character’s turn.");
+  const cost = climbCost(battle, actor, link) + (actor.prone ? 5 : 0);
+  if (!exploring && cost > moveLeft(battle, actor)) error("Climbing this takes " + cost + " ft of movement.");
+  const height = climbHeight(battle, link), up = lowerGroundAt(battle, to.x, to.y) > lowerGroundAt(battle, actor.x, actor.y);
+  return withActionEvent(battle, actor, {action: (up ? "Climb up " : "Climb down ") + height + " ft", kind: "move", ...(exploring && {explorationMovement: true})}, () => {
+    if (!exploring) view.spent += cost;
+    let made = true, total = null;
+    if (!(actor.climbSpeed > 0)) {
+      const dc = link.dc ?? 10;
+      total = d20(athletics(actor), {actor, check: true, battle, random, label: actor.name + " · Athletics"}).total;
+      made = total >= dc;
+      log(battle, actor.name + " climbs the rock — Athletics " + total + " vs DC " + dc + (made ? "." : total > dc - 5 ? ": no purchase, try again." : ": they slip."));
+      // A slip on the way down is a fall too: either way they end at the bottom.
+      if (!made && total <= dc - 5) {
+        if (!up) { actor.x = to.x; actor.y = to.y; }
+        syncAbsoluteAltitude(battle, actor);
+        if (height >= 10) fallingDamage(battle, actor, height, {}, random);
+      }
+    } else log(battle, actor.name + " climbs " + (up ? "up " : "down ") + height + " ft.");
+    if (made) { actor.x = to.x; actor.y = to.y; delete actor.onDeck; syncAbsoluteAltitude(battle, actor); }
+    return {made, total};
+  });
+}
+
 export function changeAltitude(battle, actor, nextAltitudeFt, board, {force = false} = {}) {
   if (!actorIsUp(actor)) error("Choose a conscious creature.");
   if (battle.movement || battle.classReaction) error("Resolve the pending reaction first.");
@@ -2406,6 +2546,7 @@ export function lineClear(battle, from, to, board, {vision = false,ignoreShelter
   if (!ignoreShelter && shelterBlocksPath(battle,board,from,to,{vision,spellRank})) return false;
   if (!vision && zoneAlongLine(battle,from,to,zone=>zone.rule?.blocksSpellPath &&
     (zone.sceneKey ?? board?.key)===(board?.key ?? zone.sceneKey))) return false;
+  if (groundBlocksSight(battle,board,from,to)) return false;
   if (vision || mapWalls(board,battle)) return mapLineClear(board,from,to,(x,y) => battle.terrain[keyAt(x,y)] === "wall",vision,battle);
   let {x,y} = from;
   const dx = Math.abs(to.x-x), dy = -Math.abs(to.y-y);

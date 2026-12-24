@@ -1,6 +1,6 @@
 // The Count's Keep: the first theme's rooms. Marks are explained in dungeon-rooms.mjs.
 // `props` names what stands on a room's cover squares.
-const room=(id,type,size,text,grid,props)=>({id:'keep-'+id,theme:'keep',type,size,text,grid,
+const room=(id,type,size,text,grid,props,levels)=>({id:'keep-'+id,theme:'keep',type,size,text,grid,...levels,
   name:id[0].toUpperCase()+id.slice(1),...(props&&{props})});
 
 export const keepRooms=[
@@ -156,6 +156,87 @@ export const keepRooms=[
     '#...............#',
     '########D########',
   ]),
+
+  // Sunk five feet below its own doorways, with a stair down at either end.
+  room('cistern','fight','medium','A dry cistern drops away inside a stone walkway. Something waits at the bottom.',[
+    '#####D#####',
+    '#.........#',
+    '#.m.....m.#',
+    '#..c...c..#',
+    'D....s....D',
+    '#.........#',
+    '#..c...c..#',
+    '#.m.....s.#',
+    '#####D#####',
+  ],{c:'barrel'},{tiers:[
+    '     1     ',
+    ' 111111111 ',
+    ' 11.....11 ',
+    ' 11.....11 ',
+    '111<...>111',
+    ' 11.....11 ',
+    ' 11.....11 ',
+    ' 111111111 ',
+    '     1     ',
+  ]}),
+  // The set piece: galleries along the north wall, a turret over one end and a balcony across the room.
+  room('great-stair','fight','large','The keep’s great stair climbs into the dark, gallery above gallery, and a plank bridge runs from one side to the other. Someone is looking down.',[
+    '#######D#######',
+    '#.m.......m.C.#',
+    '#.............#',
+    '#.............#',
+    '#.............#',
+    '#....p...p....#',
+    'D......s......D',
+    '#....p...p....#',
+    '#.............#',
+    '#.............#',
+    '#.m.........s.#',
+    '#f...........f#',
+    '#######D#######',
+  ],undefined,{tall:true,tiers:[
+    '               ',
+    ' 22222   22233 ',
+    ' 22222   22233 ',
+    '  ^            ',
+    '  ^            ',
+    '               ',
+    '               ',
+    '               ',
+    '  v            ',
+    '  v            ',
+    ' 2222          ',
+    ' 2222          ',
+    '               ',
+  ],links:[
+    '               ',
+    '               ',
+    '          l    ',
+    '          L    ',
+    '               ',
+    '               ',
+    '               ',
+    '               ',
+    '               ',
+    '    R          ',
+    '    r          ',
+    '               ',
+    '               ',
+  ],decks:[
+    '               ',
+    '               ',
+    '               ',
+    '   2           ',
+    '   2           ',
+    '   2           ',
+    '   2           ',
+    '   2           ',
+    '   2           ',
+    '   2           ',
+    '               ',
+    '               ',
+    '               ',
+  ]}),
 ];
 
 /**

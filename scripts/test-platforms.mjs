@@ -6,46 +6,106 @@ import {forge} from '../dist/dungeon-rooms-forge.mjs';
 import {floorBandGroundAt} from '../dist/map-walls.mjs';
 import {WALK_STEP_FT} from '../dist/elevation.mjs';
 
-// Raised ground: every lord has a dais, every rise is one a person can walk up, and every square can still be reached.
+// Raised ground: every lord has a dais, doorways are level, and every square can be walked to without a roll.
+let tall=0,stairways=0,lifts=0,bases=new Set(),bridged=new Set();
 for(const theme of [keep,underdark,forge])for(let seed=1;seed<=40;seed++){
   const floor=generateFloor({theme,seed,levels:[3,3,3,3]}),walls=floorWalls(floor),label=theme.id+' '+seed;
-  const height=new Map();
-  for(const platform of floor.platforms??[])for(const {x,z,ft} of platform.cells){
-    assert.ok(floor.grid[z][x]!=='#'&&floor.area[z][x]===platform.room,label+': raised ground is inside its room');
-    assert.ok(ft===5||ft===10,label+': a step or a top');
-    assert.ok(!height.has(x+','+z),label+': no square raised twice');
-    height.set(x+','+z,ft);
+  const height=new Map(),raised=new Set();
+  // Bridges hang over the ground rather than raising it.
+  const decks=new Map((floor.platforms??[]).filter(platform=>platform.kind==='bridge').flatMap(platform=>platform.cells.map(cell=>[cell.x+','+cell.z,cell.ft])));
+  for(const platform of (floor.platforms??[]).filter(platform=>platform.kind!=='bridge'))for(const cell of platform.cells){
+    const {x,z,ft}=cell,key=x+','+z;
+    assert.ok(floor.grid[z][x]!=='#',label+': raised ground is floor');
+    assert.ok(ft>0&&ft%2.5===0&&(cell.way||ft%5===0),label+': whole steps, or the middle of a stair');
+    assert.ok(!height.has(key),label+': no square raised twice');
+    height.set(key,cell);
+    if(platform.kind!=='floor'){assert.equal(floor.area[z][x],platform.room,label+': furnishings are inside their room');raised.add(key);}
   }
+  const at=(x,z)=>height.get(x+','+z)?.ft??0;
   const lord=floor.rooms.find(room=>room.type==='boss');
-  assert.ok(floor.platforms?.some(platform=>platform.room===lord.index),label+': the lord has a dais');
+  assert.ok(floor.platforms?.some(platform=>platform.room===lord.index&&platform.kind!=='floor'&&platform.kind!=='bridge'),label+': the lord has a dais');
+  for(const [key,ft] of decks){
+    const [x,z]=key.split(',').map(Number);
+    assert.ok('.g'.includes(floor.grid[z][x])&&ft-(height.get(key)?.ft??0)>=10,label+': there is room to walk under the bridge at '+key);
+    assert.ok(!floor.props.some(prop=>prop.x===x&&prop.z===z),label+': nothing is strewn under the bridge at '+key);
+    bridged.add(label);
+  }
+  assert.ok(floor.foes.some(foe=>foe.leader&&foe.room===lord.index),label+': the lord is at home');
   // The game's own floor bands say the same thing.
-  for(const [key,ft] of height){const [x,z]=key.split(',').map(Number);assert.equal(floorBandGroundAt(walls,x,z),ft,label+': band at '+key);}
-  // No doorway sits on a rise.
-  for(const door of floor.doors)for(const cell of door.cells)assert.ok(!height.has(cell.x+','+cell.z),label+': doors stay level');
-  // Walking up one rise at a time, the whole floor is one piece.
-  const at=(x,z)=>height.get(x+','+z)??0,open=(x,z)=>(floor.grid[z]?.[x]??'#')!=='#';
-  const seen=new Set(),queue=[floor.start[0]];
-  seen.add(queue[0].join(','));
+  for(const [key,{ft}] of height){const [x,z]=key.split(',').map(Number);assert.equal(floorBandGroundAt(walls,x,z),ft,label+': band at '+key);}
+  // Both sides of a doorway are level with it.
+  for(const door of floor.doors){
+    const heights=new Set(door.cells.map(cell=>at(cell.x,cell.z)));
+    assert.equal(heights.size,1,label+': doors are level');
+  }
+  // Walking, climbing ladders and ropes, and riding lifts, the whole floor is one piece.
+  const open=(x,z)=>(floor.grid[z]?.[x]??'#')!=='#';
+  const links=(floor.climbs??[]).filter(link=>link.kind!=='rock');
+  const seen=new Set([floor.start[0].join(',')]),queue=[floor.start[0]],crossed=new Set();
   while(queue.length){
-    const [x,z]=queue.pop();
-    for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
-      const nx=x+dx,nz=z+dz,key=nx+','+nz;
-      if(seen.has(key)||!open(nx,nz)||'pf'.includes(floor.grid[nz][nx])||Math.abs(at(nx,nz)-at(x,z))>WALK_STEP_FT)continue;
-      seen.add(key);queue.push([nx,nz]);
+    const [x,z,over]=queue.pop(),here=over?decks.get(x+','+z):at(x,z),next=[];
+    for(const [dx,dz] of [[1,0],[0,1],[-1,0],[0,-1]]){
+      const nx=x+dx,nz=z+dz,deck=decks.get(nx+','+nz);
+      // Onto a bridge from ground at its height; off it onto the same.
+      if(deck!==undefined&&Math.abs(deck-here)<=WALK_STEP_FT&&(over||here>at(nx,nz)+WALK_STEP_FT))next.push([nx,nz,true]);
+      else if(Math.abs(at(nx,nz)-here)<=WALK_STEP_FT)next.push([nx,nz]);
+    }
+    if(!over)for(const link of links){if(link.x===x&&link.z===z)next.push([link.tx,link.tz]);if(link.tx===x&&link.tz===z)next.push([link.x,link.z]);}
+    for(const [nx,nz,deck] of next){
+      const key=nx+','+nz;
+      if(!open(nx,nz)||'pf'.includes(floor.grid[nz][nx]))continue;
+      if(deck){if(!crossed.has(key)){crossed.add(key);queue.push([nx,nz,true]);}}
+      else if(!seen.has(key)){seen.add(key);queue.push([nx,nz]);}
     }
   }
+  assert.equal(crossed.size,decks.size,label+': every bridge can be walked');
   for(const foe of floor.foes)assert.ok(seen.has(foe.x+','+foe.z),label+': '+foe.name+' can be walked to');
   for(const chest of floor.chests)assert.ok(seen.has(chest.x+','+chest.z),label+': a chest can be walked to');
+  floor.grid.forEach((row,z)=>[...row].forEach((mark,x)=>{if(!'#pf~'.includes(mark))assert.ok(seen.has(x+','+z),label+': square '+x+','+z+' is cut off');}));
   // Nothing is strewn where it would be buried in a step.
-  for(const piece of floor.litter)assert.ok(!height.has(piece.x+','+piece.z),label+': no litter on a rise');
+  for(const piece of floor.litter)assert.ok(!raised.has(piece.x+','+piece.z),label+': no litter on a rise');
+  const big=floor.rooms.filter(room=>room.tall).length;
+  assert.ok(big<=1,label+': one tall room a floor at most');
+  tall+=big;
+  for(const room of floor.rooms)bases.add(room.base??0);
+  if([...height.values()].some(cell=>cell.way))stairways++;
+  lifts+=(floor.climbs??[]).filter(link=>link.kind==='lift').length;
+}
+assert.ok(tall>30&&stairways>60&&lifts>0,'set pieces, stairs and lifts all turn up: '+[tall,stairways,lifts]);
+assert.ok(bases.has(0)&&bases.has(5)&&bases.has(10),'rooms stand at different heights');
+assert.ok(bridged.size>20,'bridges turn up: '+bridged.size);
+// Nothing two squares across is left penned on a loft or behind a platform, and a flyer is not held up by a drop.
+{
+  const {readFile}=await import('node:fs/promises');
+  const {approachPath,makeActor,newBattle}=await import('../dist/combat.mjs');
+  const {delveMap,seedDelve}=await import('../dist/delve.mjs');
+  const {tokenSize}=await import('../dist/actor-space.mjs');
+  const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url)));
+  let large=0;
+  for(const theme of ['keep','underdark','forge'])for(const seed of [6,12,15,18,38,41,59]){
+    const map=delveMap({plan:{id:'00000000-large'+seed,seed,step:0,theme},levels:[5,5,5,5]});
+    const battle=newBattle();battle.actors.push(makeActor({id:'Aria',name:'Aria',side:'party',x:1,y:1,hp:5,maxHp:5}));
+    await seedDelve(map,battle,monsters);
+    const [hero]=battle.actors,all=battle.actors;
+    for(const door of battle.wallData.doors)door.state='open';
+    battle.wallRevision=(battle.wallRevision??0)+1;
+    for(const foe of all.filter(actor=>actor.side==='hostile'&&tokenSize(actor)>1)){
+      large++;
+      battle.actors=[hero,foe];
+      assert.ok(approachPath(battle,foe,map,cell=>Math.max(Math.abs(cell.x-hero.x),Math.abs(cell.y-hero.y))<=4,{budget:Infinity}),
+        theme+' '+seed+': '+foe.name+' can come for the party');
+      battle.actors=all;
+    }
+  }
+  assert.ok(large>20);
 }
 // Foes that shoot take the high ground when there is some.
 {
   let high=0,shooters=0;
   for(let seed=1;seed<=40;seed++){
     const floor=generateFloor({theme:keep,seed,levels:[3,3,3,3]}),height=new Map();
-    for(const platform of floor.platforms??[])for(const {x,z,ft} of platform.cells)height.set(x+','+z,ft);
-    for(const foe of floor.foes)if(/skeleton|archer|kobold/i.test(foe.name)&&floor.platforms?.some(platform=>platform.room===foe.room)){shooters++;if(height.has(foe.x+','+foe.z))high++;}
+    for(const platform of floor.platforms??[])if(platform.kind!=='floor')for(const {x,z,ft} of platform.cells)height.set(x+','+z,ft);
+    for(const foe of floor.foes)if(/skeleton|archer|kobold/i.test(foe.name)&&floor.platforms?.some(platform=>platform.kind!=='floor'&&platform.room===foe.room)){shooters++;if(height.has(foe.x+','+foe.z))high++;}
   }
   assert.ok(!shooters||high>0,'somebody holds the high ground');
 }
@@ -121,7 +181,7 @@ console.log('test-platforms: ok');
     battle.actors.push(makeActor({id:'Aria',name:'Aria',side:'party',level:3,hp:60,maxHp:60,ac:15,x:1,y:1,altitudeFt:5,absoluteAltitudeFt:10,onDeck:true}));
     await seedDelve(map,battle,monsters);
     const [aria]=battle.actors;
-    assert.ok(aria.altitudeFt==null&&aria.absoluteAltitudeFt==null&&!aria.onDeck,theme+' '+seed+': a new floor forgets the old height');
+    assert.ok(aria.altitudeFt==null&&!aria.absoluteAltitudeFt&&!aria.onDeck,theme+' '+seed+': a new floor forgets the old height');
     battle.actors=[aria];
     for(const door of battle.wallData.doors)door.state='open';
     battle.wallRevision++;

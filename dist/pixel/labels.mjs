@@ -3,7 +3,10 @@
 //   width()            board width in CSS pixels
 //   cell()             CSS pixels per square
 //   screen(x,up,z)     where a point, in squares, lands
+//   ground(x,z)        how high the floor stands there (optional; flat without it)
 //   creatures()        [{id, actor, shown, defeated, x, z, top, drop}] (top: head height, drop: tag offset, both in squares)
+//   hides(x,z)         whether words about that spot should be left off (optional: behind the eyes, or out of sight)
+//   overhead()         whether name tags hang over heads instead of under feet (optional: first person)
 import {tokenHealth} from '../token-health.mjs';
 import {elevationLabel} from '../elevation.mjs';
 import {isSpectralSummon} from '../combat.mjs';
@@ -43,14 +46,22 @@ export function createLabels(surface,stage){
     /** The notes the game's last paint asked for. */
     show(words,nextBattle){
       battle=nextBattle??battle;
-      for(const chip of chips)chip.element.remove();
-      chips=words.map(word=>{const element=add(layer,'div','crypt-chip',word.text);element.style.color=word.color;
+      // The board repaints many times a step and the notes rarely change. Measuring a new one lays out the
+      // whole page, so those already standing are kept.
+      const standing=new Map();
+      for(const chip of chips)standing.set(chip.stamp,[...standing.get(chip.stamp)??[],chip]);
+      chips=words.map(word=>{
+        const stamp=JSON.stringify([word.text,word.color,word.card]),kept=standing.get(stamp)?.shift();
+        if(kept?.width)return {...word,stamp,element:kept.element,width:kept.width,height:kept.height};
+        kept?.element.remove();
+        const element=add(layer,'div','crypt-chip',word.text);element.style.color=word.color;
         if(word.card){
           const card=add(element,'dl','chest-odds','');
           add(card,'small','',word.card.title);
           for(const row of word.card.rows){const line=add(card,'div','','');line.dataset.rarity=row.id;add(line,'dt','',row.label);add(line,'dd','',row.chance);}
         }
-        return {...word,element,width:element.offsetWidth,height:element.offsetHeight};});
+        return {...word,stamp,element,width:element.offsetWidth,height:element.offsetHeight};});
+      for(const left of standing.values())for(const chip of left)chip.element.remove();
       this.place();
     },
     /** Follow the camera and the creatures; call each frame. */
@@ -61,16 +72,21 @@ export function createLabels(surface,stage){
       const shown=new Set(),creatures=stage.creatures();
       for(const creature of creatures){
         // Fallen foes need no tag; a downed hero still does.
-        if(!creature.shown||creature.defeated&&creature.actor.side!=='party')continue;
-        const entry=plate(creature.id,creature.actor),foot=stage.screen(creature.x,0,creature.z);
-        move(entry.element,foot.x-entry.width/2,foot.y+creature.drop*cell);
+        if(!creature.shown||creature.defeated&&creature.actor.side!=='party'||stage.hides?.(creature.x,creature.z))continue;
+        const entry=plate(creature.id,creature.actor),foot=stage.screen(creature.x,stage.ground?.(creature.x,creature.z)??0,creature.z);
+        if(stage.overhead?.()){
+          const head=stage.screen(creature.x,creature.top,creature.z);
+          move(entry.element,head.x-entry.width/2,Math.max(4,head.y-34));
+        }else move(entry.element,foot.x-entry.width/2,foot.y+creature.drop*cell);
         shown.add(creature.id);
       }
       for(const [id,entry] of plates)if(!shown.has(id)){entry.element.remove();plates.delete(id);}
       const taken=[];
       for(const chip of chips){
         const creature=chip.actorId&&creatures.find(entry=>entry.id===chip.actorId);
-        const point=creature?stage.screen(creature.x,creature.top,creature.z):stage.screen(chip.x/CELL,chip.up??0,chip.y/CELL);
+        const point=creature?stage.screen(creature.x,creature.top,creature.z)
+          :stage.screen(chip.x/CELL,(chip.up??0)+(stage.ground?.(chip.x/CELL,chip.y/CELL)??0),chip.y/CELL);
+        if(stage.hides?.(creature?.x??chip.x/CELL,creature?.z??chip.y/CELL)){move(chip.element,-9999,-9999);continue;}
         const x=Math.max(4,Math.min(stage.width()-chip.width-4,point.x-chip.width/2));
         // Over a head, or just below the square it is about.
         let y=creature||chip.up?point.y-chip.height-4:point.y+.3*cell;

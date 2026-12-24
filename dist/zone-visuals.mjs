@@ -213,6 +213,8 @@ export function createZoneVisuals(getView) {
     const at = zoneAnchor(zone, view);
     if (!at || zone.actor && zoneVisibleActors && !zoneVisibleActors.has(zone.actor)) { hideEntry(entry); return; }
     const {viewport, projection} = layout;
+    // Clips laid flat cannot follow a floor seen in perspective; the floor's own markings show the area.
+    if (projection?.firstPerson && !zone.actor) { hideEntry(entry); return; }
     // On a tilted board a summoned weapon hangs upright over its square; everything else lies on the floor,
     // drawn in map pixels and tipped into place with the board.
     const floating = Boolean(projection && zone.actor);
@@ -276,9 +278,12 @@ export function createZoneVisuals(getView) {
     if (entry.maskLayout!==layout) {
       entry.mask.style.clipPath=cells && !floating ? cellClip(cells,map,scaleX,scaleY,left,top) : '';
       entry.mask.style.transformOrigin='0 0';
-      entry.mask.style.transform=floating ? '' : layout.transform ?? '';
       entry.maskLayout=layout;
     }
+    // A clip over raised ground is slid up with it, its footprint mask and all.
+    const [lx,ly]=!floating && projection?.lift ? projection.lift(...cellCenter(map,at)) : [0,0];
+    const tipped=floating ? '' : (layout.transform ?? '')+(lx || ly ? ` translate(${lx.toFixed(1)}px,${ly.toFixed(1)}px)` : '');
+    if (entry.tipped!==tipped) entry.mask.style.transform=entry.tipped=tipped;
     const geometry={width:width+'px',height:height+'px',left:x+'px',top:y+'px',
       transform:`translate(-50%,-50%) rotate(${angle}rad)`};
     Object.assign(entry.video.style,geometry);
@@ -352,6 +357,7 @@ export function createZoneVisuals(getView) {
     const keep = new Set();
     for (const effect of zones) {
       const zone=effect.id ? effect : {...effect,id:[effect.caster,effect.name,effect.square?.x,effect.square?.y].join(':')};
+      if (view.skipZone?.(zone)) continue;
       const visual = zoneLoopVisual(zone);
       if (!visual || !spellVisualValid(visual) || !visual.url) continue;
       keep.add(zone.id);

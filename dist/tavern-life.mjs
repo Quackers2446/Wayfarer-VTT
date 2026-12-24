@@ -347,6 +347,7 @@ function delveBoard(battle,actor,scope) {
     keep:"One floor, with its lord guarding the final chest.",
     underdark:"Caverns black but for the fungus. A torch shows the way — and shows you. Chasms, webs, and bursting spores.",
     forge:"Dwarf-cut halls of lava and fire vents. A dragon sleeps on a chest you can rob, if you’re quiet enough.",
+    frost:"One great frozen cavern, yours to roam. Win three rime shards from whatever you find out there, and the lord’s gate opens.",
   }[theme];
   const open = plan ? "An open delve waits in " + where(plan.theme ?? "keep").replace("'","’") + ". Planning a new one replaces it." : "";
   const at = Math.max(1,average+step);
@@ -387,6 +388,7 @@ function delveBoard(battle,actor,scope) {
       keep:"Stone halls and a lord’s hoard.",
       underdark:"Dark caverns, spores, and chasms.",
       forge:"Lava, fire vents, and a dragon.",
+      frost:"Open snowfields. Roam, then storm the gate.",
     }[id],selected:id===theme})),
     difficulties: DIFFICULTIES.map(entry=>({step:entry.step,name:entry.name,selected:entry.step===step,
       detail:entry.step ? levelsFrom(entry.step) : "Matched to your party"})),

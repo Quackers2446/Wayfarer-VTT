@@ -8,7 +8,7 @@ import {DELVE_DISCONNECT_MS,DRIFTWOOD,delveRoster,hubExpeditionKey,hubExpedition
 import {addDelveArrivals} from '../dist/delve-arrivals.mjs';
 import {delveResult,descentStatus} from '../dist/delve-result.mjs';
 import {canDelveDeeper} from '../dist/delve.mjs';
-import {commitRoomState,compactRoomSnapshot} from '../dist/room-state.mjs';
+import {commitRoomState,compactRoomSnapshot,sceneFields} from '../dist/room-state.mjs';
 import {roomSheetEconomy} from '../dist/shared-character-sheet.mjs';
 import {accounts,campaignEarnedXp,databaseQuotaExceeded} from './accounts.mjs';
 import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';
@@ -283,8 +283,8 @@ function validVision(v){return v==null || record(v) && (v.enabled==null || typeo
 function validWalls(v){return v==null || record(v) && (v.sceneLighting==null || validAdventureLighting(v.sceneLighting)) && (v.encounterDraft==null || validEncounterDraft(v.encounterDraft)) && ['walls','doors'].every(type=>v[type]==null || Array.isArray(v[type]) && v[type].length<=2000 && v[type].every(s=>record(s) && ['x1','y1','x2','y2'].every(k=>Number.isFinite(s[k]) && Math.abs(s[k])<=90000) && (type!=='doors' || typeof s.id==='string' && ['open','closed','locked','secret','window'].includes(s.state))));}
 function validFogSettings(v){return v==null || record(v) && ['sharedVision','remember','blockMovement'].every(k=>v[k]==null || typeof v[k]==='boolean') && optionalRange(v,'opacity',0,1) && optionalRange(v,'exploredOpacity',0,1) && optionalRange(v,'softness',0,5);}
 
-// Keep in sync with room-state.mjs sceneFields (environment snapshots on map travel).
-const sceneKeys=new Set(['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion']);
+// The scenery a floor keeps when the party travels on: the client's own list, so the two cannot drift.
+const sceneKeys=new Set(sceneFields);
 function validPartySizes(actors,room) {
   const counts = new Map(), limit = partyRosterLimit(room);
   for (const actor of actors) {

@@ -197,7 +197,7 @@ function plead(battle, map, actor, random) {
   const {line, offer} = pleaOf(actor, random);
   log(battle, actor.name + ' drops its weapon: ' + line);
   if (offer === 'purse' && Number.isInteger(actor.x) && Number.isInteger(actor.y)) {
-    (battle.markers ??= []).push({id: 'purse-' + actor.id, type: 'treasure', drop: true, name: actor.name + '’s purse', x: actor.x, y: actor.y,
+    (battle.markers ??= []).push({id: 'purse-' + actor.id, type: 'treasure', drop: true, name: actor.name + '’s purse', x: actor.x, y: actor.y, ...(actor.onDeck ? {onDeck: true} : {}),
       lootInitialized: true, items: [], lootCurrency: purseOf(actor, random)});
     log(battle, actor.name + ' tosses a purse to the floor.');
   } else if (offer === 'secret') {
@@ -303,11 +303,15 @@ function rally(battle, map, actor, random) {
   actor.fleeing = false;
   delete actor.fleeFromRegion;
   actor.rallied = true;
-  const region = regionAt(map, ...cellCenter(map, actor));
-  const here = other => (regionAt(map, ...cellCenter(map, other))?.key ?? regionAt(map, ...cellCenter(map, other))?.id) === (region?.key ?? region?.id);
+  // Something two squares across can stop half through a doorway: it is in whichever room any of it has reached.
+  const region = actorCells(actor).map(({x, y}) => regionAt(map, ...cellCenter(map, {x, y}))).find(Boolean);
+  const here = other => {
+    const theirs = regionAt(map, ...cellCenter(map, other));
+    return Boolean(region && theirs) && (theirs.key ?? theirs.id) === (region.key ?? region.id);
+  };
   const friends = battle.actors.filter(other => other.id !== actor.id && other.side === 'hostile' && actorIsUp(other) && occupies(other) &&
     !other.escaped && !other.surrendered && here(other));
-  const room = map.pixel?.rooms?.[Number(String(region?.id ?? '').replace('room-',''))]?.name;
+  const room = region ? map.pixel?.rooms?.[Number(String(region.id ?? '').replace('room-',''))]?.name : null;
   const voice = speechOf(actor).kind === 'common' ? 'bursts in shouting a warning' : 'crashes in, crying out';
   log(battle, actor.name + ' ' + voice + (room ? ' in the ' + room : '') + (friends.length ? ', and the room stirs!' : '.'));
   for (const friend of friends) {

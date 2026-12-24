@@ -10,13 +10,17 @@ import {fitFloor} from './authored-floor.mjs';
 import {paintRoundRug} from './rugs.mjs';
 
 export {THREE,art};
+import {FOOT,heightIn,reliefOf,decksOf,surfaceFt,tops} from './relief.mjs';
+import {climbLinks} from '../climbing.mjs';
 /** Rendered pixels to one square; a 16-wide sprite is two thirds of a square. */
 export const DOTS=24,CELL=64;
 /** The layer for art that skips the pixel finish: the faces of raised tokens. */
 export const FACES=1;
+/** How far the camera looks down. */
+export const ELEVATION=THREE.MathUtils.degToRad(42);
 const WALL=1.75,LOW=.32,
   /** A wall in front of floor that is only remembered: solid, but still low enough to see the room's shape. */
-  MID=WALL*.75,ELEVATION=THREE.MathUtils.degToRad(42),POOL=20,SHADOWED=2;
+  MID=WALL*.75,POOL=20,SHADOWED=2;
 let seed=11;
 const rand=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const between=(a,b)=>a+(b-a)*rand();
@@ -36,6 +40,7 @@ export const redrawShadows=()=>{shadowsDirty=true;};
 export const camera=new THREE.OrthographicCamera(-1,1,1,-1,.1,400);
 export const view={azimuth:Math.PI/4,goal:Math.PI/4,zoom:1.35,target:new THREE.Vector3(),span:15,width:1,height:1};
 export function placeCamera(){
+  if(lens.first){placeEyes();return;}
   const aspect=view.width/view.height,half=view.span/2/view.zoom;
   Object.assign(camera,{left:-half*aspect,right:half*aspect,top:half,bottom:-half});
   camera.updateProjectionMatrix();
@@ -51,6 +56,36 @@ export function placeCamera(){
   }
   camera.updateMatrixWorld();
 }
+// ---------- first person ----------
+/** The same floor through a character's eyes. A choice of view only: nothing in the game reads it. */
+export const eyesCamera=new THREE.PerspectiveCamera(64,1,.05,60);
+eyesCamera.rotation.order='YXZ';
+/** Where the eyes are, in squares, and which way they look (`yaw` is a compass bearing). `self` is whose they are. */
+export const lens={first:false,x:0,y:.8,z:0,yaw:0,pitch:0,fov:64,self:null};
+export const activeCamera=()=>lens.first?eyesCamera:camera;
+/** Rows of dots drawn through the eyes; the screen scales them up, hard-edged. */
+const LINES=300;
+function placeEyes(){
+  Object.assign(eyesCamera,{fov:lens.fov,aspect:view.width/view.height});
+  eyesCamera.updateProjectionMatrix();
+  eyesCamera.position.set(lens.x,lens.y,lens.z);
+  eyesCamera.rotation.set(lens.pitch,-lens.yaw,0);
+  eyesCamera.updateMatrixWorld();
+  // The lamps nearest the eyes are the ones worth lighting.
+  view.target.set(lens.x,0,lens.z);
+}
+/** Only floors laid square by square have walls fit to stand among. */
+export const canStandOn=plan=>Boolean(plan&&!plan.authored&&!plan.painted);
+export function setFirstPerson(on){
+  on=Boolean(on&&canStandOn(floor));
+  if(on===lens.first)return on;
+  lens.first=on;ratio=0;sorted=0;
+  scene.fog=on?new THREE.Fog(scene.background.getHex(),5,22):null;
+  finish.uniforms.persp.value=on?1:0;
+  // Cut-down walls go back up, and the ceiling goes on.
+  buildWalls();
+  return on;
+}
 /** Screen pixels to one square. */
 export const pixelsPerUnit=()=>view.height*view.zoom/view.span;
 /** Slide the view by screen pixels, keeping the floor under the pointer. */
@@ -62,16 +97,24 @@ export function panBy(dx,dy){
 
 const small=new THREE.WebGLRenderTarget(1,1,{type:THREE.HalfFloatType,depthTexture:new THREE.DepthTexture(1,1)});
 const finish=new THREE.ShaderMaterial({
-  uniforms:{image:{value:small.texture},depth:{value:small.depthTexture},step:{value:new THREE.Vector2()},natural:{value:0}},
+  uniforms:{image:{value:small.texture},depth:{value:small.depthTexture},step:{value:new THREE.Vector2()},natural:{value:0},persp:{value:0}},
   vertexShader:'varying vec2 at;void main(){at=uv;gl_Position=vec4(position.xy,0.,1.);}',
   depthFunc:THREE.AlwaysDepth,
-  fragmentShader:`uniform sampler2D image,depth;uniform vec2 step;uniform float natural;varying vec2 at;
+  fragmentShader:`uniform sampler2D image,depth;uniform vec2 step;uniform float natural,persp;varying vec2 at;
     void main(){
       float here=texture2D(depth,at).x,behind=0.;
       gl_FragDepth=here;
       behind=max(behind,texture2D(depth,at+vec2(step.x,0.)).x-here);behind=max(behind,texture2D(depth,at-vec2(step.x,0.)).x-here);
       behind=max(behind,texture2D(depth,at+vec2(0.,step.y)).x-here);behind=max(behind,texture2D(depth,at-vec2(0.,step.y)).x-here);
-      gl_FragColor=vec4(texture2D(image,at).rgb*(behind>mix(.0011,.00055,natural)?mix(.42,.46,natural):1.),1.);
+      bool edge=behind>mix(.0011,.00055,natural);
+      // Seen in perspective, a flat surface changes depth evenly from dot to dot: only a break in that is an edge.
+      // (60./59.95 is far/(far-near) of the first-person camera.)
+      if(persp>.5){
+        float over=texture2D(depth,at+vec2(step.x,0.)).x+texture2D(depth,at-vec2(step.x,0.)).x-2.*here;
+        float up=texture2D(depth,at+vec2(0.,step.y)).x+texture2D(depth,at-vec2(0.,step.y)).x-2.*here;
+        edge=max(over,up)>.07*(60./59.95-here);
+      }
+      gl_FragColor=vec4(texture2D(image,at).rgb*(edge?mix(.42,.46,natural):1.),1.);
       // A painting already has the colours it should have: no film curve, no banding.
       if(natural<.5){
         #include <tonemapping_fragment>
@@ -90,24 +133,26 @@ let ratio=0,detail=1;
 export function setDetail(next){if(next!==detail){detail=next;ratio=0;}}
 /** Render dots to one of the board's; a painting is drawn as finely as the screen allows. */
 const fineness=()=>floor?.painted?Math.max(detail,8):detail;
+const grain=()=>lens.first?Math.min(1,LINES/view.height):Math.min(1,fineness()*DOTS/pixelsPerUnit());
 function matchDots(){
-  const next=Math.min(1,fineness()*DOTS/pixelsPerUnit());
+  const next=grain();
   renderer.setPixelRatio(next);renderer.setSize(view.width,view.height,false);
   const size=renderer.getDrawingBufferSize(new THREE.Vector2());
   small.setSize(size.x,size.y);// Outlines stay one art pixel wide however fine the render.
-  const dot=floor?.painted?1:Math.max(1,next*pixelsPerUnit()/DOTS);
+  const dot=floor?.painted||lens.first?1:Math.max(1,next*pixelsPerUnit()/DOTS);
   finish.uniforms.step.value.set(dot/size.x,dot/size.y);ratio=next;
 }
 export function resize(width,height){view.width=Math.max(1,width);view.height=Math.max(1,height);matchDots();}
 function draw(){
-  if(Math.abs(Math.min(1,fineness()*DOTS/pixelsPerUnit())-ratio)>1e-4)matchDots();
-  renderer.setRenderTarget(small);renderer.render(scene,camera);
+  if(Math.abs(grain()-ratio)>1e-4)matchDots();
+  const eye=activeCamera();
+  renderer.setRenderTarget(small);renderer.render(scene,eye);
   renderer.setRenderTarget(null);renderer.render(screenScene,flat);
   // Token faces go on top, tested against the board's depth so walls and furniture still hide them.
   const {background}=scene;
-  scene.background=null;renderer.autoClear=false;camera.layers.set(FACES);
-  renderer.render(scene,camera);
-  scene.background=background;renderer.autoClear=true;camera.layers.set(0);
+  scene.background=null;renderer.autoClear=false;eye.layers.set(FACES);
+  renderer.render(scene,eye);
+  scene.background=background;renderer.autoClear=true;eye.layers.set(0);
 }
 
 const sky=new THREE.HemisphereLight(0x6f82b4,0x2a1d12,1.6);
@@ -115,7 +160,7 @@ const moon=new THREE.DirectionalLight(0x93a6da,1.1);
 moon.position.set(-8,20,6);
 scene.add(sky,moon);
 // Cold stone underground; a warm room upstairs.
-const DAYLIGHT={painted:[0xfff4e4,0xb89878,2.7,0xffe8c8,.8],authored:[0xb4bfe4,0x6a5442,3.3,0xd2d8f0,1.6],keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],forge:[0x8c8290,0x7a3416,1.6,0xd0a08a,.9],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9]};
+const DAYLIGHT={painted:[0xfff4e4,0xb89878,2.7,0xffe8c8,.8],authored:[0xb4bfe4,0x6a5442,3.3,0xd2d8f0,1.6],keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],frost:[0xb8ccf0,0x3a4660,1.7,0xcfdcff,1.1],forge:[0x8c8290,0x7a3416,1.6,0xd0a08a,.9],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9]};
 /** Everything belonging to the floor on show, so the next one can take its place. */
 const world=new THREE.Group();
 scene.add(world);
@@ -196,6 +241,19 @@ function materials(style){
     carved:stone(slabs('#6d5f5c','#8d7b73','#332a2a'),16,1.4),
     lava:new THREE.MeshBasicMaterial({map:molten()}),
   };
+  if(style==='frost')return {...made,
+    // Trodden snow underfoot.
+    floor:stone(rock('#b4c3d8','#cdd9e8','#9cadc6',48),48,1,{color:0xf4f7ff,vertexColors:true}),
+    wall:stone(rock('#4d6a90','#7596b8','#2f4466'),32,1.3),
+    cap:stone(rock('#c4d2e6','#e4eefa','#9fb0cb'),32,1.4),
+    carved:stone(rock('#7d8aa0','#9daabf','#555f76',16),16,1.4),
+    ice:new THREE.MeshLambertMaterial({color:0x8fc4e8,emissive:0x12304a,map:painted(rock('#cfe8fa','#ffffff','#9cc8e8',32),32)}),
+    snow:new THREE.MeshLambertMaterial({color:0xe8f0fb}),
+    pine:new THREE.MeshLambertMaterial({color:0x2f5a52}),
+    hide:new THREE.MeshLambertMaterial({color:0x8a6a4e}),
+    shard:new THREE.MeshBasicMaterial({color:0x9fe8ff}),
+    block:new THREE.MeshLambertMaterial({color:0xa8dcf8,emissive:0x17405c,transparent:true,opacity:.5,depthWrite:false}),
+  };
   if(style!=='tavern')return made;
   return {...made,
     floor:stone(floorboards('#9a6b42','#b98a5a','#4a2e1b'),32,1,{color:0xfff0dc,vertexColors:true}),
@@ -232,7 +290,9 @@ function shared(){
     wall:stone(c=>{for(const [x,y] of [[0,0],[16,0],[0,16],[16,16]])art.tile(c,'wall_mid',x,y);},32,1.4,{color:0xf2e6da}),
     cap:stone(slabs('#8d7a72','#b5a095','#4a3c3c'),16,1.4),
     carved:stone(slabs('#8a8590','#aca6b0','#4d4858'),16,1.4),
-    iron:plain(0x34302c),wood:plain(0x8a5636),darkWood:plain(0x55341f),bone:plain(0xd4c8a8),gold:new THREE.MeshLambertMaterial({color:0xe0b040,emissive:0x2a1c00}),
+    iron:plain(0x34302c),wood:plain(0x8a5636),
+    // Ways up are lit a little from within, so they read against dark stone.
+    ladder:new THREE.MeshLambertMaterial({color:0xd09650,emissive:0x4a2c0c}),hemp:new THREE.MeshLambertMaterial({color:0xe0c88c,emissive:0x4a3a14}),darkWood:plain(0x55341f),bone:plain(0xd4c8a8),gold:new THREE.MeshLambertMaterial({color:0xe0b040,emissive:0x2a1c00}),
     wax:new THREE.MeshLambertMaterial({color:0xe6dbbc,emissive:0x3a2a10}),hollow:new THREE.MeshBasicMaterial({color:0x0a0806}),
     red:plain(0x9c3230),blue:plain(0x3a6ea6),green:plain(0x4f8a4a),
     velvet:plain(0x9a3b36),moss:plain(0x53703c),cushion:plain(0xe0a94a),leaf:plain(0x5d8f42),clay:plain(0xb0603a),
@@ -307,14 +367,14 @@ export function setCarried(spots){
   for(const {id,x,z,color=0xffa24a,power=10,reach=8} of spots){
     let source=carried.get(id);
     if(!source){
-      lamp(areaAt(x,z),x+.5,1.5,z+.5,{color,power,reach});
+      lamp(areaAt(x,z),x+.5,rise(x+.5,z+.5)+1.5,z+.5,{color,power,reach});
       carried.set(id,source=sources.at(-1));sorted=0;
       continue;
     }
     source.color.set(color);source.power=power;source.reach=reach;
     for(const slot of pool)if(slot.source===source){slot.light.color.copy(source.color);slot.light.distance=reach;}
     if(source.position.x===x+.5&&source.position.z===z+.5)continue;
-    source.area=areaAt(x,z);source.position.set(x+.5,1.5,z+.5);
+    source.area=areaAt(x,z);source.position.set(x+.5,rise(x+.5,z+.5)+1.5,z+.5);
     for(const slot of pool)if(slot.source===source){slot.light.position.copy(source.position);if(slot.light.castShadow)shadowsDirty=true;}
   }
 }
@@ -348,8 +408,62 @@ function assignLamps(){
 let floor=null,groups=[],shown=[],cells=[];
 /** Raised ground: each square's height in feet, and how tall a step looks. A five-foot rise is a little over a third of a square. */
 let heights=new Map();
-const STEP=.36,rise=(x,z)=>(heights.get(Math.floor(x)+':'+Math.floor(z))??0)/5*STEP;
-export const raisedHeights=()=>[...new Set(heights.values())].sort((a,b)=>b-a).map(ft=>ft/5*STEP);
+const rise=(x,z)=>surfaceFt(heights,x,z)*FOOT;
+/** Bridges: planks in the air with the floor still under them. `aloft` is where someone stands on the planks. */
+let decks=new Map();
+const spans=[],aloft=new Set();
+/** Squares with something lying on the planks: those are clicked even through a see-through bridge. */
+const strewn=new Set();
+/** How high the planks over a point are drawn, or null where there is no bridge. */
+export const deckHeight=(x,z)=>{const ft=decks.get(Math.floor(x)+':'+Math.floor(z));return ft===undefined?null:ft*FOOT+.01;};
+/** The floor itself at a point, whatever hangs over it. */
+export const floorFoot=(x,z)=>painting?footing(x,z):floor?rise(x,z):0;
+/** The meshes of raised ground, for picking a square by its top or its face. */
+const raised=[];
+/** The highest the ground stands beside a square of rock, so the wall there still rises above it. */
+function banked(x,z){
+  let top=0;
+  for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+    const cell=heights.get((x+dx)+':'+(z+dz));
+    if(cell)top=Math.max(top,...tops(cell).flatMap(piece=>piece.ft));
+  }
+  return top*FOOT;
+}
+/** A four-cornered face, turned to look toward `out`. */
+function quad(points,out){
+  const [a,b,c]=points.map(point=>new THREE.Vector3(...point));
+  const d=new THREE.Vector3(...points[3]),normal=new THREE.Vector3().subVectors(c,a).cross(new THREE.Vector3().subVectors(d,b));
+  const order=normal.dot(new THREE.Vector3(...out))<0?[...points].reverse():points;
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(order.flat(),3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(8,2));
+  geometry.setIndex([0,1,2,0,2,3]);geometry.computeVertexNormals();
+  return geometry;
+}
+/** A raised square: its top (flat, sloping or stepped), and rock faces down to whatever lies lower beside it. */
+function raisedSquare(x,z,cell){
+  const up=[],faces=[],lines=[],base=.008;
+  for(const {x0,z0,x1,z1,ft} of tops(cell)){
+    const h=ft.map(value=>base+value*FOOT),at=[[x+x0,h[0],z+z0],[x+x1,h[1],z+z0],[x+x1,h[2],z+z1],[x+x0,h[3],z+z1]];
+    up.push(quad(at,[0,1,0]));
+    at.forEach((point,i)=>lines.push(...point,...at[(i+1)%4]));
+    // Each side of the piece: down to the neighbouring ground, or to the tread below within the square.
+    [[0,1,[0,0,-1],z0===0],[1,2,[1,0,0],x1===1],[2,3,[0,0,1],z1===1],[3,0,[-1,0,0],x0===0]].forEach(([i,j,[dx,,dz],outer])=>{
+      const [nx,nz]=outer?[x+dx,z+dz]:[x,z];
+      if(outer&&(floor.grid[nz]?.[nx]??'#')==='#')return;
+      // The ground just across the edge, at each end of it.
+      const low=[at[i],at[j]].map(([px,,pz])=>{
+        const fx=Math.min(.999,Math.max(.001,px-nx+dx*.002)),fz=Math.min(.999,Math.max(.001,pz-nz+dz*.002));
+        if(outer)return base+heightIn(heights.get(nx+':'+nz),fx,fz)*FOOT;
+        const below=tops(cell).find(piece=>fx>=piece.x0&&fx<=piece.x1&&fz>=piece.z0&&fz<=piece.z1);
+        return below?base+below.ft[0]*FOOT:base;
+      });
+      if(low[0]>=at[i][1]-.001&&low[1]>=at[j][1]-.001)return;
+      faces.push(quad([at[i],at[j],[at[j][0],Math.min(low[1],at[j][1]),at[j][2]],[at[i][0],Math.min(low[0],at[i][1]),at[i][2]]],[dx,0,dz]));
+    });
+  }
+  return {up,faces,lines};
+}
 let painting=null,paintedOutline=[],paintedWalls=null;
 const walls=new THREE.Group(),cut=new Set();
 const authoredCells=new Set(),authoredFloors=new Map();
@@ -382,21 +496,25 @@ function buildWalls(){
     for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++)if((dx||dz)&&shownAt(x+dx,z+dz))near=true;
     if(!near)continue;
     // A wall standing between the camera and a shown square is cut down to a kerb.
-    const front=shownAt(x-sx,z)||shownAt(x,z-sz)||shownAt(x-sx,z-sz);
+    const front=!lens.first&&(shownAt(x-sx,z)||shownAt(x,z-sz)||shownAt(x-sx,z-sz));
     (front?cut:standing).add(x+','+z);
   }
   // A lone tall block, such as the corner of two cut walls, comes down with its neighbours.
   const flanks=new Set(doors.flatMap(door=>door.flanks));
-  for(const id of [...standing]){
+  for(const id of lens.first?[]:[...standing]){
     const [x,z]=id.split(',').map(Number);
     if(!flanks.has(id)&&![[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dz])=>standing.has((x+dx)+','+(z+dz)))){standing.delete(id);cut.add(id);}
   }
   // Every standing wall is the same height, so a run of them reads as one wall.
+  // From inside, each wall reaches the highest ceiling beside it.
+  const above=lens.first&&ceilingHeights(),beside=(x,z)=>Math.max(WALL,...[-1,0,1].flatMap(dx=>[-1,0,1].map(dz=>above(x+dx,z+dz))));
+  // Through the ceiling a little, so the rounded lip of a rock wall leaves no slit under it.
+  const tall=(x,z,height)=>above?beside(x,z)+.32:height+banked(x,z);
   if(mat.walls){
-    const blocks=[[standing,WALL],[cut,LOW]].flatMap(([ids,height])=>[...ids].map(id=>[...id.split(',').map(Number),height]));
+    const blocks=[[standing,WALL],[cut,LOW]].flatMap(([ids,height])=>[...ids].map(id=>{const [x,z]=id.split(',').map(Number);return [x,z,tall(x,z,height)];}));
     for(const [geometry,material] of roughWalls(blocks,open,mat,worldUV))mesh(geometry,material,walls);
-  }else for(const [ids,height] of [[standing,WALL],[cut,LOW]])for(const id of ids){
-    const [x,z]=id.split(',').map(Number);
+  }else for(const [ids,base] of [[standing,WALL],[cut,LOW]])for(const id of ids){
+    const [x,z]=id.split(',').map(Number),height=tall(x,z,base);
     bodies.push(block(1,height,1,x+.5,-.2,z+.5));
     caps.push(block(1.03,.13,1.03,x+.5,height-.2,z+.5,1.4));
   }
@@ -410,9 +528,137 @@ function buildWalls(){
     door.cut=door.flanks.every(id=>cut.has(id));
     door.group.scale.y=door.cut?.35:1;
     door.frame.scale.y=door.cut?(LOW-.07)/1.45:1;
-    door.lintel.visible=!door.open&&!door.cut;
+    door.lintel.visible=(lens.first||!door.open)&&!door.cut;
   }
+  if(above)roofOver(above);
   shadowsDirty=true;
+}
+/** How high the ceiling is over a square, seen from inside: clear of the highest ground in its room or passage. */
+function ceilingHeights(){
+  const rises=new Map();
+  for(const [key,cell] of heights){
+    const [x,z]=key.split(':').map(Number),area=areaAt(x,z);
+    rises.set(area,Math.max(rises.get(area)??0,...tops(cell).flatMap(piece=>piece.ft).map(ft=>ft*FOOT)));
+  }
+  return (x,z)=>open(x,z)?WALL+(rises.get(areaAt(x,z))??0):0;
+}
+// Asked every frame from inside, and working it out reads every raised square: kept until the ground changes.
+let lid;
+export function ceilingAt(x,z){
+  if(!floor)return WALL;
+  if(lid?.floor!==floor||lid.heights!==heights)lid={floor,heights,over:ceilingHeights()};
+  return lid.over(Math.floor(x),Math.floor(z))||WALL;
+}
+const ceilings=new WeakMap();
+/** A lid on the squares the party knows, with the wall carried up wherever one ceiling meets a lower one. */
+function roofOver(above){
+  const panes=[],risers=[],flats=[];
+  for(let z=0;z<floor.rows;z++)for(let x=0;x<floor.cols;x++){
+    if(!open(x,z)||!shownAt(x,z))continue;
+    const high=above(x,z),under=high-.09;
+    panes.push(worldUV(quad([[x,under,z],[x+1,under,z],[x+1,under,z+1],[x,under,z+1]],[0,-1,0]),1.6));
+    for(const [dx,dz,[ax,az],[bx,bz]] of [[1,0,[1,0],[1,1]],[-1,0,[0,1],[0,0]],[0,1,[1,1],[0,1]],[0,-1,[0,0],[1,0]]]){
+      const low=above(x+dx,z+dz);
+      if(!low||low>=high)continue;
+      risers.push(worldUV(quad([[x+ax,low-.09,z+az],[x+bx,low-.09,z+bz],[x+bx,under,z+bz],[x+ax,under,z+az]],[-dx,0,-dz]),1.3));
+    }
+  }
+  if(panes.length){
+    let dark=ceilings.get(mat.wall);
+    if(!dark){
+      dark=mat.wall.clone();dark.vertexColors=false;dark.color.multiplyScalar(.6);
+      ceilings.set(mat.wall,dark);
+    }
+    flats.push(mesh(mergeGeometries(panes),dark,walls,{cast:false}));
+    flats[0].userData.ceiling=true;
+    if(risers.length)mesh(mergeGeometries(risers),mat.wall,walls,{cast:false});
+    for(const piece of [...panes,...risers])piece.dispose();
+  }
+  for(const door of doors){
+    if(!door.group.visible)continue;
+    const {x,z}=door.edge,base=door.group.position.y+WALL-.07;
+    const gap=Math.max(...[-.5,.5].flatMap(dx=>[-.5,.5].map(dz=>above(Math.floor(x+dx),Math.floor(z+dz)))))-.09-base;
+    if(gap<=.01)continue;
+    const over=mesh(block(2,gap,1,0,WALL-.07,door.into*.5,1.4),mat.wall,walls);
+    over.position.set(x,door.group.position.y,z);over.rotation.y=door.group.rotation.y;
+  }
+}
+
+/** Plank bridges, stone arches and iron catwalks: thin, with the floor showing under them. */
+function layBridges(){
+  const todo=new Set(decks.keys()),SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
+  const stone=floor.theme==='underdark',metal=floor.theme==='forge';
+  while(todo.size){
+    const [first]=todo,ft=decks.get(first),keys=new Set([first]),queue=[first];todo.delete(first);
+    for(const key of queue){
+      const [x,z]=key.split(':').map(Number);
+      for(const [dx,dz] of SIDES){
+        const next=(x+dx)+':'+(z+dz);
+        if(todo.has(next)&&decks.get(next)===ft){todo.delete(next);keys.add(next);queue.push(next);}
+      }
+    }
+    const cells=queue.map(key=>key.split(':').map(Number)),area=areaAt(...cells[0]);
+    if(area<0)continue;
+    // Each bridge owns its materials, so it can turn see-through on its own.
+    const [deckMat,railMat]=(stone?[mat.carved,mat.carved]:metal?[mat.iron,mat.iron]:[mat.ladder,mat.ladder]).map(source=>{
+      const copy=source.clone();copy.userData.borrowed=true;return copy;
+    });
+    const planks=[],rails=[],lines=[],top=ft*FOOT;
+    for(const [x,z] of cells){
+      const along=keys.has((x+1)+':'+z)||keys.has((x-1)+':'+z)?'x':keys.has(x+':'+(z+1))||keys.has(x+':'+(z-1))?'z':'x';
+      /** A box placed by how far along and across the span it is. */
+      const board=(u,v,y,length,width,thick)=>new THREE.BoxGeometry(along==='x'?length:width,thick,along==='x'?width:length)
+        .translate(x+(along==='x'?u:v),y,z+(along==='x'?v:u));
+      if(stone)planks.push(board(.5,.5,top-.09,1.02,.96,.18));
+      else{
+        for(let i=0;i<4;i++)planks.push(board(.125+i*.25,.5,top-.035,.21,.98,.07));
+        for(const v of [.12,.88])planks.push(board(.5,v,top-.11,1.02,.09,.09));
+      }
+      for(const [dx,dz] of SIDES){
+        // A rail wherever the next step would be a fall.
+        const beside=(x+dx)+':'+(z+dz);
+        if(keys.has(beside)||surfaceFt(heights,x+dx+.5,z+dz+.5)===ft)continue;
+        const flat=dz!==0,ex=x+.5+dx*.46,ez=z+.5+dz*.46;
+        if(stone){
+          for(const t of [-.3,.05,.34])rails.push(new THREE.DodecahedronGeometry(.07).translate(ex+(flat?t:0),top+.03,ez+(flat?0:t)));
+          continue;
+        }
+        for(const t of [-.46,.46])rails.push(new THREE.BoxGeometry(.07,.36,.07).translate(ex+(flat?t:0),top+.18,ez+(flat?0:t)));
+        rails.push(new THREE.BoxGeometry(flat?1:.05,.05,flat?.05:1).translate(ex,top+.34,ez));
+      }
+      lines.push(x,top+.004,z,x+1,top+.004,z, x+1,top+.004,z,x+1,top+.004,z+1, x+1,top+.004,z+1,x,top+.004,z+1, x,top+.004,z+1,x,top+.004,z);
+    }
+    const group=new THREE.Group();group.userData.moving=true;groups[area].add(group);
+    const nodes=[[planks,deckMat],[rails,railMat]].filter(([parts])=>parts.length).map(([parts,material])=>{
+      // Boxes and boulders are built differently; make them alike before joining them.
+      const alike=parts.map(part=>part.index?part.toNonIndexed():part);
+      const node=mesh(mergeGeometries(alike),material,group);
+      for(const part of new Set([...parts,...alike]))part.dispose();
+      return node;
+    });
+    const gridLine=new THREE.LineBasicMaterial({color:0x000000,transparent:true,opacity:.3,depthWrite:false});
+    group.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(lines,3)),gridLine));
+    spans.push({ft,keys,cells,group,nodes,materials:[deckMat,railMat],faded:false,pickable:true});
+  }
+}
+/**
+ * Who is where about the bridges: `over` the squares with someone up on the planks, `under` those with
+ * someone beneath, and `chosen` the selected character. A bridge turns see-through while it hides someone.
+ */
+export function setBridgeUse(over,under,chosen){
+  aloft.clear();for(const key of over)aloft.add(key);
+  for(const span of spans){
+    const high=Boolean(chosen)&&chosen.foot>=span.ft*FOOT-.5;
+    const near=Boolean(chosen)&&!high&&span.cells.some(([x,z])=>Math.max(Math.abs(chosen.x-x-.5),Math.abs(chosen.z-z-.5))<=3);
+    const faded=near||span.cells.some(([x,z])=>under.has(x+':'+z));
+    // Whoever is up at its height can always click the planks; from below, a see-through one is clicked through.
+    span.pickable=high||!faded;
+    if(span.faded===faded)continue;
+    span.faded=faded;
+    for(const material of span.materials){material.transparent=faded;material.opacity=faded?.3:1;material.depthWrite=!faded;material.needsUpdate=true;}
+    for(const node of span.nodes)node.castShadow=!faded;
+    shadowsDirty=true;
+  }
 }
 
 function layFloor(){
@@ -423,17 +669,42 @@ function layFloor(){
     return;
   }
   const drop=(x,z)=>floor.grid[z]?.[x]==='~';
+  const trodden=new Set(floor.trail);
   for(const [id,list] of cells.entries()){
-    const tiles=[],lines=[];
+    const tiles=[],lines=[],ledges=[],cliffs=[],frozen=[],drifts=[];
     for(const [x,z] of list){
       if(drop(x,z)){pit(x,z,groups[id],drop);continue;}
-      // Raised ground is a taller block, so its sides show as the step.
-      const up=rise(x,z),top=.008+up;
-      tiles.push(tinted(block(1,.2+up,1,x+.5,-.2,z+.5,3),up?between(.98,1.12):between(.82,1.05)));
-      lines.push(x,top,z,x+1,top,z, x+1,top,z,x+1,top,z+1, x+1,top,z+1,x,top,z+1, x,top,z+1,x,top,z);
+      if(mat.ice&&floor.grid[z][x]==='i'){
+        frozen.push(worldUV(new THREE.BoxGeometry(1,.2,1).translate(x+.5,-.1,z+.5),3));
+        lines.push(x,.008,z,x+1,.008,z, x+1,.008,z,x+1,.008,z+1, x+1,.008,z+1,x,.008,z+1, x,.008,z+1,x,.008,z);
+        continue;
+      }
+      // Deep snow lies in low heaps that a token still stands clear of.
+      if(mat.snow&&floor.grid[z][x]==='k')for(const [dx,dz,r] of [[.3,.34,.27],[.68,.6,.31],[.62,.22,.2]])
+        drifts.push(new THREE.SphereGeometry(r,7,4,0,Math.PI*2,0,Math.PI/2).scale(1,.42,1).translate(x+dx,0,z+dz));
+      const cell=heights.get(x+':'+z),top=.008;
+      // Under raised ground the floor still runs, so nothing shows through at its foot.
+      tiles.push(tinted(block(1,.2,1,x+.5,-.2,z+.5,3),between(.82,1.05)));
+      // Where feet have packed it, the snow is greyer.
+      if(trodden.has(x+','+z))tinted(tiles.at(-1),between(.74,.8),[1,.97,.94]);
+      if(!cell){lines.push(x,top,z,x+1,top,z, x+1,top,z,x+1,top,z+1, x+1,top,z+1,x,top,z+1, x,top,z+1,x,top,z);continue;}
+      const piece=raisedSquare(x,z,cell),shade=between(.98,1.12);
+      ledges.push(...piece.up.map(geometry=>tinted(worldUV(geometry,3),shade)));
+      cliffs.push(...piece.faces.map(geometry=>tinted(worldUV(geometry,1.3),.92)));
+      lines.push(...piece.lines);
     }
-    if(!tiles.length)continue;
+    for(const [parts,material] of [[frozen,mat.ice],[drifts,mat.snow]])if(parts.length){
+      mesh(mergeGeometries(parts),material,groups[id],{cast:false});
+      for(const part of parts)part.dispose();
+    }
+    if(!tiles.length){
+      if(lines.length)groups[id].add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(lines,3)),gridLines));
+      continue;
+    }
     mesh(mergeGeometries(tiles),mat.floor,groups[id],{cast:false});
+    if(ledges.length)raised.push(mesh(mergeGeometries(ledges),mat.floor,groups[id]));
+    if(cliffs.length)raised.push(mesh(mergeGeometries(cliffs),mat.wall??mat.floor,groups[id]));
+    for(const item of [...tiles,...ledges,...cliffs])item.dispose();
     groups[id].add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(lines,3)),gridLines));
   }
 }
@@ -744,6 +1015,10 @@ function landmark({x,z,kind}){
     mesh(mergeGeometries([new THREE.ConeGeometry(.42,1.5,8).translate(px,2.5,pz),new THREE.SphereGeometry(.2,8,6).translate(px,3.36,pz),
       new THREE.BoxGeometry(.08,.9,.08).translate(px+.34,3.25,pz)]),mat.carved,g);
     mesh(new THREE.OctahedronGeometry(.2).translate(px+.34,3.86,pz),glow(0x8fd8ff),g,{cast:false,receive:false});
+  }else if(kind==='spire'&&mat.shard){
+    mesh(mergeGeometries([[0,0,.36,2.1,0],[.34,.12,.18,1.1,.32],[-.34,-.1,.22,1.4,-.28]].map(([dx,dz,r,h,lean])=>
+      new THREE.OctahedronGeometry(r).scale(1,h/r,1).rotateZ(lean).translate(px+dx,h,pz+dz))),mat.ice,g,{cast:false,receive:false});
+    mesh(new THREE.OctahedronGeometry(.17).translate(px,4.5,pz),mat.shard,g,{cast:false,receive:false});
   }else if(kind==='spire'){
     mesh(mergeGeometries([[0,0,.34,1.8,0],[.3,.1,.18,1,.35],[-.3,-.1,.2,1.2,-.3]].map(([dx,dz,r,h,lean])=>
       new THREE.OctahedronGeometry(r).scale(1,h/r,1).rotateZ(lean).translate(px+dx,h,pz+dz))),glow(0x8f7aff),g,{cast:false,receive:false});
@@ -751,6 +1026,23 @@ function landmark({x,z,kind}){
     mesh(mergeGeometries([block(1,2.6,1,px,0,pz,1.4),block(1.16,.22,1.16,px,2.6,pz,1.4)]),mat.carved,g);
     mesh(new THREE.BoxGeometry(.7,.06,.7).translate(px,2.85,pz),glow(0xd8480c),g,{cast:false,receive:false});
     for(const [dx,dz] of [[0,0],[.16,.12],[-.14,.08]])flame(g,px+dx,3.15,pz+dz,.9);
+  }
+}
+/** A column of pale light over each place still worth finding, so there is something to walk toward across the dark. */
+const beacons=new Map();
+export function setBeacons(list=[]){
+  if(!floor)return;
+  const wanted=new Set(list.map(entry=>entry.id));
+  for(const [id,group] of beacons)if(!wanted.has(id)){
+    group.traverse(item=>{item.geometry?.dispose();item.material?.dispose();});
+    group.removeFromParent();beacons.delete(id);
+  }
+  for(const {id,x,z} of list){
+    if(beacons.has(id))continue;
+    const group=new THREE.Group();world.add(group);beacons.set(id,group);
+    for(const [radius,opacity] of [[.07,.34],[.24,.1]])
+      mesh(new THREE.CylinderGeometry(radius*.4,radius,6,8,1,true).translate(x+.5,3,z+.5),
+        new THREE.MeshBasicMaterial({color:0x9fdcff,transparent:true,opacity,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}),group,{cast:false,receive:false});
   }
 }
 export function setFixtures(list){
@@ -1557,6 +1849,52 @@ const FURNITURE={
     springs.push({room,x,z,ripple,drops});
     lamp(area,x,1.35,z,{color:0x8fd8ff,power:6,reach:6});
   },
+  pine(x,z){
+    const g=groupAt(x,z),tall=between(.85,1.2);
+    mesh(new THREE.CylinderGeometry(.09,.13,.4,6).translate(x,.2,z),mat.darkWood,g);
+    const tiers=[[.46,.7,.62],[.36,.62,1.02],[.25,.55,1.4]];
+    mesh(mergeGeometries(tiers.map(([r,h,y])=>new THREE.ConeGeometry(r,h,7).translate(x,y*tall,z))),mat.pine,g);
+    // Snow sits on the top of every tier.
+    mesh(mergeGeometries(tiers.map(([r,h,y])=>new THREE.ConeGeometry(r*.55,h*.5,7).translate(x,y*tall+h*.27,z))),mat.snow,g);
+  },
+  iceboulder(x,z){
+    const g=groupAt(x,z);
+    const lumps=[[-.12,.06,.3],[.2,-.12,.21],[.12,.22,.15]];
+    mesh(mergeGeometries(lumps.map(([dx,dz,r])=>new THREE.DodecahedronGeometry(r).scale(1,.85,1).translate(x+dx,r*.7,z+dz))),mat.wall,g);
+    mesh(mergeGeometries(lumps.map(([dx,dz,r])=>new THREE.SphereGeometry(r*.72,6,3,0,Math.PI*2,0,Math.PI/2).scale(1,.45,1).translate(x+dx,r*1.3,z+dz))),mat.snow,g);
+  },
+  tent(x,z){
+    const g=groupAt(x,z);
+    mesh(new THREE.ConeGeometry(.66,.85,4).rotateY(Math.PI/4).translate(x,.42,z),mat.hide,g);
+    mesh(new THREE.ConeGeometry(.3,.38,4).rotateY(Math.PI/4).translate(x,.68,z),mat.snow,g);
+    mesh(new THREE.ConeGeometry(.2,.42,3).translate(x,.2,z+.42),mat.hollow,g,{cast:false});
+  },
+  guide(x,z,area){
+    const g=groupAt(x,z);
+    const frames=[0,1,2,3].map(i=>'npc_peddler_idle_anim_f'+i);
+    const tile=sceneryTile(g,frames[0],x,-.03,z,{scale:.85,cast:true});
+    idlers.push({tile,frames,phase:rand()*4});
+    mesh(box(.04,1,.04,x+.34,0,z),mat.darkWood,g);
+    mesh(box(.26,.18,.02,x+.47,.8,z),mat.red,g,{cast:false});
+    lamp(area,x,1.5,z+.4,{color:0xffd27a,power:6,reach:6});
+  },
+  colossus(x,z,area){
+    // A warden in armour, taller than anyone, inside a block of clear ice with a shard at its chest.
+    const g=groupAt(x,z);
+    mesh(block(.9,.16,.9,x,0,z,1.4),mat.carved,g);
+    mesh(mergeGeometries([block(.44,.8,.28,x,.16,z,1.4),block(.62,.44,.34,x,.96,z,1.4),new THREE.SphereGeometry(.17,8,6).translate(x,1.56,z),
+      new THREE.BoxGeometry(.08,1.6,.08).translate(x+.36,.96,z)]),mat.carved,g);
+    mesh(new THREE.OctahedronGeometry(.13).scale(.8,1.5,.8).translate(x,1.16,z+.24),mat.shard,g,{cast:false});
+    mesh(new THREE.BoxGeometry(.94,1.9,.7).translate(x,1.11,z),mat.block,g,{cast:false,receive:false});
+    lamp(area,x,1.6,z+.7,{color:0x8fd8ff,power:7,reach:7});
+  },
+  relic(x,z,area){
+    // Old coin and antler heaped round a shard stood on end.
+    const g=groupAt(x,z);
+    mesh(mergeGeometries([0,1,2,3,4,5].map(i=>new THREE.DodecahedronGeometry(.1).scale(1,.6,1).translate(x+Math.cos(i*1.05)*.28,.06,z+Math.sin(i*1.05)*.28))),mat.gold,g);
+    mesh(new THREE.OctahedronGeometry(.16).scale(.7,1.9,.7).translate(x,.38,z),mat.shard,g,{cast:false});
+    lamp(area,x,1,z,{color:0x8fd8ff,power:5,reach:5});
+  },
   shrine(x,z,area){
     const g=groupAt(x,z);
     mesh(mergeGeometries([block(.82,.14,.82,x,0,z,1.5),block(.56,.36,.56,x,.14,z,1.5)]),mat.carved,g);
@@ -1569,7 +1907,7 @@ const chestLids=new Map();
 // Body, lid, bands and clasp of each grade of chest, so its worth shows from across the room.
 const CHESTS={wooden:['wood','darkWood','iron','iron'],iron:['iron','iron','carved','carved'],gilded:['gold','gold','red','red'],lord:['wood','darkWood','gold','gold']};
 function chest({id,x,z,boss,grade=boss?'lord':'wooden'}){
-  const g=new THREE.Group();g.position.set(x+.5,rise(x,z),z+.5);g.userData.chest=id;g.scale.setScalar(boss?1.25:1);
+  const g=new THREE.Group();g.position.set(x+.5,rise(x+.5,z+.5),z+.5);g.userData.chest=id;g.scale.setScalar(boss?1.25:1);
   groupAt(x,z).add(g);
   const [body,cover,trim,clasp]=CHESTS[grade].map(name=>mat[name]);
   mesh(block(.62,.3,.44,0,0,0),body,g);
@@ -1585,10 +1923,10 @@ function sconce({x,z,dx,dz}){
   const wall=(x+dx)+','+(z+dz);
   groups[area].add(group);
   // Underground there are no torches: crystals grow out of the rock and give their own light.
-  if(floor.theme==='underdark'){
+  if(floor.theme==='underdark'||floor.theme==='frost'){
     for(const [along,h,r] of [[0,1.12,.14],[.17,.92,.09],[-.15,.98,.08]])
       mesh(new THREE.OctahedronGeometry(r).scale(.6,1.6,.6).translate(px+(dx?0:along),h,pz+(dz?0:along)),mat.crystal,group,{cast:false});
-    lamp(area,x+.5+dx*.2,1.3,z+.5+dz*.2,{color:0x66d8d0,power:5,reach:6,wall});
+    lamp(area,x+.5+dx*.2,1.3,z+.5+dz*.2,{color:floor.theme==='frost'?0x8fc8ff:0x66d8d0,power:5,reach:6,wall});
     sconceGroups.push({source:sources.at(-1),group});
     return;
   }
@@ -1709,7 +2047,7 @@ function bake(group){
     // Chests open and lamps hide, so their parts stay their own.
     if(node!==group&&(node.userData.chest||node.userData.breakable||node.userData.moving)||sconceGroups.some(entry=>entry.group===node))return;
     for(const child of node.children)walk(child);
-    if(!node.isMesh||standees.includes(node)||node.material.transparent||node.material.alphaTest)return;
+    if(!node.isMesh||standees.includes(node)||raised.includes(node)||node.material.transparent||node.material.alphaTest)return;
     const source=node.geometry,geometry=new THREE.BufferGeometry();
     for(const name of ['position','normal','uv',...(node.material.vertexColors?['color']:[])]){
       const from=source.attributes[name],size=name==='uv'?2:3,values=new Float32Array(source.attributes.position.count*size);
@@ -1733,12 +2071,19 @@ function hang({id,x1,y1,x2,y2,cell,room,side:wallSide,barred}){
   // A door spans two squares; each leaf is one.
   const flanks=x1===x2?[cell.x+','+(cell.z-1),cell.x+','+(cell.z+2)]:[(cell.x-1)+','+cell.z,(cell.x+2)+','+cell.z];
   const g=new THREE.Group(),frame=new THREE.Group(),turned=x1===x2;
-  for(const item of [g,frame]){item.position.set((x1+x2)/2,0,(y1+y2)/2);item.rotation.y=turned?Math.PI/2:0;world.add(item);}
+  // A door stands on the floor of its doorway, which may be up a flight.
+  for(const item of [g,frame]){item.position.set((x1+x2)/2,rise(cell.x+.5,cell.z+.5),(y1+y2)/2);item.rotation.y=turned?Math.PI/2:0;world.add(item);}
   // The doorway square is part of the wall: this is which way into it the door's own edge looks.
   const into={north:-1,south:1,west:-1,east:1}[wallSide]??0;
   const leaves=[-1,1].map(side=>{
     const hinge=new THREE.Group();hinge.position.set(side*.88,0,into*.08);hinge.scale.x=.88;g.add(hinge);
-    if(floor.theme==='underdark'){
+    if(floor.theme==='frost'){
+      // Two slabs of clouded ice, ridged, with a rune burning in each.
+      mesh(new THREE.BoxGeometry(.98,1.7,.22).translate(-side*.5,.85,0),mat.ice,hinge);
+      for(const [at,tall] of [[.18,1.95],[.5,2.1],[.82,1.9]])
+        mesh(new THREE.ConeGeometry(.11,tall-1.55,5).translate(-side*at,1.7+(tall-1.55)/2,0),mat.ice,hinge);
+      mesh(new THREE.OctahedronGeometry(.14).scale(.8,1.5,.4).translate(-side*.55,.95,.13),mat.shard,hinge,{cast:false});
+    }else if(floor.theme==='underdark'){
       // A curtain of hanging roots, ragged at the hem, that parts when pushed.
       for(let i=0;i<8;i++){
         const hang=1.45-((i*5+side+7)%4)*.07;
@@ -1760,7 +2105,7 @@ function hang({id,x1,y1,x2,y2,cell,room,side:wallSide,barred}){
   // The bar is on the room's side, where only someone in the room can lift it.
   const bar=barred?mesh(new THREE.BoxGeometry(1.9,.14,.1).translate(0,.78,-into*.2),floor.theme==='underdark'?mat.root:mat.iron,frame):null;
   g.visible=frame.visible=false;
-  return {id,bar,flanks,edge:{x:(x1+x2)/2,z:(y1+y2)/2},areas:[areaAt(cell.x,cell.z),room],group:g,frame,lintel,leaves,open:false,cut:false,swing:0};
+  return {id,bar,into,flanks,edge:{x:(x1+x2)/2,z:(y1+y2)/2},areas:[areaAt(cell.x,cell.z),room],group:g,frame,lintel,leaves,open:false,cut:false,swing:0};
 }
 
 function hangTraced(segment){
@@ -1790,7 +2135,7 @@ export function setDoors(states=[]){
     // A smashed door has no leaves left to swing.
     if(Boolean(door.broken)!==broken){door.broken=broken;for(const {hinge} of door.leaves)hinge.visible=!broken;shadowsDirty=true;}
     if(door.bar&&state&&door.bar.visible!==(state==='locked')){door.bar.visible=state==='locked';shadowsDirty=true;}
-    if(isOpen!==door.open){door.open=isOpen;door.lintel.visible=!isOpen&&!door.cut;shadowsDirty=true;}
+    if(isOpen!==door.open){door.open=isOpen;door.lintel.visible=(lens.first||!isOpen)&&!door.cut;shadowsDirty=true;}
   }
 }
 /** Raise the lids of emptied chests. */
@@ -1810,6 +2155,7 @@ export function setBroken(broken={}){
       const parent=groups[areaAt(entry.x,entry.z)];
       entry.litter=new THREE.Group();parent.add(entry.litter);
       host=entry.litter;rubble(entry.x+.5,entry.z+.5,7,.3);
+      entry.litter.position.y=rise(entry.x+.5,entry.z+.5);
       const {fall,length}=broken[key];
       // A toppled column lies in pieces the way it was pushed.
       for(let i=0;i<(fall?length:0);i++){
@@ -1831,15 +2177,53 @@ export function setBraziers(lit={},kicked={}){
     entry.fire.visible=on;entry.source.hidden=!on;sorted=0;shadowsDirty=true;
   }
 }
+/** Ladders, ropes and handholds on the faces they climb, by link id. One burned or cut down goes. */
+const climbNodes=new Map();
+export function setClimbs(battle){
+  const links=battle?.wallData?.climbs??[],standing=new Set(climbLinks(battle).map(link=>link.id));
+  for(const link of links){
+    if(climbNodes.has(link.id)||areaAt(link.x,link.y)<0)continue;
+    const node=climbMesh(link);climbNodes.set(link.id,node);groups[areaAt(link.x,link.y)].add(node);shadowsDirty=true;
+  }
+  for(const [id,node] of climbNodes)if(node.visible!==standing.has(id)){node.visible=standing.has(id);shadowsDirty=true;}
+}
+function climbMesh({kind,x,y,tx,ty}){
+  const node=new THREE.Group(),dx=tx-x,dz=ty-y;
+  node.userData.moving=true;
+  // The middle of the face between the two squares, a little out from the stone.
+  node.position.set(x+.5+dx*.44,0,y+.5+dz*.44);node.rotation.y=Math.atan2(-dx,-dz);
+  const foot=rise(x+.5,y+.5),head=rise(tx+.5,ty+.5),height=head-foot;
+  if(kind==='lift'){
+    // A plank deck at the foot, hung on two chains from a beam above the top.
+    mesh(new THREE.BoxGeometry(.86,.07,.46).translate(0,foot+.05,.22),mat.ladder,node);
+    for(const side of [-.4,.4]){
+      mesh(new THREE.BoxGeometry(.06,height+.5,.06).translate(side,foot+(height+.5)/2,.02),mat.iron,node);
+      for(let h=.14;h<height+.45;h+=.16)mesh(new THREE.BoxGeometry(.1,.05,.1).translate(side,foot+h,.02),mat.iron,node);
+    }
+    mesh(new THREE.BoxGeometry(.96,.09,.12).translate(0,head+.52,0),mat.ladder,node);
+  }else if(kind==='rope'){
+    mesh(new THREE.CylinderGeometry(.055,.055,height+.2,6).translate(0,foot+(height+.2)/2,0),mat.hemp,node);
+    for(let h=.25;h<height;h+=.25)mesh(new THREE.BoxGeometry(.15,.08,.15).translate(0,foot+h,0),mat.hemp,node);
+  }else if(kind==='ladder'){
+    // The rails stand proud of the top, so a ladder on a face turned away still shows.
+    for(const side of [-.22,.22])mesh(new THREE.BoxGeometry(.09,height+.34,.09).translate(side,foot+(height+.34)/2,0),mat.ladder,node);
+    for(let h=.16;h<height+.05;h+=.2)mesh(new THREE.BoxGeometry(.44,.07,.07).translate(0,foot+h,0),mat.ladder,node);
+  }else{
+    for(let h=.12,i=0;h<height;h+=.17,i++)
+      mesh(new THREE.DodecahedronGeometry(.07).scale(1.5,.6,.8).translate(i%2?.14:-.12,foot+h,.02),mat.carved,node);
+  }
+  return node;
+}
 /** A bright speck over each thing lying on the floor, so spills are not missed. */
 const glints=new Map();
 export function setDrops(spots=[]){
   const here=new Set(spots.map(spot=>spot.id));
+  strewn.clear();for(const {x,z,onDeck} of spots)if(onDeck)strewn.add(x+':'+z);
   for(const [id,item] of glints)if(!here.has(id)){item.geometry.dispose();item.removeFromParent();glints.delete(id);}
-  for(const {id,x,z} of spots){
+  for(const {id,x,z,onDeck} of spots){
     if(glints.has(id)||areaAt(x,z)<0)continue;
     const item=mesh(new THREE.OctahedronGeometry(.09),mat.gold,groups[areaAt(x,z)],{cast:false});
-    item.position.set(x+.5,.34,z+.5);item.userData.moving=true;glints.set(id,item);
+    item.position.set(x+.5,(onDeck&&deckHeight(x,z)||rise(x+.5,z+.5))+.34,z+.5);item.userData.moving=true;glints.set(id,item);
   }
 }
 /** Levers flip with shared puzzle state, including a reset after a wrong pull. */
@@ -1878,7 +2262,7 @@ export function setTrapTiles(markers=[]){
     let trap=trapTiles.get(marker.id);
     if(!trap){
       const group=new THREE.Group();
-      groupAt(x,z).add(group);group.position.set(x,0,z);
+      groupAt(x,z).add(group);group.position.set(x,rise(x,z),z);
       const spikes=spiked&&sceneryTile(group,SPIKE_FRAMES[0],0,.017,0,{ground:true,scale:1.22});
       const plate=pressure&&sceneryTile(group,'button_red_up',0,.024,spikes ? .32 : 0,{ground:true,scale:spikes ? .48 : .8});
       trap={group,spikes,plate,triggered:false,started:null};trapTiles.set(marker.id,trap);
@@ -1904,6 +2288,18 @@ export function chestUnder(raycaster){
   for(const [id,{group}] of chestLids)if(shown[areaAt(Math.floor(group.position.x),Math.floor(group.position.z))]&&raycaster.intersectObject(group,true).length)return id;
   return null;
 }
+
+/** The nearest solid thing of the floor's along a ray: wall, ground, door or furniture. */
+export function castSolid(raycaster){
+  const solid=[];
+  world.traverseVisible(node=>{if(node.isMesh&&node!==decalSheet&&node!==decalDepth)solid.push(node);});
+  return raycaster.intersectObjects(solid,false)[0]??null;
+}
+/** The doorways nobody can see through, each a line on the grid. */
+export const shutDoorways=()=>(floor?.doors??[]).filter(door=>{
+  const hung=doors.find(entry=>entry.id===door.id);
+  return hung&&!hung.open&&!hung.broken;
+});
 
 // ---------- what the party knows ----------
 let mask=null;
@@ -1941,13 +2337,56 @@ function placeDecal(x,z,w,h){
 }
 function layDecal(){
   decal.width=floor.authored?1:floor.cols*DOTS;decal.height=floor.authored?1:floor.rows*DOTS;
-  decalSheet=new THREE.Mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
+  decalSheet=new THREE.Mesh(heights.size?drapedSheet():new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
     new THREE.MeshBasicMaterial({map:decalTexture,transparent:true,depthWrite:false}));
   world.add(decalSheet);
   // A faint second pass where furniture or a wall is in the way, so a marked square is never swallowed.
   decalDepth=new THREE.Mesh(decalSheet.geometry,new THREE.MeshBasicMaterial({map:decalTexture,transparent:true,opacity:.4,depthFunc:THREE.GreaterDepth,depthWrite:false}));
   decalDepth.renderOrder=4;world.add(decalDepth);
   placeDecal(0,0,floor.authored?1:floor.cols,floor.authored?1:floor.rows);
+}
+/** The overlay laid over raised ground: a unit sheet like the flat one, lifted square by square. */
+function drapedSheet(){
+  const position=[],uv=[],index=[],{cols,rows}=floor;
+  for(let z=0;z<rows;z++)for(let x=0;x<cols;x++){
+    if((floor.grid[z][x]??'#')==='#')continue;
+    for(const {x0,z0,x1,z1,ft} of tops(heights.get(x+':'+z))){
+      const first=position.length/3;
+      [[x0,z0],[x1,z0],[x1,z1],[x0,z1]].forEach(([fx,fz],i)=>{
+        position.push((x+fx)/cols-.5,ft[i]*FOOT,(z+fz)/rows-.5);uv.push((x+fx)/cols,1-(z+fz)/rows);
+      });
+      index.push(first,first+3,first+2,first,first+2,first+1);
+    }
+    // The same again on the planks of a bridge, so what is marked on the square shows up there too.
+    const deck=decks.get(x+':'+z);
+    if(deck===undefined)continue;
+    const first=position.length/3;
+    [[0,0],[1,0],[1,1],[0,1]].forEach(([fx,fz])=>{
+      position.push((x+fx)/cols-.5,deck*FOOT+.012,(z+fz)/rows-.5);uv.push((x+fx)/cols,1-(z+fz)/rows);
+    });
+    index.push(first,first+3,first+2,first,first+2,first+1);
+  }
+  const geometry=new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(position,3));
+  geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+  geometry.setIndex(index);geometry.computeBoundingSphere();
+  return geometry;
+}
+/** The point of the floor a ray meets when the ground is not all level: a top, or the face of a ledge. */
+export function pickSurface(raycaster){
+  if(!heights.size&&!decks.size||!decalSheet)return null;
+  decalSheet.updateMatrixWorld();
+  const planks=spans.flatMap(span=>span.group.parent?.visible?span.nodes:[]);
+  // A see-through bridge is clicked through, to the floor under it.
+  const hit=raycaster.intersectObjects([decalSheet,...raised.filter(item=>item.parent?.visible),...planks],false).find(({point})=>{
+    const key=Math.floor(point.x)+':'+Math.floor(point.z),span=spans.find(entry=>entry.keys.has(key));
+    return !span||span.pickable||strewn.has(key)||point.y<span.ft*FOOT-.3;
+  });
+  if(!hit)return null;
+  const normal=hit.face?.normal;
+  // A face belongs to the square behind it.
+  if(normal&&Math.abs(normal.y)<.5)hit.point.addScaledVector(normal,-.02);
+  return {x:hit.point.x,z:hit.point.z};
 }
 /** Keep the floor overlay around the camera, with a buffer so panning can reuse it. */
 export function syncDecalWindow(){
@@ -1994,7 +2433,12 @@ function frame(now){
     }
   }
   for(const f of flames){f.item.material.map=(f.set??licks)[Math.floor(t*9+f.phase)%3];f.item.scale.set(f.w,f.h,1);}
-  for(const item of standees)item.rotation.y=view.azimuth;
+  for(const item of standees){
+    item.rotation.y=lens.first?Math.atan2(lens.x-item.position.x,lens.z-item.position.z):view.azimuth;
+    // A lever or the like on your own square would be flat against your eyes.
+    const underfoot=lens.first&&Math.hypot(lens.x-item.position.x,lens.z-item.position.z)<.7;
+    if(underfoot!==Boolean(item.userData.underfoot)){item.userData.underfoot=underfoot;item.visible=!underfoot;}
+  }
   for(const {item,speed} of spinners)item.rotation.y=t*speed;
   painting?.tick(t);
   mat?.lava?.map.offset.set(t*.025%1,Math.sin(t*.4)*.04);
@@ -2040,7 +2484,7 @@ function clear(){
   world.traverse(node=>{
     node.geometry?.dispose();
     for(const material of [node.material].flat())if(material&&!made.has(material)){
-      if(material.map&&!shared.has(material.map))material.map.dispose();
+      if(material.map&&!material.userData.borrowed&&!shared.has(material.map))material.map.dispose();
       material.dispose();
     }
   });
@@ -2052,9 +2496,10 @@ function clear(){
   tracedWalls=[];tracedData=null;tracedRevision=null;tracedKeys='';
   for(const texture of tileTextures.values())texture.dispose();
   tileTextures.clear();trapTiles.clear();trapsSynced=false;
-  for(const list of [flames,sources,standees,sconceGroups,springs,idlers,spinners])list.length=0;
+  for(const list of [flames,sources,standees,sconceGroups,springs,idlers,spinners,raised])list.length=0;
+  climbNodes.clear();spans.length=0;aloft.clear();strewn.clear();
   chestLids.clear();cut.clear();carried.clear();
-  breakables.clear();braziers.clear();captives.clear();levers.length=0;glints.clear();host=null;
+  beacons.clear();breakables.clear();braziers.clear();captives.clear();levers.length=0;glints.clear();host=null;
   doors=[];
   for(const slot of pool){slot.source=null;slot.fade=0;slot.light.intensity=0;}
 }
@@ -2064,6 +2509,7 @@ export function releaseFloor(){
   stop();
   if(!floor)return;
   clear();
+  lens.first=false;scene.fog=null;finish.uniforms.persp.value=0;
   floor=null;groups=[];shown=[];cells=[];mask=null;heights.clear();
   decalSheet=decalDepth=decalWindow=null;
   decalTexture.dispose();decal.width=decal.height=1;
@@ -2099,7 +2545,7 @@ export function furnitureUnder(raycaster){
 export const isPainted=()=>Boolean(floor?.painted);
 /** How far off the ground someone stands on a painted walkway or stage. */
 export function footing(x,z){
-  if(!painting)return floor?rise(x,z):0;
+  if(!painting)return floor?aloft.has(Math.floor(x)+':'+Math.floor(z))?deckHeight(x,z):rise(x,z):0;
   const [x0,z0,x1,z1]=floor.painted.bounds,[across,down]=floor.painted.plan.size??[PLAN_WIDTH,PLAN_HEIGHT];
   const u=(x-x0)/(x1-x0)*across,v=(z-z0)/(z1-z0)*down;
   return floor.painted.plan.raised?.find(([ax,ay,bx,by])=>u>=ax&&u<=bx&&v>=ay&&v<=by)?.[4]??0;
@@ -2120,10 +2566,10 @@ export async function build(next,{delveExit=false}={}){
   const picture=next.painted?await loadPicture(next.painted.asset):null;
   if(floor)clear();
   floor=next;seed=(floor.seed%2147483000)+11;
-  heights=new Map((floor.platforms??[]).flatMap(platform=>platform.cells.map(({x,z,ft})=>[x+':'+z,ft])));
-  const style=floor.style==='tavern'?'tavern':floor.theme==='underdark'||floor.theme==='forge'?floor.theme:'keep';
+  heights=reliefOf(floor.platforms);decks=decksOf(floor.platforms);
+  const style=floor.style==='tavern'?'tavern':['underdark','forge','frost'].includes(floor.theme)?floor.theme:'keep';
   // The delve's floors are natural stone; taverns and drawn maps keep what they had.
-  const look=floor.authored||floor.painted||style==='tavern'?null:floor.look??({underdark:'cave',forge:'forge'}[style]??'smooth');
+  const look=floor.authored||floor.painted||style==='tavern'?null:floor.look??({underdark:'cave',forge:'forge',frost:'ice'}[style]??'smooth');
   const key=look??style;
   if(!painted_.has(key))painted_.set(key,look?terrainMaterials(look,materials(style)):materials(style));
   mat=painted_.get(key);
@@ -2137,7 +2583,7 @@ export async function build(next,{delveExit=false}={}){
   shown=cells.map(()=>false);
   mask=document.createElement('canvas');mask.width=floor.cols;mask.height=floor.rows;
   decalSize='';
-  layFloor();layDecal();
+  layFloor();layBridges();layDecal();
   if(floor.painted)raisePainting(picture);
   if(delveExit&&floor.start[0]){
     const [x,z]=floor.start[0],tile=floor.theme==='underdark'?'floor_ladder':'floor_stairs';
@@ -2152,45 +2598,67 @@ export async function build(next,{delveExit=false}={}){
     }
     // A lever's symbol is written on its fixture.
     const fixture=floor.fixtures?.find(entry=>entry.x===prop.x&&entry.z===prop.z);
-    const group=groups[areaAt(prop.x,prop.z)],before=group?.children.length??0;
+    const group=groups[areaAt(prop.x,prop.z)],before=group?.children.length??0,lamps=sources.length;
     FURNITURE[prop.kind]?.(prop.x+.5,prop.z+.5,areaAt(prop.x,prop.z),fixture?{...prop,...fixture}:prop);
     // Whatever stands on raised ground stands on top of it.
-    const up=rise(prop.x,prop.z);
-    if(up){if(host)host.position.y+=up;else if(group)for(const child of group.children.slice(before))child.position.y+=up;}
+    const up=rise(prop.x+.5,prop.z+.5);
+    if(up){
+      if(host)host.position.y+=up;else if(group)for(const child of group.children.slice(before))child.position.y+=up;
+      for(const source of sources.slice(lamps))source.position.y+=up;
+    }
     host=null;
   }
-  if(floor.landmark)landmark(floor.landmark);
+  /** Move whatever `make` puts in a group, and any lamp it lights, up to `up`. */
+  const raisedBy=(up,group,make)=>{
+    const before=group?.children.length??0,lamps=sources.length;make();
+    if(!up)return;
+    for(const child of group?.children.slice(before)??[])child.position.y+=up;
+    for(const source of sources.slice(lamps))source.position.y+=up;
+  };
+  // The beacon stands on the rock behind the lord's room, above whatever floor is raised beside it.
+  if(floor.landmark)raisedBy(banked(floor.landmark.x,floor.landmark.z),world,()=>landmark(floor.landmark));
   for(const entry of floor.chests)chest(entry);
-  for(const entry of floor.sconces)sconce(entry);
+  for(const entry of floor.sconces){
+    const group=groups[areaAt(entry.x,entry.z)],before=group?.children.length??0,lamps=sources.length;
+    sconce(entry);
+    const up=rise(entry.x+.5,entry.z+.5);
+    if(up){
+      for(const child of group?.children.slice(before)??[])child.position.y+=up;
+      for(const source of sources.slice(lamps))source.position.y+=up;
+    }
+  }
   for(const {kind,x,z} of floor.litter){
+    const group=groupAt(x,z),before=group.children.length;
     if(kind==='bones')bones(x+.5,z+.5,5,1);
     else rubble(x+.5,z+.5,kind==='cobweb'?4:7);
+    const up=rise(x+.5,z+.5);
+    if(up)for(const child of group.children.slice(before))child.position.y+=up;
   }
-  for(const room of floor.rooms)if(room.type==='boss'&&style==='keep')throneRug(room);
+  for(const room of floor.rooms)if(room.type==='boss'&&style==='keep')raisedBy((room.base??0)*FOOT,groups[room.index],()=>throneRug(room));
   if(mat.walls){
     const grown=new Map(),taken=new Set(floor.props.map(prop=>prop.x+':'+prop.z));
     growth(floor,mat,taken,(x,z,geometry,material)=>{
       const key=areaAt(x,z)+'|'+material.uuid;
       if(!grown.has(key))grown.set(key,{group:groupAt(x,z),material,parts:[]});
-      grown.get(key).parts.push(geometry);
+      grown.get(key).parts.push(geometry.translate(0,rise(x+.5,z+.5),0));
     });
     for(const {group,material,parts} of grown.values()){
       mesh(mergeGeometries(parts),material,group,{cast:false});
       for(const part of parts)part.dispose();
     }
   }
-  (floor.rugs??[]).forEach(rug);
-  for(const entry of floor.decor??[])decor(entry);
+  (floor.rugs??[]).forEach((entry,i)=>raisedBy(rise(entry.x+entry.w/2,entry.z+entry.d/2),groupAt(entry.x,entry.z),()=>rug(entry,i)));
+  for(const entry of floor.decor??[])raisedBy(rise(entry.x+.5,entry.z+.5),groups[areaAt(entry.x,entry.z)],()=>decor(entry));
   // A soft fill over each room, so one whose lamps all hang on the near walls is not left black.
-  const soft={underdark:0xc9b8cc,forge:0xff9a62}[style]??0xffc596;
-  const glowing={underdark:14,forge:11}[style]??9;
+  const soft={underdark:0xc9b8cc,forge:0xff9a62,frost:0xbcd4ff}[style]??0xffc596;
+  const glowing={underdark:14,forge:11,frost:6}[style]??9;
   // Each room with lava in it is lit from where the lava lies.
   if(mat.lava)for(const room of floor.rooms){
     const molten=(cells[room.index]??[]).filter(([x,z])=>floor.grid[z][x]==='~');
-    if(molten.length)lamp(room.index,molten.reduce((sum,[x])=>sum+x+.5,0)/molten.length,.5,molten.reduce((sum,[,z])=>sum+z+.5,0)/molten.length,
+    if(molten.length)lamp(room.index,molten.reduce((sum,[x])=>sum+x+.5,0)/molten.length,(room.base??0)*FOOT+.5,molten.reduce((sum,[,z])=>sum+z+.5,0)/molten.length,
       {color:0xff6a1a,power:10,reach:7});
   }
-  for(const room of floor.rooms)lamp(room.index,room.x+room.w/2,2.6,room.z+room.d/2,{color:soft,power:glowing,reach:Math.max(room.w,room.d)});
+  for(const room of floor.rooms)lamp(room.index,room.x+room.w/2,(room.base??0)*FOOT+2.6,room.z+room.d/2,{color:soft,power:glowing,reach:Math.max(room.w,room.d)});
   for(const {group} of breakables.values())bake(group);
   for(const group of groups)bake(group);
   doors=floor.doors.map(hang);

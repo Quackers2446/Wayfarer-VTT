@@ -6479,6 +6479,17 @@ body:has(.shop-flyout) .story-toast-hud { visibility: hidden; }
 body:has(.game-fixture) .story-toast-hud { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 188px); }
 .game-fixture { width: min(560px, calc(100vw - 24px)); }
 .game-fixture p { flex: 1 1 100%; text-align: center; }
+/* The open floor's running goal: always up, so it is slimmer than a card that wants an answer. */
+.game-quest { display: grid; justify-items: center; gap: 4px; width: max-content; max-width: min(940px, calc(100vw - 24px)); padding: 6px 12px 8px; }
+/* The strip is always there, so story cards and anything waiting on an answer sit below it. */
+body:has(.game-quest) .story-toast-hud { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 140px); }
+body:has(.game-quest):has(.game-fixture) .story-toast-hud { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 260px); }
+.game-quest p { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+.game-quest-shards { color: #9fe0ff; letter-spacing: 3px; }
+.game-quest-leads { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; }
+.game-screen .game-notices .game-quest-leads .game-button { min-height: 0; padding: 2px 8px; font-size: 12px; gap: 6px; }
+.game-quest-leads small { opacity: .7; }
+@media (max-width: 700px) { .game-quest-leads { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; max-width: calc(100vw - 48px); } }
 
 /* ---------- Delve board ---------- */
 .delve-board-panel {
@@ -6505,7 +6516,7 @@ body:has(.game-fixture) .story-toast-hud { top: calc(max(12px, env(safe-area-ins
 .delve-board-built strong { color: #f0d9a0; font-size: 1rem; }
 .delve-board-muted { color: var(--game-muted); font-size: .84rem; }
 
-.delve-board-dests { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.delve-board-dests { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .delve-dest {
   display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
   min-height: 112px; padding: 12px 12px 10px; text-align: left;
@@ -7152,3 +7163,21 @@ body:has(.game-fixture) .story-toast-hud { top: calc(max(12px, env(safe-area-ins
 }
 .game-screen .game-defeated-card h2 { color: var(--wp-title); }
 .game-screen .game-defeated-card p { color: var(--wp-muted); }
+
+/* Pixel effects (PVFX Foundry): drawn over the board, under the cards that report the fight. */
+.pvfx-stage { position:absolute; inset:0; width:100%; height:100%; z-index:2; pointer-events:none; image-rendering:pixelated; }
+.pvfx-stage.pvfx-world { z-index:1; }
+.pvfx-burst { position:fixed; z-index:2000; pointer-events:none; image-rendering:pixelated; }
+.pvfx-wheel { position:fixed; z-index:1500; width:236px; height:236px; border-radius:50%;
+  background:radial-gradient(circle, color-mix(in srgb, var(--theme-ground,#17231d) 94%, #000) 0 30%,
+    color-mix(in srgb, var(--theme-panel,#24352a) 92%, #000) 31% 100%);
+  border:2px solid color-mix(in srgb, var(--theme-accent,#edcf90) 55%, transparent);
+  box-shadow:0 14px 34px #000a; }
+.pvfx-wheel-name { position:absolute; inset:0; display:grid; place-content:center; text-align:center;
+  font:600 .85rem/1.2 Spectral,serif; color:var(--theme-text,#f4efdf); pointer-events:none; }
+.pvfx-wheel button { position:absolute; width:42px; height:42px; margin:-21px 0 0 -21px; padding:3px; display:grid; place-items:center;
+  border:1px solid color-mix(in srgb, var(--theme-accent,#edcf90) 30%, transparent); border-radius:50%;
+  background:color-mix(in srgb, var(--theme-ground,#17231d) 85%, #000); cursor:pointer; }
+.pvfx-wheel button:hover, .pvfx-wheel button:focus-visible { border-color:var(--theme-accent,#edcf90); outline:2px solid var(--theme-accent,#edcf90); outline-offset:1px; }
+.pvfx-wheel canvas { max-width:100%; max-height:100%; image-rendering:pixelated; }
+.game-board-meta .emote-button { pointer-events:auto; align-self:flex-start; margin-block-end:.25rem; margin-inline-start:.5rem; }

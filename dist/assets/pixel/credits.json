@@ -4,6 +4,13 @@
   "author": "0x72",
   "license": "CC0-1.0",
   "source": "https://0x72.itch.io/dungeontileset-ii",
+  "effects": {
+    "pack": "PVFX Foundry 1.4.0",
+    "author": "PVFX Foundry",
+    "license": "CC0-1.0",
+    "toolkit": "pixelfx (MIT)",
+    "manifest": "assets/pvfx/credits.json"
+  },
   "files": [
     {
       "file": "assets/pixel/dungeon.png",

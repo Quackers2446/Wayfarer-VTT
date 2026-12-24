@@ -256,8 +256,8 @@ export function renderLootNotice(roll,busy=false) {
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
-  destination, adventureName, hasToken, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
-  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, delveCall=null, delveExit=null, monsterSprites=null, dungeonView=null,
+  destination, adventureName, hasToken, canEmote=false, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
+  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, quest=null, delveCall=null, delveExit=null, monsterSprites=null, dungeonView=null, firstPerson=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
   yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null, canPause=false,
 }) {
@@ -311,6 +311,7 @@ export function gameScreen({
     eventLogPlacement === "chat" ? "" : button("Activity log","book","game-log",`aria-pressed="${logOpen}"`),
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
     dungeonView === null ? "" : button(dungeonView ? "Switch to 2D" : "Switch to 2.5D","map","dungeon-view"),
+    firstPerson === null ? "" : button(firstPerson ? "Switch to map view" : "Switch to first person","eye","first-person",'title="Shortcut: V"'),
     // Only the tile board stands monsters up, so only there is there a choice to make.
     monsterSprites === null ? "" : button(monsterSprites ? "Monsters: sprites" : "Monsters: tokens","eye","monster-style",`aria-pressed="${monsterSprites}" title="How monsters look on your screen"`),
     shared ? button(turnAlerts ? "Turn alerts on" : "Turn alerts off","flag","turn-alerts",`aria-pressed="${turnAlerts}" title="Get a silent notification when it is your turn and this tab is in the background"`) : "",
@@ -370,6 +371,7 @@ export function gameScreen({
               <button type="button" class="button outline small" data-play="tactical-inspect" hidden>Inspect</button>
               <button type="button" class="button primary small" data-play="tactical-confirm" hidden>Confirm</button>
             </div>
+            ${canEmote ? '<button type="button" class="game-button emote-button" data-play="emote-toggle" aria-haspopup="true" aria-expanded="false" title="Show an emote over your character">Emote</button>' : ''}
             <div class="tactical-ping-menu" role="group" aria-label="Tactical ping" hidden>
               <button type="button" class="button outline small" data-play="tactical-ping" data-kind="move">Move here</button>
               <button type="button" class="button outline small" data-play="tactical-ping" data-kind="target">Focus target</button>
@@ -401,7 +403,12 @@ export function gameScreen({
         <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel action">${icon("close",15)}<span>Cancel</span></button>
       </div>
     </div>` : ""}
-    ${truce || lootRolls.length || darkness || stuck || fixture || delveCall || delveExit?.notice || delveExit?.deeper?.called ? `<div class="game-notices">
+    ${truce || lootRolls.length || darkness || stuck || fixture || quest || delveCall || delveExit?.notice || delveExit?.deeper?.called ? `<div class="game-notices">
+    ${quest ? `<div class="game-quest" role="region" aria-label="Rime shards">
+      <p role="status"><strong>${quest.open ? 'The Rime Gate is open' : 'Rime shards ' + quest.have + ' of ' + quest.need}</strong>
+        <span class="game-quest-shards" aria-hidden="true">${Array.from({length:quest.need},(_,i)=>i<quest.have?'◆':'◇').join('')}</span></p>
+      ${quest.fighting ? "" : `<div class="game-quest-leads">${quest.leads.map(lead=>`<button type="button" class="game-button" data-play="quest-look" data-id="${escape(lead.id)}" title="Look ${escape(lead.dir)}, about ${lead.ft} ft"><span>${escape(lead.name)}</span><small>${lead.ft} ft</small></button>`).join('')}<button type="button" class="game-button" data-play="quest-look" data-id="back" title="Look back at your character"><span>Back to me</span></button></div>`}
+    </div>` : ""}
     ${delveExit?.deeper?.called ? `<div class="game-delve-call" role="region" aria-label="Delve floor vote">
       <p role="status"><strong>Go deeper?</strong>${delveExit.deeper.waiting ? `<small>Waiting for ${escape(delveExit.deeper.waiting)}.</small>` : ""}</p>
       ${!delveExit.deeper.voted || !delveExit.deeper.waiting ? button("Agree to go deeper","move","delve-deeper",busy ? "disabled" : "") : ""}

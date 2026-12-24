@@ -105,12 +105,12 @@ export function dropItems(battle, actor, request) {
   const goods = removeBundle(actor, bundle);
   battle.markers ??= [];
   const sceneKey = actor.sceneKey;
-  let bag = battle.markers.find(marker => marker.dropped && !marker.looted && marker.x === actor.x && marker.y === actor.y &&
+  let bag = battle.markers.find(marker => marker.dropped && !marker.looted && marker.x === actor.x && marker.y === actor.y && Boolean(marker.onDeck) === Boolean(actor.onDeck) &&
     (marker.sceneKey ?? sceneKey) === sceneKey);
   if (!bag) {
     bag = {
       id: "drop:" + globalThis.crypto.randomUUID(), type: "treasure", name: "Dropped items", presentAs: "bag", dropped: true,
-      detail: "Items left on the ground. Walk up and take them.", x: actor.x, y: actor.y, sceneKey,
+      detail: "Items left on the ground. Walk up and take them.", x: actor.x, y: actor.y, sceneKey, ...(actor.onDeck ? {onDeck: true} : {}),
       items: [], lootCurrency: {}, lootInitialized: true, looted: false,
     };
     battle.markers.push(bag);

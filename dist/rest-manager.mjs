@@ -45,9 +45,10 @@ export function sceneRestStatus(battle, map, actor) {
   const sheltered=shelter && {shelter,reason:'Tiny Hut protects recovery. Wanderers may be waiting when the party leaves.'};
   if (policy === 'legacy') return {policy,...sheltered};
   const room = actor && occupies(actor) && map.regions && regionAt(map, ...cellCenter(map, actor));
-  if (delve && map.pixel.rooms?.some(entry=>entry.type==='shrine' && 'room-'+entry.index===room?.id) &&
+  // An open floor has no doors to bar; its camp and shrine are safe ground instead.
+  if (delve && map.pixel.rooms?.some(entry=>(entry.type==='shrine'||entry.safe) && 'room-'+entry.index===room?.id) &&
       campMembers(battle,map,actor).every(member=>regionAt(map,...cellCenter(map,member))?.id===room.id)) {
-    return {policy,shelter,safe:true,reason:'The shrine is safe for a short rest.'};
+    return {policy,shelter,safe:true,reason:'This ground is safe for a short rest.'};
   }
   if (room && spots.includes(room.id)) return {policy,shelter,safe:true,reason:'The party is at an authored safe resting spot.'};
   const doors=adjacentCampDoors(battle,map,actor);

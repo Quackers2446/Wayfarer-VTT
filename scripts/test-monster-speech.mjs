@@ -1,7 +1,7 @@
 // When nerve breaks: those who speak Common plead and bargain; the rest gabble or screech, and run for another room.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {endTurn,makeActor,newBattle,startInitiative} from '../dist/combat.mjs';
+import {approachPath,canStand,endTurn,makeActor,newBattle,startInitiative} from '../dist/combat.mjs';
 import {delveMap,seedDelve} from '../dist/delve.mjs';
 import {runEnemyTurns} from '../dist/enemy-turn.mjs';
 import {applyMoraleOutcome,checkMorale,raiseAlarm} from '../dist/enemy-ai-roles.mjs';
@@ -9,6 +9,7 @@ import {fleeingCry,noiseOf,pleaOf,purseOf,speechOf} from '../dist/monster-speech
 import {regionAt,regionCells} from '../dist/encounters.mjs';
 import {putToSleep,slumbers} from '../dist/sleepers.mjs';
 import {cellCenter} from '../dist/map-grid.mjs';
+import {actorCells} from '../dist/actor-space.mjs';
 import {copperBalance} from '../dist/coin-purse.mjs';
 
 const kind=(name,type)=>speechOf({name,creatureType:type}).kind;
@@ -54,7 +55,9 @@ const battle=newBattle(),hero=makeActor({id:'Aria',name:'Aria',side:'party',leve
 battle.actors.push(hero);
 await seedDelve(map,battle,monsters);
 const foes=battle.actors.filter(actor=>actor.side==='hostile'&&!actor.sleeper);
-const [at]=foes;
+// Somewhere a creature two squares across can stand and leave: not a loft, not the tall room.
+const at=foes.find(actor=>!map.pixel.rooms[map.pixel.area[actor.y][actor.x]]?.tall&&
+  canStand({...battle,actors:[]},makeActor({id:'bulk',name:'Bulk',side:'hostile',creatureSize:'L'}),actor.x,actor.y,map))??foes[0];
 const spot={x:at.x,y:at.y};
 const mk=(id,name,type)=>makeActor({id,name,side:'hostile',creatureType:type,hp:5,maxHp:20,ac:10,x:spot.x,y:spot.y,sceneKey:map.key,intelligence:10,cr:'1/4'});
 
@@ -110,7 +113,16 @@ assert.ok(battle.log.some(line=>/Gnoll yammers/.test(line))&&battle.log.some(lin
   const key=region=>region?.key??region?.id;
   const room=key(regionAt(map,...cellCenter(map,spot)));
   const there=map.regions.filter(region=>key(region)!==room&&region.points?.length>=3)
-    .map(region=>({region,cell:regionCells(map,region).find(cell=>map.pixel.grid[cell.y]?.[cell.x]==='.')})).filter(entry=>entry.cell).sort((a,b)=>Math.hypot(a.cell.x-spot.x,a.cell.y-spot.y)-Math.hypot(b.cell.x-spot.x,b.cell.y-spot.y))[0];
+    .map(region=>({region,cell:regionCells(map,region).find(cell=>map.pixel.grid[cell.y]?.[cell.x]==='.')})).filter(entry=>entry.cell).sort((a,b)=>Math.hypot(a.cell.x-spot.x,a.cell.y-spot.y)-Math.hypot(b.cell.x-spot.x,b.cell.y-spot.y))
+    // A runner wrenches open one door, so the room it makes for has to be a neighbour on this floor plan.
+    .find(entry=>battle.wallData.doors.some(door=>{
+      const was=door.state,probe=mk('probe','Goblin','humanoid');
+      door.state='open';battle.wallRevision=(battle.wallRevision??0)+1;
+      const found=approachPath(battle,probe,map,cell=>cell.x===entry.cell.x&&cell.y===entry.cell.y,{budget:Infinity});
+      door.state=was;battle.wallRevision++;
+      return Boolean(found);
+    }));
+  assert.ok(there,'a neighbouring room to run to');
   const runner=mk('runner','Hook Horror','monstrosity'),sleeper=mk('sleeper','Goblin','humanoid'),waiting=mk('waiting','Goblin 2','humanoid');
   Object.assign(runner,{hp:20,speed:40});
   Object.assign(sleeper,{x:there.cell.x,y:there.cell.y,hp:20});
@@ -131,7 +143,8 @@ assert.ok(battle.log.some(line=>/Gnoll yammers/.test(line))&&battle.log.some(lin
     if(!arrived&&battle.round)endTurn(battle,()=>.5);
   }
   assert.ok(arrived,'it ran for another room instead of standing there');
-  assert.equal(key(regionAt(map,...cellCenter(map,runner))),key(there.region),'the room with friends in it, not the nearest');
+  // Any part of it counts: something two squares across stops with its near edge through the door.
+  assert.ok(actorCells(runner).some(cell=>key(regionAt(map,...cellCenter(map,{x:cell.x,y:cell.y})))===key(there.region)),'the room with friends in it');
   assert.ok(!runner.escaped&&!runner.fleeing&&runner.side==='hostile'&&runner.hp>0,'and it is still in the fight');
   assert.ok(!slumbers(sleeper)&&battle.order.includes('sleeper')&&battle.order.includes('waiting'),'the room wakes and joins');
   assert.ok(battle.log.some(line=>/Hook Horror crashes in, crying out in the .*, and the room stirs!/.test(line)));

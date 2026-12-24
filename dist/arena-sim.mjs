@@ -5,6 +5,7 @@ import {
   actorIsUp,advanceTime,attacksLeft,breakInvisibility,canStand,castSpell,checkCast,deathSave,distanceFt,drinkPotion,endConcentration,
   enterSquare,incapacitated,isSpectralSummon,lineClear,log,needsDeathSave,occupies,passActorRound,placeToken,resolveDeflection,
   rollStrike,speedOf,spellHasAutomation,spellTargetCount,spendCast,supportedSpell,sustainWitchBolt,swingsOf,turnAction,weaponTurnReason,
+  settleHeights,
 } from './combat.mjs';
 import {spendAmmo} from './survival.mjs';
 import {tokenSize} from './actor-space.mjs';
@@ -23,6 +24,8 @@ import {standingReach,takeStandingTurn} from './enemy-turn.mjs';
 import {classifyEnemyRole,AI_ROLES} from './enemy-ai-roles.mjs';
 import {regeneratingDown} from './monster-traits.mjs';
 import {frostCharges,holdsStaffOfFrost} from './staff-of-frost.mjs';
+import {lowerGroundAt,WALK_STEP_FT} from './elevation.mjs';
+import {climbsAt} from './climbing.mjs';
 
 /** Seconds that stand in for one six-second round: every cooldown is built from it. */
 export const ROUND=3;
@@ -110,6 +113,7 @@ export function createArena({map,battle,heroId,random=Math.random}){
       else if(Math.round(at.x)!==actor.x||Math.round(at.y)!==actor.y){at.x=actor.x;at.y=actor.y;}
     }
     for(const id of positions.keys())if(!present.has(id))positions.delete(id);
+    settleHeights(battle);
   }
 
   const closedDoors=()=>(battle.wallData?.doors??[]).filter(door=>door.state!=='open');
@@ -120,7 +124,10 @@ export function createArena({map,battle,heroId,random=Math.random}){
     return doors.some(door=>door.y1===y&&door.y2===y&&a.x>=Math.min(door.x1,door.x2)&&a.x<Math.max(door.x1,door.x2));
   }
   const solid=(x,y)=>x<0||y<0||x>=cols||y>=rows||SOLID.has(grid[y][x]);
-  const canEnter=(actor,from,to)=>!solid(to.x,to.y)&&!doorBetween(from,to)&&canStand(battle,actor,to.x,to.y,map);
+  /** A ledge is a wall from below and from above, unless a ladder, rope or lift joins the two squares. */
+  const cliff=(from,to)=>Math.abs(lowerGroundAt(battle,to.x,to.y)-lowerGroundAt(battle,from.x,from.y))>WALK_STEP_FT&&
+    !climbsAt(battle,from.x,from.y).some(climb=>climb.to.x===to.x&&climb.to.y===to.y);
+  const canEnter=(actor,from,to)=>!solid(to.x,to.y)&&!doorBetween(from,to)&&!cliff(from,to)&&canStand(battle,actor,to.x,to.y,map);
 
   /** Slide a creature by a fraction of a square, along whichever axis is free. */
   function walk(actor,dx,dy){
@@ -184,7 +191,7 @@ export function createArena({map,battle,heroId,random=Math.random}){
       if(steps>=30)continue;
       for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
         const to={x:from.x+dx,y:from.y+dy},id=to.x+':'+to.y;
-        if(distance.has(id)||solid(to.x,to.y)||doorBetween(from,to,doors))continue;
+        if(distance.has(id)||solid(to.x,to.y)||doorBetween(from,to,doors)||cliff(from,to))continue;
         distance.set(id,steps+1);queue.push(to);
       }
     }

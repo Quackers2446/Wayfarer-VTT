@@ -3,6 +3,7 @@
 export const SURGES={
   keep:{name:'Crumbling floor',type:'bludgeoning',tint:'#c9a56a77',verb:'the flagstones give way',warn:'The flagstones are cracked and ready to drop: squares that glow will fall away on the next round.'},
   underdark:{name:'Spore burst',type:'poison',tint:'#9be36a77',verb:'swollen spore pods burst',condition:'Poisoned',warn:'Swollen spore pods line the floor: squares that glow will burst on the next round.'},
+  frost:{name:'Falling ice',type:'cold',tint:'#8fd8ff88',verb:'icicles come crashing down',warn:'Great icicles hang overhead: squares that glow will be struck on the next round.'},
   forge:{name:'Slag surge',type:'fire',tint:'#ff6a1f88',verb:'molten slag surges up',warn:'Slag vents under the floor: squares that glow will surge on the next round.'},
 };
 const PATCHES=3;

@@ -1,3 +1,4 @@
+import { WEATHER } from './pvfx-map.mjs';
 import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';
 /** Shared map-template load / save / apply for Map Studio and first-time populate. */
 import { accountRequest, accountState } from "./account-client.mjs";
@@ -187,6 +188,8 @@ export function normalizeTemplate(raw) {
     markers: raw.markers == null ? null : structuredClone(raw.markers).slice(0, 400),
     elevation,
     notes,
+    // Weather is scenery only; an unknown kind is dropped rather than refusing the whole map.
+    ...(Object.hasOwn(WEATHER, raw.weather) ? { weather: raw.weather } : {}),
     ...(Number.isSafeInteger(raw.wdmmPopulationVersion) && raw.wdmmPopulationVersion>0 ?
       {wdmmPopulationVersion:raw.wdmmPopulationVersion} : {}),
     artworkId: artworkId ?? (typeof raw.artwork_id === "string" ? raw.artwork_id : null),
@@ -262,6 +265,7 @@ export function captureTemplateFromBattle(battle, { notes = "", artworkId = null
     features,
     markers,
     notes,
+    weather: battle.weather,
     wdmmPopulationVersion:battle.wdmmPopulationVersion,
     artworkId,
   });
@@ -439,6 +443,9 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
     battle.fogCleared = true;
     flags.fog = true;
   }
+
+  if (normalized.weather) battle.weather = normalized.weather;
+  else delete battle.weather;
 
   if (normalized.elevation) {
     battle.ceilingFt = normalized.elevation.ceilingFt;

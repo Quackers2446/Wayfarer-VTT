@@ -99,7 +99,7 @@ export function connectSessionLive(options) {
     else if (msg.type === "players") onPlayers?.(msg.players || []);
     else if (msg.type === "voice") onVoice?.(msg);
     else if (msg.type === "chat") onChat?.(msg.messages || []);
-    else if (["ping","intent","tactical-view","tactical-clear"].includes(msg.type)) onTactical?.(msg);
+    else if (["ping","intent","emote","tactical-view","tactical-clear"].includes(msg.type)) onTactical?.(msg);
   }
 
   function connect() {

@@ -7,6 +7,7 @@ import {resistKnockdown} from './artificer-play.mjs';
 import {grantInventoryItem,syncRewardSheets,takeLoot,withinReach} from './world-interactions.mjs';
 import {coinText,coinValueText,creditCoins,rewardCoins} from './coin-purse.mjs';
 import {monsterParts} from './shop-stock.mjs';
+import {atHeight} from './elevation.mjs';
 import {delveLevel} from './hub-expeditions.mjs';
 import {delveLootBlock} from './delve-result.mjs';
 import {activeDelveId,addDelveCoins,delveFunds,spendDelveFunds} from './delve-purse.mjs';
@@ -16,6 +17,7 @@ import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
 import {vaultChallenge,vaultControl,vaultMatches,vaultReadout} from './delve-puzzles.mjs';
 import {tell} from './delve-scenes.mjs';
+import {questCard,useQuestFixture} from './delve-quest.mjs';
 
 const fail=message=>{throw Error(message);};
 const partNamed=new Map(monsterParts.map(offer=>[offer.item.name,offer]));
@@ -261,10 +263,11 @@ export function gather(battle,map,actor){
 const stateOf=(battle,id)=>battle.delveFixtures?.[id]??{};
 const touch=(battle,id)=>((battle.delveFixtures??={})[id]??={});
 export const puzzleSolved=(battle,room)=>Boolean(stateOf(battle,'puzzle-'+room).solved);
-const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers',captive:'Prisoner'};
+const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers',captive:'Prisoner',guide:'Scout',omen:'Frozen warden',relic:'Rime shard'};
 const captives={
   keep:{name:'Mara',line:'I came to copy the names off the old tombs. Then one of them answered.',aid:'An old watch trick. Plant your feet, then take one slow breath before you move.'},
   underdark:{name:'Tavi',line:'I guide mushroom pickers through these tunnels. I ought to know better than to take a shortcut alone.',aid:'The dark makes every noise feel close. Count three breaths and listen again.'},
+  frost:{name:'Quartermaster Ilse',line:'They wanted to know what I had sewn into my coat. I did not tell them.',aid:'On the ice we say: hands in your armpits, then move.'},
   forge:{name:'Orin',line:'I used to mend bellows here. The new smiths wanted me to test their shackles.',aid:'My shop had a saying. Get your breath back before you go back to the anvil.'},
 };
 const captiveOf=map=>captives[map.pixel.theme]??captives.keep;
@@ -356,6 +359,8 @@ export function fixtureCard(battle,map,actor){
   if(!first)return null;
   const state=stateOf(battle,first.id),action=(fixture,choice,label,disabled=false)=>({id:fixture.id+'|'+choice,label,disabled:Boolean(battle.round)||disabled});
   const card=(title,text,actions)=>({seat:actor.id+':'+first.id+(state.awaitingThanks?':freed':''),title,text:battle.round?'Not while there is fighting to do.':text,actions});
+  const quest=questCard(battle,map,actor,first,action);
+  if(quest)return card(quest.title,quest.text,quest.actions);
   if(first.kind==='shrine'){
     if(state.used?.includes(actor.id))return card('A quiet shrine','It has given '+actor.name+' what it will.',[]);
     return card('A shrine','Each adventurer may ask it for one thing.',[action(first,'mend','Pray for mending',actor.hp>=actor.maxHp),action(first,'ward','Pray for warding')]);
@@ -417,10 +422,11 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
   if(!fixture)fail('That is not here.');
   if(!actorIsUp(actor)||incapacitated(actor))fail('Choose a conscious character.');
   if(battle.round)fail('Not while there is fighting to do.');
-  if(distanceFt(actor,{x:fixture.x,y:fixture.z})>5)fail('Stand beside it first.');
+  if(distanceFt(atHeight(battle,actor),atHeight(battle,{x:fixture.x,y:fixture.z}))>5)fail('Stand beside it first.');
   const once=()=>{const state=touch(battle,id);if(state.used?.includes(actor.id))fail(actor.name+' has already had their turn here.');(state.used??=[]).push(actor.id);};
   withActionEvent(battle,actor,{action:nameOf[fixture.kind],kind:'ability'},()=>{
-    if(fixture.kind==='shrine'){
+    if(['guide','omen','relic'].includes(fixture.kind))useQuestFixture(battle,map,actor,fixture,choice,random);
+    else if(fixture.kind==='shrine'){
       if(choice!=='mend'&&choice!=='ward')fail('The shrine does not understand.');
       once();
       if(choice==='ward')ward(battle,actor);

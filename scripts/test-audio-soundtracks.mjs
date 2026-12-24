@@ -55,7 +55,8 @@ for (const theme of Object.keys(THEMES)) {
   const map = {module:'Delve',key:'delve:'+theme,pixel:{theme}};
   assert.equal(sceneSoundtrack(map,exploring,hero),BIOME_SOUNDTRACKS[theme]);
   assert.equal(sceneSoundtrack(map,fighting,{id:'scout'}),BIOME_SOUNDTRACKS[theme]);
-  assert.equal(sceneSoundtrack(map,fighting,hero).file,`delve-${theme}-combat.mp3`);
+  // The Frozen Reach borrows the Underdark's music until it has its own.
+  assert.equal(sceneSoundtrack(map,fighting,hero).file,`delve-${theme==='frost'?'underdark':theme}-combat.mp3`);
   trackFiles.add(sceneSoundtrack(map,fighting,hero).file);
 }
 assert.equal(sceneSoundtrack(undermountain,exploring,hero).file,'undermountain-ambient.mp3');

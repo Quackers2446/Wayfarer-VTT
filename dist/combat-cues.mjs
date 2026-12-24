@@ -1,5 +1,6 @@
 import {presentActionEvent} from './action-events.mjs';
 import {createDamageEffects} from './damage-effects.mjs';
+import {createBoardPixels} from './pvfx-board.mjs';
 import {keyAt} from "./combat.mjs";
 import {escape} from "./format.mjs";
 import {icon} from './icons.mjs';
@@ -157,13 +158,14 @@ export function createCombatCues({skipDice = false} = {}) {
   const spellVisuals=createSpellVisuals(()=>view);
   const zoneVisuals=createZoneVisuals(()=>view);
   const damageEffects=createDamageEffects(()=>view, notifySettled);
+  const pixels=createBoardPixels(()=>view,{onSettled:notifySettled,onBoard:()=>zoneVisuals.sync(view?.battle??null)});
   const activeCues = [];
   const impactAnimations = new Set();
   const pendingMonsters = new Set();
 
   const hasDice = event => Boolean(event?.rolls?.some(roll => roll.dice?.length) && (event.kind !== "initiative" || event.side === "party"));
   const backlogDepth = () => queue.length + inFlight + (isRolling ? 1 : 0);
-  const settled = () => !queue.length && !isRolling && !inFlight && !spellVisuals.active && !damageEffects.active && !impactAnimations.size;
+  const settled = () => !queue.length && !isRolling && !inFlight && !spellVisuals.active && !damageEffects.active && !pixels.active && !impactAnimations.size;
   const pacedMonster = event => view?.paceMonsters && event?.side==='hostile' && event.visible && !event.reaction;
   const paceFor = event => pacedMonster(event) ? monsterPace : resolvePace(backlogDepth());
   // A monster's walk is a turn of its own in the queue, so nothing of the next one starts over it.
@@ -171,12 +173,15 @@ export function createCombatCues({skipDice = false} = {}) {
     (event.kind==='move' || event.kind==='jump') && visibleAt(view.sight,event,view.fogEnabled);
   function notifySettled() {
     if (!settled()) return;
+    // What changed shows once the blows that changed it have landed.
+    pixels.state();
     view?.motion?.releaseAll?.();
     view?.onSettled?.();
   }
   function walk(step) {
     pendingMonsters.add(step.id);
     view.motion.release(step.actor);
+    pixels.moved(step);
     const cycle=generation;
     inFlight++;
     setTimeout(() => {
@@ -284,6 +289,7 @@ export function createCombatCues({skipDice = false} = {}) {
     spellVisuals.place();
     zoneVisuals.place();
     damageEffects.place();
+    pixels.place();
     if (!view?.layer.isConnected || !activeCues.length) return;
     const board = view.frame.getBoundingClientRect();
     const origin = view.layer.getBoundingClientRect();
@@ -331,7 +337,9 @@ export function createCombatCues({skipDice = false} = {}) {
     bubble.dataset.layout = "rail";
 
     const visibleImpacts=(event.impacts??[]).filter(impact=>!view.fogEnabled||view.sight.has(keyAt(impact.x,impact.y)));
-    damageEffects.play(visibleImpacts);
+    // Cinematic boards keep the damage particles; pixel boards draw the blow in the board's own dots.
+    if(!pixels.replaces())damageEffects.play(visibleImpacts);
+    pixels.hits(event,visibleImpacts);
     const impacts = visibleImpacts.map(impact => {
         const element = document.createElement("div");
         element.className = "token-impact-number" + (impact.healing ? " healing" : "") + (impact.critical ? " critical" : "");
@@ -403,7 +411,7 @@ export function createCombatCues({skipDice = false} = {}) {
       releaseFlight();
     };
     // Keep health and impact feedback behind its animation even in overlapping turns.
-    spellVisuals.play(event, () => {
+    const landed = () => {
       if (cycle !== generation) return;
       if (settled) notifySettled();
       else {
@@ -411,7 +419,14 @@ export function createCombatCues({skipDice = false} = {}) {
         if(wait>12)setTimeout(finish,wait);
         else finish();
       }
-    }, {durationScale: pace.fxScale});
+    };
+    const strike = event.kind==='attack' || event.kind==='spell';
+    const blow = pixels.lead(event, {rate: pace.fxScale});
+    // Pixel effects stand in for any clip, and a swing or a spell (clip or not) waits for its blow to land.
+    const replaced = pixels.replaces(event);
+    if (replaced && strike && blow > 12) setTimeout(landed, blow);
+    else if (replaced && event.visual) landed();
+    else spellVisuals.play(event, landed, {durationScale: pace.fxScale});
     if (!waitsForImpact(event) && pace.revealAfter != null && !settled) setTimeout(finish, pace.revealAfter);
   }
 
@@ -520,6 +535,7 @@ export function createCombatCues({skipDice = false} = {}) {
     spellVisuals.stop();
     zoneVisuals.reset();
     damageEffects.reset();
+    pixels.reset();
     impactAnimations.clear();
     pendingMonsters.clear();
     queue = [];
@@ -548,9 +564,12 @@ export function createCombatCues({skipDice = false} = {}) {
         cursor = latest;
       }
       view = viewport;
+      pixels.scope(nextScope);
       spellVisuals.place();
+      if (view) view.skipZone = pixels.coversZone;
       zoneVisuals.sync(view?.battle ?? null);
       damageEffects.place();
+      pixels.place();
       if (!view) {
         reset();
         cursor = latest;
@@ -570,6 +589,7 @@ export function createCombatCues({skipDice = false} = {}) {
         const byId=new Map(presented.map(event=>[event.id,event]));
         appendFeed(fresh.map(event=>byId.get(event.id) ?? event),event=>queued.has(event.id));
         for(const event of immediate) view.onReveal?.(event);
+        for(const event of immediate) if(movementEvent(event) && !monsterStep(event)) pixels.moved(event);
         const wasIdle = !queue.length && !inFlight && !isRolling;
         for(const event of grouped)if(pacedMonster(event))pendingMonsters.add(event.id);
         const steps=fresh.filter(monsterStep).map(event=>({...event,step:true,visible:true}));
@@ -623,6 +643,11 @@ export function createCombatCues({skipDice = false} = {}) {
       view.zoneSight = sight;
       view.zoneVisibleActors = visibleActors;
     },
+    /** Which creatures and markers the board is showing, for the pixel effects. */
+    pixelSight(actors, markers) {
+      pixels.sight(actors, markers);
+      if (settled()) pixels.refresh();
+    },
     previewDice(actor) {
       if (dice.isPlaying || !settled()) return;
       dice.play({
@@ -631,6 +656,7 @@ export function createCombatCues({skipDice = false} = {}) {
       },undefined,false,{preview:true});
     },
     aimPreview(preview) { zoneVisuals.aimPreview(preview); },
+    emote: pixels.emote,
     reset,
     get monsterActionsPending() {return pendingMonsters.size>0;},
     get diceEnabled() {return !skipDice && dice.enabled;},

@@ -46,6 +46,12 @@ for(const sprite of pixel.originalSprites??[]){
   if(!/^assets\/pixel\/[a-z]+\.png$/.test(sprite.file)||!sprite.credit||approved.has(sprite.file))throw Error('Invalid original sprite credit.');
   approved.set(sprite.file,sprite.sha256);
 }
+// The pixel effects are CC0 too, imported by scripts/import-pvfx.mjs with a hash for every sheet.
+const effects=JSON.parse(await readFile(new URL('assets/pvfx/credits.json',dist),'utf8'));
+for(const sheet of effects.files){
+  if(!/^assets\/pvfx\/[a-z]+\/[a-z0-9@-]+\.png$/.test(sheet.file)||!effects.author||!effects.license||approved.has(sheet.file))throw Error('Invalid pixel effect credit: '+sheet.file);
+  approved.set(sheet.file,sheet.sha256);
+}
 const animations=JSON.parse(await readFile(new URL('assets/animations/credits.json',dist),'utf8'));
 for(const clip of animations.clips){
   if(!clip.file.startsWith('assets/animations/')||!/\.webm$/.test(clip.file)||clip.file.includes('..'))throw Error('Invalid animation asset path.');
@@ -90,6 +96,12 @@ const localOnly = new Set([
   "attack-fx-gallery.html",
   "attack-fx-gallery.mjs",
   "attack-fx-gallery.css",
+  "pvfx-gallery.html",
+  "pvfx-gallery.mjs",
+  "pvfx-gallery.css",
+  "height-test.html",
+  "height-test-floor.mjs",
+  "first-person.html",
   "fixtures",
 ]);
 for (const name of await readdir(dist)) {

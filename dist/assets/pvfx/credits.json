@@ -1,0 +1,2115 @@
+{
+ "pack": "PVFX Foundry 1.4.0 (lit grid sheets)",
+ "author": "PVFX Foundry",
+ "license": "CC0-1.0",
+ "toolkit": "pixelfx (MIT)",
+ "effects": 453,
+ "copied": 439,
+ "variants": 87,
+ "files": [
+  {
+   "file": "assets/pvfx/ambient/broken-wire-sparks.png",
+   "sha256": "28c8a2e121f7883c4f292b010c1f6425b44d1fe2c2a26efdee408d862b4ac8d9"
+  },
+  {
+   "file": "assets/pvfx/ambient/candle-flame.png",
+   "sha256": "4a0a675f89b5a03c8214b688406626d551fd7a94169fd0667cf99aabd13f7c03"
+  },
+  {
+   "file": "assets/pvfx/ambient/cherry-petals.png",
+   "sha256": "af0f1edef991347d8adc203f34e461a34e294586f382e47b7edac7b5b2cdb59f"
+  },
+  {
+   "file": "assets/pvfx/ambient/cloud-drift.png",
+   "sha256": "94a3221ca2969aa496f4b63c76740b0ee5136cc96f41c77e42786337b47321fa"
+  },
+  {
+   "file": "assets/pvfx/ambient/crystal-glow.png",
+   "sha256": "3d211ca66951006ea4b0167a54b6be3f3e577227a780abf9d03cbc86aee11415"
+  },
+  {
+   "file": "assets/pvfx/ambient/crystal-glow@ember.png",
+   "sha256": "8a47d4107bb021c9f4d61995ba24477d153e6f8b6d5c1894caca2426fb946cf6"
+  },
+  {
+   "file": "assets/pvfx/ambient/crystal-glow@solar.png",
+   "sha256": "56c1e33394fe9f0a9d0dffab4f9aa2eefeb7ee750008184c1e69afdab903cd3c"
+  },
+  {
+   "file": "assets/pvfx/ambient/crystal-glow@venom.png",
+   "sha256": "89fc487aecc22b04027f8730bcd1817b29e3a1a8014cd32b39fa7e74deedb430"
+  },
+  {
+   "file": "assets/pvfx/ambient/crystal-glow@void.png",
+   "sha256": "b9447a83fcb699face124040b79948564fac5500014e25010c700647e9dd3a9c"
+  },
+  {
+   "file": "assets/pvfx/ambient/dust-motes.png",
+   "sha256": "011a7a47a5788c3b9ece479e1574bd0699ad5f2413ad486c24e73eb82a93d4a2"
+  },
+  {
+   "file": "assets/pvfx/ambient/falling-leaves.png",
+   "sha256": "ffa08d4000f69188700fbdd31f8f151d78f20450f7fb4a08aa47897ad5c02730"
+  },
+  {
+   "file": "assets/pvfx/ambient/fireflies.png",
+   "sha256": "2a0a8a3b0f775ccf5b2f0f605f9cf24e32f427404dccc835adae8e43b3be9660"
+  },
+  {
+   "file": "assets/pvfx/ambient/fog-bank.png",
+   "sha256": "e18a1672e289a3c239a7c787a90d092c328003f2041144f8f9b82a8865a5a589"
+  },
+  {
+   "file": "assets/pvfx/ambient/heat-haze.png",
+   "sha256": "c977477ec0a826d836bf2fcb4cf4eed7852425564d030a542ce9d67a6f257da3"
+  },
+  {
+   "file": "assets/pvfx/ambient/lantern-glow.png",
+   "sha256": "45f0bed228094e92a5ffb7a3a39d443195591335f76a62a8792d4052b854ebd4"
+  },
+  {
+   "file": "assets/pvfx/ambient/lava-bubbles.png",
+   "sha256": "84ed56d12b7cd8eb6bb8226d46ffbd54c0a855850b9271d76fe82106ebebe89c"
+  },
+  {
+   "file": "assets/pvfx/ambient/magic-motes.png",
+   "sha256": "3489d0fe1a1f94cb99cffdd5b18db74da8899372eb9ef0866fee01f7a742ade9"
+  },
+  {
+   "file": "assets/pvfx/ambient/magic-motes@solar.png",
+   "sha256": "14035c9f739c89da69e4d4910e936fe0b638d5b2662a21cf77cce969cab65eb1"
+  },
+  {
+   "file": "assets/pvfx/ambient/magic-motes@spirit.png",
+   "sha256": "2612d23f68cb616f9b1fe384e87151d4054db428b1fb3859bf51f37f2f9ec4ad"
+  },
+  {
+   "file": "assets/pvfx/ambient/portal-idle.png",
+   "sha256": "7e48f9f526a33a05a1689f476355202c52ea11f7284d0567332363009017458e"
+  },
+  {
+   "file": "assets/pvfx/ambient/rain.png",
+   "sha256": "ceba4841e9f7b4f564644685ded2d09b37c7eee3306eeaef1a12b58973db509f"
+  },
+  {
+   "file": "assets/pvfx/ambient/rising-embers.png",
+   "sha256": "b19fb29e119edc9db430ddbd820938fe95ad40d06e5d02d700fc13cd3ddffde4"
+  },
+  {
+   "file": "assets/pvfx/ambient/sandstorm.png",
+   "sha256": "f157360e27e53e647481180f26e31921209b444c2f8e2cabc2f6694117566a8d"
+  },
+  {
+   "file": "assets/pvfx/ambient/snowfall.png",
+   "sha256": "7fd1557d435b414808fb343e7b12cf6e8f3710b5af01f0555eb4c250717b967f"
+  },
+  {
+   "file": "assets/pvfx/ambient/spores-drift.png",
+   "sha256": "a87763ecd2a73a857b20de5bc0abf1620ce801cddd179c85533be4144d589416"
+  },
+  {
+   "file": "assets/pvfx/ambient/starfield-twinkle.png",
+   "sha256": "2367aa3f1f030c4fc380a31943de84658ccefb25ba761fc610dda0d02260045c"
+  },
+  {
+   "file": "assets/pvfx/ambient/sunbeams.png",
+   "sha256": "dfcfa02332fdd105aca17a4acee871308d71aea05cf480029554814a1b2f95f6"
+  },
+  {
+   "file": "assets/pvfx/ambient/underwater-caustics.png",
+   "sha256": "c39c55b32de29067d88d5c5e29cffa70cbb25a6fe7728c8fa88d003ea8a66c80"
+  },
+  {
+   "file": "assets/pvfx/ambient/wall-torch.png",
+   "sha256": "bdbc7791cbb82bbf0bd7a65b1f987a0252f75382013bab6195cece9206231784"
+  },
+  {
+   "file": "assets/pvfx/ambient/water-sparkle.png",
+   "sha256": "a36e1fe673c3db8ddbd59f825cbb0f0af17731a7da9464782d039bfbb396cfbd"
+  },
+  {
+   "file": "assets/pvfx/ambient/waterfall.png",
+   "sha256": "d4db618278f2770c36cc5e46d9ba4b9bf2f560378234a59e5ecd49f5cb4c2c71"
+  },
+  {
+   "file": "assets/pvfx/arcane/arcane-beam.png",
+   "sha256": "8b1d45525edf6081db04c6fcc82598df39bc11289d43106ee312345f0c04801e"
+  },
+  {
+   "file": "assets/pvfx/arcane/arcane-cast.png",
+   "sha256": "3e1f8d42fe37c647f54cefd4ff45c0398d671a299b6d5b3112b884cbc7567bc0"
+  },
+  {
+   "file": "assets/pvfx/arcane/arcane-orb-projectile.png",
+   "sha256": "1487ffc634ebe014d3360d6ecc7756ebdea670f70cbe00ce8d8e781a3d4e5b56"
+  },
+  {
+   "file": "assets/pvfx/arcane/arcane-rain.png",
+   "sha256": "c278b5d0d2f0ffd9473df2d0cdadf5f26bebe05be69794fea339e87af1d9f556"
+  },
+  {
+   "file": "assets/pvfx/arcane/blink-dash.png",
+   "sha256": "03e7346d2d6bdb0c7fa54033eaad1e9d25f5dfcf64eee054bf0508cc8ff9b9f1"
+  },
+  {
+   "file": "assets/pvfx/arcane/blink-dash@solar.png",
+   "sha256": "007042d85cd9775d568e9e3400e98922569de56032da1944f28e78279e844101"
+  },
+  {
+   "file": "assets/pvfx/arcane/blink-dash@void.png",
+   "sha256": "1edaf3c8d4c7ca1e4c3577b677cc1fc331de2e36ff8eb1991f178a0a1ca2ca5c"
+  },
+  {
+   "file": "assets/pvfx/arcane/blink-out.png",
+   "sha256": "570a2bcbe7d1661313b3d743ce161a8c51c6faf7310095d81d3a4cc6e1a2088c"
+  },
+  {
+   "file": "assets/pvfx/arcane/dispel.png",
+   "sha256": "8774b237bea9853df0873ac6ce6c4c6410a49b1355e5a64602117903b0f6f584"
+  },
+  {
+   "file": "assets/pvfx/arcane/gravity-well.png",
+   "sha256": "2da2406f71e7213c254678a6dad933490d2e5360e5d7893579e17bdffe3154fe"
+  },
+  {
+   "file": "assets/pvfx/arcane/magic-circle.png",
+   "sha256": "01df3007f654bbe3a708157d9a94b3075d727c95bb62a454e67476c65a5e53b8"
+  },
+  {
+   "file": "assets/pvfx/arcane/magic-circle@frost.png",
+   "sha256": "8a60e34302a745f70dac0f8291f2dae652c9c6ea6d7413d0549f4c35ea768d11"
+  },
+  {
+   "file": "assets/pvfx/arcane/magic-circle@solar.png",
+   "sha256": "4b7771490b600a0974b74bc897512c9a765b88e768bc35718e8f5652b1979f23"
+  },
+  {
+   "file": "assets/pvfx/arcane/magic-circle@spirit.png",
+   "sha256": "45c0f9f390cbdea40c54352023fd394216315053ce9dc928c3b21198f902d782"
+  },
+  {
+   "file": "assets/pvfx/arcane/magic-circle@venom.png",
+   "sha256": "38f085899a600b19f4ee6037d84965ccad82a646df6632767e7a70fe10b45aea"
+  },
+  {
+   "file": "assets/pvfx/arcane/mana-shield.png",
+   "sha256": "e3374a81cb86e288ca4db620779316bd950548f48d4e7ab1d71b3c127fa59eaa"
+  },
+  {
+   "file": "assets/pvfx/arcane/polymorph-poof.png",
+   "sha256": "34016c85218bcb4407eed30793cbacf7ba484c3e100b50414382d04a4a5d6739"
+  },
+  {
+   "file": "assets/pvfx/arcane/portal-summon.png",
+   "sha256": "a1521fb9a4343b01ceeb20b4e18015f8eb97f192d807ce3ac1ec76713192cc5b"
+  },
+  {
+   "file": "assets/pvfx/arcane/portal-summon@ember.png",
+   "sha256": "ce1ba2e80bc1a214a60d2e1df6ca8de24e6886df534bdd12212cd36a8013316e"
+  },
+  {
+   "file": "assets/pvfx/arcane/portal-summon@spirit.png",
+   "sha256": "1ac113b78e8c9542bff27f93fa419ccb2d8a9c310ec5d6826abd3bfb4996540f"
+  },
+  {
+   "file": "assets/pvfx/arcane/portal-summon@venom.png",
+   "sha256": "dd258d6af5507d9a55d5a639c2f0e8fc0ed5d82c131495b74f4714b2176e1e22"
+  },
+  {
+   "file": "assets/pvfx/arcane/portal-summon@void.png",
+   "sha256": "be51e42c716bc19c9c5100199a22516c19e1ce8a43fe34749e509834199ec892"
+  },
+  {
+   "file": "assets/pvfx/arcane/rune-trap.png",
+   "sha256": "f57b881f446345075b2eb34299f4caf1afcb12aeaa8b4323d9d782b04f88481a"
+  },
+  {
+   "file": "assets/pvfx/arcane/shield-shatter.png",
+   "sha256": "52a166a2c600879bb4f81cb9275595173cb163bfba126c1aec8fb4491a79b3c6"
+  },
+  {
+   "file": "assets/pvfx/arcane/teleport-in.png",
+   "sha256": "fdbf938f3b9780246b056b1e7768a9edd6fc50a1132661c0bee3ed3b77465dcc"
+  },
+  {
+   "file": "assets/pvfx/arcane/teleport-in@frost.png",
+   "sha256": "aed9963e6db7d3412083e2a8db8a032abfd7e5add78316cedbd993355bdbb3ed"
+  },
+  {
+   "file": "assets/pvfx/arcane/teleport-in@solar.png",
+   "sha256": "f7fceea417706589f16250ad63382104177633326bf798fc0bc5bab2940604e4"
+  },
+  {
+   "file": "assets/pvfx/arcane/teleport-in@spirit.png",
+   "sha256": "97a3241d4bea9beb65581faf746accb6ee8cb786e7034749172380b452d55a93"
+  },
+  {
+   "file": "assets/pvfx/arcane/time-stop.png",
+   "sha256": "c7ed6c73c798497d1c10b404e8f287e863b21cb29ca9ede96cd932485f4be138"
+  },
+  {
+   "file": "assets/pvfx/crafting/alchemy-bubbles.png",
+   "sha256": "d8cb841ba1eceff855b704da3164c30e8c7372674e8c78875611465f1a198d3d"
+  },
+  {
+   "file": "assets/pvfx/crafting/alchemy-bubbles@gold.png",
+   "sha256": "31e3eee5a3d57353f1022876115489627d5713e199bd6d84a4956825a5b15064"
+  },
+  {
+   "file": "assets/pvfx/crafting/campfire-sparks.png",
+   "sha256": "c67e647d3b2dee18d69f552a3dbf397c5ae685b62c8810cc41dad14b0cda11c6"
+  },
+  {
+   "file": "assets/pvfx/crafting/cooking-simmer.png",
+   "sha256": "128d8b7be0f52e763227253f35a85d6958261912ba09cd374159641fa8841965"
+  },
+  {
+   "file": "assets/pvfx/crafting/craft-complete.png",
+   "sha256": "9a54e1e10282a7e72db157d3b0576d1f1c7c0219282328748b9c83199f313008"
+  },
+  {
+   "file": "assets/pvfx/crafting/craft-fail-puff.png",
+   "sha256": "8a374fe5db48865a79b8361bac3927b9ed2813763ee09fa04b878eb73c593668"
+  },
+  {
+   "file": "assets/pvfx/crafting/crop-harvest-pop.png",
+   "sha256": "9652c0430426ab8b80fac9d0f9a7981a27b767481681f78fe7bdfcd46a61d849"
+  },
+  {
+   "file": "assets/pvfx/crafting/dig-dirt-clods.png",
+   "sha256": "1d1a01fd930dc757a27ce6511baf9b726d4f178546a49b1f1ab97c02753bb5a8"
+  },
+  {
+   "file": "assets/pvfx/crafting/forge-sparks.png",
+   "sha256": "9a700dcca8419734556d7d9ad99ec8c8fa680e37463aab19c18edc50490d3c95"
+  },
+  {
+   "file": "assets/pvfx/crafting/mining-chip.png",
+   "sha256": "089b5c12d2428639466948dcfdf260d0ad1b4705977322096203a3d9fe819dcf"
+  },
+  {
+   "file": "assets/pvfx/crafting/quench-steam.png",
+   "sha256": "f3a1215a759b42e7c96a9be9ba77cab2dd560f5450db031dabbaf0ffa1998cb4"
+  },
+  {
+   "file": "assets/pvfx/crafting/sickle-grass-cut.png",
+   "sha256": "0156885a902ef102b8db33add0a490d1d5f07d7a5d4ced754ffc7fc36c74c2fe"
+  },
+  {
+   "file": "assets/pvfx/crafting/tree-chop-chips.png",
+   "sha256": "59d57d71549b83ea3e66b7ec9200869cb222bf0b424d7f5705920f718c8d410a"
+  },
+  {
+   "file": "assets/pvfx/crafting/watering-splash.png",
+   "sha256": "0b67cd1afbd32800ec4e158de8c2716232b9ff2e0426430cdb0c0af89b487d84"
+  },
+  {
+   "file": "assets/pvfx/emotes/alert-exclaim.png",
+   "sha256": "c81a49413289e4599ceeaf3f54e71c16662d416bb7ace08c52d7ed23cadedc79"
+  },
+  {
+   "file": "assets/pvfx/emotes/anger-vein.png",
+   "sha256": "d689810f972c2a629994cab31b3649a7f19a4107ba4d7c3edc0b1193c5750a0a"
+  },
+  {
+   "file": "assets/pvfx/emotes/gloom-cloud.png",
+   "sha256": "5cc5f54bd049799fef967483bf487e2bf069d8e920cf475aa829b712c74f3ce0"
+  },
+  {
+   "file": "assets/pvfx/emotes/happy-sparkles.png",
+   "sha256": "35221b3a1686ac988473c84f436b97c43385bbc09e6c1816934d7ee0e2e95090"
+  },
+  {
+   "file": "assets/pvfx/emotes/heart-break.png",
+   "sha256": "ef09c28156ca07f9d5d9bb921d37f738d8fb5fe319d16ab5a35b00c7884af3ef"
+  },
+  {
+   "file": "assets/pvfx/emotes/heart-pop.png",
+   "sha256": "52fb58bca488cff4523767e49a836ea8982a12bcd3663d68ac8ec9fec8ffdca9"
+  },
+  {
+   "file": "assets/pvfx/emotes/lightbulb-idea.png",
+   "sha256": "e719566ecd5c5f6eec23c31d340f9055367405b360a41dc77923711182d31fb4"
+  },
+  {
+   "file": "assets/pvfx/emotes/music-notes.png",
+   "sha256": "4bda27c58cb97792462ee194f1c3bc516738ce8d59209c8d85c0b0d417c3a1fa"
+  },
+  {
+   "file": "assets/pvfx/emotes/question-mark.png",
+   "sha256": "1d27e880c4c64a9c1981d4644e364f81d6f1866ab6e70541467da9ae65d21913"
+  },
+  {
+   "file": "assets/pvfx/emotes/shock-lines.png",
+   "sha256": "61c399ed982f2fccc5ce7572850270cd20fc7824d8516a417c53d5459473ae2a"
+  },
+  {
+   "file": "assets/pvfx/emotes/sweat-drop.png",
+   "sha256": "9537405f5435b8ec56781f8f1b8c79aa72f541b4ab193eb2027b909237c1e8be"
+  },
+  {
+   "file": "assets/pvfx/emotes/thinking-dots.png",
+   "sha256": "7c744f5ff17c12f578ca9a8c53c6aa4ee542be48bf5654172a15a74ca9f93146"
+  },
+  {
+   "file": "assets/pvfx/explosions/arcane-burst.png",
+   "sha256": "c9285adf1af1f339e35535ae6eacccc8fb73c540b9781a64241921fbffac0b02"
+  },
+  {
+   "file": "assets/pvfx/explosions/barrel-explosion.png",
+   "sha256": "3ecb70da90f4a76f64ce676d40d17ed7c01f3ee7d76625259615f747697d8a25"
+  },
+  {
+   "file": "assets/pvfx/explosions/big-explosion.png",
+   "sha256": "9e194ded1989f0b9bf8cd3e047a8e638e814788e9d00eeaa8496fcd83b535754"
+  },
+  {
+   "file": "assets/pvfx/explosions/big-explosion@venom.png",
+   "sha256": "330793855c36f15b955d5a7def5b88c0eecea09c8cfb4de143ba8bc5b0be3598"
+  },
+  {
+   "file": "assets/pvfx/explosions/cluster-bomb.png",
+   "sha256": "9161fb008f0b911cda2cffd213803cd52a66e818910f9da11c3a31f84a8fe647"
+  },
+  {
+   "file": "assets/pvfx/explosions/fire-nova.png",
+   "sha256": "0a6d14fe8ab47044a5add4f483a9eeb26d23308e62d065901907cd1d72989bca"
+  },
+  {
+   "file": "assets/pvfx/explosions/firework-burst.png",
+   "sha256": "f938c9defeccf5469e530dfab2a8352e9139f80c9dfba533c0d6bbbf7bb4e081"
+  },
+  {
+   "file": "assets/pvfx/explosions/frost-explosion.png",
+   "sha256": "d7b343e816599f51b339582b6baf249c722309ce46ceca341d72fb8e64028c95"
+  },
+  {
+   "file": "assets/pvfx/explosions/holy-explosion.png",
+   "sha256": "efca47565e8621ebaacb3270507dd269e5a4a6ddf28f2e9a75c193c4a5a9c0eb"
+  },
+  {
+   "file": "assets/pvfx/explosions/implosion.png",
+   "sha256": "1fefaf5d15dbcbe5bd23117558571e9f958bf1bd0d5649ad501047fe6e2e1cfb"
+  },
+  {
+   "file": "assets/pvfx/explosions/lightning-explosion.png",
+   "sha256": "7a5b796ea59795ac0b93826378d706903d1c1ffad28d1950a6f836ba28278af2"
+  },
+  {
+   "file": "assets/pvfx/explosions/shadow-explosion.png",
+   "sha256": "b7e94e93b627c0a69a9369cdf1409d49f78d48d1ddd985eb15d95a70ece58254"
+  },
+  {
+   "file": "assets/pvfx/explosions/shrapnel-blast.png",
+   "sha256": "2447b26248c5dceb93289c89bcfbf7e26adb0846bcde10f5b22a5b61385eb611"
+  },
+  {
+   "file": "assets/pvfx/explosions/small-explosion.png",
+   "sha256": "7b9b03bc0c2f8158cb03716837c163ae7083899d9efe92c743d447f881aaae50"
+  },
+  {
+   "file": "assets/pvfx/explosions/small-explosion@venom.png",
+   "sha256": "abec41fbf40f354d3c1ea35374edad8e50e8c1188f2eb5b58a43699f5bf8a67a"
+  },
+  {
+   "file": "assets/pvfx/explosions/toxic-explosion.png",
+   "sha256": "fca8f46d5823134f5c90169e0e1e58aa81e690deac64a8899f7d9fba77f48cee"
+  },
+  {
+   "file": "assets/pvfx/fire/campfire.png",
+   "sha256": "adcdaebba2670d3f6a5106497b002433b085f8619f9929266bc7cb6965bae129"
+  },
+  {
+   "file": "assets/pvfx/fire/fire-breath.png",
+   "sha256": "652eb6da9bc093859365731a7f5b6fe3eec8250d73f778ff989fa22541bf7e8d"
+  },
+  {
+   "file": "assets/pvfx/fire/fire-cast.png",
+   "sha256": "fcfbc2ec183fabec0392c469597089f82118114201daa5b850c15a914d9a4926"
+  },
+  {
+   "file": "assets/pvfx/fire/fire-dash.png",
+   "sha256": "99cd41bf27b9c0947b7c18e0f707f5a812b75859ce1636593557fe23142f4132"
+  },
+  {
+   "file": "assets/pvfx/fire/fire-pillar.png",
+   "sha256": "dfb366f7cb908c99183f1d88003c2aa12c3b83a61916352c57e0fd8ef92fbbd7"
+  },
+  {
+   "file": "assets/pvfx/fire/fire-tornado.png",
+   "sha256": "28a85697ccba15a43c3bd9f8e6ff87164cdf3dcb31a693c67ed58b00d1f394b9"
+  },
+  {
+   "file": "assets/pvfx/fire/fire-wall.png",
+   "sha256": "5540f7c9013d08c62c9f7d4009190d98bc90c090f81212498018274b38e38076"
+  },
+  {
+   "file": "assets/pvfx/fire/fireball-impact.png",
+   "sha256": "93757785c1fdd84176fb1b4c9fa87909aa32f5d39aed06f172170f7cd0a5f13b"
+  },
+  {
+   "file": "assets/pvfx/fire/flame-ring.png",
+   "sha256": "c16c317ff309eaedbf78e3b615aad9de45fec97f84bc8c578ef83f3be184e260"
+  },
+  {
+   "file": "assets/pvfx/fire/flamethrower.png",
+   "sha256": "2e846cc4126b71627908dad1dde4441417910c8dee8ea8f011f43b909a112647"
+  },
+  {
+   "file": "assets/pvfx/fire/ground-flames.png",
+   "sha256": "dfcdf91ffa5e4d861fec6929a19365e34107a2926ac635ee8ed38c27448a0385"
+  },
+  {
+   "file": "assets/pvfx/fire/incinerate.png",
+   "sha256": "18d37ff1e6caf8a80b52baa6feba30e67ebe2113200f64a8992a952988e1978d"
+  },
+  {
+   "file": "assets/pvfx/fire/lava-burst.png",
+   "sha256": "2a66d9cd202a053674e3c962954d629f3fe515042a209a19aead086707569ef8"
+  },
+  {
+   "file": "assets/pvfx/fire/meteor-strike.png",
+   "sha256": "fddccb38585457c5c57f5216b836cb7bfe98c0d164dc5483119ea6957f53d6bf"
+  },
+  {
+   "file": "assets/pvfx/fire/phoenix-burst.png",
+   "sha256": "7bb00c121094c0597525b21ff0665a77b8df66e0df6ff2028fde143f08d7296d"
+  },
+  {
+   "file": "assets/pvfx/hazards/acid-pool-bubble.png",
+   "sha256": "40e917a45153a8ef921eca32acc249abbe66bd9fe0e6401ab53f418481b52f3f"
+  },
+  {
+   "file": "assets/pvfx/hazards/alarm-beacon.png",
+   "sha256": "8ca3b361c5ccde5656e3f6bf4df29fcf7ed9247bb9d0bc80b831c5839b8d3aa3"
+  },
+  {
+   "file": "assets/pvfx/hazards/arrow-slit-fire.png",
+   "sha256": "6e19e046e134f8756ec64827bf755b7ef237f88c020cb329e1e6a58d6458b7b9"
+  },
+  {
+   "file": "assets/pvfx/hazards/bear-trap-snap.png",
+   "sha256": "3e456c7953ee60e1923a7e3cf4a0427eeea52ce53dfcd2165f17fc915120ce85"
+  },
+  {
+   "file": "assets/pvfx/hazards/boulder-roll-dust.png",
+   "sha256": "6129972b79c38ae0478fa8489ca525659443e18e04a939f4a1bd0c557358aa2d"
+  },
+  {
+   "file": "assets/pvfx/hazards/crumbling-tile-dust.png",
+   "sha256": "61aa7a7dead5f797b85dcaec724ed846d51fea4fed9f7623b5bbf90415112d79"
+  },
+  {
+   "file": "assets/pvfx/hazards/cursed-floor-rune.png",
+   "sha256": "cc1088d749355db369485c94992f74203c0dd84a9b2d90b5072bced453909ad3"
+  },
+  {
+   "file": "assets/pvfx/hazards/cursed-floor-rune@crimson.png",
+   "sha256": "9a95ba848db7439cca34cf389d3a7825307bbe19478eefc37c3c8f9d2e619361"
+  },
+  {
+   "file": "assets/pvfx/hazards/cursed-floor-rune@gold.png",
+   "sha256": "0ce061f84de30fb4654a26479accdb44430d6ae04e3b42411207cf8a6d284fad"
+  },
+  {
+   "file": "assets/pvfx/hazards/electric-floor-pad.png",
+   "sha256": "dacc8716d387575586d294f258ae6a3017286aea2fded56784fd095d988ad874"
+  },
+  {
+   "file": "assets/pvfx/hazards/explosive-fuse.png",
+   "sha256": "ed2517936432219b281b92520844aecfb1b07ce189ffb20ab648f617b81cecbc"
+  },
+  {
+   "file": "assets/pvfx/hazards/falling-stalactite-dust.png",
+   "sha256": "b98313ac0734a8c58899c42a7d373567ad9f26d7420a2ffe40aafa8a361763f2"
+  },
+  {
+   "file": "assets/pvfx/hazards/flame-jet-vent.png",
+   "sha256": "002611869effa4c8e06d752bbf5be6d9351101a5068795a58bbbd8d5f761ef40"
+  },
+  {
+   "file": "assets/pvfx/hazards/frost-jet-vent.png",
+   "sha256": "898faeffe400751a7fa9ef377cfc258cc8ae03119484ca288a1c38e4be0dd371"
+  },
+  {
+   "file": "assets/pvfx/hazards/ice-slick-shimmer.png",
+   "sha256": "8fbf872a78ffc1afa10824aeb341b405b51af0d185dadec911d73f019b3c84fe"
+  },
+  {
+   "file": "assets/pvfx/hazards/laser-tripwire.png",
+   "sha256": "09d0a2f3d924a30676ec510e14ba2438c267f7cb7b7688de8d6e81d10ace666b"
+  },
+  {
+   "file": "assets/pvfx/hazards/laser-tripwire@amber.png",
+   "sha256": "8692387221c02b2c0737f369fd13fb19cd53bd26f03f7e58dccae368da7f6f71"
+  },
+  {
+   "file": "assets/pvfx/hazards/lava-geyser.png",
+   "sha256": "60caa11f81a10e6436798edbd33e6eb69890ead365f19716fe23c3dfb533ce30"
+  },
+  {
+   "file": "assets/pvfx/hazards/pendulum-whoosh.png",
+   "sha256": "f7dc395c8e15f10ad46889ddd6c57527410eea95e098c5679afa3f41a9e59e0f"
+  },
+  {
+   "file": "assets/pvfx/hazards/poison-dart-puff.png",
+   "sha256": "d3d2b0b4868497364c7fdb3613506f0a3f613205ea825f518083ebbae5541416"
+  },
+  {
+   "file": "assets/pvfx/hazards/poison-gas-vent.png",
+   "sha256": "6531862928d72cd716ae1b1b2fe62ee607437d1b714eca478fa74fff513a2d83"
+  },
+  {
+   "file": "assets/pvfx/hazards/pressure-plate-click.png",
+   "sha256": "8ee5094efe95a65ef91a8c444901f5c12f1d41b894c6842154ce175bcf5cf3b2"
+  },
+  {
+   "file": "assets/pvfx/hazards/sawblade-sparks.png",
+   "sha256": "baae50836bc81cd0e54a5c530079cd1c595eddb1f6a45e6e3abe78afdccbf575"
+  },
+  {
+   "file": "assets/pvfx/hazards/spike-trap-pop.png",
+   "sha256": "a22b21c6be3995bf24db8d45384f260f79e4269634b3f01f368fa0cc9abb21c6"
+  },
+  {
+   "file": "assets/pvfx/hazards/steam-pipe-leak.png",
+   "sha256": "f015019ea0aaa10351f17873c2e78d42af76742b8c50394522a65e62cc90b6d3"
+  },
+  {
+   "file": "assets/pvfx/hazards/tar-pit-bubble.png",
+   "sha256": "ceda48759e3ed20f4516fe95c63047d489313677a1bb22f88dc5fb1dbf0df1c7"
+  },
+  {
+   "file": "assets/pvfx/hazards/thorny-briar-snap.png",
+   "sha256": "3ad6b8c370b2f58a5246d7a62df322fd113b907d0cd56f10da3a73d3018eb52f"
+  },
+  {
+   "file": "assets/pvfx/holy/aegis-ward.png",
+   "sha256": "610d31bf7c6d07fadec705ce39e560260ce059e5eced6fbadc8d1637ffdb34dc"
+  },
+  {
+   "file": "assets/pvfx/holy/aegis-ward@arcane.png",
+   "sha256": "0d199a915c2057b0683161b96933fb9f6dd0bb207bc18f6f98fb7e19e12a397f"
+  },
+  {
+   "file": "assets/pvfx/holy/aegis-ward@crimson.png",
+   "sha256": "bf0d3980ba1ddc15aac8feca9bdbcdc3d51b2c29eb0ef0b226df3c843110c373"
+  },
+  {
+   "file": "assets/pvfx/holy/aegis-ward@emerald.png",
+   "sha256": "8074932feca1b454d3ed342d382215a0a4b5bc6beb60dd94409b8998db4a0e0c"
+  },
+  {
+   "file": "assets/pvfx/holy/aegis-ward@frost.png",
+   "sha256": "e7ac560895758f8e7cbd5a68b72717c8194c7aefc42816313a991c97ca2e6fdf"
+  },
+  {
+   "file": "assets/pvfx/holy/angel-feathers.png",
+   "sha256": "544bb39065de2236d4e3fda44b89fb3c82394ce34f9bd73d2e74b6dd57077406"
+  },
+  {
+   "file": "assets/pvfx/holy/angelic-wings.png",
+   "sha256": "5dc463a953c125939d7857d2d9463579ce17fe92812bf3bef5c042876ff32b7b"
+  },
+  {
+   "file": "assets/pvfx/holy/angelic-wings@arcane.png",
+   "sha256": "dfbfaf154efaefece633e30aac77cf1d9541bc37d93b9b1a35631c41df8a0a94"
+  },
+  {
+   "file": "assets/pvfx/holy/barrier-block.png",
+   "sha256": "f1b56b94ea483c03543e22856fe56731271ccb2c50b1f3ff6a9ea6c707a1e430"
+  },
+  {
+   "file": "assets/pvfx/holy/blessing-beam.png",
+   "sha256": "76aee4b24a70e6f90d75b7a21c533ad1e30ed971721075437bde49ea76d388c6"
+  },
+  {
+   "file": "assets/pvfx/holy/cleanse-wave.png",
+   "sha256": "cf4e1794c0cf0da75e142b45a75a22eb10b7b2c52b102bb0c518e93b9a31d123"
+  },
+  {
+   "file": "assets/pvfx/holy/consecrated-ground.png",
+   "sha256": "c3f8d5f755191436b07ba3861b6fd599bc54b41dbe1b680973301ab4ed02903c"
+  },
+  {
+   "file": "assets/pvfx/holy/divine-beam.png",
+   "sha256": "3b3a9765a731185e1c523991967fac689a0d3c20c56e360523358fc7c990dfdb"
+  },
+  {
+   "file": "assets/pvfx/holy/divine-shield-break.png",
+   "sha256": "02d9a52ea9b94cf6e39811dfebaef92116566b3d3a933f7e6ad8aa64c9dfa922"
+  },
+  {
+   "file": "assets/pvfx/holy/halo-crown.png",
+   "sha256": "448ceea32a2c61826e3a61bf8dc188089109d1b437cfacce9b375606f5bc4523"
+  },
+  {
+   "file": "assets/pvfx/holy/healing-circle.png",
+   "sha256": "f52ae9b889b9bf55190feb8d6e92672928d0e841836e03950a1ad8618a8ba35b"
+  },
+  {
+   "file": "assets/pvfx/holy/healing-circle@druid.png",
+   "sha256": "0320fa2502ea5d6bf655f467ec465496d16a2448f65ed1be5f245a119ca7f8c3"
+  },
+  {
+   "file": "assets/pvfx/holy/healing-circle@mana.png",
+   "sha256": "fca13b56f97983688a8c69c2158109f0c323886694e74746fa0eda5fe9e9c6d4"
+  },
+  {
+   "file": "assets/pvfx/holy/healing-circle@rose.png",
+   "sha256": "cdeeaff6a07f9c00b20be206b0e316d1147798136c7b6634cb0efa0f6dfd4371"
+  },
+  {
+   "file": "assets/pvfx/holy/healing-rain.png",
+   "sha256": "71d758a3d310a90ed6edb4d04dd4e0ded29eefc6eec7ad262cfe5fda43a35f6d"
+  },
+  {
+   "file": "assets/pvfx/holy/holy-cast.png",
+   "sha256": "b862e63865f47afa9660a79fa4734e6e693de3864dcab33faab088586e6caffe"
+  },
+  {
+   "file": "assets/pvfx/holy/holy-heal.png",
+   "sha256": "1a556f7457fc475d524c132e1f124593fb1edcbdca49cbea0a45dd2ec88dd030"
+  },
+  {
+   "file": "assets/pvfx/holy/holy-nova.png",
+   "sha256": "fd2d64b764a472186dce1a61919126dad8062d25fca9628458b541763a160361"
+  },
+  {
+   "file": "assets/pvfx/holy/holy-smite.png",
+   "sha256": "96ff722f2d6083f3b7c7ff61d0caf0fe41c57e58a67f8d236a1a481375c2bf44"
+  },
+  {
+   "file": "assets/pvfx/holy/holy-sword-fall.png",
+   "sha256": "4e4b3b4d26219adfabe9c8c8ef94286dd370033c304825a360adec3514661919"
+  },
+  {
+   "file": "assets/pvfx/holy/light-orb-heal.png",
+   "sha256": "6b1709bcae3f224a311a61032d7e6c14dadd8e1418090bd52748fd4fed1bdab4"
+  },
+  {
+   "file": "assets/pvfx/holy/paladin-aura.png",
+   "sha256": "72c2c6319c187059534af4f78611fa8a26ae081e9058067e18452f59a0542979"
+  },
+  {
+   "file": "assets/pvfx/holy/paladin-aura@arcane.png",
+   "sha256": "e9b4a2ad7361e12a598034de174ff49328f55182d6a8973f0848f1636bf5f0a3"
+  },
+  {
+   "file": "assets/pvfx/holy/paladin-aura@crimson.png",
+   "sha256": "6846204d133f4186659cb295ca1e5cc1ffea63069a23eae4b43371dcab67618e"
+  },
+  {
+   "file": "assets/pvfx/holy/paladin-aura@frost.png",
+   "sha256": "f52a9c3c7c5850658647e7b3a77622fddb9b49108431430fab164aa9f7a008b5"
+  },
+  {
+   "file": "assets/pvfx/holy/prayer-motes.png",
+   "sha256": "bc552aa897ffbfec53f18b7aa631fea7e9238558e33f508f44b1cc6867153b4a"
+  },
+  {
+   "file": "assets/pvfx/holy/purify.png",
+   "sha256": "6095c3b57a4c6d094c5cfcc421a591278b1fb4b7224dcea97cf4bb14e7f98a0d"
+  },
+  {
+   "file": "assets/pvfx/holy/radiant-burst.png",
+   "sha256": "8fb3056a73d6e7c910b28da32073d5fffd3c1073fbf84326736fd7fc089e8c32"
+  },
+  {
+   "file": "assets/pvfx/holy/radiant-burst@cyan.png",
+   "sha256": "8bf11c549abb983e673227ec48a300e5a44397e60bcd6bd6cfefc6eade873ecb"
+  },
+  {
+   "file": "assets/pvfx/holy/radiant-burst@emerald.png",
+   "sha256": "f1db4e9e51473dda65d577e5c1aeb2f92d049d1947cd7bc0aa12ffaa6d3bc707"
+  },
+  {
+   "file": "assets/pvfx/holy/radiant-burst@violet.png",
+   "sha256": "8e1042433c6e8531ef99f7967d4cbd2e39f10de50187300cd61e39a568685e96"
+  },
+  {
+   "file": "assets/pvfx/holy/regen-aura.png",
+   "sha256": "1db887129a531e0112ed81be2f1329ec983a3e2aea3124b5dd10bae721d87398"
+  },
+  {
+   "file": "assets/pvfx/holy/resurrect.png",
+   "sha256": "021e20d59fb4935c2067872dcde9282586f033587b749c0d090465369f01d82d"
+  },
+  {
+   "file": "assets/pvfx/holy/revive-pillar.png",
+   "sha256": "47b8dea857cfaef0675a880172638c2483be278e2a5e7348f5695e7085c1175c"
+  },
+  {
+   "file": "assets/pvfx/holy/revive-pillar@spirit.png",
+   "sha256": "42ee6fd01c96c1510dfa619c723b6dc7d60aa964c51dc19f4ceea88ad668a838"
+  },
+  {
+   "file": "assets/pvfx/holy/sacred-bell-ring.png",
+   "sha256": "7d2ddad21b2881cbef8b2ffff6f731fb667a59d616cfbfac0d6f5d40bb35501b"
+  },
+  {
+   "file": "assets/pvfx/holy/sanctuary.png",
+   "sha256": "3dbe3eb3041d083247cb6ef97a8417c8a63048921cdf80d01ae6a1115ecabfe9"
+  },
+  {
+   "file": "assets/pvfx/holy/shield-bubble.png",
+   "sha256": "fa53ce6ff807d8b102180a2b3027660f2a04aff7ce7eea6bab7db3abd4682283"
+  },
+  {
+   "file": "assets/pvfx/holy/smite-chain.png",
+   "sha256": "d2a56c331facb20676a3e53481abe442ee292e880494fe6246aaaad17b04b11e"
+  },
+  {
+   "file": "assets/pvfx/holy/spirit-mend.png",
+   "sha256": "c11fd7d62e65973e4c06c67dbe5aeab160b4dbd0dac52f9ec28b6fb43ab440c6"
+  },
+  {
+   "file": "assets/pvfx/ice/blizzard.png",
+   "sha256": "f81bf80473224b8c418ddd2e89f2daf433e42de5242bf24673c66866e1ea220b"
+  },
+  {
+   "file": "assets/pvfx/ice/cryo-crystal-ring.png",
+   "sha256": "2498e1b2ffe8bc0963d7527a4f0ca47c2bd5856393ba0766a90976dcef4ddce4"
+  },
+  {
+   "file": "assets/pvfx/ice/freeze-encase.png",
+   "sha256": "19a2a5c1805f09067f372bdb7c3be10aff29ed7e3207889ee25f51d6f03803a5"
+  },
+  {
+   "file": "assets/pvfx/ice/frost-armor.png",
+   "sha256": "6d61d66cde8697e924e5d3f84fd4d0a0ac76721c5064d8a19b560df14a5a36ac"
+  },
+  {
+   "file": "assets/pvfx/ice/frost-breath.png",
+   "sha256": "8253c70df8a615dd3a2b7a96d034d513f1fbbc60a8a1b4beab5c99b7f88f0671"
+  },
+  {
+   "file": "assets/pvfx/ice/frost-nova.png",
+   "sha256": "1e4412cda862d3033d841286dea7a225f04141a887255990344cf709fedc3343"
+  },
+  {
+   "file": "assets/pvfx/ice/frozen-ground.png",
+   "sha256": "190d092886e246c5a4c127a5447f55b47e1779cde23df1ba4e5b16854c568b69"
+  },
+  {
+   "file": "assets/pvfx/ice/glacial-lance-burst.png",
+   "sha256": "a3f6ca29cf02be76d55ce6828e66aad5cb8b7b6f2ffb26f82454ae5617ce5e95"
+  },
+  {
+   "file": "assets/pvfx/ice/ice-cast.png",
+   "sha256": "d465e2babbd270c0ca3496b92aedbc938583e16c83412ef58cc32d8d16381376"
+  },
+  {
+   "file": "assets/pvfx/ice/ice-shatter.png",
+   "sha256": "2e36f9d90a4d9b6275e8878be202e9d7eb6662ad8b1ce7999693ef80e2a45178"
+  },
+  {
+   "file": "assets/pvfx/ice/ice-spike.png",
+   "sha256": "c76392507f745c011e90abfd56acfd5cf483d28623130c68f3abdf4da73e6a03"
+  },
+  {
+   "file": "assets/pvfx/ice/ice-wall.png",
+   "sha256": "d12ae1d77096ef9f451e6bbece6a0e75460ec2fc9cd774ff682bda0aa01f5262"
+  },
+  {
+   "file": "assets/pvfx/ice/icicle-rain.png",
+   "sha256": "fcb78d375f7e4edc97c9f04fb569d6225e3e730c17102d49317b15c814895b36"
+  },
+  {
+   "file": "assets/pvfx/ice/snowball-impact.png",
+   "sha256": "7762896f44593375b4e976eaba2c4d29507f838798322c004babc199c5621f65"
+  },
+  {
+   "file": "assets/pvfx/impacts/armor-break-shards.png",
+   "sha256": "1f230d775fceffbc9bf07781406cc4798abf84dc7e26925d86b10fd10324e2ae"
+  },
+  {
+   "file": "assets/pvfx/impacts/block-guard.png",
+   "sha256": "aa7ff4a5a7c912dad2c186d14d9e8e9079e354f3fddb93ea3e97c82ba2334f03"
+  },
+  {
+   "file": "assets/pvfx/impacts/blood-splat.png",
+   "sha256": "a700113f44ae7b11b79bf88cdd3703d87536770d151d50fe30d97cb09d020391"
+  },
+  {
+   "file": "assets/pvfx/impacts/clash-sparks.png",
+   "sha256": "d5a453afa210e5e7a49fd43e6e7d87655a72352954c7054a40986825d5d7fc3b"
+  },
+  {
+   "file": "assets/pvfx/impacts/counter-hit-burst.png",
+   "sha256": "587c637dc00d540c9955afb8c31631f998fbbee80383baf53247fca39a559429"
+  },
+  {
+   "file": "assets/pvfx/impacts/crater-impact.png",
+   "sha256": "6c85905091b31c6c422e78c3804671548febad9cfccd7386644e577a8e2f4696"
+  },
+  {
+   "file": "assets/pvfx/impacts/crit-hit.png",
+   "sha256": "9bda6cd5fd7e928a3b3702564aefc3fa5cbb8f5e0efcbe84198781499e16ac7b"
+  },
+  {
+   "file": "assets/pvfx/impacts/death-poof.png",
+   "sha256": "c8255a0d84457af9b7462193ee589102297cc1fce87132962d2297bc33826bb5"
+  },
+  {
+   "file": "assets/pvfx/impacts/elemental-resist-plink.png",
+   "sha256": "5b39c33af58501d1360a18f2727a29e5bda32f961c51e78d4ab7d783c62f47cd"
+  },
+  {
+   "file": "assets/pvfx/impacts/floor-bounce-shock.png",
+   "sha256": "52e29df11607e335851615d1b463f8dcfce966b39ed7edab9d1de600335f10ac"
+  },
+  {
+   "file": "assets/pvfx/impacts/ground-slam.png",
+   "sha256": "fa272dcbc2e070a07a8b4b412a56076b3831c85f0f491887e416b55aca371071"
+  },
+  {
+   "file": "assets/pvfx/impacts/guard-crush-shatter.png",
+   "sha256": "cbe4fc9c3112afa23647b9176530a3ea6d4890538b03f34072afb8230566d723"
+  },
+  {
+   "file": "assets/pvfx/impacts/heavy-punch-ring.png",
+   "sha256": "5672ba504bf6c1f085ab6472ce961bf56ed8ba011d7381f19dca15c86d9f8066"
+  },
+  {
+   "file": "assets/pvfx/impacts/hit-spark.png",
+   "sha256": "2e1a553871691a0f47b26b97857900bf2a13ef999f1279a18b8bedb976017b2a"
+  },
+  {
+   "file": "assets/pvfx/impacts/hit-spark@void.png",
+   "sha256": "fa5db7adb73e07d49a7f966f5f580d670a8430e08ffdb1afc880414cab6b7657"
+  },
+  {
+   "file": "assets/pvfx/impacts/knockout-blast.png",
+   "sha256": "3f45d977fe9ef61fee8ca63b0f3ee18c3bf6f4b672b1d2deb7308ec11c653e21"
+  },
+  {
+   "file": "assets/pvfx/impacts/launcher-burst.png",
+   "sha256": "b3cbb19d80219fbb20a0f7f2c0be06dda05a778a763850bce3a4945e8af85a6b"
+  },
+  {
+   "file": "assets/pvfx/impacts/magic-hit.png",
+   "sha256": "acf3fa5061bf9820f56795d385f18a6120be760cf3e1b52cd0f7bb7588019e9e"
+  },
+  {
+   "file": "assets/pvfx/impacts/metal-clang.png",
+   "sha256": "2a9526a09246a867394e38bd9f9726f39024f430d449f0d538f43d9358f8103b"
+  },
+  {
+   "file": "assets/pvfx/impacts/parry.png",
+   "sha256": "2f49bb74e727689f9fc9a253b21a1e14e12b6a90944a072064a6dff47012d137"
+  },
+  {
+   "file": "assets/pvfx/impacts/perfect-parry-flash.png",
+   "sha256": "ffbeb7c8da64583de565bb1e85354ff07f3d4d2da578e1abed7cf3ac546e3aa4"
+  },
+  {
+   "file": "assets/pvfx/impacts/punch-hit.png",
+   "sha256": "38352106288cb47d57708f7a68fb34736a67fe8c1f02a132a373957f9e78be82"
+  },
+  {
+   "file": "assets/pvfx/impacts/rock-shatter.png",
+   "sha256": "cc675eb10a2ce965efa2d6b3fe01e56d51687f1dd735af178c855db001837b52"
+  },
+  {
+   "file": "assets/pvfx/impacts/shockwave-ring.png",
+   "sha256": "d875495104abbeacc259324ba1a43ad21fe0ef407485f097ab37df74d910b3c3"
+  },
+  {
+   "file": "assets/pvfx/impacts/shockwave-ring@ember.png",
+   "sha256": "ed5bc4293a2be85b96c165f2e839467ee7dad0fffe8ffe56ee548de969ccc857"
+  },
+  {
+   "file": "assets/pvfx/impacts/shockwave-ring@solar.png",
+   "sha256": "116a7ee3f297a5994943d5ad29f02afd3b5095fda39c5c5d1b13edba8301e80b"
+  },
+  {
+   "file": "assets/pvfx/impacts/slime-splat.png",
+   "sha256": "a141663b73232f39be56683bdc1bb62adf66d8010d9c5cf66fb7c215a821fa9d"
+  },
+  {
+   "file": "assets/pvfx/impacts/stagger-flash.png",
+   "sha256": "16761da2accc099f9221a70ad0b897dad42eb2d2e0252fb6b6f1705f4698112b"
+  },
+  {
+   "file": "assets/pvfx/impacts/wall-bounce-slam.png",
+   "sha256": "d70f915593ed58c281bb782889367605738c4ef73fe0daac7886acd2a9945f1f"
+  },
+  {
+   "file": "assets/pvfx/impacts/wood-splinter.png",
+   "sha256": "2dbc8f4b8cf4bbd69770dff6d7a222f7df2cbdf1c8c9cdcb6986c25a7c00f05e"
+  },
+  {
+   "file": "assets/pvfx/lightning/arc-discharge.png",
+   "sha256": "3333ab8f67e658be4e77383eb3c5a84e5bcbbffea29c9f3d28fd1c26eeba3084"
+  },
+  {
+   "file": "assets/pvfx/lightning/ball-lightning.png",
+   "sha256": "ab77696fcd64e69dac84d713d781c68d0579f94583665478ec8927213264b54a"
+  },
+  {
+   "file": "assets/pvfx/lightning/chain-lightning.png",
+   "sha256": "abe72ae806cec59e61ea1c8b0554a610eda0b38c2eba2d89c19579d0a303e1ab"
+  },
+  {
+   "file": "assets/pvfx/lightning/emp-shock-ring.png",
+   "sha256": "bc192728e2d533bc425dc73a6e29ef4dc4afda82b9a56d14d6765c1527590cca"
+  },
+  {
+   "file": "assets/pvfx/lightning/lightning-cast.png",
+   "sha256": "5b32433a538909dc25ea7e9f512b4e124af37c1233d6279323c0ababa50e1d89"
+  },
+  {
+   "file": "assets/pvfx/lightning/lightning-dash.png",
+   "sha256": "c82f2d72d960da999daa05590111b637a42d8e140da30314183048dd062b2c80"
+  },
+  {
+   "file": "assets/pvfx/lightning/lightning-strike.png",
+   "sha256": "c1f442ea03d0105fc924948266f05c293d6a607cdd717aca31d46febce9837b3"
+  },
+  {
+   "file": "assets/pvfx/lightning/lightning-whip.png",
+   "sha256": "ec142ba0ebaff6fecd95d1f21a1377207a0db0f395cffd1044150a3bed095b24"
+  },
+  {
+   "file": "assets/pvfx/lightning/overcharge-aura.png",
+   "sha256": "68cf70114ef9b55507e5e321e99f7dfc31332502422f4eb3b8a482a1237ad2c2"
+  },
+  {
+   "file": "assets/pvfx/lightning/static-burst.png",
+   "sha256": "da3b8856134902939bd05c4bca35c4122e45f57294abe38acb1c12179a0d1a52"
+  },
+  {
+   "file": "assets/pvfx/lightning/storm-field.png",
+   "sha256": "01e365cf07527c4bfab40ecc5e7961bf33b419232030adcec1a097177e7fc270"
+  },
+  {
+   "file": "assets/pvfx/lightning/thunder-cloud.png",
+   "sha256": "8d72e187dbb62bc2b23db0692a734dd3bc26e43c1dfa51fb452529f9496ce19b"
+  },
+  {
+   "file": "assets/pvfx/lightning/thunderclap.png",
+   "sha256": "8ca7073410bee897f1335031fb94e010620b3d0263fcac68bad0ede676c8e353"
+  },
+  {
+   "file": "assets/pvfx/lightning/volt-step-trail.png",
+   "sha256": "2fa753e2a964da6aa4bb53645c878b0ace37160aa91ef3b735375d8d8994022f"
+  },
+  {
+   "file": "assets/pvfx/melee/axe-smear.png",
+   "sha256": "433d6667622e9dd1d53e3558b47b9c865d05c0ade2a3c85784fa44ef13a0e1dd"
+  },
+  {
+   "file": "assets/pvfx/melee/backstab-flash.png",
+   "sha256": "7eceb7615aa8b863d825e9951b64a5787021e54a7af05f1e13a9878c90f25ec8"
+  },
+  {
+   "file": "assets/pvfx/melee/blade-beam-slash.png",
+   "sha256": "5c0d787032be5886500d6d274968996a05a0564ad8c286527c607d7921d11251"
+  },
+  {
+   "file": "assets/pvfx/melee/blade-beam-slash@ember.png",
+   "sha256": "9c4849eab17f43a763c1f44f5d0fdecf9440f4f5ad1485f5a052ea2bd0edf402"
+  },
+  {
+   "file": "assets/pvfx/melee/blade-beam-slash@emerald.png",
+   "sha256": "486f05a38d6bdd572e1b9e0338f8bf24a3ff3de75454aea7bb39cdf846bdf3f0"
+  },
+  {
+   "file": "assets/pvfx/melee/blade-beam-slash@holy.png",
+   "sha256": "a61dd78fe9c09d9356286ce65d7508ad07bdb9a53644973a3d9e9f04e6de3203"
+  },
+  {
+   "file": "assets/pvfx/melee/dagger-slash.png",
+   "sha256": "192d1624500c01fcc34e564d93b1a710bfbc354672c923991f53ad22cf8c7622"
+  },
+  {
+   "file": "assets/pvfx/melee/dual-claw-rend.png",
+   "sha256": "48e19c3a4267f596b12629b0dd5944ec98d8d8477427cd0438328c06736ba452"
+  },
+  {
+   "file": "assets/pvfx/melee/flurry-strikes.png",
+   "sha256": "0541816c25fc0250035105b83f0ee9c96978abb112112f999ec9026838f4bcb8"
+  },
+  {
+   "file": "assets/pvfx/melee/greatsword-sweep.png",
+   "sha256": "e163f6b13f2367980a7ae20ad8b1e2f83e6089e590ccbc2ddef043b3a16dfed6"
+  },
+  {
+   "file": "assets/pvfx/melee/greatsword-sweep@void.png",
+   "sha256": "dbadd4fe2ca1a2e0a94d2ca1ca944d0625f68f66173e508e36f42fd4ba0eee43"
+  },
+  {
+   "file": "assets/pvfx/melee/ground-uppercut-wave.png",
+   "sha256": "5b75f41ae1559e028f65975dad5efd0ec0f58b1298cc0ae399750bd68570adf9"
+  },
+  {
+   "file": "assets/pvfx/melee/hammer-smash.png",
+   "sha256": "3d733b2338345b0f41f9bbb297e84a485f772f8406bb8f57e6ff4839fa582f39"
+  },
+  {
+   "file": "assets/pvfx/melee/heavy-cleave.png",
+   "sha256": "a85d54ed9a94ed233be2841d2dcc7b33fce1fbba24097dcd87d07671901d28a9"
+  },
+  {
+   "file": "assets/pvfx/melee/iaijutsu-sheathe-flash.png",
+   "sha256": "4793fe7abd8dbcf631869df961fd25695da369dcaf6a400ad594d3f8bf2c5622"
+  },
+  {
+   "file": "assets/pvfx/melee/kick-arc.png",
+   "sha256": "0cfb058ee6c8e63d8d37624f44b6753f0ee6dfa2fce079aa2ac1309f5d504985"
+  },
+  {
+   "file": "assets/pvfx/melee/lance-charge-cone.png",
+   "sha256": "a67dc3d732301ba118349e46dbd7bd02998e388b3a1ba6c4dfa79b2274267f57"
+  },
+  {
+   "file": "assets/pvfx/melee/palm-strike-burst.png",
+   "sha256": "da842aeec8495978ed45afda0ab648b1a9ea5b7c81a44047d9551832cf602197"
+  },
+  {
+   "file": "assets/pvfx/melee/pommel-stun.png",
+   "sha256": "ae230ee258b22ced6221d8901aa910c84b71ffb085ef07709a1457ca31df8162"
+  },
+  {
+   "file": "assets/pvfx/melee/quickdraw-slash.png",
+   "sha256": "b3b88b03d2aa773f90e89eac09e98cb5107b7fa8a8d166b55f6a7bb3ded49bf9"
+  },
+  {
+   "file": "assets/pvfx/melee/rapier-flurry.png",
+   "sha256": "9c697404cc461281ea7d3b48547cf9f62a5ad63410c91da3f7bfce5052ead15b"
+  },
+  {
+   "file": "assets/pvfx/melee/scythe-reap.png",
+   "sha256": "a19639e06a86e2e3f224cbae3cbd876325f44ac039a9cb44f8b651c9b9e39b40"
+  },
+  {
+   "file": "assets/pvfx/melee/shadow-claw.png",
+   "sha256": "01e2439b7a22281fea89d9f6d96345fb0de6aa84484c84593b0e13bd374800f9"
+  },
+  {
+   "file": "assets/pvfx/melee/shield-bash.png",
+   "sha256": "b23348a61d51fe4b40a1767515a5fc2809a1185b237ab0cc0af47bf39b028dce"
+  },
+  {
+   "file": "assets/pvfx/melee/spear-thrust.png",
+   "sha256": "0ce349b805aeae9c2b1fed75637bc0df2c0137d912aafb9ea51f2d6e2bfc424c"
+  },
+  {
+   "file": "assets/pvfx/melee/spin-slash.png",
+   "sha256": "61bf6b6ed620f42ea8a5441b31a951fb44a2e61b7afbdf0dc5c640db2d5f37d4"
+  },
+  {
+   "file": "assets/pvfx/melee/spin-slash@holy.png",
+   "sha256": "d76c085ac2f3dc5b75bfdfb56f73dee4eacced3b31eac540e752cbe762055c86"
+  },
+  {
+   "file": "assets/pvfx/melee/spin-slash@void.png",
+   "sha256": "1290935c0a243087a648d4ff3d5acd9e290952a7e540762626d492977e009136"
+  },
+  {
+   "file": "assets/pvfx/melee/sword-combo.png",
+   "sha256": "51de360225b44c4c926810a195dc32adc2997fafda7ad836407881fdbc7bc4b7"
+  },
+  {
+   "file": "assets/pvfx/melee/uppercut.png",
+   "sha256": "2fb3e3c20b4f1c253621140bae941105d7970ce0fa4ef8a3cc7311bdf9269146"
+  },
+  {
+   "file": "assets/pvfx/melee/weapon-charge-glint.png",
+   "sha256": "30c855a617cd89c61b337905b94b40f408ccc022fc1be6f8ec4cd79c9e5013ae"
+  },
+  {
+   "file": "assets/pvfx/melee/whip-crack.png",
+   "sha256": "330b5cf6109e1db7e0caa527556d8224b6260465b8af6b04b1d8597cb5e315eb"
+  },
+  {
+   "file": "assets/pvfx/melee/whirlwind-cyclone-slash.png",
+   "sha256": "f0089000c424761bfc01228ea97b2f61772e5bda185b9da4c4cf9fa04b6f9d5f"
+  },
+  {
+   "file": "assets/pvfx/melee/x-slash.png",
+   "sha256": "4bb019bb3700e928e52dd246f9cf8703e1e8f2b0a516c881ad61415c17ffb5ce"
+  },
+  {
+   "file": "assets/pvfx/melee/x-slash@void.png",
+   "sha256": "3e2666e1e5f976c9b45f5be315bde1009f729d567df6cee3f7e0ea3e9a0670a9"
+  },
+  {
+   "file": "assets/pvfx/movement/air-dash-burst.png",
+   "sha256": "28486da06c244950611e2dbe01e6170efd8fac71cb7bed44ec50407e0652236e"
+  },
+  {
+   "file": "assets/pvfx/movement/air-dash-burst@emerald.png",
+   "sha256": "49e5fbc0508824c9378845a94520f8ecabf54a6a7664654e3e4d2f9b216fa59b"
+  },
+  {
+   "file": "assets/pvfx/movement/air-dash-burst@holy.png",
+   "sha256": "4ad9ca36dfd2ed20e1dc8ceca65281a56a62e7f59cd2e6b948cc444d63aa2837"
+  },
+  {
+   "file": "assets/pvfx/movement/dodge-roll-whoosh.png",
+   "sha256": "d01aad707c8a8382ab5068248cc81b26822e2d900c6589655cf6d591ffa16ffd"
+  },
+  {
+   "file": "assets/pvfx/movement/double-jump-ring.png",
+   "sha256": "530191e8f0a9b72251d59839d91dff1a34bf416d7cadf78a40614c5aaee0fa59"
+  },
+  {
+   "file": "assets/pvfx/movement/double-jump-ring@emerald.png",
+   "sha256": "c526a63f7af75bc3b8f921b6962e40091a45943dadb08f9548ffd10d9b054bff"
+  },
+  {
+   "file": "assets/pvfx/movement/footstep-puff.png",
+   "sha256": "de3dda26ea3ea79b631240cad22d9db1bebe939b1312ea3c2cbee31634d74352"
+  },
+  {
+   "file": "assets/pvfx/movement/grapple-snap.png",
+   "sha256": "141b36a5158bdc5dc227648bbabef66f0d0b9c307b30b1890d70b3e386208967"
+  },
+  {
+   "file": "assets/pvfx/movement/ground-slide-trail.png",
+   "sha256": "5b3080e06e71b6512c11960669280d6b69ec71fbf017950abe5659cead94f1a1"
+  },
+  {
+   "file": "assets/pvfx/movement/knockback-trail.png",
+   "sha256": "f1202e19280f41e68594237d8cfa65d5872391332e8cd1ca40e973f30a407993"
+  },
+  {
+   "file": "assets/pvfx/movement/ledge-grab-puff.png",
+   "sha256": "3f1c5197a3bb4add2decd432f5890dcae41fbf2e2ad467edf0eb7808936b5740"
+  },
+  {
+   "file": "assets/pvfx/movement/skid-dust.png",
+   "sha256": "b0b038abeabf2c0cc04495714cfd2dbee913f118bd090e30ca1b5baa7af3a4be"
+  },
+  {
+   "file": "assets/pvfx/movement/speed-lines.png",
+   "sha256": "1bede4024ab954465b388a81fcdbf102264dd2a07f9f4a0a98397e25b2b94296"
+  },
+  {
+   "file": "assets/pvfx/movement/super-jump-launch.png",
+   "sha256": "c68a4c29d7976c55fb81ea95e965cc92c71431867c08f0deced6e052dd0d4806"
+  },
+  {
+   "file": "assets/pvfx/movement/swim-kick-bubbles.png",
+   "sha256": "dba39bda201e94bb1e243679c66669604d487c86392a843cd06069c3a6fd81cb"
+  },
+  {
+   "file": "assets/pvfx/movement/wall-jump-kick.png",
+   "sha256": "530f5bf860d4aecc5190435fd2536bf4228da23e46b2aeeaa1bca0e8762dfb24"
+  },
+  {
+   "file": "assets/pvfx/movement/wall-slide-sparks.png",
+   "sha256": "94f06f2e6d75f442639342f646bf2ed8a56d0efbefd422f25803454babbe8077"
+  },
+  {
+   "file": "assets/pvfx/movement/water-dive-splash.png",
+   "sha256": "50e1cdcfdeb3eca1a574487bd9c77c9e47d8406b3e4a116648ecc646f950ac47"
+  },
+  {
+   "file": "assets/pvfx/movement/water-surface-ripples.png",
+   "sha256": "40d4e1e9b2ad26f05f46e1503042a53d63e3164c5f846a39d27d3a9e599e718c"
+  },
+  {
+   "file": "assets/pvfx/nature/acid-spit.png",
+   "sha256": "85f32d6c5a6a9e786930a04b02493d5ecf1277021f3dd6ffe4ef0c495a86337c"
+  },
+  {
+   "file": "assets/pvfx/nature/acid-splash.png",
+   "sha256": "8d09a87d4af491eb2024cde24edbd3716b675b5b8e869fdf164522ea5cbe6d02"
+  },
+  {
+   "file": "assets/pvfx/nature/barkskin-ward.png",
+   "sha256": "dbea56f97d90efcc43e5b529759b05ea68c82ccd410945bf34b9a90e1dc9aa30"
+  },
+  {
+   "file": "assets/pvfx/nature/bloom-heal.png",
+   "sha256": "798cf7233ac10a4d5df8fa74f2c4bcfe09a4b7b869c83f38206992f516f40969"
+  },
+  {
+   "file": "assets/pvfx/nature/boulder-toss.png",
+   "sha256": "a6ab3488e683e0bb1475c90554fe807909b97ea0cd47acddb07aa229f078aaf9"
+  },
+  {
+   "file": "assets/pvfx/nature/earth-spike.png",
+   "sha256": "1ffe036df4abbc2236cef03986bf87fb8e4be694dfac2dde6923c8c27e95a9e6"
+  },
+  {
+   "file": "assets/pvfx/nature/fairy-motes.png",
+   "sha256": "01f5c7fe590d8bf6340a2ad6bb4736ea0b8f986322270160849a2afb4e3021ea"
+  },
+  {
+   "file": "assets/pvfx/nature/fissure.png",
+   "sha256": "78f662635b6c56a908abec1c8ad0100259a0a35a5ba3a2e1278963ee72d6997e"
+  },
+  {
+   "file": "assets/pvfx/nature/healing-spring.png",
+   "sha256": "b0d71fb58016e131d3ee03136a94812ec0076b783acd30f7019ffc6d23b40789"
+  },
+  {
+   "file": "assets/pvfx/nature/herbal-poultice.png",
+   "sha256": "fd1ecdd40871f69de99294e467ba624fc08c28d90f8d332b1c8dd3ba02a5331b"
+  },
+  {
+   "file": "assets/pvfx/nature/leaf-storm.png",
+   "sha256": "b85e465bf9493f8c03e82f4ea1b5eafde78d62894c5ab2d60a4195837802b029"
+  },
+  {
+   "file": "assets/pvfx/nature/lotus-bloom.png",
+   "sha256": "5e0557c860f06efa208b714805c723d8ce93a5d8e3f1a453da4becfe6e3d21d6"
+  },
+  {
+   "file": "assets/pvfx/nature/mud-splash.png",
+   "sha256": "4254da674bacd04df58ed3901051f651a22df34746ca5254d421fd9ef5745470"
+  },
+  {
+   "file": "assets/pvfx/nature/nature-cast.png",
+   "sha256": "2144f14b64616e12d70d793f6b74f51e725394d19839a0d2e3e588d19675fbdd"
+  },
+  {
+   "file": "assets/pvfx/nature/poison-cloud.png",
+   "sha256": "eaf56beab9e16adad69b55b5ed893e4690bc907a19e8c4ff9da2bc2df57bfbbd"
+  },
+  {
+   "file": "assets/pvfx/nature/pollen-drift.png",
+   "sha256": "97508193189fc7b796a8c7c0a4928d1e34ee764aabb6ee110c2e39a924c84f5a"
+  },
+  {
+   "file": "assets/pvfx/nature/quicksand.png",
+   "sha256": "1fd9e1f84f6c8878126ca7404c316e7d606af95760c1041a183eed2bc3711073"
+  },
+  {
+   "file": "assets/pvfx/nature/rejuvenation-vines.png",
+   "sha256": "cc22b3541c7d6cbf043f454c6d8e906a5da84a465a927c269e2446080b2f6281"
+  },
+  {
+   "file": "assets/pvfx/nature/rockfall.png",
+   "sha256": "e6905671b17493a8760f6f471c4543b309bf2b786a5ec609dfdbdc0ddcf00c90"
+  },
+  {
+   "file": "assets/pvfx/nature/spore-burst.png",
+   "sha256": "75ea9014467851635a943cc6add8a4e3cb23353d2ba3584de40f70c5c6ef4230"
+  },
+  {
+   "file": "assets/pvfx/nature/sprout-burst.png",
+   "sha256": "c9d0657a5d0a81cd838af2c94ec5eaf6d3f0f508bfcdd932191f2f007c9c8b0c"
+  },
+  {
+   "file": "assets/pvfx/nature/thorn-wall.png",
+   "sha256": "78a5cf69ca01613a9892c293a91be26724adde8e18483307b131a6c88943e3b1"
+  },
+  {
+   "file": "assets/pvfx/nature/vine-snare.png",
+   "sha256": "8dd554cb11ff6cb6d77199a52b2098f6a6d6d71e239f64b2e9f1215c52fc306e"
+  },
+  {
+   "file": "assets/pvfx/projectiles/acid-glob-flight.png",
+   "sha256": "364aa36f7edef7d11e91b1dcb6a7072efea6594a2e9284ac71c0739b33637d23"
+  },
+  {
+   "file": "assets/pvfx/projectiles/acid-glob-impact.png",
+   "sha256": "6714b5b6ab9fbe0e559f406e4356d279c8c1a9d787223ae81fe6fbb29bcc0452"
+  },
+  {
+   "file": "assets/pvfx/projectiles/arcane-bolt-flight.png",
+   "sha256": "02abdcc1b2e3893d634c577d6a85c79163967d0c0066818854715a068056b7f0"
+  },
+  {
+   "file": "assets/pvfx/projectiles/arcane-bolt-impact.png",
+   "sha256": "5cc0f8c02e92bfa61fc0b3eb4514d1fc18de31afce8a0d4eed6eeedd3e066f98"
+  },
+  {
+   "file": "assets/pvfx/projectiles/arrow-flight.png",
+   "sha256": "f9a3e2c35e2cbd12ff3ea49d0e0f811bf1b8df02dfaffb1e83541eb064fbe035"
+  },
+  {
+   "file": "assets/pvfx/projectiles/arrow-impact.png",
+   "sha256": "10e6d65ca0e968a622b2477be263785a9fb3a612e1a83534631ebda6ff84cc28"
+  },
+  {
+   "file": "assets/pvfx/projectiles/bone-spear-flight.png",
+   "sha256": "5d54cda525c34d39787ea4f2f2b18f502daa5a40cc5356fd634e22250ba732dc"
+  },
+  {
+   "file": "assets/pvfx/projectiles/bone-spear-impact.png",
+   "sha256": "ca1f496c629e59ba5504dddbc674a05b3a1b9a97693cebacfdb7a4d707bb8f06"
+  },
+  {
+   "file": "assets/pvfx/projectiles/fireball-flight.png",
+   "sha256": "12cdfa8abe8bdd54c5bf914a6164ba676f443c6580429972fcfd37d470b48dcf"
+  },
+  {
+   "file": "assets/pvfx/projectiles/fireball-impact.png",
+   "sha256": "52a44e50482ba05f526dea36cf6b24a0ae383ac93adaf8472ca25ab2d2863d1b"
+  },
+  {
+   "file": "assets/pvfx/projectiles/holy-lance-flight.png",
+   "sha256": "ddfa8a6b6f69cf8ff77ea7bdccf87b62df6b29cd527bf5d45869d69381b6a7c3"
+  },
+  {
+   "file": "assets/pvfx/projectiles/holy-lance-impact.png",
+   "sha256": "2b2af2e988ed5cd225ccaa5575e3595d7c734fee51a3baa977da930689248ea8"
+  },
+  {
+   "file": "assets/pvfx/projectiles/ice-shard-flight.png",
+   "sha256": "89ef3a4a3e4f0fbbc154376a26714c3d864ff9a2e697bfaef68ea82c6aea5d8a"
+  },
+  {
+   "file": "assets/pvfx/projectiles/ice-shard-impact.png",
+   "sha256": "7104e5e037ca8b553f4a103e3d5c6b99493b4723da10b375dc525448675a8f11"
+  },
+  {
+   "file": "assets/pvfx/projectiles/ice-shard.png",
+   "sha256": "43b4f3287d6fef3ccb61d9b353ad1786d8f6a2736d597f712c126613baf909d9"
+  },
+  {
+   "file": "assets/pvfx/projectiles/lightning-bolt-flight.png",
+   "sha256": "327130fea62d8daaa7e5c55cda578dbab7a2aaba1b5094965ff891f24e0590dc"
+  },
+  {
+   "file": "assets/pvfx/projectiles/lightning-bolt-impact.png",
+   "sha256": "0da771d7ad2dc3aad9892385c0dcdc03b31f8155f1249d9b7e1b6e1ca808db8e"
+  },
+  {
+   "file": "assets/pvfx/projectiles/magic-missile.png",
+   "sha256": "cc6cebe3b2d9729d810395199152039ac701b64c6287e85bdc0fc5c0ef3ede98"
+  },
+  {
+   "file": "assets/pvfx/projectiles/poison-dart.png",
+   "sha256": "66e2db8e4bb9f314896b2965b019fe51b0891eea859f8defc72bc35f11323fce"
+  },
+  {
+   "file": "assets/pvfx/projectiles/shadow-bolt-flight.png",
+   "sha256": "f28626bb208f667149ee9b65554168bc1a450fadb89aff4ab9f3473174d3a6b9"
+  },
+  {
+   "file": "assets/pvfx/projectiles/shadow-bolt-impact.png",
+   "sha256": "0103666f10a9110472ad751b9c47930028e6e636b39d172662ac64cad0c3960c"
+  },
+  {
+   "file": "assets/pvfx/projectiles/shuriken-flight.png",
+   "sha256": "d3feb1bd43a44c9c1c72da6b44b96058a9738fa8dd82b522dd33ed9d84bf3046"
+  },
+  {
+   "file": "assets/pvfx/projectiles/shuriken-impact.png",
+   "sha256": "eb07a5781df1cfa0552cece7d3b7bedb16f278c0d3c1f16a5374459e7c08fd05"
+  },
+  {
+   "file": "assets/pvfx/projectiles/thorn-shot-flight.png",
+   "sha256": "0718d50a7a88d4727a02f53137c0ad51ba187c319637f5e1700ce86c00318ee1"
+  },
+  {
+   "file": "assets/pvfx/projectiles/thorn-shot-impact.png",
+   "sha256": "6694c3de4764bcf8fd7c4ccf6b5ac9bd9a80eaabb08aa9108218987cf80b345d"
+  },
+  {
+   "file": "assets/pvfx/projectiles/water-bolt-flight.png",
+   "sha256": "25e7e369b620aba14b25a7a007c88cf90bc95f8a6eb4d654e2627efdf22af70a"
+  },
+  {
+   "file": "assets/pvfx/projectiles/water-bolt-impact.png",
+   "sha256": "b6b1e64d640b4fd31b9d983364953376fa5320447e27a63fd0a519de3d9e015e"
+  },
+  {
+   "file": "assets/pvfx/scifi/cloak-shimmer.png",
+   "sha256": "825bf72a581781db2de4119ea5d60de5260cc3641a530f784db74169c6bd6dc2"
+  },
+  {
+   "file": "assets/pvfx/scifi/emp-pulse.png",
+   "sha256": "8beceed54ce056c77226577faea647e585a2df32da4be477a7dbc7ac9aeb8bf2"
+  },
+  {
+   "file": "assets/pvfx/scifi/energy-shield.png",
+   "sha256": "a752845c8f7414cabcb1d0d6add0c67d9b474a9d12d15434d5486f7f6cdc4bec"
+  },
+  {
+   "file": "assets/pvfx/scifi/hologram-glitch.png",
+   "sha256": "8fc2130dfc10333c3302299ff100de7a69a7123e7195f1dec25bfa2a8826fbe1"
+  },
+  {
+   "file": "assets/pvfx/scifi/scanner-sweep.png",
+   "sha256": "6a19fffa39024db41708d6f359267251867b2844f4f7404dfdfc8655dacf1a8e"
+  },
+  {
+   "file": "assets/pvfx/scifi/shield-hit.png",
+   "sha256": "ec5f39fb97b44ba0d01ac1315aeff1a8da586b8d8aa3cb21ec13c0ad927dcc1a"
+  },
+  {
+   "file": "assets/pvfx/scifi/teleport-beam.png",
+   "sha256": "374870d8afc1a209bf25b1718515abcfe103853bfff3a107b77920fe31929ae5"
+  },
+  {
+   "file": "assets/pvfx/scifi/warp-jump.png",
+   "sha256": "91ac364373e1ce22c2cbccbce1b602fa19fe83d40fdf3df6304d67a972dcb408"
+  },
+  {
+   "file": "assets/pvfx/shadow/blood-nova.png",
+   "sha256": "b9c0ac36c5042dc0e21056897811b9910836f46fb20ddca8fe5e23a66524c72e"
+  },
+  {
+   "file": "assets/pvfx/shadow/blood-slash.png",
+   "sha256": "5ce4ea43b4124f79cf917cce2ae6760647899a9c02eca9e3ff056d0129e2a63e"
+  },
+  {
+   "file": "assets/pvfx/shadow/bone-shatter.png",
+   "sha256": "5bf72f506d1f3a759b6f14d5aec497217ebe8abecd0ac20ef325857c302dd1f5"
+  },
+  {
+   "file": "assets/pvfx/shadow/bone-spike-erupt.png",
+   "sha256": "7538db9b0a2f964b811de24b46666e31612af647708185f9fa9a1d113f9fdf3f"
+  },
+  {
+   "file": "assets/pvfx/shadow/crimson-mist.png",
+   "sha256": "f4ffec1a48565a7b1975571f5bcbb6519574b05b9e0f4066739e449a9de9503e"
+  },
+  {
+   "file": "assets/pvfx/shadow/curse.png",
+   "sha256": "b99bd2f35c58673fd65e7f830557966a14b9997ce749c8bd89c34b073aedd8da"
+  },
+  {
+   "file": "assets/pvfx/shadow/dark-mist.png",
+   "sha256": "50036827e753de357100335d59bed4a514e7f76f379d0d0d5bd852a5586b3991"
+  },
+  {
+   "file": "assets/pvfx/shadow/doom-mark.png",
+   "sha256": "41a4fb142d21c1dd55cd7ff0e147f63bcdcd423fefbf576293df07aece26bb01"
+  },
+  {
+   "file": "assets/pvfx/shadow/ghost-wisp.png",
+   "sha256": "2e82f4230a410eaed877df082e90fc6bfb9af6c2fb2558353ab303b1f738c606"
+  },
+  {
+   "file": "assets/pvfx/shadow/grave-rise.png",
+   "sha256": "e5ecdbaf1b12ea6922018d0ea05e0c9055e213a80974e096c358bf4559f5b59f"
+  },
+  {
+   "file": "assets/pvfx/shadow/hex-sigil.png",
+   "sha256": "385e0ad17d5346bb68767fbf160c16c7728788ef3479f9339bc9e271dcc28ae3"
+  },
+  {
+   "file": "assets/pvfx/shadow/necro-summon-circle.png",
+   "sha256": "f42a4a495b953ffa706815fdaf81983d444da2614b68e67f0d70a9bf0ba65d10"
+  },
+  {
+   "file": "assets/pvfx/shadow/shadow-bolt.png",
+   "sha256": "a8be23100724cb225dddcf55b2a6e14338901748e70365644138b1e0985fd0d2"
+  },
+  {
+   "file": "assets/pvfx/shadow/shadow-burst.png",
+   "sha256": "72139fe74da9fdb978cf665016e77f789f86475b555d3477666364050c1fc6bb"
+  },
+  {
+   "file": "assets/pvfx/shadow/shadow-cast.png",
+   "sha256": "a04c32aab2d88b78449ea2a28ed2e3e8fd928029f6c1c21595ecee5d7111ffb1"
+  },
+  {
+   "file": "assets/pvfx/shadow/shadow-spikes.png",
+   "sha256": "6e54036e0ac069503e244df286d1c5502686ac8df962a2a64278db2e6e2b73b2"
+  },
+  {
+   "file": "assets/pvfx/shadow/shadow-step.png",
+   "sha256": "365cd2248ec80ea883072b750ecfd23bf8b3484d7ee0479815d1f856f8f75e37"
+  },
+  {
+   "file": "assets/pvfx/shadow/shadow-tendrils.png",
+   "sha256": "1ff4457fc07ec524a63c2ad966bb4f68f7a6e79cabf0a93312656109e18d6c3a"
+  },
+  {
+   "file": "assets/pvfx/shadow/soul-drain.png",
+   "sha256": "cf8cd10401581a323340bf423436b733a56585741fcdbbe6082198c5ee4df9f4"
+  },
+  {
+   "file": "assets/pvfx/shadow/soul-harvest.png",
+   "sha256": "0593a7f35af71d0a5b9d40c08c52fb0793e87a9d07eb75be65d71b6dfbbb5e7f"
+  },
+  {
+   "file": "assets/pvfx/shadow/spectral-chains.png",
+   "sha256": "389fa26b06f591058ed78652699155d3c4804ade27bbc07f7b5c12d5a01f0f01"
+  },
+  {
+   "file": "assets/pvfx/shadow/void-implosion.png",
+   "sha256": "6058cc7c72b62e8cbb038926092ebf6f069ec1552f2f61dc9a89978e113b0385"
+  },
+  {
+   "file": "assets/pvfx/shadow/void-rift.png",
+   "sha256": "3f9933194a6103387a712fd013466e715613904565e41ae3c89e45f6b87f22d7"
+  },
+  {
+   "file": "assets/pvfx/smoke/ash-drift.png",
+   "sha256": "9bf1fc72d3dac367f4c465678f988aa09dbafc1fff784bcb9e2def0d270e4d86"
+  },
+  {
+   "file": "assets/pvfx/smoke/chimney-smoke.png",
+   "sha256": "3995d47768cd66051f9c5850d2d8274bfc6136f5b4fb96b0ea35c50366865d38"
+  },
+  {
+   "file": "assets/pvfx/smoke/dash-dust.png",
+   "sha256": "a8bde70319e27f9c375fdbcd50339a1d22e8e851d9985a1e40291caa686d2858"
+  },
+  {
+   "file": "assets/pvfx/smoke/dust-puff.png",
+   "sha256": "3f5be4f77b841854f35cc33574ddced17743a5bb40608c591e8896e09902de42"
+  },
+  {
+   "file": "assets/pvfx/smoke/gunpowder-smoke.png",
+   "sha256": "03a4ad1b1fab6c6d34eea608771fcce1b41b39079bfcac71fcdba31930e427b1"
+  },
+  {
+   "file": "assets/pvfx/smoke/landing-dust.png",
+   "sha256": "79e099887bbd3baa6c945b21e805125007a3e408d2a0a3e4671465989adc7725"
+  },
+  {
+   "file": "assets/pvfx/smoke/oil-smoke.png",
+   "sha256": "aabcce71bad382bc81da440f2fd55594169a1aa1dbb4515bfef2d8b68f94aefa"
+  },
+  {
+   "file": "assets/pvfx/smoke/smoke-bomb.png",
+   "sha256": "7b936c8127ea4da67b950845de7947a14f027eca1f41022dea257945e29a4ac8"
+  },
+  {
+   "file": "assets/pvfx/smoke/smoke-screen.png",
+   "sha256": "9f733593d166c5e0ad37b8ad9578e19c366d54e6bb7b577478efe3d02eb4e059"
+  },
+  {
+   "file": "assets/pvfx/smoke/soot-burst.png",
+   "sha256": "f2521869ef811c254b81028a4922de354c4a268a117692cd70c7ac0c0336dbe0"
+  },
+  {
+   "file": "assets/pvfx/smoke/steam-burst.png",
+   "sha256": "2882302ee6b8d29bb8665e11280c5a47520c2a6c14617e9705995b386a120fa8"
+  },
+  {
+   "file": "assets/pvfx/smoke/steam-vent.png",
+   "sha256": "6198de4f58477abc16b789da6a12beaf01cf5149d05b5b40886bb3d68f2b1e50"
+  },
+  {
+   "file": "assets/pvfx/status/berserk.png",
+   "sha256": "b01c43d003eaebef7f0433dde169cef9b3a0a381eba33819241370ae3a5985ec"
+  },
+  {
+   "file": "assets/pvfx/status/bleeding.png",
+   "sha256": "003ace832cd7c5c0caff3b448c6f6fbaf41587612a1b7886bd8f6edff7a36343"
+  },
+  {
+   "file": "assets/pvfx/status/blessed.png",
+   "sha256": "ca10572435a3464adcac6619dd18f685757257796a3c3054e5bd49d4549a2574"
+  },
+  {
+   "file": "assets/pvfx/status/burning-aura.png",
+   "sha256": "006abfd9572fec55c7af30882a68f88f293f5760c78b4cfa4152d4f4849fc032"
+  },
+  {
+   "file": "assets/pvfx/status/charm-hearts.png",
+   "sha256": "20268cc060f87be256506d1f9d0dfd051f557ebeafd17fd83811dd00cfe34224"
+  },
+  {
+   "file": "assets/pvfx/status/confused.png",
+   "sha256": "6c6d506dd6f02c85aa1e995b3a6eea7458f276ad5b8921c082dc61939f4ee103"
+  },
+  {
+   "file": "assets/pvfx/status/electrified.png",
+   "sha256": "379f9e92a151608e915530525174d89ef16b04b17d3213e244abd55a8321be0c"
+  },
+  {
+   "file": "assets/pvfx/status/fortify-armor.png",
+   "sha256": "6180cd99737c3af5965f233f077ad5a85a88e87a5dc189c5841e3c4f9816eba5"
+  },
+  {
+   "file": "assets/pvfx/status/frozen-chill.png",
+   "sha256": "fb03f16f66bce1256e200de091d8625fbf0f30906773c64c79905e70c2b1236e"
+  },
+  {
+   "file": "assets/pvfx/status/haste.png",
+   "sha256": "ab228ae3330902fce65f4f8f2a7fe6673c0580a4499466b5c6d4611760d567d0"
+  },
+  {
+   "file": "assets/pvfx/status/invincible-shimmer.png",
+   "sha256": "d55eba05b4b06b23f15cab46c7d58f6eef63bcf34297b7b8d4548f59ea598f04"
+  },
+  {
+   "file": "assets/pvfx/status/lifesteal-orb.png",
+   "sha256": "c1eac9edbe7bd7d585af0bf7a0de5f40adc71a9bf32ea09d629ef796be42ffea"
+  },
+  {
+   "file": "assets/pvfx/status/mana-regen.png",
+   "sha256": "917534d9948be069b2afd7a3cf6dd8fc3ac4452294cb938629c6043ae0e3be36"
+  },
+  {
+   "file": "assets/pvfx/status/petrified.png",
+   "sha256": "043b182ecf011abe0a3840a1a5d2c762a3237900b1069c43742bc165e2b19aa6"
+  },
+  {
+   "file": "assets/pvfx/status/poisoned.png",
+   "sha256": "09022af66cfb30abb513575ab7b9e85f238449ebfe19c10f3e73d90c36fc2867"
+  },
+  {
+   "file": "assets/pvfx/status/power-up-aura.png",
+   "sha256": "ebc165d3ca89b7fdf0c227e37092748febd20ce473421dfa713d1ccefad19852"
+  },
+  {
+   "file": "assets/pvfx/status/power-up-aura@spirit.png",
+   "sha256": "0008a5efbf8d341c69b2e0de245994819952e88ee0bc011d913e427cf3c62e46"
+  },
+  {
+   "file": "assets/pvfx/status/power-up-aura@venom.png",
+   "sha256": "9022ebff3ce48000ea83704e263bf12e5502a232483edb3ee160435016357871"
+  },
+  {
+   "file": "assets/pvfx/status/power-up-aura@void.png",
+   "sha256": "36d331c646e445d52fd258c39a62bda909ff395c890ba2d116cace99fc6869a1"
+  },
+  {
+   "file": "assets/pvfx/status/reflect-barrier.png",
+   "sha256": "4f5a898ca329e25ffcb557693e6f9537c5d4304fba8e20a34ff1d7aa0a3648b4"
+  },
+  {
+   "file": "assets/pvfx/status/reflect-barrier@emerald.png",
+   "sha256": "09f17a14cbe7ab824fadcc7f0e649c77208db9aab80bf6db9002b6ad0ae657e8"
+  },
+  {
+   "file": "assets/pvfx/status/reflect-barrier@holy.png",
+   "sha256": "a830a7c57390c22618c1ecbfefceb72505eecc386eff3d7c2b1659e64dba8a2c"
+  },
+  {
+   "file": "assets/pvfx/status/reflect-barrier@violet.png",
+   "sha256": "4c232da524b10df8ee400862a48a6a3fd7b126c51bfcecde4b979679a30a8ed9"
+  },
+  {
+   "file": "assets/pvfx/status/shielded-orbit.png",
+   "sha256": "16938959d69055db5c36381bfd81b44b41d6558d46b66c07b2301a856caa6ea0"
+  },
+  {
+   "file": "assets/pvfx/status/silenced.png",
+   "sha256": "d252f57f283318eabaa3078bb833eaca5593e2b9984fb0aeda8b79d2b79684d4"
+  },
+  {
+   "file": "assets/pvfx/status/sleep.png",
+   "sha256": "78790a03ce77152857bb3fc32200dae881255abb9449bb7215171602ab7ac53b"
+  },
+  {
+   "file": "assets/pvfx/status/slowed.png",
+   "sha256": "47696f9b035ba57fff65053c80170595e359b84b2fe279e28ad6570987cec0fa"
+  },
+  {
+   "file": "assets/pvfx/status/soaked.png",
+   "sha256": "4b4a2f67c1e47398bfe49535cbb28336968eee6c249b0b1ddea6a5367277235c"
+  },
+  {
+   "file": "assets/pvfx/status/stealth-cloak.png",
+   "sha256": "b15daa034251d36beb6e8b6feca32f416491267809de2c11336532a7b616c439"
+  },
+  {
+   "file": "assets/pvfx/status/stun-stars.png",
+   "sha256": "651f532e17511c676fabc7f15647bd361c08cbbb496d351ca9d5a562b7c5c339"
+  },
+  {
+   "file": "assets/pvfx/status/target-mark.png",
+   "sha256": "858c56f971623b4182b4f98da4187ea59a6c6fe9b59fc0bcbaa8b429104be1cc"
+  },
+  {
+   "file": "assets/pvfx/status/taunt-aura.png",
+   "sha256": "cf0bcbc1c7556e4d6ef76cdc9d14fa230f9e27affbeba1cb4ea6c54687278334"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-loop.png",
+   "sha256": "a56870cfc5508164c1453e476910aab47b1412fd4660c24860dd988a3fadd1fc"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-loop@acid.png",
+   "sha256": "f0efb276d0e9635fefe586dd48214f0ccd336512d28401a4c2b854d670bccecb"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-loop@amber.png",
+   "sha256": "fbe72571ab7bb40a57f9f6ab7e18a83e274d0f94641c72171f00194d82dda2c1"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-loop@cyan.png",
+   "sha256": "d7dcd3c0839286db14ab110f459fa36692988bf34a70500aedefe7e3a0579634"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-loop@violet.png",
+   "sha256": "4bbf1bad068833221a1752e6915de2191cdc598d327eccd6b2fb3258242171f7"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-warn.png",
+   "sha256": "37d2c730356de8096abfbc47a4ce88814a514e2ff259298c02c6c3cd75372b12"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-warn@acid.png",
+   "sha256": "350f328bb509810cffdf0583225fe53661b876df6fb212d86cb11b6df4f60487"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-warn@amber.png",
+   "sha256": "bd1146dafd939acb73d6966c9f5cc8d42f8827fd4ea8ad0d9e39f1f293475e33"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-warn@cyan.png",
+   "sha256": "28a9913814119b03ce62008d85e347352eddcaefbf1d87f7531faa344e0f0eb1"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-circle-warn@violet.png",
+   "sha256": "624d40a1cf2fd3d4afb7a7d602c28323cbf8fbf3eae3632f87b1f1886d1ca3b9"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-cone-warn.png",
+   "sha256": "7803cfa151dbeae400cca896659a74f5e7ac36cbb2f6db512ed5d4ec2eef4e71"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-cone-warn@acid.png",
+   "sha256": "bba462a893161acb11190dc5fcabb2c29b272714d2eff68ef0477cb0e42b65e4"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-cone-warn@amber.png",
+   "sha256": "d6488f7fa05b847e4ff9e32d3d686141353170324ff19f164c080a2164c40ace"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-cone-warn@cyan.png",
+   "sha256": "98f2ce2314bb27cb682cbb7f3bb31d5d4dd2927202450f03f9d121c0a0080d61"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-cone-warn@violet.png",
+   "sha256": "bf2e534e51b9bd830817ed1e7f3517e296fcd1af3b9b4af67d0ca595a931abb4"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-cross-warn.png",
+   "sha256": "c50641d61bff045e92bb2a50ce1a75343bb295e9bf20b4da7a5f502b94cf30a8"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-line-warn.png",
+   "sha256": "211b3c1085343882630bef3aace1b7c16e7ae60a2ca1d2ffb35c40181c699792"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-line-warn@acid.png",
+   "sha256": "e306a49abf8278fe7f063462c15919e83ba23543af05a7e1318b91fa701d13f9"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-line-warn@amber.png",
+   "sha256": "00c4bcd9dc9ec3688e9751f5060ebd0570ef31485dd41e1100eecf27b43dfd83"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-line-warn@cyan.png",
+   "sha256": "3fef1485afa0b5431d05ebc31216289f80c02a573b2db76698a3093c2b7c91c6"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-line-warn@violet.png",
+   "sha256": "de65071ad246e03523a421c836425f0747f3676b7f371ac88e1b60364a30aa22"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/aoe-ring-donut.png",
+   "sha256": "f8f13499bbcda74d6d788d572b22ae61af73a84bf1dc845f7198339550091326"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/attack-glint.png",
+   "sha256": "0d9c3fa1a9317fd031d328a8e1d9eba39e26011601f948482386367768d3dca6"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/boss-roar-wave.png",
+   "sha256": "91c087728220952c314f46615d43bb8453b56b8bff667fda014c012374982c52"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/danger-exclamation.png",
+   "sha256": "e76c7466d0d673121c18f907ce27fa48672f8d744648577d1b1fceaf13e6f0d8"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/enrage-flare.png",
+   "sha256": "db62482c23ab470202a3825d0a4ea824ae085a2e3585fba337c8f2d94324bbc9"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/ground-crack-warn.png",
+   "sha256": "a8b9d7e52c5292d80d5d96ada78cdb7a87043e67b735e5cea6b4542412412b29"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/laser-sightline.png",
+   "sha256": "3267a67896480079c78f1149e835c9f913fda6eb08183692216f8dfedf2023e1"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/lock-on-reticle.png",
+   "sha256": "9b048fe6b42cb9f3f8fc51ff1cd0bfd148c07e9b07cc5a51d47b2ea2df74c394"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/meteor-shadow.png",
+   "sha256": "5970da9f13e38d3161b19a9ab74efbb60060bbf952865fd7b1f51660e32c9a71"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/super-flash-ring.png",
+   "sha256": "361da3f662b37020892c76927da1ebba57e1e71b57cd61fdc0a8a926b582fc78"
+  },
+  {
+   "file": "assets/pvfx/telegraphs/unblockable-flash.png",
+   "sha256": "4d00fba9cd9f29eaadf5b2dccd86e32e2df4b4d0e5bdc965f70a51f0a7cdee41"
+  },
+  {
+   "file": "assets/pvfx/ui/buff-arrow.png",
+   "sha256": "951deda4314e2798a32c465a770b931efd1d8d56c9ad9b777c4b15282ee98a6a"
+  },
+  {
+   "file": "assets/pvfx/ui/card-reveal-flash.png",
+   "sha256": "e821adfe3acc4bf0194353bd4a0decf6c1853a89540fec47a06d8450f57a6b96"
+  },
+  {
+   "file": "assets/pvfx/ui/card-reveal-flash@emerald.png",
+   "sha256": "7b8671272bba6141a6788eb2a4794428018b717ff6d39c93061bbbef61ef31d4"
+  },
+  {
+   "file": "assets/pvfx/ui/card-reveal-flash@epic.png",
+   "sha256": "229e6e07ff017c0446def3573c0e7ff7b41e3b965301d01121d44a2f3d2e8540"
+  },
+  {
+   "file": "assets/pvfx/ui/card-reveal-flash@mythic.png",
+   "sha256": "eb9b0ea3292f1a90c746e773fcb23c0a49e22a74b15c8988c011a265615c7914"
+  },
+  {
+   "file": "assets/pvfx/ui/card-reveal-flash@rare.png",
+   "sha256": "0a2f083e766eb5f9f1b49e39b85591d1f6d8beb1cdb9754c35a8961403da7f47"
+  },
+  {
+   "file": "assets/pvfx/ui/checkpoint-lit.png",
+   "sha256": "b638de135ea0f259fed47e9792a831a3ac9d266d553282c75b277e78bca552fe"
+  },
+  {
+   "file": "assets/pvfx/ui/chest-open.png",
+   "sha256": "ddab3b91ad052e7022f5a7b60fb41d306bf8b7676ceb81e3f2c1f96338064005"
+  },
+  {
+   "file": "assets/pvfx/ui/click-ripple.png",
+   "sha256": "ca83f72238904cfd4176578113d8778a94b5f703fca86d150ec653e582a84da0"
+  },
+  {
+   "file": "assets/pvfx/ui/coin-pickup.png",
+   "sha256": "00b6e612d5c82eb84b0dad37aa559507d0472158608327d44f1b98ea2cb5f73f"
+  },
+  {
+   "file": "assets/pvfx/ui/combo-flash.png",
+   "sha256": "90fe3279016e689989e3b9865569d46c099e17f323cc3321cac3c218c0d031fe"
+  },
+  {
+   "file": "assets/pvfx/ui/debuff-arrow.png",
+   "sha256": "00eaa8fbd95636c079fa487639c709d037ee51f2430d35f1111a3afe3a5d3d70"
+  },
+  {
+   "file": "assets/pvfx/ui/debuff-cleanse.png",
+   "sha256": "de22ee6eed18d5cec8874146be7d4bf4674bece217bddb6b8a3d38c66e478e49"
+  },
+  {
+   "file": "assets/pvfx/ui/gem-pickup.png",
+   "sha256": "87120d1680b0b4c2f4cf8e377ae747f1973f22efe68a689f16d0e0ed81c1cc21"
+  },
+  {
+   "file": "assets/pvfx/ui/guard-break.png",
+   "sha256": "87a8d46ec2cf12667901b6306f162602198881ed7bbe27f47c631520fc6eddd3"
+  },
+  {
+   "file": "assets/pvfx/ui/heal-plus.png",
+   "sha256": "79ead57ff253db2c3f0eb6055867a0bcc99ceb6851b4fa2be3a6a54e1437da56"
+  },
+  {
+   "file": "assets/pvfx/ui/heart-pickup.png",
+   "sha256": "e8a51fe04638a138b3e8c99393f0b04eef526a79bf9a29a2d6f7eadee0165759"
+  },
+  {
+   "file": "assets/pvfx/ui/hp-restore-flash.png",
+   "sha256": "1abecc2658ab9c9a68d5ea8216e4243448c15cf3ebed17a780e1ca395a0cc6d3"
+  },
+  {
+   "file": "assets/pvfx/ui/interact-prompt-pulse.png",
+   "sha256": "a7b8da9922f771225f7115e54594a8eec280336a29d1f14a9b461dacedc48684"
+  },
+  {
+   "file": "assets/pvfx/ui/key-pickup.png",
+   "sha256": "8cc509b79f5b1729a1fd0d5e5de4486d1401d07e09e25268f4e51eb7f1e46ff8"
+  },
+  {
+   "file": "assets/pvfx/ui/level-up.png",
+   "sha256": "2d75b5a4fc513236bc0df1c490072d01eafe40644b3c20d638de9fe94882a430"
+  },
+  {
+   "file": "assets/pvfx/ui/lock-unlock.png",
+   "sha256": "7a6637433017510d8ec74acc0e2d8c1776d4ab7f6ca46c85ad7d8a4e5217a13a"
+  },
+  {
+   "file": "assets/pvfx/ui/loot-beam.png",
+   "sha256": "ecfe2dcfc14c12508bdebbfb1977e69b9cc1f1ed5b12fab866d0699833547564"
+  },
+  {
+   "file": "assets/pvfx/ui/loot-beam@common.png",
+   "sha256": "432f05a2520a6683fdd412ce92f97f1ecf44f21b87610ef4b6a366a98e5b1d83"
+  },
+  {
+   "file": "assets/pvfx/ui/loot-beam@epic.png",
+   "sha256": "4fc7b564dfccb4d80c3ecde4de3d9b97a471d6d7f4b0188b3d2b864e61a5922b"
+  },
+  {
+   "file": "assets/pvfx/ui/loot-beam@legendary.png",
+   "sha256": "574414c69ebb4ce6b94aaff5fde635977302672f10a4a94aa87eb0059d8ebc66"
+  },
+  {
+   "file": "assets/pvfx/ui/loot-beam@mythic.png",
+   "sha256": "e44fa34c7c1666046725aef884a8439f69f491df8f8407fbc0c439c00fa76fa7"
+  },
+  {
+   "file": "assets/pvfx/ui/loot-beam@uncommon.png",
+   "sha256": "f3a7933132a9fa3af0825afec2f06136f8c53d224935fefdd3edcb49569d3a77"
+  },
+  {
+   "file": "assets/pvfx/ui/mana-pickup.png",
+   "sha256": "76745472d11ab15a222e8ca0e9d2d9215887f75d8a20cea362793deb58894719"
+  },
+  {
+   "file": "assets/pvfx/ui/mp-restore-flash.png",
+   "sha256": "50cee77682184dc3125f37bf8a7b54106c6bc7e778e0279cff2dd0f6d2c63159"
+  },
+  {
+   "file": "assets/pvfx/ui/potion-drink.png",
+   "sha256": "29760f2a089db334d89ccf1228f7e16d5f100d96b83c1c8796d59ef722e326e2"
+  },
+  {
+   "file": "assets/pvfx/ui/potion-drink@elixir.png",
+   "sha256": "867614f8be61df0b5e50196f01c948ff546d8a28f2c6ac15fe7604216a55bcd8"
+  },
+  {
+   "file": "assets/pvfx/ui/quest-complete.png",
+   "sha256": "c6dda95dd479ceed99f276e60696e1270c8baa3ca581dd5bd93bf283db53111e"
+  },
+  {
+   "file": "assets/pvfx/ui/respawn-shimmer.png",
+   "sha256": "e8475614a20800bbe35796e5158e438af82cee4fbe5c4ebdb766de0b33bcd374"
+  },
+  {
+   "file": "assets/pvfx/ui/revive-heart.png",
+   "sha256": "18ba3d6a52ca17d69844be576585ce52833cd8739889e196f36cffcea3613ed6"
+  },
+  {
+   "file": "assets/pvfx/ui/shield-gain.png",
+   "sha256": "b0863b7d72fa8c564b1c6b7646f3c927c68732a3191aa07e6d39623fdb5a2b6e"
+  },
+  {
+   "file": "assets/pvfx/ui/star-burst-pickup.png",
+   "sha256": "21671591c2cbd171ff1f8e2dcb6a495457d504dc668571689a7ae4d5f28056bc"
+  },
+  {
+   "file": "assets/pvfx/ui/star-burst-pickup@frost.png",
+   "sha256": "f04b40f52eab8ef90aed31c57865558b41e4ea0115599f3c5c2674b34548c534"
+  },
+  {
+   "file": "assets/pvfx/ui/star-burst-pickup@spirit.png",
+   "sha256": "5821491a979dd61f50d4124e92c5664a98db77653c7000293d7d3360c4166cec"
+  },
+  {
+   "file": "assets/pvfx/ui/treasure-glint.png",
+   "sha256": "6c96f0352c17e68b4c85006ac6903a4e3c5e763b91cc6bd08eeb8ca0f7debbdc"
+  },
+  {
+   "file": "assets/pvfx/ui/waypoint-beacon.png",
+   "sha256": "cfe8f661978f533b3df342433959715764fd5e26afdfd84c0fd8e107c62b09ab"
+  },
+  {
+   "file": "assets/pvfx/ui/xp-orb-absorb.png",
+   "sha256": "e2c8ca61589a5a1eafc7f746e8b1c1d1c33c1afdf46dfc7ccb1480cd24fc3253"
+  },
+  {
+   "file": "assets/pvfx/water/bubble-burst.png",
+   "sha256": "3bf3321d2c950feca71874a0f8a7fab36d54a3ae31e6beb1410123307ba92d9f"
+  },
+  {
+   "file": "assets/pvfx/water/bubble-shield.png",
+   "sha256": "1ee7acc2755ed4b19eb985a6526e6156756e419e009545c2bb01441e4ef73c4c"
+  },
+  {
+   "file": "assets/pvfx/water/drip-splash.png",
+   "sha256": "5c7f6ea2ff7453328ca43f458e7da70ddbbbdf426e7acf028996b8ab7b675dc0"
+  },
+  {
+   "file": "assets/pvfx/water/frost-mist-spray.png",
+   "sha256": "87e4107f8e6b51dc33f93ea38d087fa168e2142cac11ad52e5afbbe8e26d629d"
+  },
+  {
+   "file": "assets/pvfx/water/healing-wave.png",
+   "sha256": "d4bf7fee32ec4b984b14044dab6c820bfb20a24a8225581999bebdf65896fed4"
+  },
+  {
+   "file": "assets/pvfx/water/ripple.png",
+   "sha256": "6517b9dc2f8f94249b5858762e9407161af741725e2554a567971dc5f06f69f5"
+  },
+  {
+   "file": "assets/pvfx/water/tidal-wave.png",
+   "sha256": "b85578acd6921e3700021ccdf10740b721ad3c52c0f0da774798db8764f41c2c"
+  },
+  {
+   "file": "assets/pvfx/water/water-cast.png",
+   "sha256": "41f7548b69644f27e5c21bd54a17f72458926bc578170a47a2fc27f69725f188"
+  },
+  {
+   "file": "assets/pvfx/water/water-geyser.png",
+   "sha256": "e1da788c46e60ff7990c9e271de2f404ab5f82258f4a8d15d67cae5e21436ce8"
+  },
+  {
+   "file": "assets/pvfx/water/water-jet.png",
+   "sha256": "dfa6cbfddbd3a7f6e2af4ec66a121acd54334fbf641ca979e599ed77a61ddff0"
+  },
+  {
+   "file": "assets/pvfx/water/water-prison-bubble.png",
+   "sha256": "ac7b95f9f29a6d543b6b530f1a71c89fa739ec56316a2bb13db19248b0a48f8a"
+  },
+  {
+   "file": "assets/pvfx/water/water-splash.png",
+   "sha256": "9b54de1ce4dc81d6054b52745dd7fc457a1aad7c79d141b7024a2c17512bc9c2"
+  },
+  {
+   "file": "assets/pvfx/water/water-whip.png",
+   "sha256": "334cd29dd69d7cb7c22c07df27b2736190c0df31dbb04877a9a154b95adf03be"
+  },
+  {
+   "file": "assets/pvfx/water/whirlpool.png",
+   "sha256": "21b3c714748d5efc340e1a0e8d9f49ccff598b9a2293eeafd521855edebac738"
+  },
+  {
+   "file": "assets/pvfx/wind/air-burst.png",
+   "sha256": "4753d6828d39011fdfa7c578409a2c27f4783408b74aa5ca508851f5bdc59ff8"
+  },
+  {
+   "file": "assets/pvfx/wind/gale-tunnel.png",
+   "sha256": "fd023b6b61aae13a07ca67909d3e0ecd2b38099cceacbbb040862897408364d9"
+  },
+  {
+   "file": "assets/pvfx/wind/petal-gust.png",
+   "sha256": "4f7bfd389021093f0eb6b083457179be1b0b3ccb60801cd190fd25705c69f561"
+  },
+  {
+   "file": "assets/pvfx/wind/shock-cone.png",
+   "sha256": "38ad38c59c1908a8be256c302158ec36cefcf6189820335d27b14c9791393891"
+  },
+  {
+   "file": "assets/pvfx/wind/sonic-boom.png",
+   "sha256": "6cacca1f48f669cfe4f3dce7430ca15c28c4a89eb598a84443bb59b786a74274"
+  },
+  {
+   "file": "assets/pvfx/wind/tornado.png",
+   "sha256": "b568fd3e2d946997e53fe0320e4e35741e61ce773bda2698ac715811d360d39e"
+  },
+  {
+   "file": "assets/pvfx/wind/updraft.png",
+   "sha256": "a10a02f69c5a9b7983faf9f2bdd4a79b84e31ab6b9d2eee21099bfe571f31f29"
+  },
+  {
+   "file": "assets/pvfx/wind/vacuum-pull.png",
+   "sha256": "5154e9100277fa65650297ca7c3c897807f41d7901ca7d9c6fb738860fd098a9"
+  },
+  {
+   "file": "assets/pvfx/wind/whirlwind.png",
+   "sha256": "b7ddbb58a67269fb2069f790fcb79d2054e34162a802f038d0123612f04d49c3"
+  },
+  {
+   "file": "assets/pvfx/wind/wind-blade.png",
+   "sha256": "31fdadc895ce4608f0a241e92ece6b6e5839f64a6a951964f844cb6260be76e2"
+  },
+  {
+   "file": "assets/pvfx/wind/wind-gust.png",
+   "sha256": "46b9bd198aeb13e1a854a04b16129d10a37dc4f26bdd66370db48d961f60bf55"
+  },
+  {
+   "file": "assets/pvfx/wind/wind-slash-wave.png",
+   "sha256": "ed00d18188e815517ad66e70deafda8d6e291c92e3e929387833820ff57adaed"
+  }
+ ]
+}

@@ -2,9 +2,10 @@ import {adjustedXP, thresholds} from './dungeon-generator.mjs';
 import {keep} from './dungeon-rooms-keep.mjs';
 import {underdark} from './dungeon-rooms-underdark.mjs';
 import {forge} from './dungeon-rooms-forge.mjs';
+import {frost} from './dungeon-frost.mjs';
 import {delveLevel} from './hub-expeditions.mjs';
 
-const themes = {keep, underdark, forge};
+const themes = {keep, underdark, forge, frost};
 const lightWandererCR = {'Giant Rat':.125, Stirge:.125};
 const patrol = (text, groups, avoidOnWatch = false) => ({text, groups, avoidOnWatch});
 const passing = text => ({text, passes:true});
@@ -25,6 +26,14 @@ const tables = {
     interruption('A rockfall rattles through the cavern. The party pauses until the dust settles.'),
     passing('Pale lights drift across a distant ledge and disappear.'),
     passing('Something splashes across a pool deeper in the caves and moves on.'),
+  ],
+  frost: [
+    patrol('Something sniffs along the drifts toward the camp.', [['Kobold'], ['Wolf'], ['Wolf','Wolf'], ['Dire Wolf','Wolf'], ['Yeti','Wolf']], true),
+    patrol('Hunters have followed the smoke of your fire.', [['Kobold'], ['Tribal Warrior','Wolf'], ['Ice Mephit'], ['Berserker','Tribal Warrior'], ['Winter Wolf','Ice Mephit']]),
+    passing('A herd of reindeer crosses the snow at a distance and does not look your way.'),
+    interruption('A squall tears at the camp. The party hunches down until it blows over.'),
+    passing('Far off, something howls, and something else answers from farther still.'),
+    passing('The ice booms underfoot, settles, and is quiet.'),
   ],
   forge: [
     patrol('Kobold scouts follow the light from camp.', [['Kobold'], ['Kobold','Winged Kobold'], ['Duergar','Winged Kobold'], ['Azer','Duergar']], true),
