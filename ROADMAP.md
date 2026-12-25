@@ -11,11 +11,12 @@ Each step ends with something you can play, so any of them can stop there.
 
 | # | Plan | Status |
 |---|------|--------|
-| 1 | More height in dungeons: slopes, stairs, ladders, climbing, tall rooms | All 8 steps **done**, not yet deployed or playtested. No walk-under decks in delves |
-| 2 | First-person view as an option | **Demo playable** (`/first-person.html` locally; **V** in any delve), not yet deployed; see "The demo" |
+| 1 | More height in dungeons: slopes, stairs, ladders, climbing, tall rooms | All 8 steps and walk-under bridges **done**, not yet deployed or playtested |
+| 2 | First-person view as an option | **Playable** on generated floors (`/first-person.html` locally; **V** in any delve), not yet deployed; see "The demo" |
 | 3 | Pixel effects: wire in as many of the 453 PVFX Foundry effects as we can | **Done**, steps 0 to 8: 425 of 453 effects wired; the old clips stay where they are the better picture. Not yet deployed |
-| 4 | Daily login rewards: a big calendar window, in the style of Realm of the Mad God | Not started (design below, a few choices to confirm) |
-| 5 | A UI theme that matches the game: try it on buttons, hotbar, panels and prompts | Not started (try it on a small slice first) |
+| 4 | Daily login rewards: a big calendar window, in the style of Realm of the Mad God | **Built** (24 December 2026), not yet deployed or playtested; needs migration 0018 |
+| 5 | A UI theme that matches the game: try it on buttons, hotbar, panels and prompts | **Step 1 built** (Menu or Profile, "Carved look"); table controls only, not going further; live, off by default |
+| 6 | Pets that follow you, with small benefits; some fight | **Built** (24 December 2026), not yet deployed or playtested; see "Pets" |
 
 Suggested order, with plan 3 done: the first-person **spike** (2.0, cheap, tells us how much of plan 2 is
 real), then plan 1 steps 1 to 3, then the rest of plan 2. Height is what makes first person worth having:
@@ -134,8 +135,7 @@ These are recommendations; change them here if you disagree.
    ground they cover. Figures behind tall ground already showed as faint outlines, and name plates
    already say how high someone is, so neither needed new work.
 
-   Left behind:
-   - Lantern and brazier light still spreads as if the floor were flat.
+   Left behind (lantern and brazier light now respects height too, see step 9):
    - A looping area that straddles a ledge is drawn at the height of its middle.
 5. **Generator, rooms.** More shapes in `dungeon-platforms.mjs`: sunken floor with a stair, mezzanine
    over a lower floor (deck plus stair), bridge across a pit, stepped pyramid. Keep the existing
@@ -146,9 +146,8 @@ These are recommendations; change them here if you disagree.
    between cuts of lava, and the three set pieces below. No furnishing may cut off a square, for one-square
    creatures or for large ones.
 
-   Left behind:
-   - The mezzanine is a solid gallery and the bridges cross pits and lava. Nothing in a delve can be
-     walked *under*: each square still has one surface.
+   Left behind (walk-under bridges came later, step 9):
+   - The mezzanine is still a solid gallery.
 6. **Generator, travelling.** Give each room a base height and let corridors and doors slope or stair
    between rooms, so loops can join a low route to an upper gallery. This changes the graph in
    `dungeon-generator.mjs`; the connectivity check must become height-aware, and every room must be
@@ -175,7 +174,28 @@ These are recommendations; change them here if you disagree.
    Left behind:
    - The difficulty figure is a guess. Nobody has played these fights yet.
    - In 116 simulated fights ladders were pulled 10 times and brutes jumped 3 times, so both are rare.
-   - Lantern and brazier light is still flat, and the Driftwood tavern and painted maps have no new height.
+   - The Driftwood tavern and painted maps have no new height.
+9. **Walk-under bridges, and light with height.** Asked for after the first eight.
+
+   **Done.** Three set pieces have a bridge to walk under or over: a plank bridge on the Keep's great
+   stair, a stone arch in the Underdark and an iron catwalk in the Forge (room templates have a `decks`
+   layer). Clicking a bridge square means the level you are already on. A bridge turns see-through while
+   someone is under it or your character is below and near, and is clicked through while it is. Bridges
+   block sight and torchlight through them; torch, lantern and brazier light counts up and down as
+   distance and is shadowed by ledges. You can jump off the side of a bridge.
+
+   **Over and under are two squares, and areas have height.** Two creatures can stop one above the other
+   (on a bridge and under it, or under someone flying 10 ft or more up), and a flyer cannot descend onto
+   one. Click a figure to mean that creature; click the bare square to walk to your own level there. Spell
+   areas, breath weapons, lasting zones, fog, magical darkness and Silence reach only so far up and down,
+   and do not pass through a ledge or a bridge; aiming picks the surface or creature you click.
+
+   Left behind:
+   - While someone is under a bridge its planks are click-through; **B**, or the button at the top of the
+     board, turns clicks back onto them.
+   - Large creatures walk under bridges, not along them (they are one square wide).
+   - Nothing makes a knocked-out or prone flyer fall: it stays in the air. That rule is not written yet.
+   - Frost floors have no bridge room.
 
 ### Risks
 
@@ -275,15 +295,28 @@ against the rays pointing at it (same polygons as trying every wall, over 3,900 
 shaded in one draw, and unchanged map notes are kept. Sixteen steps went from 26 stalls over 50 ms to 5,
 on a busy machine both times; not re-measured on a quiet one.
 
-**What broke, and what is left**
-- Flat spell clips (zones) are hidden: they cannot follow a floor in perspective. The floor markings still
-  show the area. Spell and attack effects are otherwise **not checked**; they are sized for one distance.
-- No camera cut to a foe's turn, no field of view slider (scroll or − / + instead).
-- A party member one square ahead fills much of the view and blocks that step.
-- Rock walls, levers and loot marks are blocky up close; the art was drawn to be seen from above.
+**Second pass (24 December 2026), checked in a muted headless Chrome**
+
+Works through the eyes: stairs, ramps, ladders, ropes, rock faces (from the card), jumping down, chain
+lifts, walking over and under a bridge, flying, a large hero and a large foe, longbow and monster turns,
+Fire Bolt, Fireball and Web, and a phone-sized touch screen (drag to look, tap to walk). The desktop app
+opens it offline on an M2 at 59 frames a second standing and 54 walking, in one hidden-window run.
+
+Fixed in that pass:
+- The view turns to a foe that attacks from outside it.
+- Lasting areas now stand in the room: loops for every area (`EYES_ZONES` in `pvfx-map.mjs`), strands
+  painted on the floor for Web.
+- A party member just ahead draws in instead of filling the view.
+- In a shared room the eyes are one of your own characters.
+- The little map opens into a big one of everything explored, with party names (click or tap it, or **M**).
+
+**What is left**
+- **Not checked:** a real second player, the desktop app in a visible window, and most spells and weapons
+  one by one.
+- A large burst such as Fireball covers much of the view for a moment.
+- No field of view slider (scroll or − / + instead). Rock handholds, levers and loot marks are blocky up
+  close; the art was drawn to be seen from above.
 - Generated floors only: painted maps, the tavern included, keep the map view.
-- **Not checked:** phones, a shared table with a second player, large creatures, flying, and stairs,
-  ladders, ropes or rock faces through the eyes.
 
 0. **Spike (do first, small).** A key toggles a perspective camera at the selected token's eye height,
    free look only, on a generated delve. No new rules, no clicking. Output: a screenshot, a frame rate and a
@@ -664,7 +697,34 @@ A big calendar window that opens when you sign in, with one reward to claim each
 milestone days, and a month you can watch fill up. Modelled on the daily login calendar in Realm of the Mad
 God. I'm going from memory of that game: a calendar grid of days, one claim a day, a counter for
 consecutive days and a second tally of total days that doesn't reset, and large prizes on set days. The
-design below is ours; confirm the choices marked **Decide**.
+design below is ours.
+
+**Settled (24 December 2026):**
+- **Streaks are forgiving.** A monthly tally fills the squares and pays the grand prize, a consecutive streak
+  pays small bonuses, and one missed day a week can be made up.
+- **The day changes at midnight where the player is**, in a time zone saved on the account at the first claim
+  and changeable once a month. The server still decides what day it is.
+- **Rewards as drafted below:** mostly supplies and cosmetics, a month's coin worth less than one level 1
+  chest, and one Potion of Healing a month.
+
+### Status: built, not yet deployed (24 December 2026)
+
+- **Rules:** `dist/login-calendar.mjs` (days, streaks, make-up, time zone) and `dist/login-rewards.mjs`
+  (twelve monthly themes and what each day pays). December is "Midwinter".
+- **Server:** `worker/ledger.mjs` and `drizzle/0018_login_rewards.sql`. **The migration has to be applied on
+  deploy.** The calendar rides on the sign-in request only (two reads), not the 20-second sync.
+- **Window:** `dist/login-ledger.mjs`. Opens once a day on the desk pages; also from the top bar and the
+  ledger on the Driftwood bar. Claim, make-up, choice of three, inbox, giving rewards to a character, titles,
+  token frames and dice. Effects are left out with reduced motion.
+- **Admin (your account only):** preview next month, and start your own calendar over.
+- **Tests:** `test-login-calendar.mjs`, `test-login-rewards.mjs`, `test-login-ledger.mjs`.
+
+**Left behind:**
+- The level-up burst and loot beam colours, tavern decor and banners are not built, and the calendar does not
+  hand them out.
+- Token frames show on the 2.5D board only.
+- Checked in a local browser against the real worker with an in-memory database. Not yet tried with a real
+  Google account, on a real phone, or in a shared room with two players.
 
 ### Rules it has to respect
 
@@ -693,18 +753,16 @@ design below is ours; confirm the choices marked **Decide**.
 
 **The calendar.** One calendar per month, 28 to 31 squares, laid out as a grid. Each square shows its
 reward; claimed days are stamped; today glows; days ahead show a preview. Four **big days** (7, 14, 21,
-28) and a **month-end grand prize** for claiming every day (or a set number of them). A streak counter
-shows consecutive days. **Decide:** use two tallies as the original does, or one.
+28) and a **month-end grand prize** for claiming a set number of days. Two tallies, as the original has:
 - *Consecutive:* a missed day resets the streak; streak milestones (3, 7, 14, 30 days) pay small bonuses.
 - *Monthly:* total days claimed this month, whatever the gaps. The squares and grand prize use this one, so a
   missed day costs a square, never everything.
-I recommend both, plus **one make-up day a week**: claim a missed square in the last seven days. That keeps
-it a habit, not a punishment.
+Plus **one make-up day a week**: claim a missed square in the last seven days. That keeps it a habit, not a
+punishment.
 
-**The day.** The server decides what day it is, never the browser. **Decide:** days change at midnight in a
-time zone saved on the account (set at the first claim from the browser, changeable once a month so it can't
-be gamed), or at one fixed time for everyone (simpler, but the reset lands mid-evening for some). I
-recommend the saved time zone.
+**The day.** The server decides what day it is, never the browser. Days change at midnight in a time zone
+saved on the account: set at the first claim from the browser, changeable once a month so it can't be
+gamed.
 
 **Claiming.** A claim writes one row into a reward inbox and stamps the day; it does not touch characters.
 The claim is idempotent: a repeated or replayed request returns the same reward, like a shop receipt.
@@ -759,8 +817,7 @@ phone, and with reduced motion the effects shrink to a single frame.
 ### Risks and open questions
 
 - A daily reward tied to a streak can pressure people. The forgiving design above (a monthly tally, a
-  weekly make-up day, rewards that never expire) is deliberate. If you'd rather it be strict like the
-  original, say so here.
+  weekly make-up day, rewards that never expire) is deliberate.
 - Supplies must be useful without being required, or players will feel obliged to log in to keep up.
   Nothing on the calendar may be needed to finish a delve.
 - Time zones and daylight saving are the usual source of bugs; the tests in step 1 exist for them.
@@ -800,6 +857,18 @@ and effects. Readability comes before decoration.
 3. **In-game screens.** Turn order, character panel, prompts, menus, shop, tavern conversations.
 4. **Outside the game.** Lobby, account, character builder and map studio, only if it suits them.
 
+**Step 1, as built.** A "carved" look, off by default and remembered per device: wooden top bar and hotbar,
+bevelled wooden buttons with gilt for pressed and primary, inset hotbar slots, parchment for the hotbar tooltip
+and the story card, and brass-cornered frames on the menu and the nearby-actions card. `dist/ui-skin.mjs`
+paints the pixel art in code from the display theme (original, nothing to licence); `dist/skin-carved.css` says
+where it goes. Buttons carry no corner ornaments: they crowded the small ones.
+
+**Where it stops.** Wood and parchment were then tried on the popups, character sheets, dialogs and desk pages.
+The user turned that down (2026-12-24): the interface should stay smooth and feel like the rest of the app. So
+the carved look covers the table's own controls only; don't carry it further. Alongside, for both looks:
+hotbar tiles hold two full lines of name, hotbar and portrait text is at least 11px, a **Sheet** button sits
+under the selected portrait, and phones show the words on the portrait buttons.
+
 ### Rules it has to respect
 
 - Display themes keep working: the skin changes shapes and materials, the theme still supplies the colors.
@@ -809,6 +878,42 @@ and effects. Readability comes before decoration.
 - Any textures, icons or fonts are original or properly licensed, and recorded.
 
 ---
+
+## 6. Pets
+
+A character can own pets and have one walking with them (hotbar: **Call** / **Send home**, between fights).
+A pet is an item in the pack (`pets.mjs`), so it saves to the account like any other; it cannot be sold,
+dropped or traded.
+
+| Pet | How you get it | What it does |
+| --- | --- | --- |
+| Tavern cat | Tavern, 10 gp | Advantage when you listen at a door |
+| Scruffy hound | Tavern, 25 gp | Growls at a chest that is a mimic |
+| Magpie | Tavern, 25 gp | 1d6 extra silver from each chest you open |
+| Glow moth | Delve, offer a torch | Bright light 10 ft, dim 10 ft more |
+| Faerie dragon | Delve, offer rations, level 3+ | Fights; its nip can leave a foe giddy |
+| Red dragon wyrmling | Delve, offer 20 gp, level 5+ | Fights; bite and fire breath (returns on 5 or 6) |
+
+The first four are only company: never creatures, so they cannot be hit, block or scout. The two dragons
+become creatures when a fight starts, take their turn after the party's, grow with their owner's level, and
+if knocked out sit out until a rest. A generated floor has a 30% chance of a creature to befriend (not on
+the open frost floor).
+
+### Eggs
+
+A lord's chest has a 20% chance of a speckled egg on top of its usual loot. It hatches after 3 won delves
+carried into (the delve it was found on does not count; lost or abandoned delves do not either). A top-center
+card and a **Hatch egg** hotbar button then open the token drawing editor: draw the creature, name it, choose
+one knack, and say whether it flies.
+
+| Choice | What it does |
+| --- | --- |
+| Keen ears, Nose for trouble, Silver finder, Glow | The same as the cat, hound, magpie and moth |
+| Fighter: bite | A strong bite (1d8+2, 2d8+2 from level 5, 3d8+2 from level 11) |
+| Fighter: breath | Bite and a breath of fire, cold, lightning, acid or poison |
+| Fighter: giddy nip | The same as the faerie dragon |
+
+The drawing walks and strikes like a drawn token. Hatched pets can be owned in any number.
 
 ## Ideas not yet planned
 

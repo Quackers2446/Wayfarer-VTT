@@ -5,11 +5,7 @@
 [![Edge Multiplayer](https://img.shields.io/badge/Multiplayer-Cloudflare%20D1%20%2B%20R2-orange.svg)](#)
 [![Live on Cloudflare](https://img.shields.io/badge/Live-wayfarer--vtt.pages.dev-blue.svg)](https://wayfarer-vtt.pages.dev/)
 
-<<<<<<< Updated upstream
-**Wayfarer** is a client-first 5th Edition D&D campaign organizer and virtual tabletop (VTT). It imports character workbooks, derives official rules, indexes published adventures from 5etools archives, and provides a tactical 2D grid engine with line-of-sight fog of war, automated spell zones, and autonomous monster AI.
-=======
 **Wayfarer** is a browser-based D&D 5e campaign desk and virtual tabletop for **one to six players without a DM**. Import or build characters, pick a published adventure, open a shareable room, and play on a map-first board with fog, combat automation, spells, story read-alouds, chat, and optional spatial voice.
->>>>>>> Stashed changes
 
 - **Live Production App**: [https://wayfarer-vtt.pages.dev/](https://wayfarer-vtt.pages.dev/)
 - For an in-depth breakdown of every subsystem, algorithm, and file, see [WAYFARER_EXPLAINED.md](WAYFARER_EXPLAINED.md).
@@ -67,6 +63,37 @@ Open [http://127.0.0.1:5173/](http://127.0.0.1:5173/) in your web browser.
 - **Character Action Hotbar**: A compact single-row bottom dock keeps the map full-width, with floating party portraits and action details that open only when needed. Scroll or expand to reach extra actions. Weapon, spell, item, and class-ability tiles show costs; filter by action, bonus action, Ki, or spell-slot level and select targets on the map. Flurry follow-ups stay visible after activation. Use **Checks** for skills and resting, **1–0** for visible tiles, and **Escape** to cancel targeting.
 - **Action Messages & Dice Effects**: Player and monster actions appear in a taller log at the far left and animated token callouts, with floating damage/healing. Expand the log for the full available combat history, return to compact view, or minimize it to its header. The size preference persists locally; scrolling keeps the visible entry in place as new actions arrive. Beveled d4, d6, d8, d10, d12, and d20 models show the recorded dice pool on a flat table through a true overhead orthographic camera, then reveal the natural result, modifier, and total. A transparent full-screen canvas and viewport-sized physics bounds keep entire dice visible, including on mobile and during resizing. Player dice and attack callouts last longer than monster ones; callouts can be dismissed. Large pools retain every die type in the animation and report the full count. All players see the same committed results. Use **Tools → Dice animations** to switch to a brief static reveal; reduced-motion preferences and browsers without WebGL are also supported.
 - **Story Journal**: Automatically reads room polygon entries and surfaces DM read-aloud boxed text as the party explores. Freeing captives like Sildar Hallwinter updates the campaign story journal.
+
+### Christmas (1 December to 6 January)
+The Driftwood Tavern and the Frozen Reach dress up by themselves (`dist/season.mjs`): a tree, garlands, wreaths and stockings, fairy lights on the cabins, reindeer in the snow and a hat on everyone standing. Santa and Comet visit the tavern.
+
+Talk to Santa for one present per character each Christmas, drawn from three items for that character's class, or to wrap something from your pack for a friend to open. The items and their rules are in `dist/wondrous-items.mjs`. To see it out of season, run `globalThis.wayfarerSeason = 'christmas'` before the tavern loads (`'none'` turns it off).
+
+### Delves
+
+Plan one at the board in the Driftwood Tavern. The Count's Keep, the Underdark and Dragon's Forge are three
+floors each. Beat a floor's lord to leave with the spoils, or go deeper for the boss at the bottom. Coming home
+shows what each hero earned, a first clear lets them pick a prize, and the boss's head goes up on the wall.
+Clear all three to open the Hollow Crown.
+
+### Glasswater Vale
+
+The back door of the Driftwood Tavern leads to open country: a lake, a mountain, pinewoods and meadows, to
+wander without a delve.
+
+- **On the water.** The boats are on the lake itself. Get in (your nearby heroes come too), click water to row
+  there, and click a shore or Heron Isle to step out. The walking keys row as well.
+- **Fishing.** Cast from the dock, any bank or a boat: the float sits on the water beside you. Strike when it goes
+  under, then hold to reel and ease off when the fish runs (Space or the button). What bites depends on the water
+  and the hour.
+- **The view.** **Watch the sunset**, or **Take in the view** from the summit, looks out through your hero's eyes
+  while the sun goes down, on your screen only. Drag to look around; **Back to the board**, V or Escape returns.
+- **Walking.** Berries, mushrooms and herbs to gather, animals to spot, standing stones, a summit with the whole
+  vale below, and campfires to cook at.
+- **People and trouble.** Old Perrin, Mother Sorrel and Hob the Peddler have errands. Two goblin camps, a sleeping
+  owlbear and trail ambushes use the ordinary combat rules.
+- **Field journal** (top bar): places, animals, biggest catches, satchel and errands. It can also keep the trails
+  peaceful, or walk you home.
 
 ### 4. Adventure Rooms & Multiplayer Campaign Tables
 - **Guided Character Builder**: Choose **Character sheets → Create character** for a seven-step builder with local draft saving. It supports single-class levels 1–20, 2014/2024 origins, standard-array/point-buy/manual scores, subclass and feature selections, proficiencies/languages, source starting-equipment packages, spellbooks/preparation, and a completion review. Created sheets work with **Party → Add** in rooms. Rebuild creation data with `python scripts/build-character-builder.py /path/to/5etools-v2.41.2`; validate with `node scripts/test-character-builder.mjs`.
@@ -145,7 +172,9 @@ The account syncs saved characters, token images, spell rules, profile details, 
 
 ### Rebuilding the Dice Renderer
 
-The client includes a local bundle of Three.js and cannon-es; it loads on the first dice animation and needs no external CDN. Rebuild it after editing `scripts/dice-renderer/scene.mjs` or `dist/dice-geometry.mjs`:
+The 2.5D board uses Three.js r187 (0.187), kept with its MIT licence in `dist/pixel/vendor/` and committed to git.
+
+The client includes a local bundle of Three.js and cannon-es; it loads on the first dice animation and needs no external CDN. Glass and gem dice are ray-traced in `scripts/dice-renderer/gem.mjs`. On a pixel floor the dice are thrown onto the map round whoever rolled, bouncing off walls (**Menu → Dice style → Throw dice onto the map**); elsewhere, or when the roller can't be seen, they use the open table. Rebuild the bundle after editing anything in `scripts/dice-renderer/`, `dist/dice-geometry.mjs`, `dist/dice-layout.mjs` or `dist/dice-styles.mjs`:
 
 ```bash
 npm ci --prefix scripts/dice-renderer
@@ -275,3 +304,20 @@ node scripts/build-map-walls.mjs --module LMoP                                  
 - At runtime `dist/baked-walls.mjs` applies them when a map has no hand-edited `wallData` and no hand-calibrated walls (Cragmaw Hideout keeps its own). They are a draft: fog uses them, but `fogSettings.blockMovement` defaults to off so a detection error can never trap a token. Edit them in the wall editor like any other walls.
 - Images are fetched from cdn.5e.tools (or `<5etools>/img`) and cached in `scripts/map-bake/cache/`.
 - Test: `node scripts/test-map-detect.mjs`.
+
+## Desktop app
+
+`desktop/` wraps the site in an app for Mac, Windows and Linux. It serves its own copy of the site, passes `/api` through to the live site when online, and runs the same server locally (SQLite) when offline. After a deploy it downloads only the files that changed.
+
+```bash
+cd desktop
+npm install
+npm start          # build the site and open the app
+npm run dist       # build the Mac, Windows and Linux installers into desktop/out/
+npm run release    # upload them to Cloudflare R2 (needs `wrangler login`)
+node ../scripts/test-desktop.mjs   # server tests (run a build first)
+```
+
+Deploy the site before handing out installers: signing in from the app and receiving updates both need it. The installers are unsigned, and too large for Pages, so `download.html` on the site links to them in the public R2 bucket `wayfarer-downloads` (its `r2.dev` address, which Cloudflare rate-limits; give the bucket a custom domain if many people download at once). Change `desktop/` itself and players need a new installer; everything else arrives through a normal deploy.
+
+Needs a connection: joining online rooms, shop purchases and level-ups for signed-in players, voice, and any adventure map or portrait the computer has not loaded before.

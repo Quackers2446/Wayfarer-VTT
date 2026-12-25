@@ -66,14 +66,22 @@ Hazard, puzzle and merchant rooms **take the place of a side fight** when they e
 don't make the floor longer.
 
 **Built (generator version 3):** every floor has 9 or 10 rooms, with a chest room, a shrine
-and two of peddler, lever vault and spring (half of floors keep an extra side fight).
+and two of peddler, guarded chest and spring (half of floors keep an extra side fight).
 
 | Room | What it does |
 |---|---|
 | Shrine | Once per character: mend (2d8 + level) or ward (temporary HP) |
 | Spring | Once per character: a d6 drink, mostly good, sometimes foul |
 | Peddler | Sells potions, torches and rations; buys monster parts at 3/4 price |
-| Lever vault | Pull three levers in the order the rhyme gives, or take darts. Opens a locked chest of iron grade or better |
+| Guarded chest | A locked chest with something asleep beside it: one big guardian among strewn coins, or a watch dozing round its keg. Iron grade or better |
+
+**Guarded chests** (`dist/delve-guards.mjs`, `dist/delve-hoard.mjs`) replaced the lever locks on 24
+December, at the user's asking: they liked a sleeping guardian better than a puzzle with one right
+answer. So there is no order of play. Ease the key off its holder (Sleight of Hand), pick the lock,
+force the lid (loud: everything wakes), hum or calm the sleepers deeper, strike first, shove the
+cracked column onto them, or walk away. Coins, the creak of the lid and coming close are heard as
+they are on any hoard. A guard that is dead leaves the key, and the lock can then be broken at
+leisure, so nobody is shut out.
 
 **Things to break.** Pots, crates, barrels, egg sacs, crystal clusters and the like smash with
 one click (a weapon and one attack in a fight) and may spill coins or items. Powder kegs and
@@ -95,10 +103,11 @@ and it counts: the way forward opens and there is a reward. Proposed (your call)
 The game gives XP only for defeated creatures today, so this needs a new award. The Keep is
 mostly undead, so it leans on sneaking; talking matters more in the Warring Caves.
 
-**Rests.** Proposed (your call): **the stairs are a long rest.** As generated, one floor is
-about one full adventuring day (below), so three floors on one long rest would be a wipe.
-The game already allows two short rests between long rests; a shrine is a safe place to
-spend one.
+**Rests.** Decided 24 December 2026: **HP and spell slots carry between floors, with a limited
+rest at the stairs.** That gives "go deeper or leave" real stakes. Not built yet: today each
+floor is a fresh start. As generated, one floor is about one full adventuring day (below), so
+the rest at the stairs has to give a good part back, or three floors will be a wipe. The game
+already allows two short rests between long rests; a shrine is a safe place to spend one.
 
 Between floors, each player also picks **1 of 3 gifts** (a temporary feat, an extra spell
 slot, a free revive), and the party chooses to go deeper or leave with what it has.
@@ -323,7 +332,8 @@ and targeted Dexterity saves that allow cover.
 
 - The run's purse, leaving and wiping. Today a chest opened on a floor pays your saved
   character at once.
-- Stairs: HP and spell slots don't carry between floors; each floor is a fresh start.
+- Stairs: HP and spell slots don't carry between floors; each floor is a fresh start. (Decided: they
+  should carry, with a limited rest; see **Rests**.)
 - XP for slipping past enemies. Talking a foe down already awards XP.
 - Trapped and locked chests, and the pick-1-of-3 chest room. Mimics already appear in delves.
 - Squeezing through narrow gaps. Floors are built so nobody needs to.
@@ -358,10 +368,65 @@ A fourth choice at the delve board, and a different format: one cavern of about 
 spread over it and joined by trails; the lord waits behind the Rime Gate, which cannot be opened,
 picked or broken. A floor holds five of six events and **any three** shards open the gate
 (`dist/delve-quest.mjs`): a yeti larder (clear it), a lost caravan (free the captive), three signal
-fires (light them), a rune cairn (lever lock), a frozen warden (skill checks, each once; the third
+fires (light them), a raiders' camp (a strongbox among sleepers), a frozen warden (skill checks, each once; the third
 failure still yields the shard, at a price) and a sleeping beast (take the shard without waking it).
 Also a camp with a scout who knows the way, two of peddler, spring and shrine, and two wild bands.
 
-The count of shards, the events and the fail-forward are choices not yet confirmed. Still open: its
-own music (it borrows the Underdark's), winter wolf cold breath and other cold specials, encounters
-on the road, and a measure of its difficulty.
+Added the same day, at the user's "try to add what it's missing":
+
+- **The road** (`dist/delve-road.mjs`, texts in `dungeon-frost.mjs`): a floor holds six encounters,
+  one met for every three new stretches of country walked (never in a fight, never an ambush first):
+  two ambushes, fresh tracks (creep up for a surprised foe, or slip past), a blizzard (find shelter,
+  or push through), a stranded traveller (rations for a potion and a bearing) and a buried sledge.
+  Walking 120 ft away leaves one behind, except the blizzard, which follows. Road bands are mustered
+  a difficulty step lighter.
+- **Cold powers**: winter wolf and abominable yeti cold breath, the yetis' Chilling Gaze and Fear of
+  Fire, the young remorhaz's heated body. This also fixed a bug on every floor: creatures of one kind
+  shared a single breath weapon, so one breathing spent all of them.
+- **Balance**: each floor's fights were simulated against a plain four-hero party (no spells or
+  healing, open ground) at levels 1, 3, 5 and 8. The Reach's ordinary fights matched the other floors;
+  its level 1 lord was far harsher, so a first-level lord now comes alone, and bands are capped at six.
+  The lord at 3rd and 8th level sits at the hard end of the other floors' range. The Reach is one floor
+  with about 1.2 adventuring days of XP, against about 3 for the three-floor delves.
+- **Music** (CC BY 4.0, Kevin MacLeod): "Night Vigil" exploring, "Five Armies" in a fight. Tabletop
+  Audio's "The Frozen Trail" would suit too, but its server refuses scripted downloads.
+
+The count of shards, the events, the fail-forward, the road's pace and rewards and the choice of music
+are not yet confirmed. Still open: the road shows nothing on the map except its ambushers, and nobody
+has played a whole run through.
+
+**Under the sky** (same day, at the user's "a little more of an open world feeling with no roof, and
+more wintery vibes"). The board draws an open floor as winter country (`dist/pixel/winter.mjs`):
+snowbanks, pine forest and boulders in place of rock walls, a pale sky, falling snow (off with
+reduced motion or ambient effects off) and no ceiling in first person. The lord's hold stays a
+fortress of blue ice, drawn whole once any of it is sighted.
+
+- **Cabins** (`dist/dungeon-shelters.mjs`): log walls, a snowy gabled roof and a smoking chimney where
+  there is a hearth. A floor has a small, a middling and a big one, each with its door in a different
+  wall (north, south, east or west); the roof runs from the door to the back wall, and a cabin takes a
+  smaller size rather than cut into a cave beside it. The roof lifts once someone has seen inside, and
+  turns see-through when it would hide someone standing behind. Trading Post (safe), Hunter's Cabin
+  (safe, chest) and Silent Homestead (undead inside, chest).
+- **Caves**: the yeti larder, the sleeper's lair and a small Ice Grotto with a cache, each a mound of
+  snow and rock with an open mouth facing east. They are not mechanically dark, since most winter
+  monsters lack darkvision.
+
+Which places are cabins or caves, what is in them and the forest's look are my choices.
+
+## Finishing a run: bosses, results, the tavern's memory, boons (built 2026-12-24)
+
+- **A bottom to reach.** The Keep, the Underdark and the Forge each end in a named boss met nowhere else
+  (The Count, The Mind Below, Old Smoulder), picked by party level and size (`dist/delve-finale-data.mjs`).
+  Each calls up help at half health (`dist/delve-finale.mjs`). Floor lords don't repeat within a run.
+- **Two ways out.** `cleared` means the boss fell. `spoils` means the party left after a floor lord.
+  Going deeper and leaving before the next lord falls still forfeits the run's gold and items.
+- **Results screen** (`dist/delve-summary.mjs`): one card per hero with XP, loot, level-up and a few moments
+  from the run. On a first clear of a place, each hero picks one of three items from its hoard.
+- **The tavern remembers** (`dist/delve-records.mjs`): trophies on the Driftwood's back wall
+  (`dist/pixel/trophies.mjs`), patrons talk about them, and the delve board shows the hardest clear.
+  Clearing all three opens the last delve, the Hollow Crown.
+- **Boons** (`dist/delve-boons.mjs`): from floor 2 each hero takes one of three, for that floor.
+
+Still open: the boss numbers come from a crude simulation (no spells or healing) and need real play; the
+Frozen Reach has no finale of its own.
+
