@@ -27,3 +27,6 @@ perf-runs/
 desktop/node_modules/
 desktop/out/
 desktop/site/
+
+# Private notes for coding agents
+AGENT_CONTEXT.md
