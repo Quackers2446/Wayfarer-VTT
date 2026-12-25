@@ -9,6 +9,8 @@ scripts/map-bake/cache/
 
 # Downloaded third-party media (BLFX / packs) — keep out of git
 vendor/
+# The board's own libraries are part of the game, not downloaded media
+!dist/pixel/vendor/
 /dist/assets/DungeonOfTheMadMageL1/
 /tw-dnd/
 
@@ -20,3 +22,8 @@ vendor/
 
 # Raw performance captures (snapshots, tail logs) stay local.
 perf-runs/
+
+# Desktop app: installed tools and built installers
+desktop/node_modules/
+desktop/out/
+desktop/site/
