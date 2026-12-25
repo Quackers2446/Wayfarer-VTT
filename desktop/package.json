@@ -1,0 +1,81 @@
+{
+  "name": "wayfarer-desktop",
+  "productName": "Wayfarer",
+  "version": "0.1.0",
+  "description": "Wayfarer as a desktop app, with offline solo play.",
+  "author": "Wayfarer",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "node ../scripts/build.mjs && electron .",
+    "dist": "node ../scripts/build.mjs && node stage.mjs && electron-builder --mac --win --linux",
+    "release": "node release.mjs"
+  },
+  "build": {
+    "appId": "dev.wayfarer.desktop",
+    "productName": "Wayfarer",
+    "files": [
+      "main.mjs",
+      "server.mjs",
+      "preload.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "site",
+        "to": "site"
+      }
+    ],
+    "directories": {
+      "output": "out"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.games",
+      "icon": "../dist/icons/icon-512.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Wayfarer uses the microphone for voice chat in a room."
+      },
+      "artifactName": "Wayfarer-mac-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "../dist/icons/icon-512.png",
+      "artifactName": "Wayfarer-windows.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Wayfarer-linux.${ext}",
+      "icon": "../dist/icons/icon-512.png",
+      "category": "Game"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  }
+}
