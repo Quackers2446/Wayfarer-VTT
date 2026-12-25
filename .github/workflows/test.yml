@@ -1,0 +1,31 @@
+name: Tests
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WAYFARER_PLACEHOLDER_CLIPS: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Stand in for the clips that are not in git
+        run: node scripts/ci-stub-clips.mjs
+      - name: Tests
+        # test-desktop serves the built site, so it runs after the build.
+        run: |
+          failed=0
+          for test in scripts/test-*.mjs; do
+            [ "$test" = scripts/test-desktop.mjs ] && continue
+            node "$test" > test.log 2>&1 || { echo "::error::$test failed"; cat test.log; failed=1; }
+          done
+          exit $failed
+      - name: Build
+        run: node scripts/build.mjs
+      - name: Desktop app server
+        run: node scripts/test-desktop.mjs
