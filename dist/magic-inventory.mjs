@@ -51,6 +51,7 @@ export function manageMagicItem(actor, key, action, {atSage = false, afterRest =
     binding.attunedBy = actor.id;
   } else if (action==='unattune') {
     if (!afterRest && !atSage) throw Error('Ending attunement requires a completed rest.');
+    if (item.curseBound && item.wondrous && !atSage) throw Error('The curse holds. Only a sage, such as Obaya at the tavern, can break it.');
     delete binding.attunedBy;
     delete item.equippedBy;
     if (item.instanceId) for (const slot of equipmentSlots) if (actor.loadout?.[slot]===item.instanceId) actor.loadout[slot]=null;

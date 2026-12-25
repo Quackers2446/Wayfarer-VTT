@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 globalThis.localStorage={getItem:()=>null,setItem(){},removeItem(){}};
 globalThis.sessionStorage=globalThis.localStorage;
 globalThis.document={addEventListener(){},removeEventListener(){},dispatchEvent(){},querySelector:()=>null,querySelectorAll:()=>[]};
-const {makeActor,newBattle,previewMovement,exploreToken,jumpToken,ledgeDrops,dropDown,approachSpot,approachForInteract}=await import('../dist/combat.mjs');
+const {makeActor,newBattle,previewMovement,exploreToken,jumpToken,ledgeDrops,dropDown,approachSpot,approachForInteract,canStand,canSee,changeAltitude}=await import('../dist/combat.mjs');
+const {setup,fixed,natural}=await import('./spell-test-kit.mjs');
 const {withinChestReach}=await import('../dist/world-interactions.mjs');
 const {groundUnder,elevationLabel,settleHeights,standingHeight}=await import('../dist/elevation.mjs');
 const {floorBandDeckAt,floorBandGroundAt}=await import('../dist/map-walls.mjs');
@@ -62,19 +63,65 @@ const go=(battle,actor,x,y)=>exploreToken(battle,actor,x,y,map);
   assert.deepEqual([me.x,me.y,Boolean(me.onDeck),groundUnder(battle,me)],[5,5,false,0]);
   assert.ok(me.hp<30,'ten feet is a fall');
 }
-// Whoever holds the bridge does not bar the way underneath, but two never share a square.
+// Under a bridge and on it are two squares: each can hold a creature, and neither bars the other.
 {
   const me=hero(5,2),foe=makeActor({id:'foe',name:'Foe',side:'hostile',hp:20,maxHp:20,speed:30,x:5,y:4,onDeck:true});
   const battle=scene(me,foe);
   assert.equal(standingHeight(battle,foe),10);
-  const path=previewMovement(battle,me,5,6,map);
-  assert.equal(path.cost,20,'straight underneath them');
-  assert.ok(!previewMovement(battle,me,5,4,map),'but not stopping beneath their feet');
-  // The same foe on the floor under the bridge is very much in the way of that square.
-  delete foe.onDeck;settleHeights(battle);
-  assert.ok(previewMovement(battle,me,5,6,map).cost>=20);
-  const over=hero(2,4),below=scene(over,foe);
-  assert.equal(previewMovement(below,over,7,4,map).cost,25,'and can be walked over');
+  assert.equal(previewMovement(battle,me,5,6,map).cost,20,'straight underneath them');
+  go(battle,me,5,4);
+  assert.deepEqual([me.x,me.y,Boolean(me.onDeck),groundUnder(battle,me)],[5,4,false,0],'and stopping there, beneath their feet');
+  assert.ok(!canStand(battle,hero(1,1,{id:'third'}),5,4,map),'that level is now taken');
+  assert.ok(!canStand(battle,hero(1,1,{id:'third',onDeck:true}),5,4,map),'as is the one above');
+  // The same from above: walk out along the bridge and stop over somebody.
+  const over=hero(2,4),below=makeActor({id:'foe',name:'Foe',side:'hostile',hp:20,maxHp:20,speed:30,x:5,y:4});
+  const other=scene(over,below);
+  assert.equal(previewMovement(other,over,7,4,map).cost,25,'walking over them');
+  go(other,over,5,4);
+  assert.deepEqual([over.x,over.y,Boolean(over.onDeck)],[5,4,true]);
+}
+// Somebody flying well overhead is no obstacle either, and cannot come down on top of you.
+{
+  const me=hero(5,2),bird=makeActor({id:'bird',name:'Bird',side:'hostile',hp:20,maxHp:20,speed:30,flySpeed:60,x:5,y:2,altitudeFt:20});
+  me.x=3;
+  const battle=scene(me,bird);
+  go(battle,me,5,2);
+  assert.deepEqual([me.x,me.y],[5,2]);
+  assert.throws(()=>changeAltitude(battle,bird,0,map),/in the way/);
+  assert.equal(bird.altitudeFt,20);
+  changeAltitude(battle,bird,10,map);
+  assert.equal(bird.altitudeFt,10,'but can drop to just over their head');
+}
+// Spells are not flat: a burst, a lasting fog and a flyer each have a height.
+{
+  const table=()=>{
+    const s=setup('phb|fireball',{targets:[{x:5,y:4},{x:5,y:4,onDeck:true}],caster:{x:5,y:7},random:fixed(natural(2))});
+    Object.assign(s.battle,{wallData:structuredClone(walls),terrain:floorTerrain(floor)});
+    settleHeights(s.battle);
+    return s;
+  };
+  const hurt=s=>s.targets.map(target=>target.hp<200);
+  let s=table();
+  s.cast(undefined,{map,square:{x:5,y:4,onDeck:false}},3);
+  assert.deepEqual(hurt(s),[true,false],'a fireball under the bridge spares whoever is on it');
+  s=table();
+  s.cast(undefined,{map,square:{x:5,y:4,onDeck:true}},3);
+  assert.deepEqual(hurt(s),[false,true],'and one on the bridge spares whoever is under it');
+  // Aimed where only a flyer is, it goes off at their height; aimed at the ground, it does not reach them.
+  s=setup('phb|fireball',{targets:[{x:20,y:10,flySpeed:60,altitudeFt:30},{x:22,y:10}],random:fixed(natural(2))});
+  s.cast(undefined,{square:{x:22,y:10}},3);
+  assert.deepEqual(hurt(s),[false,true],'thirty feet up is out of a twenty foot burst');
+  s=setup('phb|fireball',{targets:[{x:20,y:10,flySpeed:60,altitudeFt:30},{x:22,y:10}],random:fixed(natural(2))});
+  s.cast(undefined,{square:{x:20,y:10}},3);
+  assert.deepEqual(hurt(s),[true,false]);
+  // Fog lying under the bridge does not hide those on it from each other.
+  s=setup('phb|fog cloud',{targets:[{x:4,y:4,onDeck:true}],allies:[{x:6,y:4,onDeck:true},{x:4,y:5}],caster:{x:5,y:7}});
+  Object.assign(s.battle,{wallData:structuredClone(walls),terrain:floorTerrain(floor)});
+  settleHeights(s.battle);
+  s.cast(undefined,{map,square:{x:5,y:4,onDeck:false}},1);
+  const [up,down]=s.allies;
+  assert.ok(canSee(s.battle,up,s.targets[0],map),'along the top, over the fog');
+  assert.ok(!canSee(s.battle,down,{x:6,y:6},map),'while down in it nothing can be seen');
 }
 // A leap too short to reach the bridge goes under it.
 {
@@ -140,5 +187,28 @@ const go=(battle,actor,x,y)=>exploreToken(battle,actor,x,y,map);
   const candle=hero(5,7,{spellLights:[{bright:5,dim:5,color:'#fff',expires:1e9}]});
   assert.equal(level(candle,{x:5,y:6}),'bright');
   assert.equal(level(candle,{x:5,y:6,altitudeFt:10}),'dark','a five-foot light does not reach ten feet up');
+}
+// A wall stands on the ground it crosses, up a ledge or down one; a burst stays at the height it went off.
+{
+  const {areaLift,liftReaches,zoneFills}=await import('../dist/area-height.mjs');
+  const {newBattle}=await import('../dist/combat.mjs');
+  const battle=newBattle(),flat={key:'slope',cols:20,rows:5,pixel:{}};
+  battle.wallData={floorBands:[{id:'ledge',name:'Ledge',groundFt:20,cells:['8:2','9:2']}]};
+  const low={x:2,y:2},high={x:8,y:2};
+  const wall=areaLift(battle,flat,low,{shape:'wall',height:15},5),ball=areaLift(battle,flat,low,{shape:'sphere',radius:15},15);
+  assert.ok(liftReaches(battle,flat,low,wall,high),'a wall climbs the ledge it crosses');
+  assert.ok(!liftReaches(battle,flat,low,ball,high),'a burst down below does not');
+  assert.ok(liftReaches(battle,flat,high,areaLift(battle,flat,high,{shape:'wall',height:15},5),low),'and a wall drawn off a ledge runs on along the floor');
+  assert.ok(!liftReaches(battle,flat,low,wall,{x:5,y:2,altitudeFt:30}),'but it is only so tall');
+  assert.ok(zoneFills(battle,flat,{lift:wall},high,25),'and it blocks sight up there too');
+  const {eruptionReaches}=await import('../dist/area-height.mjs');
+  assert.ok(eruptionReaches(battle,flat,low,high),'a floor that erupts does so on the ledge too');
+  assert.ok(!eruptionReaches(battle,flat,low,{x:5,y:2,altitudeFt:15}),'and misses whoever flies well over it');
+}
+// Nor does the floor under a bridge erupt up through its planks.
+{
+  const {eruptionReaches}=await import('../dist/area-height.mjs'),battle=scene();
+  assert.ok(eruptionReaches(battle,map,{x:5,y:4},{x:5,y:4}));
+  assert.ok(!eruptionReaches(battle,map,{x:5,y:4},{x:5,y:4,onDeck:true}));
 }
 console.log('bridges ok');

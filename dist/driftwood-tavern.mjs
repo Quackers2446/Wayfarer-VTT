@@ -63,10 +63,10 @@ PLAN.forEach((line,z)=>{
     props.push(prop);
   });
 });
-props.push({kind:'frontdoor',x:8,z:13});
+props.push({kind:'frontdoor',x:8,z:13},{kind:'frontdoor',x:4,z:13});
 
 export const driftwoodFloor={
-  version:1,revision:5,id:DRIFTWOOD,style:'tavern',seed:77,theme:'tavern',title:'Driftwood Tavern',cols,rows,grid,area,
+  version:1,revision:6,id:DRIFTWOOD,style:'tavern',seed:77,theme:'tavern',title:'Driftwood Tavern',cols,rows,grid,area,
   rooms:[{index:0,type:'entrance',name:'Driftwood Tavern',x:1,z:1,w:cols-2,d:rows-2,
     text:'Woodsmoke, lute strings and the smell of fresh bread. A brown-haired elf looks up from behind the bar and smiles as if she has been expecting you.'}],
   halls:[],doors:[],props,chests:[],foes:[],fights:[],litter:[],
@@ -93,4 +93,8 @@ export const driftwoodMap=floorMap(driftwoodFloor,{
 
 /** Where the delve board stands, and the front door out to the city. */
 export const DELVE_BOARD={x:12,y:1};
+/** The open book on the bar counter: the Ledger, the daily login calendar. */
+export const BAR_LEDGER={x:3,y:3};
 export const DRIFTWOOD_DOOR={x:8,y:13};
+/** The back way out, down to Glasswater Vale. */
+export const VALE_DOOR={x:4,y:13};

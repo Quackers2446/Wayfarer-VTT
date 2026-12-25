@@ -5,9 +5,17 @@ import {escape} from './format.mjs';
 import {
   accountState,mountGoogleButton,syncAccount,signOutAccount,saveAccountProfile,saveAccountPhoto,resolveAccountConflict,
   listBetaAllowlist,addBetaEmail,removeBetaEmail,listBetaInvites,createBetaInvite,revokeBetaInvite,
-  requestBetaAccess,listBetaAccessRequests,reviewBetaAccessRequest,
+  requestBetaAccess,listBetaAccessRequests,reviewBetaAccessRequest,accountLedger,
 } from './account-client.mjs';
+import {ledgerCosmetics} from './login-rewards.mjs';
 import {THEME_PRESETS, THEME_SLOTS, readThemePreference, setThemePreset, setCustomTheme} from './theme.mjs';
+import {chooseSkin, skinChosen} from './ui-skin.mjs';
+
+/** The title or month badge chosen in the Ledger, if any. */
+function wornTitle(){
+ const ledger=accountLedger(),id=ledger?.title;
+ return id ? ledger.badges.find(badge=>badge.id===id)?.name ?? ledgerCosmetics[id]?.name ?? null : null;
+}
 
 export function accountBadge(){
  const {user,ready}=accountState();
@@ -32,6 +40,8 @@ function themePanelHtml(preference){
  return `<section class="panel account-panel theme-panel" aria-label="Display theme">
   <h2>Display theme</h2>
   <p>Pick a preset or dial in the base colours Wayfarer uses for the table and accents. Themes stay on this device.</p>
+  <label class="theme-skin-field"><input type="checkbox" data-skin-choice${skinChosen()==='carved'?' checked':''}>
+   <span><strong>Carved look</strong> (trial): wooden bars and buttons at the game table, tinted by your theme.</span></label>
   <div class="theme-table-preview" aria-hidden="true">
    <p class="theme-table-preview-label">Table preview</p>
    <div class="theme-table-row">
@@ -58,6 +68,7 @@ function themePanelHtml(preference){
 
 function bindThemePanel(host){
  const form=host.querySelector('[data-theme-custom]');
+ host.querySelector('[data-skin-choice]')?.addEventListener('change',event=>chooseSkin(event.target.checked?'carved':'plain'));
  function refresh(apply){
   apply();
   delete host.dataset.signature;
@@ -139,7 +150,7 @@ export function mountClosedBetaGate(host){
   </div>
  </main>`;
  const google=host.querySelector('[data-google-sign-in]');
- if(google&&ready&&googleClientId)void mountGoogleButton(google);
+ if(google&&ready&&(googleClientId||window.wayfarerDesktop))void mountGoogleButton(google);
  const requestForm=host.querySelector('[data-beta-request-form]');
  requestForm?.addEventListener('submit',async event=>{
   event.preventDefault();
@@ -284,13 +295,13 @@ function bindBetaAdmin(host){
 export function mountAccountProfile(host){
  const state=accountState(),{user,googleClientId,ready,conflicts,sessionReached,betaAdmin,closedBeta}=state;
  const preference=readThemePreference();
- const signature=JSON.stringify([user,googleClientId,ready,conflicts,sessionReached,betaAdmin,closedBeta,preference]);
+ const signature=JSON.stringify([user,googleClientId,ready,conflicts,sessionReached,betaAdmin,closedBeta,preference,wornTitle()]);
  if(host.dataset.signature===signature){host.querySelector('[data-sync-status]').textContent=state.status;host.querySelector('[data-account-sync]')?.toggleAttribute('disabled',state.busy);return;}host.dataset.signature=signature;
  const guestNote=closedBeta
   ? 'Closed beta is on — guest play is disabled until you sign in with an approved Google account or invite link.'
   : 'Google sign-in is being configured. You can keep playing as a guest.';
  const signedOutBody=user?'':`<h2>Keep your party with you</h2><p>Google sign-in creates your Wayfarer profile. Characters, token images, saved spell rules and room links follow you to another device.</p><div class="google-sign-in" data-google-sign-in>${!ready?'Checking sign-in…':googleClientId?'Loading Google sign-in…':sessionReached?guestNote:'Sign-in is temporarily unavailable. Refresh to try again.'}</div><p class="account-sync-status" data-sync-status role="status">${escape(state.status)}</p>${closedBeta?'':'<a class="text-link" href="#characters">Continue as a guest</a>'}`;
- const signedInBody=user?`<div class="profile-identity">${profilePortrait(user)}<div><h2>${escape(user.displayName)}</h2><p>${escape(user.email)}</p></div></div><div class="account-buttons profile-photo-controls"><label for="profile-photo" class="button outline small">Choose profile photo</label><input id="profile-photo" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp">${user.photo?'<button class="button outline small" type="button" data-remove-profile-photo>Remove photo</button>':''}</div><form class="account-profile-form"><label>Display name<input name="displayName" maxlength="24" value="${escape(user.displayName)}" required></label><label>About your adventurer<textarea name="bio" maxlength="240" rows="3">${escape(user.bio||'')}</textarea></label><button class="button primary" type="submit">Save profile</button></form><p class="account-sync-status" data-sync-status role="status">${escape(state.status)}</p><div class="account-buttons"><button class="button outline" type="button" data-account-sync ${state.busy?'disabled':''}>Sync now</button><button class="button outline" type="button" data-account-logout>Sign out</button></div>`:'';
+ const signedInBody=user?`<div class="profile-identity">${profilePortrait(user)}<div><h2>${escape(user.displayName)}</h2>${wornTitle() ? '<p><strong>'+escape(wornTitle())+'</strong></p>' : ''}<p>${escape(user.email)}</p></div></div><div class="account-buttons profile-photo-controls"><label for="profile-photo" class="button outline small">Choose profile photo</label><input id="profile-photo" class="sr-only" type="file" accept="image/png,image/jpeg,image/webp">${user.photo?'<button class="button outline small" type="button" data-remove-profile-photo>Remove photo</button>':''}</div><form class="account-profile-form"><label>Display name<input name="displayName" maxlength="24" value="${escape(user.displayName)}" required></label><label>About your adventurer<textarea name="bio" maxlength="240" rows="3">${escape(user.bio||'')}</textarea></label><button class="button primary" type="submit">Save profile</button></form><p class="account-sync-status" data-sync-status role="status">${escape(state.status)}</p><div class="account-buttons"><button class="button outline" type="button" data-account-sync ${state.busy?'disabled':''}>Sync now</button><button class="button outline" type="button" data-account-logout>Sign out</button></div>`:'';
  const adminPanel=betaAdmin?`<section class="panel account-panel" aria-labelledby="demo-settings-title">
   <h2 id="demo-settings-title">Demo settings</h2>
   <label class="demo-setting-toggle"><input type="checkbox" role="switch" data-free-resurrection disabled> Free resurrection</label>
@@ -340,7 +351,7 @@ export function mountAccountProfile(host){
  host.querySelector('[data-account-sync]')?.addEventListener('click',()=>void syncAccount());
  host.querySelector('[data-account-logout]')?.addEventListener('click',async()=>{try{await signOutAccount();}catch(error){host.querySelector('[data-sync-status]').textContent=error.message;}});
  for(const button of host.querySelectorAll('[data-conflict]'))button.addEventListener('click',()=>void resolveAccountConflict(Number(button.dataset.conflict),button.dataset.version));
- const google=host.querySelector('[data-google-sign-in]');if(google&&ready&&googleClientId)void mountGoogleButton(google);
+ const google=host.querySelector('[data-google-sign-in]');if(google&&ready&&(googleClientId||window.wayfarerDesktop))void mountGoogleButton(google);
  bindThemePanel(host);
  if(betaAdmin){bindBetaAdmin(host);void bindDemoSettings(host);}
 }

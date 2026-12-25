@@ -5,6 +5,7 @@ import {chosenVisual,eventCues,hitCues,keepsClip,moveCues} from './pvfx-cues.mjs
 import {auraCues,changeCues,promptCues,snapshot,treasureCues,warningCues,zoneCues} from './pvfx-state.mjs';
 import {atmosphereCues} from './pvfx-atmosphere.mjs';
 import {DAMAGE,EMOTES,KEEP_CLIP_ZONES,UI,ZONES,fxKey} from './pvfx-map.mjs';
+import {firstPersonChosen} from './pixel/eyes-choice.mjs';
 import {onPixelSettings,pixelReplaces,pixelSettings,weatherFor} from './pvfx-settings.mjs';
 import {delveWon} from './delve-result.mjs';
 import {visibleZoneCells,zoneLoopVisual} from './zone-visuals.mjs';
@@ -26,11 +27,17 @@ export function createBoardPixels(getView,{onSettled,onBoard}={}){
   const shows=view=>cell=>!view.fogEnabled||!view.sight||view.sight.has(Math.round(cell.x)+':'+Math.round(cell.y));
   const sceneKey=view=>view.map?.key;
   const board=view=>view?.grid?.pixelEffects??null;
+  // Asked of the player's choice, not the board: areas are worked out before a rebuilt board has its camera.
+  const eyes=view=>firstPersonChosen()&&Boolean(view?.map?.pixel&&!view.map.pixel.authored&&!view.map.pixel.painted);
   const isWater=view=>(x,y,actor)=>Boolean(view.isWater?.(x,y,actor));
 
   /** An area shows as pixel loops or as its video, never both: the video wherever it is the better picture. */
   const pixelZone=zone=>{
-    if(zone.actor||spellAnimationSuppressed(zone.rule)||!ZONES.some(([pattern])=>pattern.test(fxKey(zone.name))))return false;
+    if(zone.actor||spellAnimationSuppressed(zone.rule))return false;
+    // Through a character's eyes a flat clip cannot be shown, so every area stands as loops.
+    // Webs have no loop that reads as web: their strands are painted on the floor instead.
+    if(eyes(getView()))return !/web/.test(fxKey(zone.name));
+    if(!ZONES.some(([pattern])=>pattern.test(fxKey(zone.name))))return false;
     return pixelReplaces(board(getView()))&&!zone.rule?.visual?.url&&!KEEP_CLIP_ZONES.has(fxKey(zone.name))||!zoneLoopVisual(zone)?.url;
   };
 
@@ -41,7 +48,7 @@ export function createBoardPixels(getView,{onSettled,onBoard}={}){
     // Areas follow the same sight as the zone clips they stand in for: a cloud does not hide itself.
     const area=shows({fogEnabled:view.fogEnabled,sight:view.zoneSight??view.sight});
     const ground=[...warningCues(battle,{sceneKey:key}).filter(cue=>area({x:Math.round(cue.at.x),y:Math.round(cue.at.y)})),
-      ...zoneCues(battle,{sceneKey:key,shows:area,
+      ...zoneCues(battle,{sceneKey:key,shows:area,eyes:eyes(view),
         // Exactly the squares the zone clips would show, the near face of a cloud included.
         // A zone that light or daylight has put out, or another party's scenery, shows nothing.
         seen:zone=>!pixelZone(zone)||!lightingZoneActive(battle,view.map,zone)||zone.environment?.partyId&&zone.environment.partyId!==view.partyId?

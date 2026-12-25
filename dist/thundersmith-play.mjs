@@ -1,6 +1,8 @@
 import {ruleKey} from "./rules-library.mjs";
 import {actorIsUp,advanceTime,canStand,distanceFt,keyAt,lineClear,log,occupies,recordDamage,rollDice} from "./combat.mjs";
 import {actorCells,sizeRank} from "./actor-space.mjs";
+import {zoneReaches} from "./area-height.mjs";
+import {adventureBoard} from "./adventure-triggers.mjs";
 import {forcedMove} from "./forced-movement.mjs";
 import {payTavern} from "./tavern-life.mjs";
 import {applyThundersmith,stormAmmo,stormArmoryItem,stormWeapons,thundermongerDice} from "./thundersmith-rules.mjs";
@@ -55,7 +57,8 @@ export function silenceBetween(battle,from,to) {
   const silence=(battle.spellZones ?? []).filter(zone=>zone.name==="Silence");
   if (!silence.length) return false;
   const cells=new Set(silence.flatMap(zone=>zone.cells ?? []));
-  if ([from,to].some(actor=>actor && Number.isInteger(actor.x) && actorCells(actor).some(cell=>cells.has(keyAt(cell.x,cell.y))))) return true;
+  if ([from,to].some(actor=>actor && Number.isInteger(actor.x) && silence.some(zone=>zoneReaches(battle,adventureBoard(battle),zone,actor)&&
+      actorCells(actor).some(cell=>zone.cells?.includes(keyAt(cell.x,cell.y)))))) return true;
   if (!Number.isInteger(from?.x) || !Number.isInteger(to?.x) || !Number.isInteger(from?.y) || !Number.isInteger(to?.y)) return false;
   const steps=Math.max(Math.abs(to.x-from.x),Math.abs(to.y-from.y));
   for(let i=1;i<steps;i++) if(cells.has(keyAt(Math.round(from.x+(to.x-from.x)*i/steps),Math.round(from.y+(to.y-from.y)*i/steps)))) return true;

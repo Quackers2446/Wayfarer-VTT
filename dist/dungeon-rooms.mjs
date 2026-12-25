@@ -187,7 +187,7 @@ export function checkRoom(room){
   if(room.type==='shrine'&&!has('shrine'))say('a shrine room needs a shrine (S)');
   if(room.type==='merchant'&&!has('trader'))say('a merchant room needs a peddler (T)');
   if(room.type==='fountain'&&!has('fountain'))say('a spring room needs a spring (W)');
-  if(room.type==='puzzle'&&(cells.filter(cell=>cell.is==='lever').length!==3||!has('chest')))say('a lever puzzle needs three levers (L) and a chest (C)');
+  if(room.type==='puzzle'&&!has('chest'))say('a guarded room needs a chest (C)');
   return problems;
 }
 

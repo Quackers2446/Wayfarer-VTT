@@ -2,6 +2,8 @@ import {ruleKey,spellByKey} from './rules-library.mjs';
 import {customSpellRule} from './spell-rule-store.mjs';
 import {equippedInfusion} from './equipment.mjs';
 import {applyStaffOfFrost} from './staff-of-frost.mjs';
+import {attunedWondrous,wondrousSpells,wornWondrous} from './wondrous-items.mjs';
+import {syncStatusHp} from './conditions.mjs';
 
 export function weaponDamageRiders(attacker,weapon) {
   if (weapon.damageRiders?.length) return weapon.damageRiders;
@@ -10,6 +12,7 @@ export function weaponDamageRiders(attacker,weapon) {
 }
 
 export function carriesSpellItem(actor,id) {
+  if (id?.startsWith('wondrous:')) return !actor.wildShape && Boolean(attunedWondrous(actor,id.slice(9)));
   return !actor.wildShape && (actor.items ?? []).some(item => item.homebrewId === id && (item.quantity ?? 1) > 0);
 }
 
@@ -32,12 +35,15 @@ export function itemSpellGrants(character) {
         castUsage:{itemOnly:true,itemId:item.homebrewId,resource,atWill:!resource,...(resource ? {maximum:grant.uses,rest:grant.rest} : {})}});
     }
   }
-  return {spells,resources};
+  const wondrous = wondrousSpells(character);
+  return {spells:[...spells,...wondrous.spells],resources:{...resources,...wondrous.resources}};
 }
 
 export function syncItemSpells(actor) {
   if (actor.side==='party') applyStaffOfFrost(actor);
-  if (!actor.items?.some(item=>item.spellGrants?.length) && !actor.spells?.some(spell=>spell.castUsage?.itemId)) return;
+  // Worn gifts can raise maximum hit points; keep them in step as items are put on and taken off.
+  if (actor.maxHpBonusApplied || actor.items?.some(item=>item.wondrous)) syncStatusHp(actor);
+  if (!actor.items?.some(item=>item.spellGrants?.length || item.wondrous) && !actor.spells?.some(spell=>spell.castUsage?.itemId)) return;
   const {spells,resources} = actor.wildShape ? {spells:[],resources:{}} : itemSpellGrants(actor);
   const previous = actor.spells ?? [];
   const ordinary = previous.filter(spell=>!spell.castUsage?.itemId);
@@ -60,5 +66,7 @@ export function carriedLights(actor) {
   if (equippedInfusion(actor,'Radiant Weapon')?.lit || equippedInfusion(actor,'Dazzling Weapon')?.lit) {
     lights.push({radius:30,dimRadius:60,color:'#fff0ad'});
   }
+  if (actor.flameLit && wornWondrous(actor,'flame-tongue')) lights.push({radius:40,dimRadius:80,color:'#ffb45e'});
+  if (wornWondrous(actor,'sun-blade')) lights.push({radius:15,dimRadius:30,color:'#fff4c2'});
   return lights;
 }

@@ -1,0 +1,198 @@
+/* The carved look, a trial (ROADMAP plan 5, step 1): the hotbar, the standard button and the cards beside them.
+   It stops at the table's own controls. Popups, character sheets and the desk keep the app's smooth style.
+   Everything here applies only while the skin is chosen; the pictures are painted by ui-skin.mjs.
+   Art is drawn at two screen pixels to the dot. Frames are border-images, so nothing moves when the look changes. */
+
+:root[data-skin=carved] :is(.game-top, .game-hud, .story-toast-card) {
+  --game-text: var(--skin-text);
+  --game-muted: var(--skin-muted);
+  --game-line: var(--skin-brass-dark);
+  --game-gold: var(--skin-brass);
+  --game-gold-soft: var(--skin-brass-light);
+  --game-gold-dim: var(--skin-brass-dark);
+  --game-button-bg: var(--skin-wood);
+  --game-button-hover: var(--skin-wood-light);
+  --game-button-border: var(--skin-outline);
+  --game-input-bg: var(--skin-leather);
+  --game-input-border: var(--skin-outline);
+  --game-deep: var(--skin-leather);
+  --game-panel: var(--skin-leather);
+}
+
+/* ---- the bars ---- */
+:root[data-skin=carved] :is(.game-top, .game-hud) {
+  background: var(--skin-planks-art) repeat left top / 128px 48px;
+  image-rendering: pixelated;
+}
+:root[data-skin=carved] .game-top {
+  border-bottom: 2px solid var(--skin-outline);
+  box-shadow: inset 0 -2px var(--skin-brass-dark), inset 0 -4px var(--skin-brass), 0 4px 10px #0007;
+}
+:root[data-skin=carved] .game-hud {
+  border-top: 2px solid var(--skin-outline);
+  box-shadow: inset 0 2px var(--skin-brass), inset 0 4px var(--skin-brass-dark), 0 -6px 16px #0007;
+}
+:root[data-skin=carved] .game-hud-top {
+  background: #0004;
+  box-shadow: inset 0 -2px var(--skin-outline);
+}
+:root[data-skin=carved] :is(.game-location h1, .game-active > strong) { text-shadow: 0 2px 0 var(--skin-outline); }
+
+/* ---- the standard button (popups keep their own buttons for now) ---- */
+:root[data-skin=carved] { --skin-face: linear-gradient(180deg, color-mix(in srgb, var(--skin-wood) 72%, var(--skin-wood-light)) 0 46%, var(--skin-wood) 46% 100%); }
+:root[data-skin=carved] .game-screen :is(.game-button, .game-link):not([data-floating-panel] *) {
+  border: 1px solid var(--skin-outline);
+  border-radius: 0;
+  border-image: var(--skin-button-art) 4 / 8px stretch;
+  background: linear-gradient(var(--skin-wash, #0000), var(--skin-wash, #0000)), var(--skin-face);
+  color: var(--skin-text);
+  text-shadow: 0 1px 0 var(--skin-outline);
+  box-shadow: 0 2px 0 #0008;
+}
+:root[data-skin=carved] .game-screen :is(.game-button, .game-link):not([data-floating-panel] *):hover:not(:disabled) {
+  --skin-wash: #ffe9b826;
+  border-image-source: var(--skin-gilt-art);
+}
+:root[data-skin=carved] .game-screen .game-button:not([data-floating-panel] *):active:not(:disabled) {
+  border-image-source: var(--skin-pressed-art);
+  box-shadow: none;
+}
+:root[data-skin=carved] .game-screen .game-button:is([aria-pressed=true], .primary, .gold):not([data-floating-panel] *) {
+  border-image-source: var(--skin-gilt-art);
+  background: linear-gradient(180deg, var(--skin-brass-light) 0 30%, var(--skin-brass) 30% 100%);
+  color: var(--skin-ink);
+  text-shadow: none;
+}
+:root[data-skin=carved] .game-screen .game-button:disabled { box-shadow: none; }
+:root[data-skin=carved] .game-phase {
+  border: 1px solid var(--skin-outline);
+  border-radius: 0;
+  border-image: var(--skin-inset-art) 4 / 6px stretch;
+  background: var(--skin-leather);
+}
+:root[data-skin=carved] .game-screen :is(.game-button, .game-link):focus-visible {
+  outline: 2px solid var(--skin-brass-light);
+  outline-offset: 1px;
+}
+
+/* ---- the hotbar ---- */
+:root[data-skin=carved] .hotbar-tile {
+  padding-bottom: 5px;
+  border: 1px solid var(--skin-outline);
+  border-radius: 0;
+  border-image: var(--skin-slot-art) 4 / 8px stretch;
+  background:
+    radial-gradient(circle at 50% 36%, color-mix(in srgb, var(--tile-accent) 26%, transparent), transparent 70%),
+    var(--skin-leather-art) 0 0 / 96px 96px;
+  box-shadow: 0 3px 0 #0009;
+  transition: none;
+  image-rendering: pixelated;
+}
+:root[data-skin=carved] .hotbar-tile:is(:hover, :focus-visible) {
+  border-image-source: var(--skin-slot-lit-art);
+  outline: 0;
+}
+:root[data-skin=carved] .hotbar-tile:focus-visible { outline: 2px solid var(--skin-brass-light); outline-offset: 1px; }
+:root[data-skin=carved] .hotbar-tile[aria-pressed=true] {
+  border-image-source: var(--skin-slot-on-art);
+  background:
+    radial-gradient(circle at 50% 40%, color-mix(in srgb, var(--tile-accent) 60%, transparent), transparent 80%),
+    var(--skin-leather-art) 0 0 / 96px 96px;
+  box-shadow: 0 0 10px var(--skin-brass), 0 3px 0 #0009;
+}
+:root[data-skin=carved] .hotbar-tile.unavailable {
+  border-image-source: var(--skin-slot-dull-art);
+  box-shadow: none;
+}
+:root[data-skin=carved] .hotbar-tile kbd { top: 5px; left: 6px; opacity: .85; }
+:root[data-skin=carved] .hotbar-charge { top: 5px; right: 5px; border-radius: 0; }
+:root[data-skin=carved] .hotbar-name { text-shadow: 0 1px 0 #000; }
+
+:root[data-skin=carved] :is(.hotbar-tab, .hotbar-expand) {
+  border: 1px solid transparent;
+  border-radius: 0;
+  text-shadow: 0 1px 0 var(--skin-outline);
+}
+:root[data-skin=carved] .hotbar-expand {
+  border-color: var(--skin-outline);
+  border-image: var(--skin-button-art) 4 / 6px stretch;
+  background: var(--skin-wood);
+}
+:root[data-skin=carved] :is(.hotbar-tab, .hotbar-expand):hover { background: var(--skin-wood-light); }
+:root[data-skin=carved] .hotbar-tab[aria-pressed=true] {
+  border-color: var(--skin-outline);
+  border-image: var(--skin-gilt-art) 4 / 6px stretch;
+  background: var(--skin-brass);
+  color: var(--skin-ink);
+  text-shadow: none;
+}
+:root[data-skin=carved] :is(.hotbar-search input, .hotbar-resource, .hotbar-filter-note) {
+  border: 1px solid var(--skin-outline);
+  border-radius: 0;
+  border-image: var(--skin-inset-art) 4 / 6px stretch;
+  background: var(--skin-leather);
+}
+:root[data-skin=carved] .hotbar-resource[aria-pressed=true] {
+  border-image-source: var(--skin-gilt-art);
+  background: var(--skin-brass);
+  color: var(--skin-ink);
+}
+
+/* ---- parchment for reading: the hotbar's tooltip and the story card ---- */
+:root[data-skin=carved] :is(.hotbar-tooltip, .story-toast-card) {
+  border: 1px solid var(--skin-outline);
+  border-radius: 0;
+  border-image: var(--skin-panel-art) 6 / 12px stretch;
+  background: var(--skin-parchment-art) 0 0 / 96px 96px;
+  color: var(--skin-ink);
+  box-shadow: 0 10px 28px #000a;
+  backdrop-filter: none;
+  text-shadow: none;
+  image-rendering: pixelated;
+}
+:root[data-skin=carved] .hotbar-tooltip { padding: 20px 22px; }
+:root[data-skin=carved] .hotbar-tooltip strong { color: color-mix(in srgb, var(--tile-accent) 22%, var(--skin-ink)); text-shadow: none; }
+:root[data-skin=carved] .hotbar-tooltip span { color: var(--skin-ink); }
+:root[data-skin=carved] .hotbar-tooltip .hotbar-tooltip-cost { color: color-mix(in srgb, #2f5c86 70%, var(--skin-ink)); }
+:root[data-skin=carved] .hotbar-tooltip em { color: var(--skin-wax); font-weight: 700; }
+
+:root[data-skin=carved] .story-toast-card { padding: 18px 20px 18px; }
+:root[data-skin=carved] .story-toast-card > header strong { color: var(--skin-ink); font-family: var(--display); }
+:root[data-skin=carved] .story-toast-card > p { color: var(--skin-ink); }
+:root[data-skin=carved] .story-toast-label {
+  border: 1px solid var(--skin-outline);
+  border-radius: 0;
+  background: var(--skin-wax);
+  box-shadow: inset 0 2px #ffffff30, inset 0 -2px #0005;
+  color: #ffe9d0;
+}
+:root[data-skin=carved] .story-toast-dismiss { color: var(--skin-ink); }
+:root[data-skin=carved] .story-toast-dismiss:hover { background: #0000001c; color: var(--skin-ink); }
+
+/* ---- the wooden cards: nearby actions and the game menu ---- */
+:root[data-skin=carved] :is(.game-hud-body .game-action-content, .game-top-menu-panel) {
+  border: 1px solid var(--skin-outline) !important;
+  border-radius: 0 !important;
+  /* The older card rules insist, so this has to as well. A `border` shorthand clears the frame picture,
+     which therefore has to insist too. */
+  border-image: var(--skin-panel-art) 6 / 12px stretch !important;
+  background: var(--skin-leather-art) 0 0 / 96px 96px !important;
+  box-shadow: 0 12px 30px #000b !important;
+  image-rendering: pixelated;
+}
+:root[data-skin=carved] .game-top-menu-panel { padding: 16px; width: min(254px, calc(100vw - 24px)); }
+:root[data-skin=carved] .hub-action-heading { color: var(--skin-brass-light); }
+/* The card's own buttons ("Roll attack" and its neighbours) wear the standard button too. */
+:root[data-skin=carved] .game-action-content .button {
+  border: 1px solid var(--skin-outline) !important;
+  border-radius: 0 !important;
+  border-image: var(--skin-button-art) 4 / 8px stretch !important;
+  background: var(--skin-face) !important;
+  color: var(--skin-text) !important;
+}
+:root[data-skin=carved] .game-action-content .button:is(.primary, .gold) {
+  border-image-source: var(--skin-gilt-art) !important;
+  background: linear-gradient(180deg, var(--skin-brass-light) 0 30%, var(--skin-brass) 30% 100%) !important;
+  color: var(--skin-ink) !important;
+  text-shadow: none;
+}

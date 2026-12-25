@@ -383,6 +383,55 @@
       "original": "footstep_concrete_001.ogg and footstep_concrete_003.ogg",
       "changes": "Staggered the steps and used a low-pass filter to sound like movement behind a door.",
       "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/"
+    },
+    {
+      "file": "assets/audio/delve-frost.mp3",
+      "title": "Night Vigil",
+      "sha256": "2eddaf1481fb1656810b9c28aa8556e1ea44121ecd8a9031f295fcacc97aa66c",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1900047",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "download": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Night%20Vigil.mp3",
+      "changes": "Re-encoded as 128 kbps MP3 for browser playback."
+    },
+    {
+      "file": "assets/audio/delve-frost-combat.mp3",
+      "title": "Five Armies",
+      "sha256": "298455c7152ea68f2cdd3ad4fba69cb5a7726d7648f7864d72d1678568c6ddb6",
+      "author": "Kevin MacLeod (incompetech.com)",
+      "source": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100875",
+      "license": "CC-BY-4.0",
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "download": "https://incompetech.com/music/royalty-free/mp3-royaltyfree/Five%20Armies.mp3",
+      "changes": "Re-encoded as 128 kbps MP3 for browser playback."
+    },
+    {
+      "file": "assets/audio/wilds-vale.mp3",
+      "sha256": "a6396867da72ead5482a3134771e48b9fbf3ff36995fc3a4be2e4ca4f31655ba",
+      "title": "Peaceful",
+      "author": "Pixel-boy and AAA (Ninja Adventure)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/audio/wilds-lake.mp3",
+      "sha256": "c129a2799e8afea35cbeced9aae52967ad4bba7be8bb449c332573a1015b686a",
+      "title": "Chill",
+      "author": "Pixel-boy and AAA (Ninja Adventure)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/audio/wilds-fight.mp3",
+      "sha256": "bd79a793400bb9d984f35d780fee79028d19fc01061af1140e25976d8314f76a",
+      "title": "Fight",
+      "author": "Pixel-boy and AAA (Ninja Adventure)",
+      "license": "CC0-1.0",
+      "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
     }
   ]
 }

@@ -145,10 +145,10 @@ export const forgeRooms=[
     '#.....#',
     '###D###',
   ]),
-  room('valves','puzzle','medium','Three great valve levers, and behind a grate of hot bars, a chest.',[
+  room('valves','puzzle','medium','A banded strongbox, warm to the touch, with someone breathing beside it.',[
     '#####D#####',
     '#.........#',
-    '#..L.L.L..#',
+    '#.........#',
     'D.........D',
     '#....C....#',
     '#.........#',
@@ -329,6 +329,9 @@ export const forgeSleepers=[
   {name:'Young Red Dragon',cr:10,size:'L',nickname:'The Sleeper'},
 ];
 export const forge={id:'forge',name:'Dragon’s Forge',rooms:forgeRooms,monsters:forgeMonsters,sleepers:forgeSleepers,
+  guardians:[{name:'Fire Snake',cr:1,nickname:'The Coiled Ember',upTo:2},{name:'Hell Hound',cr:3,nickname:'The Kennel Hound',upTo:5},
+    {name:'Salamander',cr:5,size:'L',nickname:'The Banked Coals'}],
+  watch:{names:['Kobold','Duergar','Azer'],line:'The night shift has nodded off over its dice. One of them clutches the key to the strongbox.'},
   props:{fire:'brazier',pillar:'pillar',cover:'anvil',shrine:'shrine',hazard:'vent'},
   // What stands against the walls, and in which halls: each set is a job somebody was doing.
   sets:{smithy:['trough','anvil','bench'],casting:['crucible','moulds','ingots'],mining:['orecart','orepile','orepile'],

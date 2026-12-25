@@ -2,6 +2,7 @@
 import {classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {TOKEN_POSES,composePixelArt,pixelArtKey} from '../pixel-art.mjs';
+import {ANCHORS} from '../delve-anchors.mjs';
 import {PARTY_DRAWINGS} from '../pixel-party.mjs';
 import {HEROES,HERO_COLUMNS,HERO_TILE,isHeroSprite} from '../hero-sprites.mjs';
 import {SHEET as MONSTERS,ANIMATED_SHEET,DELVE_SHEET,ANIMATED_COLUMNS,COLUMNS,TILE,animatedMonsterName,delveMonsterName,spriteName} from './monster-tiles.mjs';
@@ -249,6 +250,10 @@ const PEOPLE={
   // The dealer: slicked-back dark hair, a crimson waistcoat with gold trim, and a hand of cards.
   rook:{base:'elf_m',human:true,cards:true,swap:{ee8e2e:'1c1a22',facb3e:'4a4452','314152':'15131a','4ba747':'a8323b','3d734f':'e0b552'}},
   sarith:{base:'elf_m',swap:{ee8e2e:'aab2c6',facb3e:'eef1fa',fccba3:'6a5a80',e2b694:'51446a','314152':'1d1a26','4ba747':'3a3448','3d734f':'2a2536','5698cc':'e0607a'}},
+  // Glasswater Vale: the old boatman, the hedge-woman and the peddler on the road.
+  perrin:{base:'dwarf_m',swap:{da4e38:'c9ced8',e46e33:'eef1f6','7b8994':'3f6b5a','775c55':'2f4a40'}},
+  sorrel:{base:'elf_f',swap:{ee8e2e:'b9bfcc',facb3e:'eceff6','3d734f':'3d2f52','4ba747':'6e5390'}},
+  'wilds-hob':{base:'npc_peddler',swap:{}},
 };
 const prisonerLook={base:'elf_m',human:true,swap:{
   ee8e2e:'644839',facb3e:'9b7654','314152':'504248','3d734f':'775f52','4ba747':'b99a75',
@@ -327,6 +332,7 @@ export function dress(c,look,w,h){
 // ---------- who looks like what ----------
 export function spriteFor(actor){
   if(person(actor))return person(actor).base;
+  if(actor.delveAnchor)return registerDrawing(ANCHORS[actor.delveAnchor].art,'anchor-'+actor.delveAnchor);
   if(actor.side==='party'){
     const custom=partyPixelSprite(actor);
     if(custom==='custom')return registerDrawing(actor.pixelArt);

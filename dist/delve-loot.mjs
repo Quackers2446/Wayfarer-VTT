@@ -1,5 +1,6 @@
 import {scrollCastingStats} from './magic-inventory.mjs';
 import {rewardCoins} from './coin-purse.mjs';
+import {EGG_CHANCE,eggItem} from './pets.mjs';
 
 // What is in a delve's chests: a few rolls on a rarity table that grows richer with the dungeon's level
 // and with the chest's own grade.
@@ -146,12 +147,21 @@ export const percent=tenths=>(tenths/10).toFixed(tenths%10?1:0)+'%';
 export const chestChances=marker=>marker?.odds?[
   ...RARITIES.filter(([id])=>marker.odds.tiers[id]>0).map(([id,label])=>({id,label,chance:percent(marker.odds.tiers[id])})),
   {id:'permanent',label:'Gear to keep',chance:percent(marker.odds.permanent)},
+  ...(marker.eggChance?[{id:'egg',label:'Pet egg, once',chance:percent(marker.eggChance*1000)}]:[]),
 ]:[];
 
 /** A floor's chests as the game's treasure markers: shut, showing their chances, until somebody opens one. */
 export const chestMarkers=(floor,party=[])=>floor.chests.map((chest,i)=>{
   const grade=chest.boss?'lord':chest.grade??'wooden';
-  return {id:chest.id,type:'treasure',name:GRADES[grade].name,grade,x:chest.x,y:chest.z,...(chest.lock&&{lock:chest.lock}),
+  const marker={id:chest.id,type:'treasure',name:GRADES[grade].name,grade,x:chest.x,y:chest.z,...(chest.lock&&{lock:chest.lock}),
     lootInitialized:true,sealed:true,lootCurrency:rewardCoins(100*Math.round(chest.gp*GRADES[grade].coins),seeded(floor.seed*41+i)),
     ...rollChest({level:chest.level??1,grade,step:floor.step,random:seeded(floor.seed*31+i),party})};
+  if(!chest.boss)return marker;
+  // A lord's chest may hold an egg as well. Rolled on its own, so the rest of the chest is as it was.
+  marker.eggChance=EGG_CHANCE;
+  if(seeded(floor.seed*53+i)()<EGG_CHANCE){
+    marker.items.push({...eggItem(),rarity:'Rare'});
+    marker.drawn.push({name:eggItem().name,rarity:'Rare'});
+  }
+  return marker;
 });

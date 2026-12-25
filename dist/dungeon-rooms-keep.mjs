@@ -122,10 +122,10 @@ export const keepRooms=[
     '#.....#',
     '###D###',
   ]),
-  room('vault','puzzle','medium','Three levers stand before a chest wound shut with iron.',[
+  room('vault','puzzle','medium','A chest wound shut with iron, and someone breathing beside it.',[
     '#####D#####',
     '#.........#',
-    '#..L.L.L..#',
+    '#.........#',
     'D.........D',
     '#....C....#',
     '#.........#',
@@ -255,6 +255,9 @@ export const keepMonsters=[
   {name:'Flesh Golem',cr:5},{name:'Vampire Spawn',cr:5,boss:'The Pale Heir'},{name:'Wraith',cr:5,boss:'The Last Castellan'},
 ];
 export const keep={id:'keep',name:"The Count's Keep",rooms:keepRooms,monsters:keepMonsters,
+  sleepers:[{name:'Giant Bat',cr:.25,size:'L',nickname:'The Roosting Bat',upTo:2},{name:'Ogre Zombie',cr:2,size:'L',nickname:'The Porter',upTo:5},
+    {name:'Flesh Golem',cr:5,nickname:'The Night Porter'}],
+  watch:{names:['Skeleton','Ghoul','Animated Armor'],line:'The old watch sit slumped about their keg, not stirring. One still wears the key to the strongbox.'},
   // What stands against the walls, and in which rooms: each set is there for a reason.
   sets:{stores:['crate','crate','keg'],larder:['crate','pot','pot'],arms:['rack','rack','crate'],
     vigil:['candles','pot','candles'],jars:['pot','pot']},

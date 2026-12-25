@@ -98,7 +98,8 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
             for (let i=1;i<route.length;i++) {
               lengths.push(lengths[i-1]+Math.hypot(route[i].x-route[i-1].x,route[i].y-route[i-1].y));
             }
-            const length=lengths.at(-1),stride=STRIDE[actor.side] ?? STRIDE.other;
+            // Oars are slower than feet.
+            const length=lengths.at(-1),stride=moves.at(-1)?.sailing ? 330 : STRIDE[actor.side] ?? STRIDE.other;
             const base=Math.min(LONGEST,Math.max(SHORTEST,length*stride/(1+length/145)));
             const leaping=moves.at(-1)?.kind==='jump';
             const duration=Math.round(leaping ? 380+Math.min(12,length)*45 : base);
@@ -114,7 +115,8 @@ export function createTokenMotion(onFrame,now=()=>performance.now(),reduced=()=>
             tracks.delete(actor.id);positions.set(actor.id,destination);
             if(walking)instantSteps.push({actor:actor.id,point:destination});
           }
-          if(moves.length) {
+          // Nobody counts the feet they row.
+          if(moves.length && !moves.at(-1).sailing) {
             const distance=moves.reduce((n,e)=>n+(e.distance ?? (Number(/Moved (\d+)/.exec(e.action)?.[1]) || 0)),0);
             const track=tracks.get(actor.id);
             // A held walk says how far only once it sets off.

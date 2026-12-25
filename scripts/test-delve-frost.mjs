@@ -18,7 +18,9 @@ const cellsOf=thing=>{const side=thing.size==='H'?3:thing.size==='L'?2:1,cells=[
 
 /** Every square someone can walk to from the start. */
 function walk(floor,{gate}){
-  const solid=(x,z)=>{const mark=floor.grid[z]?.[x]??'#';return '#~pf'.includes(mark)||mark==='D'&&!gate;};
+  // A cabin door opens to anyone; only the Rime Gate keeps people out.
+  const warded=new Set(floor.doors.find(door=>door.warded).cells.map(cell=>cell.x+','+cell.z));
+  const solid=(x,z)=>{const mark=floor.grid[z]?.[x]??'#';return '#~pf'.includes(mark)||mark==='D'&&!gate&&warded.has(x+','+z);};
   const seen=new Set([floor.start[0].join(',')]),queue=[floor.start[0]];
   for(const [x,z] of queue)for(const [dx,dz] of SIDES){
     const next=[x+dx,z+dz],key=next.join(',');
@@ -29,6 +31,7 @@ function walk(floor,{gate}){
 const beside=(reached,{x,z})=>SIDES.some(([dx,dz])=>reached.has((x+dx)+','+(z+dz)));
 
 const types=new Set();
+const facings=new Set(),sizes=new Set();
 for(let seed=1;seed<=250;seed++){
   const level=1+seed%9,floor=generateFloor({theme:frost,seed,levels:Array(4).fill(level),step:seed%5-2});
   const say='seed '+seed+': ';
@@ -53,8 +56,42 @@ for(let seed=1;seed<=250;seed++){
   assert.ok(beside(open,boss)&&!beside(shut,boss),say+'the lord’s chest is behind the gate');
   const taken=new Set();
   for(const foe of floor.foes)for(const [x,z] of cellsOf(foe)){assert.ok(!taken.has(x+','+z),say+'no two share a square');taken.add(x+','+z);}
+
+  // Under the open sky, with cabins and caves to go into.
+  assert.equal(floor.outdoors,true,say+'there is no roof over the country');
+  const cabins=floor.shelters.filter(shelter=>shelter.kind==='cabin'),caves=floor.shelters.filter(shelter=>shelter.kind==='cave');
+  assert.ok(cabins.length>=2&&caves.length>=2,say+'there are cabins and caves');
+  // No two cabins alike: each its own size, with its door in another wall.
+  const shape=cabin=>[0,1].map(axis=>new Set(cabin.inside.map(cell=>cell[axis])).size).join('x');
+  assert.equal(new Set(cabins.map(shape)).size,cabins.length,say+'no two cabins are the same shape');
+  assert.equal(new Set(cabins.map(cabin=>cabin.facing)).size,cabins.length,say+'no two cabins face the same way');
+  for(const cabin of cabins){
+    const door=floor.doors.find(door=>door.id==='cabin-'+cabin.room),[x,z]=[door.cell.x,door.cell.z];
+    assert.equal(door.side,cabin.facing,say+'the door is in the wall the cabin faces');
+    const [dx,dz]={east:[1,0],south:[0,1],west:[-1,0],north:[0,-1]}[cabin.facing];
+    assert.notEqual(floor.grid[z+dz][x+dx],'#',say+'there is room to step out of the door');
+    facings.add(cabin.facing);sizes.add(shape(cabin));
+  }
+  for(const shelter of floor.shelters){
+    const within=new Set(shelter.inside.map(cell=>cell.join(','))),name=say+floor.rooms[shelter.room].name+': ';
+    for(const [x,z] of shelter.walls)assert.equal(floor.grid[z][x],'#',name+'its walls are whole');
+    for(const [x,z] of shelter.inside)assert.notEqual(floor.grid[z][x],'#',name+'nothing fills it');
+    assert.ok(shelter.inside.some(cell=>shut.has(cell.join(','))),name+'it can be walked into');
+    for(const thing of [...floor.props,...floor.chests].filter(thing=>thing.room===shelter.room))
+      assert.ok(within.has(thing.x+','+thing.z),name+(thing.kind??thing.id)+' is indoors');
+    for(const foe of floor.foes.filter(foe=>foe.room===shelter.room))
+      assert.ok(cellsOf(foe).every(cell=>within.has(cell.join(','))),name+foe.name+' is indoors');
+    const door=floor.doors.find(door=>door.id==='cabin-'+shelter.room);
+    assert.equal(Boolean(door),shelter.kind==='cabin',name+'cabins have doors, caves have mouths');
+    if(!door)continue;
+    // The door is the only way in.
+    const sealed={...floor,doors:[{warded:true,cells:door.cells}]};
+    assert.ok(!shelter.inside.some(cell=>walk(sealed,{gate:false}).has(cell.join(','))),name+'no other way in');
+  }
 }
 assert.equal(types.size,6,'every event turns up');
+assert.equal(facings.size,4,'doors face every way');
+assert.ok(sizes.size>=6,'cabins come in many sizes');
 
 // Play one through. Find a seed for each way of earning a shard.
 const hero=(name,extra={})=>makeActor({id:name,name,side:'party',level:3,hp:30,maxHp:30,ac:15,x:9,y:12,...extra});
@@ -89,10 +126,10 @@ for(let seed=1;seed<=60&&played.size<6;seed++){
     if(goal.type==='den')slay(floor.foes.filter(foe=>foe.room===goal.room));
     else if(goal.type==='caravan'){const cage=floor.fixtures.find(entry=>entry.id===goal.fixture);stand(cage);useFixture(battle,map,aria,cage.id,'free');}
     else if(goal.type==='beacons')for(const prop of floor.props.filter(prop=>prop.kind==='brazier'&&prop.room===goal.room)){stand(prop);kindle(battle,map,aria,{x:prop.x,y:prop.z});}
-    else if(goal.type==='cairn'){
-      const room=goal.room,puzzle=floor.puzzles.find(entry=>entry.room===room);
-      assert.ok(puzzle,'the cairn has its lock');
-      (battle.delveFixtures??={})['puzzle-'+room]={solved:true};
+    else if(goal.type==='watch'){
+      const lock=floor.fixtures.find(entry=>entry.kind==='hoard'&&entry.room===goal.room);
+      assert.ok(lock,'the camp has its strongbox');
+      stand(lock);useFixture(battle,map,aria,lock.id,'force',()=>.99);
     }else if(goal.type==='colossus'){
       const statue=floor.fixtures.find(entry=>entry.id===goal.fixture);
       // Every roll a 1: the ice still gives way on the third try.

@@ -52,11 +52,17 @@ for(const sheet of effects.files){
   if(!/^assets\/pvfx\/[a-z]+\/[a-z0-9@-]+\.png$/.test(sheet.file)||!effects.author||!effects.license||approved.has(sheet.file))throw Error('Invalid pixel effect credit: '+sheet.file);
   approved.set(sheet.file,sheet.sha256);
 }
+const PLACEHOLDER='wayfarer-placeholder-clip';
 const animations=JSON.parse(await readFile(new URL('assets/animations/credits.json',dist),'utf8'));
 for(const clip of animations.clips){
   if(!clip.file.startsWith('assets/animations/')||!/\.webm$/.test(clip.file)||clip.file.includes('..'))throw Error('Invalid animation asset path.');
-  const hash=createHash('sha256').update(await readFile(new URL(clip.file,dist))).digest('hex');
-  if(hash!==clip.sha256)throw Error('Animation differs from its credited source: '+clip.file);
+  const data=await readFile(new URL(clip.file,dist));
+  // Automated checks run without the clips, which are kept out of git (see ci-stub-clips.mjs).
+  if(data.subarray(0,PLACEHOLDER.length).toString()===PLACEHOLDER){
+    if(process.env.WAYFARER_PLACEHOLDER_CLIPS!=='1')throw Error('This is a stand-in, not the real clip, so it must not be published: '+clip.file);
+    continue;
+  }
+  if(createHash('sha256').update(data).digest('hex')!==clip.sha256)throw Error('Animation differs from its credited source: '+clip.file);
 }
 const audioDirectory=new URL('assets/audio/',dist);
 const audio=JSON.parse(await readFile(new URL('credits.json',audioDirectory),'utf8'));
@@ -107,7 +113,7 @@ const localOnly = new Set([
 for (const name of await readdir(dist)) {
   // Copy the client assets and the data packages the engines import at runtime.
   if (localOnly.has(name)) continue;
-  if (name === "assets" || name === "spell-library" || name === "adventure-library" || name === "compiled-features" || name === "pixel" || /\.(html|css|mjs|json)$/.test(name)) {
+  if (name === "assets" || name === "spell-library" || name === "adventure-library" || name === "compiled-features" || name === "pixel" || name === "icons" || /\.(html|css|mjs|json|webmanifest)$/.test(name)) {
     await cp(new URL(name,dist),new URL(name,client),{
       recursive:true,
       filter: path => {
@@ -123,16 +129,19 @@ const roomOwnerCode = await readFile(new URL("../worker/room-owner.mjs",import.m
 const playerAuthCode = await readFile(new URL("../worker/player-auth.mjs",import.meta.url),"utf8");
 const spellRuleSchemaCode = await readFile(new URL("../worker/spell-rule-schema.mjs",import.meta.url),"utf8");
 const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.url),"utf8");
+const ledgerCode=await readFile(new URL("../worker/ledger.mjs",import.meta.url),"utf8");
 const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
 const shopAuthorityCode = await readFile(new URL("../dist/shop-authority.mjs",import.meta.url),"utf8");
 const loadoutStateCode = await readFile(new URL("../dist/loadout-state.mjs",import.meta.url),"utf8");
 const spellMaterialsCode = await readFile(new URL('../dist/spell-materials.mjs',import.meta.url),'utf8');
 const coinPurseCode = await readFile(new URL("../dist/coin-purse.mjs",import.meta.url),"utf8");
 const shopStockCode = await readFile(new URL("../dist/shop-stock.mjs",import.meta.url),"utf8");
+const petsCode = await readFile(new URL("../dist/pets.mjs",import.meta.url),"utf8");
 const inlinedShop = shopAuthorityCode
   .replace(/import \{[^\n]*\} from '\.\/coin-purse\.mjs';/,"")
   .replace("import {cleanLoadout} from './loadout-state.mjs';",loadoutStateCode)
-  .replace("import {shopOffers} from './shop-stock.mjs';",shopStockCode.replace(/export /g,""))
+  .replace("import {shopOffers} from './shop-stock.mjs';",
+    shopStockCode.replace("import {PETS,petItem} from './pets.mjs';",petsCode).replace(/export /g,""))
   .replace(/export /g,"");
 const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");
 const hubExpeditionsCode = await readFile(new URL("../dist/hub-expeditions.mjs",import.meta.url),"utf8");
@@ -155,6 +164,9 @@ const bundledWorker = sessionCode
     .replace("import {validAdventureLighting,validEncounterDraft} from './adventure-schema.mjs';",'')
     .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",'')
     .replace("import {planShopCommit,shopCommand} from '../dist/shop-authority.mjs';",inlinedShop)
+    // The Ledger's coin maths is already in the bundle; its two other imports are served from the client files.
+    .replace("import {ledgerRoute,ledgerSummary} from './ledger.mjs';",
+      ledgerCode.replace("import {coinsFromCopper,copperBalance} from '../dist/coin-purse.mjs';",''))
     .replace(/export /g,''))
   .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",progressionCode.replace(/export /g,''))
   .replace(
@@ -187,6 +199,7 @@ await writeFile(new URL("wrangler.json",server),JSON.stringify({
 await writeFile(new URL("accounts.mjs",server),accountsCode.replace("../dist/campaign-progression.mjs","../campaign-progression.mjs")
   .replace("../dist/pixel-art-schema.mjs","../pixel-art-schema.mjs"));
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",server));
+await writeFile(new URL("ledger.mjs",server),ledgerCode.replaceAll("'../dist/","'../"));
 
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",client));
 
@@ -207,3 +220,26 @@ for (const url of [new URL('_worker.js',client),new URL('index.js',server)]) {
   assert.equal(auth.status,200,url.pathname);
   assert.equal((await auth.json()).user,null,url.pathname);
 }
+
+// The desktop app runs this same server on the player's computer for offline play.
+await writeFile(new URL('desktop-server.mjs',client),workerWithRoomModules('./'));
+await writeFile(new URL('desktop-migrations.json',client),JSON.stringify(await Promise.all(
+  sqlTags.map(async name=>({name,sql:await readFile(new URL(name+'.sql',migrations),'utf8')})))));
+
+// Fingerprint what was just published. The service worker keeps an asset until its fingerprint
+// changes, and an open app offers a reload when the build fingerprint changes.
+const published={};
+async function fingerprint(directory,prefix){
+  const entries=(await readdir(directory,{withFileTypes:true})).sort((a,b)=>a.name<b.name?-1:1);
+  for(const entry of entries){
+    const path=prefix+entry.name;
+    if(entry.isDirectory()) await fingerprint(new URL(encodeURIComponent(entry.name)+'/',directory),path+'/');
+    else if(path!=='version.json'&&path!=='_worker.js') published[path]=createHash('sha256').update(await readFile(new URL(encodeURIComponent(entry.name),directory))).digest('hex').slice(0,16);
+  }
+}
+await fingerprint(client,'');
+await writeFile(new URL('version.json',client),JSON.stringify({
+  build:createHash('sha256').update(JSON.stringify(published)).digest('hex').slice(0,16),
+  assets:Object.fromEntries(Object.entries(published).filter(([path])=>path.startsWith('assets/'))),
+  code:Object.fromEntries(Object.entries(published).filter(([path])=>!path.startsWith('assets/'))),
+}));

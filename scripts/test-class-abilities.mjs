@@ -9,7 +9,7 @@ import {commitRoomState,roomBattle} from "../dist/room-state.mjs";
 import {partyActor} from "../dist/encounters.mjs";
 import {abilityFields,abilityReason,readAbilityOptions} from "../dist/class-abilities.mjs";
 import {classActions,classSkillCheck,migrateDruidResources,restParty,spendHitDie,rollClassSkillCheck,syncClassResources,useClassAction} from "../dist/class-actions.mjs";
-import {addCondition,advanceTime,applyDamage,attacksLeft,armorClass,attackMode,castSpell,deathSave,checkCast,condition,endTurn,jumpReachFt,makeActor,moveToken,newBattle,rollStrike,savingThrow,sneakAttackStatus,startInitiative} from "../dist/combat.mjs";
+import {addCondition,advanceTime,applyDamage,attacksLeft,armorClass,attackMode,castSpell,deathSave,endWildShape,checkCast,condition,endTurn,jumpReachFt,makeActor,moveToken,newBattle,rollStrike,savingThrow,sneakAttackStatus,startInitiative} from "../dist/combat.mjs";
 import {runEnemyTurns} from "../dist/enemy-turn.mjs";
 import {prerequisiteProblems} from "../dist/class-choice-rules.mjs";
 import {weaponManeuvers} from "../dist/class-core.mjs";
@@ -689,12 +689,27 @@ for (const [face,expected] of [[.05,24],[.8,12],[.999,0]]) {
 }
 {
   const druid=hero("Druid",10,{sheetEdits:{subclasses:{"druid|phb":"circle of the moon|phb"}}});
+  // A foe on each diagonal leaves no two-by-two square, on any side, that the druid's own square is in.
   const enemy=foe({x:3,y:2}),battle=fight(druid,enemy);
   const board={key:"woods",cols:12,rows:12,cells:[]};
   const shape=classActions(druid,battle).find(action=>action.id==="wild-shape");
   assert.equal(shape.timing,"bonus");
+  const home={x:druid.x,y:druid.y};
+  const ring=[[-1,-1],[1,-1],[-1,1],[1,1]].map(([dx,dy],index)=>foe({id:"ring"+index,x:home.x+dx,y:home.y+dy}));
+  battle.actors.push(...ring);
   assert.throws(()=>useClassAction(battle,druid,"wild-shape",{form:"mm|dire wolf",map:board}),/does not fit/);
   assert.equal(druid.resources.wildShape.current,2);
+  battle.actors=battle.actors.filter(actor=>!ring.includes(actor));
+  // Blocked on the right only: the form takes the room on the other side, and reverting steps back.
+  {
+    const copy=structuredClone(battle),shifted=copy.actors[0];
+    Object.assign(copy.actors[1],{x:home.x+1,y:home.y});
+    useClassAction(copy,shifted,"wild-shape",{form:"mm|dire wolf",map:board});
+    assert.equal(shifted.x,home.x-1);
+    assert.equal(shifted.y,home.y);
+    endWildShape(copy,shifted,board);
+    assert.deepEqual({x:shifted.x,y:shifted.y},home);
+  }
   enemy.x=6;
   useClassAction(battle,druid,"elemental-wild-shape",{form:"mm|earth elemental",map:board});
   assert.equal(druid.resources.wildShape.current,0);

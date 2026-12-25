@@ -4,6 +4,7 @@ import {escape} from './format.mjs';
 import {diceModel,restingOrientation,rotateVector,faceFrame,dot} from './dice-geometry.mjs';
 import {diceMaterial,readDiceStyle,resolveDiceStyle} from './dice-styles.mjs';
 import {prepareDicePhysics,warmDicePhysics} from './dice-physics-client.mjs';
+import {diceStageFor} from './dice-stage.mjs';
 
 let rendererModule;
 const loadRenderer=()=>rendererModule ??= import('./dice-scene.mjs');
@@ -78,7 +79,10 @@ function fallbackDie(ctx,die,x,y,radius) {
 
 export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
   const panel=document.createElement('section');panel.className='dice-theatre';panel.setAttribute('aria-label','Dice roll');
-  panel.innerHTML='<div class="dice-heading"><div><small></small><strong></strong></div><div class="dice-heading-actions"><button type="button" class="dice-skip" aria-label="Skip animation" title="Skip animation">Skip</button><button type="button" class="dice-reaction" aria-label="Use a reaction" title="Pause after this roll to use a reaction" disabled>Reaction</button></div></div><div class="dice-reaction-panel" hidden></div><canvas aria-hidden="true"></canvas><div class="dice-tallies" aria-live="polite"></div>';
+  panel.innerHTML='<div class="dice-heading"><div><small></small><strong></strong></div><div class="dice-heading-actions"><button type="button" class="dice-skip" aria-label="Skip animation" title="Skip animation">Skip</button><button type="button" class="dice-reaction" aria-label="Use a reaction" title="Pause after this roll to use a reaction" disabled>Reaction</button></div></div><div class="dice-reaction-panel" hidden></div><canvas aria-hidden="true"></canvas><div class="dice-badges" aria-hidden="true"></div><div class="dice-tallies" aria-live="polite"></div>';
+  const badges=panel.querySelector('.dice-badges');
+  // Set while the dice are lying on a board's floor instead of the open table.
+  let stage=null;
   let canvas=panel.querySelector('canvas');const tallies=panel.querySelector('.dice-tallies');
   const skipButton=panel.querySelector('.dice-skip');
   const reactionButton=panel.querySelector('.dice-reaction');
@@ -114,6 +118,7 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
     hasMorePending=false;
     clearReactionUi();
     generation++;cancelAnimationFrame(frame);panel.remove();scene?.clear();
+    stage=null;badges?.replaceChildren();panel.classList?.remove('in-world');
     const done=finish;finish=undefined;active=undefined;done?.();
   }
 
@@ -147,7 +152,8 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
     const heading=panel.querySelector('.dice-heading').getBoundingClientRect(),results=tallies.getBoundingClientRect();
     const hud=document.querySelector('.game-hud')?.getBoundingClientRect();
     const playBottom=hud?.top ?? height;
-    const resultTop=Math.min(height-results.height-12,Math.max(heading.bottom+40,Math.min(height*.64,playBottom-results.height-24)));
+    // With dice on the floor the middle of the screen is theirs: the result sits down by the hotbar.
+    const resultTop=Math.min(height-results.height-12,Math.max(heading.bottom+40,Math.min(stage?height:height*.64,playBottom-results.height-(stage?10:24))));
     tallies.style.top=resultTop+'px';
     viewportInsets={top:heading.bottom-rect.top+16,bottom:Math.max(16,height-resultTop+20),left:16,right:16};
     if(scene) scene.resize(width,height,viewportInsets);
@@ -185,15 +191,32 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
       (active.rolls.reduce((n,r)=>n+(r.diceCount ?? r.dice.length),0)>dice.length ? '<small class="dice-overflow">Showing '+dice.length+' of '+active.rolls.reduce((n,r)=>n+(r.diceCount ?? r.dice.length),0)+' dice. Full results are in the combat log.</small>' : '');
   }
 
+  // A die on the map is small on screen, so once it has landed its number is written over it too.
+  function label() {
+    const spots=stage && panel.dataset.phase!=='rolling' ? scene.spots?.() ?? [] : [];
+    while(badges.children.length>spots.length) badges.lastChild.remove();
+    const placed=[];
+    spots.forEach((spot,i)=>{
+      const badge=badges.children[i] ?? badges.appendChild(document.createElement('b'));
+      badge.textContent=spot.value;badge.classList.toggle('dropped',spot.discarded);
+      // Dice close together would stack their numbers: lift each clear of the ones before.
+      let y=spot.y;
+      while(placed.some(other=>Math.abs(other.x-spot.x)<30&&Math.abs(other.y-y)<24)) y-=24;
+      placed.push({x:spot.x,y});
+      badge.style.transform=`translate(${spot.x}px,${y}px) translate(-50%,-105%)`;
+    });
+  }
+
   function animate(now) {
     if(!active || reactionPaused) return;
     const elapsed=Math.max(0,now-started);
     const phase=panel.dataset.phase;
-    if(scene && !quiet && phase==='rolling') scene.draw(Math.min(elapsed,duration)/pace);
+    // On a board the dice are redrawn every frame, so they stay put on its floor while the view moves.
+    if(scene && !quiet && (stage || phase==='rolling')) {scene.draw(Math.min(elapsed,duration)/pace);if(stage) label();}
     const party=active.side==='party';
     const naturalWait=party ? 220 : 160;
     const modifierWait=party ? 250 : 180;
-    const totalWait=hasMorePending ? (party ? 350 : 250) : (party ? 650 : 450);
+    const totalWait=(hasMorePending ? (party ? 350 : 250) : (party ? 650 : 450))+(stage ? 800 : 0);
     const quietWait=hasMorePending ? (party ? 1200 : 900) : (party ? 1700 : 1200);
     if(quiet) tally('total');
     else if(phase==='rolling' && elapsed>=duration) {tally('natural');phaseStarted=now;}
@@ -218,7 +241,8 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
   async function begin(token) {
     resize();
     quiet=!enabled || reduced.matches || !dice.some(die=>diceModel(die.faces));
-    const planned=!quiet && !ctx && prepareDicePhysics(dice,{width,height,insets:viewportInsets});
+    const next=quiet || ctx ? null : diceStageFor(active.rolls[0]?.diceActor ?? active.actor);
+    const planned=!quiet && !ctx && prepareDicePhysics(dice,{width,height,insets:viewportInsets,room:next?.room});
     if(!attempted) {
       try {
         const {createDiceScene}=await loadRenderer();if(token!==generation) return;
@@ -235,7 +259,10 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
     quiet ||= !scene;
     try {
       pace=active.side==='party' ? 1.05 : 0.95;
-      duration=(scene ? scene.prepare(dice,quiet,playDiceClatter,solution) : 0)*pace;
+      stage=quiet ? null : next;
+      panel.classList?.toggle('in-world',Boolean(stage));
+      duration=(scene ? scene.prepare(dice,quiet,playDiceClatter,solution,stage) : 0)*pace;
+      if(stage) resize();
       if(duration && panel.dataset.phase==='total') scene.settle();
     }
     catch {

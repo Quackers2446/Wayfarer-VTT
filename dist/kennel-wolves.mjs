@@ -369,7 +369,7 @@ export function alertEastDen(battle, map, investigatorTarget = null) {
       canStand(battle,goblin,cell.x,cell.y,map) &&
       !noticesEnemy(battle,map,investigatorTarget,{...goblin,x:cell.x,y:cell.y}));
     if (!step) continue;
-    exploreToken(battle,goblin,step.x,step.y,map);
+    exploreToken(battle,goblin,step.x,step.y,map,undefined,{over:step.onDeck});
     log(battle,"Footsteps hurry from the eastern den toward the kennel.");
     return true;
   }

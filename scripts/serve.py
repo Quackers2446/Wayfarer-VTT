@@ -22,6 +22,7 @@ class CampaignHandler(SimpleHTTPRequestHandler):
         # macOS/Python builds often omit WebM; browsers then refuse the gallery/board clips.
         ".webm": "video/webm",
         ".mp4": "video/mp4",
+        ".webmanifest": "application/manifest+json",
     }
 
     def end_headers(self):

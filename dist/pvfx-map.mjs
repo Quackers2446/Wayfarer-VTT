@@ -535,8 +535,32 @@ export const ZONES = [
   [/electric|lightning/, ['hazards/electric-floor-pad']],
   [/pollen|sleep|hypnotic/, ['nature/pollen-drift']],
 ];
+/**
+ * Through a character's eyes every area has to stand as loops: these are for the ones the board shows as clips,
+ * or whose loop lies too flat to read from eye height. `sustain` holds a one-shot on its standing frames.
+ */
+export const EYES_ZONES = [
+  [/moonbeam/, ['holy/divine-beam'], {sustain: [5, 9], tint: '#bcd4ff'}],
+  [/sunbeam/, ['holy/divine-beam'], {sustain: [5, 9]}],
+  [/black tentacles|arms of hadar/, ['shadow/shadow-tendrils']],
+  [/darkness|hunger of hadar/, ['ambient/cloud-drift'], {tint: '#3a2a55'}],
+  [/incendiary/, ['ambient/cloud-drift'], {tint: '#ff8a3c'}],
+  [/fog|mist|obscur|sleet/, ['ambient/cloud-drift']],
+  [/insect plague/, ['ambient/spores-drift']],
+  [/daggers|blade barrier/, ['melee/spin-slash']],
+];
+/** Areas that hang in the air: through a character's eyes they stand on square after square. */
+export const EYES_CLOUDS = /fog|mist|cloud|sleet|darkness|hadar/;
 /** The rim of any long-lasting area. */
 export const ZONE_EDGE = 'telegraphs/aoe-circle-loop';
+/** Walls and fires stand on every square they hold; other areas are only dotted with their loops. */
+export const ZONE_FILLED = /wall of (fire|ice|thorns)|burning|bonfire|ground flames|lit oil|oil fire|flames/;
+/** The wash over those squares, by what stands on them. Other areas keep the pale one. */
+export const ZONE_SHADE = [
+  [/wall of fire|burning|bonfire|ground flames|lit oil|oil fire|flames/, '#ff6a1a38'],
+  [/wall of ice/, '#8fd4ff4a'],
+  [/wall of thorns/, '#4f7a2e4a'],
+];
 
 // ---------- E. statuses on tokens ----------
 /** `aura` loops while it lasts, `gain` plays once when it starts. Lower `rank` wins the two places. */

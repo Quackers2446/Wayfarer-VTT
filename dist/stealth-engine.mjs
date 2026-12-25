@@ -1,4 +1,5 @@
 import {lightSignature,perceivedLight,sceneLightReader} from './adventure-lighting.mjs';
+import {wornWondrous} from './wondrous-items.mjs';
 import {adventureScene} from './adventure-library/index.mjs';
 import {actorIsUp,addCondition,canSee,canTakeTurn,condition,d20,distanceFt,hasFeature,
   incapacitated,lineClear,log,occupies,removeCondition,turnView} from './combat.mjs';
@@ -105,7 +106,8 @@ export function hideFromEnemies(battle,actor,map,random=Math.random) {
   const modifier=stealthModifier(actor);
   const reliable=hasFeature(actor,'Reliable Talent') && actor.proficientSkills?.includes('stealth');
   const {total}=d20(modifier,{actor,check:true,battle,map:scene,random,label:'Stealth',abilityFloor:reliable ? 10 : 0,
-    advantage:Boolean(equippedInfusion(actor,'Replicate Magic Item · Boots of Elvenkind') || equippedInfusion(actor,'Replicate Magic Item · Cloak of Elvenkind')),
+    advantage:Boolean(equippedInfusion(actor,'Replicate Magic Item · Boots of Elvenkind') || equippedInfusion(actor,'Replicate Magic Item · Cloak of Elvenkind') ||
+      wornWondrous(actor,'cloak-of-the-bat')),
     disadvantage:equipmentDisadvantage(actor,'dex',{stealth:true})});
   let required=-Infinity;
   for(const enemy of threats(battle,scene)){

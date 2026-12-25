@@ -102,6 +102,7 @@ export function dropItems(battle, actor, request) {
   const bundle = normalizeBundle(request);
   if (bundleIsEmpty(bundle)) fail("Choose something to drop.");
   assertOwns(actor, bundle);
+  if (bundle.items.some(entry => actor.items?.some(item => (item.pet || item.egg) && inventoryKey(item) === entry.key))) fail("A pet or an egg will not be left behind.");
   const goods = removeBundle(actor, bundle);
   battle.markers ??= [];
   const sceneKey = actor.sceneKey;

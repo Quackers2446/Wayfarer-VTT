@@ -1,3 +1,4 @@
+import {sharesSpace} from './elevation.mjs';
 import {syncAntimagic} from './greater-spells.mjs';
 // The rest of the 2014 combat toolbox: grapple, shove, ready, mounted and underwater combat,
 // and the reactions of the Protection and Interception fighting styles.
@@ -5,8 +6,9 @@ import {
   actorIsUp, addCondition, attacksLeft, canStand, condition, distanceFt, incapacitated, keyAt, lineClear, log, canSee,
   moveLeft, occupies, removeCondition, savingThrow, speedOf, turnView, d20, rollDice, resolveReactionStrike, charmedBy,
 } from './combat.mjs';
-import {sizeRank, actorCells, overlaps} from './actor-space.mjs';
+import {sizeRank, actorCells} from './actor-space.mjs';
 import {canReact, modsOf} from './conditions.mjs';
+import {wondrousBoost} from './wondrous-items.mjs';
 import {equipmentDefenses} from './equipment.mjs';
 import {forcedMove} from './forced-movement.mjs';
 import {talkBlocker,talkTargets,talkTo,TALK_OPTIONS} from './delve-talk.mjs';
@@ -17,7 +19,7 @@ const hasTrait = (actor, name) => actor?.classRules?.edition === '2014' && actor
 const enemies = (a, b) => a.side !== b.side && a.side !== 'neutral' && b.side !== 'neutral';
 const find = (battle, id) => battle.actors.find(actor => actor.id === id);
 
-export const athletics = actor => actor.skillBonuses?.athletics ?? actor.ability?.str ?? 0;
+export const athletics = actor => (actor.skillBonuses?.athletics ?? actor.ability?.str ?? 0) + wondrousBoost(actor, 'str');
 export const escapeBonus = actor => Math.max(athletics(actor), actor.skillBonuses?.acrobatics ?? actor.ability?.dex ?? 0);
 const check = (battle, actor, bonus, label, random) => d20(bonus, {actor, check: true, battle, random, label});
 
@@ -98,8 +100,8 @@ export function dragGrappled(battle, mover, previous, map) {
   for (const target of [...grappling(battle, mover), ...clinging]) {
     if (distanceFt(mover, target) <= 5) continue;
     const moved = {...target, x: previous.x, y: previous.y};
-    const blocked = battle.actors.some(other => other !== target && other !== mover && occupies(other) && overlaps(moved, other));
-    if (!blocked && !overlaps(moved, mover)) {target.x = previous.x; target.y = previous.y;}
+    const blocked = battle.actors.some(other => other !== target && other !== mover && occupies(other) && sharesSpace(battle, moved, other));
+    if (!blocked && !sharesSpace(battle, moved, mover)) {target.x = previous.x; target.y = previous.y;}
   }
 }
 
@@ -173,7 +175,7 @@ function besideSpot(battle, rider, mount, map) {
     for (const cell of cells) for (let dy = -radius; dy <= radius; dy++) for (let dx = -radius; dx <= radius; dx++) {
       const x = cell.x + dx, y = cell.y + dy, spot = {...rider, x, y};
       if (cells.some(own => own.x === x && own.y === y)) continue;
-      if (map && canStand(battle, rider, x, y, map) || !map && !battle.actors.some(other => other !== rider && occupies(other) && overlaps(spot, other))) return {x, y};
+      if (map && canStand(battle, rider, x, y, map) || !map && !battle.actors.some(other => other !== rider && occupies(other) && sharesSpace(battle, spot, other))) return {x, y};
     }
   }
   return null;

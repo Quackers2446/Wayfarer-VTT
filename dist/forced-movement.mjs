@@ -3,8 +3,8 @@
 import {recordAction} from './action-events.mjs';
 import {actorIsUp, applyDamage, canStand, fallingDamage, log, recordDamage, rollDice, savingThrow} from './combat.mjs';
 import {crossesMapWall, mapFloor} from './map-walls.mjs';
-import {canFly, groundUnder, syncAbsoluteAltitude, WALK_STEP_FT} from './elevation.mjs';
-import {actorCells, overlaps, tokenSize, creatureSize} from './actor-space.mjs';
+import {canFly, groundUnder, sharesSpace, syncAbsoluteAltitude, WALK_STEP_FT} from './elevation.mjs';
+import {actorCells, tokenSize, creatureSize} from './actor-space.mjs';
 import {modsOf} from './conditions.mjs';
 import {customZoneTriggers, refreshFollowZones} from './custom-spells.mjs';
 import {sizeAtMost} from './conditions.mjs';
@@ -52,7 +52,7 @@ function fall(battle, target, height, random) {
  * too. Whoever fell ends up in the nearest free square beside them. Returns false when there is no room.
  */
 function fallOnto(battle, target, want, height, map, random) {
-  const below = battle.actors.find(other => other !== target && occupies(other) && overlaps({...target, ...want}, other) &&
+  const below = battle.actors.find(other => other !== target && occupies(other) && sharesSpace(battle, {...target, ...want, onDeck: false, altitudeFt: 0}, other) &&
     (other.sceneKey ?? map.key) === (target.sceneKey ?? map.key));
   if (!below) return false;
   const level = groundUnder(battle, {...target, ...want});

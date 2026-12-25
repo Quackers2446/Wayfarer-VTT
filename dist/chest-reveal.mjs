@@ -58,10 +58,11 @@ const ICONS={
   gem:['        ','  uuuu  ',' uwwuuu ','uwuuuuuu',' uuuuuu ','  uuuu  ','   uu   ','        '],
   tools:['g     g ',' g   g  ','  g g   ','   g    ','  g g   ',' b   b  ','bb   bb ','        '],
   pouch:['  t  t  ','   tt   ','  bbbb  ',' bbbbbb ','bbbyybbb','bbbyybbb','bbbbbbbb',' bbbbbb '],
+  egg:['   ww   ','  wwww  ',' wwtwww ',' wwwwtw ','wwtwwwww','wwwwwtww',' wwwwww ','  wwww  '],
 };
 export function iconFor(name){
   const n=String(name).toLowerCase();
-  return /potion/.test(n)?'potion':/scroll/.test(n)?'scroll':/shield/.test(n)?'shield':/armor|mail|breastplate|half plate/.test(n)?'armor':
+  return /\begg\b/.test(n)?'egg':/potion/.test(n)?'potion':/scroll/.test(n)?'scroll':/shield/.test(n)?'shield':/armor|mail|breastplate|half plate/.test(n)?'armor':
     /^(\+\d )?plate/.test(n)?'armor':/\bring\b/.test(n)?'ring':/cloak/.test(n)?'cloak':/agate|bloodstone|amethyst|diamond/.test(n)?'gem':
     /bow/.test(n)?'bow':/sword|dagger|rapier|mace|hammer|axe|staff/.test(n)?'blade':/tools/.test(n)?'tools':'pouch';
 }

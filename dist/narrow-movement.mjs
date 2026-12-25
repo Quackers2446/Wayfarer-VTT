@@ -1,5 +1,5 @@
-import {actorCells,creatureSize,overlaps,tokenSize} from './actor-space.mjs';
-import {deckAt,lowerGroundAt} from './elevation.mjs';
+import {actorCells,creatureSize,tokenSize} from './actor-space.mjs';
+import {deckAt,lowerGroundAt,sharesSpace} from './elevation.mjs';
 import {getWallData,movementClearance} from './map-walls.mjs';
 import {adventurePropsFor,inAdventureFootprint} from './adventure-projection.mjs';
 
@@ -33,7 +33,7 @@ export function narrowPassageStep(battle,map,actor,others) {
   const changed=new Map();
   function ordinaryFlank(from,flank) {
     const cells=actorCells({...actor,...flank});
-    return !others.some(entry=>overlaps({...actor,...flank},entry)) &&
+    return !others.some(entry=>sharesSpace(battle,{...actor,...flank},entry)) &&
       cells.every(({x,y})=>{
         const key=x+':'+y;
         return battle.terrain[key]==null && !zoneCells.has(key) && !interactiveCells.has(key) &&

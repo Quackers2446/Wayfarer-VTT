@@ -1,17 +1,28 @@
+import {VALE,valeLootBlock} from './wilds-map.mjs';
 import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 import {economyOf,healingItems} from './character-sync.mjs';
 import {coinText,coinValueText,copperBalance} from './coin-purse.mjs';
 import {hubExpeditionKey} from './hub-expeditions.mjs';
-import {endConcentration,endInitiative} from './combat.mjs';
+import {endConcentration,endInitiative,log} from './combat.mjs';
 import {cleanLoadout} from './loadout-state.mjs';
 import {addDelveCoins} from './delve-purse.mjs';
+import {warmEggs} from './pets.mjs';
 import {grantInventoryItem} from './world-interactions.mjs';
+import {placeName,recordDelve} from './delve-records.mjs';
+import {endBoons} from './delve-boons.mjs';
 
 export function delveWon(battle,map){
   const floor=map?.module==='Delve' && map.pixel;
   const lords=floor && floor.foes.filter(foe=>foe.leader).map(foe=>floor.id+':'+foe.id);
   return Boolean(lords?.length && lords.every(id=>battle.actors.some(actor=>actor.id===id&&(actor.dead||actor.hp<=0))));
 }
+
+/** Whether this is the floor with nothing below it. Floors saved before the depth was kept still know it. */
+export const delveBottom=map=>(map.delveDepth??1)>=(map.delveFloors??(map.pixel?.open?1:map.pixel?.theme==='frost'?1:3));
+/** What walking out now would count as: the boss beaten, a lord beaten on the way down, or giving up. */
+export const delveOutcome=(battle,map)=>!delveWon(battle,map)?'withdrawn':delveBottom(map)?'cleared':'spoils';
+/** Only a lord's death pays out. */
+export const delvePaid=status=>status==='cleared'||status==='spoils';
 
 function haul(actor){
   const {currency,items,xp}=economyOf(actor);
@@ -35,9 +46,10 @@ export function recordDelveArrival(battle,actor){
 export const delveResult = battle => battle.story?.delveRun?.result;
 
 export function delveLootBlock(battle,map,source){
+  if(map?.key===VALE)return valeLootBlock(battle,source);
   if(map?.module!=='Delve')return '';
   if(delveResult(battle))return 'This delve has ended.';
-  if(source?.lock&&!battle.delveFixtures?.[source.lock]?.solved)return 'The vault mechanism holds it shut.';
+  if(source?.lock&&!battle.delveFixtures?.[source.lock]?.solved)return 'It is locked.';
   return map.pixel?.chests?.some(chest=>chest.id===source?.id&&chest.boss)&&!delveWon(battle,map)?
     'Defeat the lord to open this chest.':'';
 }
@@ -47,15 +59,30 @@ export function finishDelve(battle,map,status){
   const run=story.delveRun??={id:map.key.replace(/^delve-/,'')};
   if(run.result)return run.result;
   run.payout={};
-  run.result={id:run.id,status,theme:map?.pixel?.theme??'keep',members:battle.actors.filter(actor=>isPlayerCharacter(actor)&&!actor.removedByHost).map(actor=>{
+  // Lords that died outside a fight (a keg, a fall) were never counted as they fell.
+  const lords=[...(run.lords??[])];
+  for(const foe of map?.pixel?.foes??[]){
+    const lord=foe.leader&&battle.actors.find(actor=>actor.id===map.pixel.id+':'+foe.id);
+    if(lord&&(lord.dead||lord.hp<=0)&&!lords.some(entry=>entry.name===lord.name))lords.push({name:lord.name,stat:lord.statName,finale:Boolean(map.pixel.finale)});
+  }
+  run.result={id:run.id,status,theme:map?.delveTheme??map?.pixel?.theme??'keep',step:map?.pixel?.step??0,
+    depth:map?.delveDepth??1,floors:map?.delveFloors??1,lords,
+    members:battle.actors.filter(actor=>isPlayerCharacter(actor)&&!actor.removedByHost).map(actor=>{
+    endBoons(actor);
     const before=Object.hasOwn(run.start??{},actor.id)?run.start[actor.id]:null;
-    const member={id:actor.id,name:actor.name};
+    const tally=run.tally?.[actor.id];
+    const member={id:actor.id,name:actor.name,level:Number(actor.level)||1,xpBefore:before?.xp??Number(actor.xp)??0,
+      ...(tally&&{kills:tally.kills,downs:tally.downs,dealt:tally.dealt,...(tally.best&&{best:tally.best})}),
+      ...((actor.dead||actor.hp<=0)&&{fell:true})};
     const purse=actor.delvePurse;
     const items=(actor.items??[]).filter(item=>item.delveLoot===run.id && (item.quantity??1)>0)
       .map(({delveLoot,attunedBy,curseBound,equipmentOrigin,...item})=>item);
-    const payout={currency:status==='defeated'?{}:purse?.currency??{},items:status==='defeated'?[]:items,xp:purse?.xp??0};
-    const now=haul(payout),lost=status==='defeated' ? haul({currency:purse?.currency,items}) : null;
-    if (payout.xp || now.copper || items.length && status!=='defeated') run.payout[actor.id]=payout;
+    // Only a won delve pays out. Falling or giving up loses the gold and items; earned XP stays.
+    const forfeit=!delvePaid(status);
+    if(!forfeit && !actor.dead)for(const egg of warmEggs(actor,run.id))log(battle,actor.name+'’s '+egg.name.toLowerCase()+' is ready to hatch.');
+    const payout={currency:forfeit?{}:purse?.currency??{},items:forfeit?[]:items,xp:purse?.xp??0};
+    const now=haul(payout),lost=forfeit ? haul({currency:purse?.currency,items}) : null;
+    if (payout.xp || now.copper || payout.items.length) run.payout[actor.id]=payout;
     delete actor.delvePurse;
     if(actor.items?.some(item=>item.delveLoot===run.id)){
       actor.items=actor.items.filter(item=>item.delveLoot!==run.id);
@@ -79,6 +106,9 @@ export function finishDelve(battle,map,status){
   delete run.start;
   delete run.extraction;
   delete run.descent;
+  delete run.tally;
+  delete run.lords;
+  delete battle.delveFinale;
   return run.result;
 }
 
@@ -96,7 +126,7 @@ export function creditDelvePayout(battle,partyId,payout={}){
 }
 
 export function extractionStatus(battle,map,actor,online){
-  const status=delveWon(battle,map)?'cleared':'withdrawn';
+  const status=delveOutcome(battle,map);
   const extraction=battle.story?.delveRun?.extraction;
   const votes=extraction?.status===status?extraction.votes:[];
   const holder=battle.controllers?.[actor.id];
@@ -168,13 +198,24 @@ export function saveDelveResult(battle,partyId,id,result,payout){
   (story.delve??={})[partyId]={step,...(theme&&{theme}),ready:[],lastResult:structuredClone(result)};
   delete story.hubExpeditions[key];
   creditDelvePayout(battle,partyId,payout);
+  // Each party remembers only its own heroes' part in it.
+  const kept=story.delve[partyId].lastResult;
+  const own={...kept,members:kept.members.filter(member=>battle.actors.some(actor=>actor.id===member.id&&actorPartyId(actor)===partyId))};
+  recordDelve(battle,partyId,own);
+  if(own.opened)kept.opened=own.opened;
   return true;
+}
+
+/** The one line that says how it went. */
+export function delveHeadline(result){
+  const place=placeName(result.theme),Place=place[0].toUpperCase()+place.slice(1);
+  if(result.status==='spoils')return 'The party got out of '+place+' with the spoils.';
+  return {cleared:Place+' was cleared.',withdrawn:'The party withdrew from '+place+'.',defeated:'The party fell in '+place+'.'}[result.status];
 }
 
 export function delveReceipt(result){
   if(!result)return null;
-  const place={underdark:'the Underdark',forge:'Dragon’s Forge',frost:'the Frozen Reach'}[result.theme]??'the Count’s Keep';
-  const title={cleared:place[0].toUpperCase()+place.slice(1)+' was cleared.',withdrawn:'The party withdrew from '+place+'.',defeated:'The party fell in '+place+'.'}[result.status];
+  const title=delveHeadline(result);
   const delta=(amount,unit)=>amount?(amount>0?'+':'−')+Math.abs(amount)+' '+unit:'';
   const rows=(result.members??[]).map(member=>{
     if(member.copper==null)return {name:member.name,summary:'Haul unavailable'};

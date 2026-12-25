@@ -1,7 +1,9 @@
 // Stands where the flat board would for a map that carries its own floor plan (`map.pixel`).
 // The 3D code is fetched the first time one opens; if it cannot run, the flat board takes over.
 import {createCamera} from '../map-camera.mjs';
-import {delveResult,delveWon} from '../delve-result.mjs';
+import {delveBottom,delveResult,delveWon} from '../delve-result.mjs';
+import {canDelveDeeper} from '../delve.mjs';
+import {placeName} from '../delve-records.mjs';
 import {authoredFloor,forgetPaintedFloor,paintedFloor} from './authored-floor.mjs';
 import {tavernPlans} from './tavern-plans.mjs';
 import {mapPlans} from './map-plans.mjs';
@@ -44,7 +46,7 @@ export function releasePixelBoard(){
 
 /** The boss is down: say where to go next, over the board. */
 function wonBanner(map){
-  let box=null,title,words,home;
+  let box=null,title,words,home,deeper;
   return {
     panel(frame){
       box=document.createElement('div');box.className='dungeon-panel pixel-banner';box.hidden=true;
@@ -52,7 +54,9 @@ function wonBanner(map){
       words=document.createElement('span');
       home=document.createElement('button');
       home.type='button';home.className='button gold small';home.dataset.play='hub-action';home.dataset.id='delve-return';
-      box.append(title,words,home);
+      deeper=document.createElement('button');
+      deeper.type='button';deeper.className='button gold small';deeper.dataset.play='delve-deeper';deeper.textContent='Go deeper';
+      box.append(title,words,deeper,home);
       frame.append(box);
       return {remove:()=>box.remove()};
     },
@@ -62,11 +66,16 @@ function wonBanner(map){
       if(box.hidden)return;
       const chest=map.pixel.chests.find(entry=>entry.boss);
       const opened=battle.markers?.find(marker=>marker.id===chest?.id)?.looted;
-      title.textContent=result?(result.status==='cleared'?'Keep cleared':'Delve ended'):'The lord has fallen';
-      words.textContent=result?'Your party’s receipt is at the delve board.':battle.lootRolls?.length?
-        'Finish the loot rolls before extracting.':opened?'The party can extract when ready.':
-          'The lord’s chest is unlocked. Open it before your party extracts.';
-      home.textContent=result?'Return to Driftwood Tavern':'Confirm extraction';
+      const bottom=delveBottom(map),place=placeName(result?.theme);
+      title.textContent=result?({cleared:place[0].toUpperCase()+place.slice(1)+' cleared',spoils:'Out with the spoils'}[result.status]??'Delve ended'):
+        bottom?'The boss has fallen':'The floor lord has fallen';
+      words.textContent=result?'The delve board keeps your party’s receipt.':battle.lootRolls?.length?
+        'Finish the loot rolls before extracting.':!opened?'The lord’s chest is unlocked. Open it before your party extracts.':
+          bottom?'The party can extract when ready.':'Leave now with the spoils, or go deeper and risk them until the next lord falls.';
+      deeper.hidden=!canDelveDeeper(battle,map);
+      // Going on is the main road while there is one; leaving then steps back.
+      home.className=deeper.hidden?'button gold small':'button small';
+      home.textContent=result?'Return to Driftwood Tavern':bottom?'Confirm extraction':'Leave with the spoils';
       home.disabled=!result&&Boolean(battle.lootRolls?.length);
     },
   };

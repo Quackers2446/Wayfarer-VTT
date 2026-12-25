@@ -17,7 +17,7 @@
 .rule-spell-list strong{display:block;width:100%;font:700 .9rem/1.3 var(--body,system-ui);overflow-wrap:anywhere}
 .rule-animation-clip strong{display:block;font:600 .92rem/1.25 var(--display);overflow-wrap:anywhere}
 .rule-tags{display:flex;flex-wrap:wrap;gap:4px;margin-top:7px}
-.rule-tag{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:.68rem;font-weight:700;letter-spacing:.02em;background:#e7ecdf;color:#355240}
+.rule-tag{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:.69rem;font-weight:700;letter-spacing:.02em;background:#e7ecdf;color:#355240}
 .rule-tag:nth-child(1){background:#e8f0ff;color:#2a4d7a}
 .rule-builtin-banner,.rule-import-review{border-left:3px solid #3b654b;padding:.85rem 1rem;background:#3b654b12;margin:1rem 0;border-radius:0 10px 10px 0;line-height:1.45}
 .rule-import-review{border-left-color:#9b7e30;background:#9b7e3012}

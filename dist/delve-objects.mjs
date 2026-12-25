@@ -1,5 +1,6 @@
 // Things to do on a delve floor besides fighting: pots, kegs and egg sacs to smash; parts to cut
-// from the fallen; shrines, springs, peddlers and lever puzzles.
+// from the fallen; shrines, springs, peddlers and guarded chests.
+import {PETS,adoptPet,petsOf} from './pets.mjs';
 import {actorIsUp,canTakeTurn,distanceFt,heal,incapacitated,lineClear,log,recordDamage,rollDice,savingThrow,turnView,weaponTurnReason} from './combat.mjs';
 import {withActionEvent} from './action-events.mjs';
 import {spendStormAttack} from './thundersmith-play.mjs';
@@ -15,7 +16,7 @@ import {addEnvironmentZone} from './custom-spells.mjs';
 import {environmentRule} from './adventure-schema.mjs';
 import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
-import {vaultChallenge,vaultControl,vaultMatches,vaultReadout} from './delve-puzzles.mjs';
+import {hoardCard,useHoard} from './delve-hoard.mjs';
 import {tell} from './delve-scenes.mjs';
 import {questCard,useQuestFixture} from './delve-quest.mjs';
 
@@ -259,11 +260,10 @@ export function gather(battle,map,actor){
   return taken;
 }
 
-// ---------- shrines, springs, peddlers and levers ----------
+// ---------- shrines, springs, peddlers and guarded chests ----------
 const stateOf=(battle,id)=>battle.delveFixtures?.[id]??{};
 const touch=(battle,id)=>((battle.delveFixtures??={})[id]??={});
-export const puzzleSolved=(battle,room)=>Boolean(stateOf(battle,'puzzle-'+room).solved);
-const nameOf={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:'Levers',captive:'Prisoner',guide:'Scout',omen:'Frozen warden',relic:'Rime shard'};
+const nameOf={stray:'Stray',shrine:'Shrine',fountain:'Spring',trader:'Peddler',hoard:'Hoard',captive:'Prisoner',guide:'Scout',omen:'Frozen warden',relic:'Rime shard'};
 const captives={
   keep:{name:'Mara',line:'I came to copy the names off the old tombs. Then one of them answered.',aid:'An old watch trick. Plant your feet, then take one slow breath before you move.'},
   underdark:{name:'Tavi',line:'I guide mushroom pickers through these tunnels. I ought to know better than to take a shortcut alone.',aid:'The dark makes every noise feel close. Count three breaths and listen again.'},
@@ -326,41 +326,27 @@ export const partsWorth=(actor,price=offer=>offer.sell)=>carriedParts(actor).red
 
 export const fixtureNear=(map,actor)=>map?.pixel?.fixtures?.filter(fixture=>distanceFt(actor,{x:fixture.x,y:fixture.z})<=5)??[];
 
-function vaultPlan(map,room,state) {
-  const floor=map.pixel,plan=floor.puzzles?.find(entry=>entry.room===room);
-  if (!plan || plan.type || state.legacy || state.pulled?.length && !state.values || state.solved) return plan;
-  const symbols=floor.fixtures.filter(entry=>entry.room===room&&entry.kind==='lever').map(entry=>entry.symbol);
-  return symbols.length===3 ? vaultChallenge(symbols,plan.solution,(floor.seed??1)+room) : plan;
-}
-
-function unlockVault(battle,puzzle) {
-  puzzle.solved=true;
-  for(const door of battle.wallData?.doors ?? []) {
-    if(!door.bar || door.state!=='locked')continue;
-    door.state='closed';delete door.bar;battle.wallRevision=(battle.wallRevision??0)+1;
-    log(battle,'Somewhere far off a heavy bar crashes down. A way has opened.');
-  }
-}
-
-function vaultDarts(battle,map,actor,random) {
-  const save=savingThrow(actor,'dex',{battle,random,dc:12,map,damaging:true});
-  const darts=rollDice(levelOf(map)>=5?'3d6':'1d6',{random});
-  recordDamage(battle,actor,save.saved?Math.floor(darts.total/2):darts.total,'piercing',
-    'DEX save '+save.total+' vs DC 12'+(save.saved?', half':''),false,random);
-}
-
 /** What a character standing by a fixture can do with it, or null. `id` in each action is `fixture|choice`. */
 export function fixtureCard(battle,map,actor){
   if(!actor||actor.x==null||!actorIsUp(actor)||incapacitated(actor)||(actor.sceneKey??map.key)!==map.key)return null;
   const near=fixtureNear(map,actor),first=near.find(fixture=>{
     const state=stateOf(battle,fixture.id);
-    return fixture.kind!=='captive'||!state.freed||state.awaitingThanks;
+    return fixture.kind!=='hoard'&&!(fixture.kind==='stray'&&state.taken)&&(fixture.kind!=='captive'||!state.freed||state.awaitingThanks);
   });
-  if(!first)return null;
+  // A guarded chest is reached from beside its guard as well as from beside itself.
+  if(!first)return hoardCard(battle,map,actor);
   const state=stateOf(battle,first.id),action=(fixture,choice,label,disabled=false)=>({id:fixture.id+'|'+choice,label,disabled:Boolean(battle.round)||disabled});
   const card=(title,text,actions)=>({seat:actor.id+':'+first.id+(state.awaitingThanks?':freed':''),title,text:battle.round?'Not while there is fighting to do.':text,actions});
   const quest=questCard(battle,map,actor,first,action);
   if(quest)return card(quest.title,quest.text,quest.actions);
+  if(first.kind==='stray'){
+    const pet=PETS[first.pet],{item,cp}=pet.offer,mine=petsOf(actor).includes(first.pet),young=delveLevel(actor)<(pet.minLevel??1);
+    const short=item?!actor.items?.some(entry=>entry.name===item&&entry.quantity!==0):delveFunds(actor)<cp;
+    const label=item?'Offer a '+item.toLowerCase().replace(/ \(.*\)$/,''):'Offer '+coinsText(cp);
+    return card(pet.name,mine?'It seems to know you already have one like it.':
+      young?pet.meet+' It will not follow anyone below level '+pet.minLevel+'.':pet.meet+' '+pet.perk,
+      mine||young?[]:[action(first,'befriend',label+(short?' (you have none)':''),short)]);
+  }
   if(first.kind==='shrine'){
     if(state.used?.includes(actor.id))return card('A quiet shrine','It has given '+actor.name+' what it will.',[]);
     return card('A shrine','Each adventurer may ask it for one thing.',[action(first,'mend','Pray for mending',actor.hp>=actor.maxHp),action(first,'ward','Pray for warding')]);
@@ -387,19 +373,7 @@ export function fixtureCard(battle,map,actor){
     return card('A peddler',worth?'“I’ll give you '+coinsText(worth)+' for '+partsList(actor)+'. Roseanne would pay more, but she is not here.”'
       :'“Potions, oddments. I buy what you cut off things, too.”',[...buy,...(worth?[action(first,'sell','Sell your parts · '+coinsText(worth))]:[])]);
   }
-  const room='puzzle-'+first.room,puzzle=stateOf(battle,room),pulled=puzzle.pulled??[];
-  if(puzzle.solved)return card('Open lock','The chest has unlocked.',[]);
-  const plan=vaultPlan(map,first.room,puzzle);
-  if(!plan)return null;
-  const controls=near.filter(fixture=>fixture.kind==='lever'&&fixture.room===first.room);
-  if(plan.type) {
-    const {title,text,control,check}=vaultReadout(plan,puzzle.values??plan.initial);
-    return card(title,text,[...controls.map(fixture=>action(fixture,'adjust',control+' '+fixture.symbol)),action(first,'verify',check)]);
-  }
-  const {solution}=plan;
-  return card('Three levers','Carved above them: “'+solution[0]+' leads the night. '+solution[2]+' waits until the others have gone.”'+
-    (pulled.length?' Pulled: '+pulled.join(', ')+'.':''),
-    controls.map(fixture=>action(fixture,'pull','Pull the '+fixture.symbol+' lever',pulled.includes(fixture.symbol))));
+  return null;
 }
 
 const SPRING=[
@@ -422,10 +396,24 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
   if(!fixture)fail('That is not here.');
   if(!actorIsUp(actor)||incapacitated(actor))fail('Choose a conscious character.');
   if(battle.round)fail('Not while there is fighting to do.');
-  if(distanceFt(atHeight(battle,actor),atHeight(battle,{x:fixture.x,y:fixture.z}))>5)fail('Stand beside it first.');
+  if(fixture.kind!=='hoard'&&distanceFt(atHeight(battle,actor),atHeight(battle,{x:fixture.x,y:fixture.z}))>5)fail('Stand beside it first.');
   const once=()=>{const state=touch(battle,id);if(state.used?.includes(actor.id))fail(actor.name+' has already had their turn here.');(state.used??=[]).push(actor.id);};
   withActionEvent(battle,actor,{action:nameOf[fixture.kind],kind:'ability'},()=>{
-    if(['guide','omen','relic'].includes(fixture.kind))useQuestFixture(battle,map,actor,fixture,choice,random);
+    if(fixture.kind==='stray'){
+      const pet=PETS[fixture.pet],{item,cp}=pet.offer;
+      if(touch(battle,id).taken)fail('It has already gone with someone.');
+      if(delveLevel(actor)<(pet.minLevel??1))fail('It will not follow anyone below level '+pet.minLevel+'.');
+      if(petsOf(actor).includes(fixture.pet))fail('That pet is already yours.');
+      if(item){
+        const held=actor.items?.find(entry=>entry.name===item&&entry.quantity!==0);
+        if(!held)fail('You have no '+item.toLowerCase()+' to offer.');
+        held.quantity=(held.quantity??1)-1;
+        if(!held.quantity)actor.items.splice(actor.items.indexOf(held),1);
+      }else spendDelveFunds(actor,cp);
+      adoptPet(actor,fixture.pet);
+      touch(battle,id).taken=actor.id;
+      log(battle,actor.name+' wins over the '+pet.name.toLowerCase()+'. It comes along.');
+    }else if(['guide','omen','relic'].includes(fixture.kind))useQuestFixture(battle,map,actor,fixture,choice,random);
     else if(fixture.kind==='shrine'){
       if(choice!=='mend'&&choice!=='ward')fail('The shrine does not understand.');
       once();
@@ -468,42 +456,7 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
         (state.bought??={})[index]=(state.bought[index]??0)+1;
         log(battle,actor.name+' buys '+entry.name+' for '+coinsText(entry.price)+'.');
       }
-    }else{
-      const key='puzzle-'+fixture.room,puzzle=touch(battle,key);
-      if(puzzle.solved)fail('The lock is already open.');
-      const plan=vaultPlan(map,fixture.room,puzzle);
-      if(!plan)fail('There is no lock here.');
-      if(plan.type) {
-        const values=puzzle.values??plan.initial;
-        if(choice==='adjust') {
-          puzzle.values=vaultControl(plan,values,fixture.symbol);
-          puzzle.pulled=plan.symbols.filter((_,index)=>puzzle.values[index]>0);
-          log(battle,actor.name+' adjusts the '+fixture.symbol+' control.');
-        } else if(choice==='verify') {
-          if(vaultMatches(plan,values)) {
-            unlockVault(battle,puzzle);
-            log(battle,actor.name+' tests the lock. The chest clicks open.');
-          } else {
-            log(battle,actor.name+' tests the lock. It holds, and a dart flies!');
-            vaultDarts(battle,map,actor,random);
-          }
-        } else fail('Choose a control to adjust or test the lock.');
-        return;
-      }
-      if(choice!=='pull')fail('Choose a lever to pull.');
-      puzzle.legacy=true;
-      const {solution}=plan,pulled=puzzle.pulled??=[];
-      if(pulled.includes(fixture.symbol))fail('That lever is already down.');
-      if(solution[pulled.length]===fixture.symbol){
-        pulled.push(fixture.symbol);
-        if(pulled.length===solution.length)unlockVault(battle,puzzle);
-        log(battle,actor.name+' pulls the '+fixture.symbol+' lever. '+(puzzle.solved?'Stone grinds, and the chest’s lock falls open.':'Something clicks into place.'));
-      }else{
-        puzzle.pulled=[];
-        log(battle,actor.name+' pulls the '+fixture.symbol+' lever. The levers snap back up and darts fly!');
-        vaultDarts(battle,map,actor,random);
-      }
-    }
+    }else if(fixture.kind==='hoard')useHoard(battle,map,actor,fixture,choice,random);
     syncRewardSheets(battle);
   });
 }

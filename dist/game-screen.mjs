@@ -1,5 +1,6 @@
 import {audioControls} from './audio-engine.mjs';
-import {diceStyles,readDiceStyle} from './dice-styles.mjs';
+import {choosableDiceStyles,readDiceStyle} from './dice-styles.mjs';
+import {diceInWorld} from './dice-stage.mjs';
 import { tavernGamesPanel } from "./tavern-games-view.mjs";
 import {canEndTurn, canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft, needsDeathSave, isSpectralSummon} from "./combat.mjs";
 import {canFly} from "./elevation.mjs";
@@ -16,7 +17,7 @@ function button(label, symbol, action, extra = "") {
 
 function diceStyleControls() {
   const selected=readDiceStyle();
-  const choices=[...diceStyles,{id:'class',name:'Match class',primary:{highlight:'#8b539f',shade:'#315243',edge:'#dac98d'}}];
+  const choices=[...choosableDiceStyles(),{id:'class',name:'Match class',primary:{highlight:'#8b539f',shade:'#315243',edge:'#dac98d'}}];
   return `<details class="game-dice-settings">
     <summary class="game-button"><span class="game-button-label">Dice style</span>${icon("down",15)}</summary>
     <fieldset class="dice-style-grid" aria-label="Dice style">
@@ -27,6 +28,7 @@ function diceStyleControls() {
         <span>${escape(name)}</span>
       </label>`).join('')}
     </fieldset>
+    <label class="dice-world"><input type="checkbox" name="dice-world"${diceInWorld()?' checked':''}> <span>Throw dice onto the map</span></label>
     ${button("Preview roll","dice","dice-preview")}
   </details>`;
 }
@@ -74,6 +76,7 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
         </span>
       </button>
       ${levelReady.has(character.id) ? `<button type="button" class="level-up-badge" data-play="level-up" data-id="${id}">Level up</button>` : ""}
+      ${selectedHere && !conjured ? button("Sheet","","party-sheet",`data-id="${id}" aria-label="Open ${name}’s sheet"`) : ""}
       ${selectable && !selectedHere
         ? button("Control","", "control-party", `data-id="${id}" aria-label="${inCombat ? "Control " + name : "Control"}"`) : ""}
       ${claimable ? button(mine ? "Release" : "Claim","","claim-party",`data-id="${id}" aria-label="${mine ? "Release" : "Claim"} ${name}"`) : ""}
@@ -126,9 +129,11 @@ function delveBoardPanel(conversation,busy){
         <div class="delve-board-block">
           <div class="delve-board-block-head"><span class="delve-board-block-label">Destination</span></div>
           <div class="delve-board-dests">
-            ${b.themes.map(t=>`<button type="button" class="delve-dest${t.selected?' is-selected':''}" data-play="tavern-choice" data-id="${t.selected?'':('delve-theme:'+escape(t.id))}" data-label="${escape(t.name)}"${busy||t.selected?' disabled':''} aria-pressed="${t.selected}">
+            ${b.themes.map(t=>`<button type="button" class="delve-dest${t.selected?' is-selected':''}${t.locked?' is-sealed':''}${t.id==='crown'?' is-crown':''}" data-play="tavern-choice" data-id="${t.selected||t.locked?'':('delve-theme:'+escape(t.id))}" data-label="${escape(t.name)}"${busy||t.selected||t.locked?' disabled':''} aria-pressed="${t.selected}">
               <span class="delve-dest-name">${escape(t.name)}</span>
               <span class="delve-dest-blurb">${escape(t.blurb)}</span>
+              ${t.stamp?`<span class="delve-dest-stamp">★ ${escape(t.stamp)}</span>`:''}
+              ${t.locked?`<span class="delve-dest-lock">🔒 ${escape(t.locked)}</span>`:''}
               ${t.selected?'<span class="delve-dest-mark">Chosen</span>':''}
             </button>`).join('')}
           </div>
@@ -164,6 +169,10 @@ function delveBoardPanel(conversation,busy){
           ${reply ? `<p class="tavern-reply" role="status">${escape(reply)}</p>` : ""}
         </div>
         ${supplies?.members?.length?`<details class="delve-board-resources"><summary>Party resources</summary><dl class="delve-board-res-list">${supplies.members.map(member=>`<dt>${escape(member.name)}</dt><dd>${escape(member.detail)}</dd>`).join("")}</dl></details>`:''}
+        ${b.record ? `<details class="delve-board-resources"><summary>Trophy wall</summary>
+          <dl class="delve-board-res-list">${b.record.places.map(place=>`<dt>${escape(place.name)}</dt><dd>${escape(place.line)}</dd>`).join("")}
+          ${b.record.lords.length?`<dt>Lords slain</dt><dd>${escape(b.record.lords.join(", "))}</dd>`:""}</dl></details>` : ""}
+        ${receipt ? `<button type="button" class="delve-board-btn" data-play="delve-summary-open">See the last results</button>` : ""}
         ${receipt ? `<details class="delve-board-resources"><summary>Last delve: ${escape(receipt.title)}</summary>
           ${receipt.rows.length ? `<dl class="delve-board-res-list">${receipt.rows.map(row=>`<dt>${escape(row.name)}</dt><dd>${escape(row.summary)}</dd>`).join("")}</dl>` : "<p class=\"delve-board-muted\">No haul recorded.</p>"}</details>` : ""}
       </aside>
@@ -257,9 +266,9 @@ export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, canEmote=false, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
-  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, quest=null, delveCall=null, delveExit=null, monsterSprites=null, dungeonView=null, firstPerson=null,
+  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, quest=null, delveCall=null, delveExit=null, boons=null, boss=null, monsterSprites=null, dungeonView=null, firstPerson=null, uiSkin=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
-  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null, canPause=false,
+  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null, canPause=false, vale=false,
 }) {
   const paused = Boolean(battle.pausedAt);
   const active = battle.round > 0;
@@ -312,6 +321,7 @@ export function gameScreen({
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
     dungeonView === null ? "" : button(dungeonView ? "Switch to 2D" : "Switch to 2.5D","map","dungeon-view"),
     firstPerson === null ? "" : button(firstPerson ? "Switch to map view" : "Switch to first person","eye","first-person",'title="Shortcut: V"'),
+    uiSkin === null ? "" : button(uiSkin === "carved" ? "Switch to plain look" : "Switch to carved look","sparkles","ui-skin",'title="A trial skin for the hotbar, buttons and cards, on your screen only"'),
     // Only the tile board stands monsters up, so only there is there a choice to make.
     monsterSprites === null ? "" : button(monsterSprites ? "Monsters: sprites" : "Monsters: tokens","eye","monster-style",`aria-pressed="${monsterSprites}" title="How monsters look on your screen"`),
     shared ? button(turnAlerts ? "Turn alerts on" : "Turn alerts off","flag","turn-alerts",`aria-pressed="${turnAlerts}" title="Get a silent notification when it is your turn and this tab is in the background"`) : "",
@@ -329,6 +339,7 @@ export function gameScreen({
         <span class="game-phase${yourTurn && !paused ? " is-your-turn" : ""}" aria-live="polite"><i></i>${escape(phaseLabel)}</span>
         ${canPause ? `<button type="button" class="game-button game-pause-toggle" data-play="game-pause" aria-label="${paused ? "Resume game" : "Pause game"}" title="${paused ? "Resume game" : "Pause game"}"><span aria-hidden="true">${paused ? "▶" : "Ⅱ"}</span><span class="game-button-label">${paused ? "Resume" : "Pause"}</span></button>` : ""}
         ${shared ? `<div class="game-voice-slot"></div>` : ""}
+        ${vale ? button("Journal","book","vale-journal",'id="game-vale-journal" title="The field journal of Glasswater Vale"') : ""}
         ${button(chatLabel,"chat","game-chat",`id="game-chat-toggle" aria-pressed="${chatOpen}" title="${escape(chatLabel)}"`)}
         <details class="game-top-menu">
           <summary class="game-button" id="game-menu-toggle"><span class="game-button-label">Menu</span>${icon("down",15)}</summary>
@@ -403,7 +414,16 @@ export function gameScreen({
         <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel action">${icon("close",15)}<span>Cancel</span></button>
       </div>
     </div>` : ""}
-    ${truce || lootRolls.length || darkness || stuck || fixture || quest || delveCall || delveExit?.notice || delveExit?.deeper?.called ? `<div class="game-notices">
+    ${truce || lootRolls.length || darkness || stuck || fixture || quest || delveCall || boons || boss || delveExit?.notice || delveExit?.deeper?.called ? `<div class="game-notices">
+    ${boss ? `<div class="game-boss${boss.finale ? " is-finale" : ""}" role="group" aria-label="${escape(boss.title)}">
+      <p><strong>${escape(boss.name)}</strong><small>${escape(boss.title)}${boss.rallied ? " · rallied" : ""}</small></p>
+      <div class="game-boss-track" role="progressbar" aria-label="${escape(boss.name)} hit points" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.ceil(boss.fraction*100)}"><i style="width:${(boss.fraction*100).toFixed(1)}%"></i></div>
+      ${boss.hint ? `<p class="game-boss-hint">${escape(boss.hint)}</p>` : ""}
+    </div>` : ""}
+    ${boons ? `<div class="game-boons" role="region" aria-label="A boon on the stairs">
+      <p><strong>${escape(boons.name)}, take one boon for this floor</strong>${boons.left ? `<small> · ${boons.left} more to choose after</small>` : ""}</p>
+      <div class="game-boons-row">${boons.offers.map(offer=>`<button type="button" class="game-boon" data-play="delve-boon" data-actor="${escape(boons.actorId)}" data-id="${escape(offer.id)}"${busy ? " disabled" : ""}><i aria-hidden="true">${escape(offer.icon)}</i><strong>${escape(offer.name)}</strong><span>${escape(offer.text)}</span></button>`).join("")}</div>
+    </div>` : ""}
     ${quest ? `<div class="game-quest" role="region" aria-label="Rime shards">
       <p role="status"><strong>${quest.open ? 'The Rime Gate is open' : 'Rime shards ' + quest.have + ' of ' + quest.need}</strong>
         <span class="game-quest-shards" aria-hidden="true">${Array.from({length:quest.need},(_,i)=>i<quest.have?'◆':'◇').join('')}</span></p>
@@ -435,7 +455,7 @@ export function gameScreen({
       <p><strong>${escape(fixture.title)}</strong>
         <small>${escape(fixture.text)}</small></p>
       ${fixture.actions.map(action => `<button type="button" class="game-button game-darkness-light" data-play="fixture-use" data-id="${escape(action.id)}"${busy || action.disabled ? " disabled" : ""}><span>${escape(action.label)}</span></button>`).join("")}
-      <button type="button" class="game-button game-darkness-close" data-play="dismiss-fixture" data-id="${escape(fixture.seat)}" aria-label="Close">${icon("close",14)}</button>
+      ${fixture.fixed ? "" : `<button type="button" class="game-button game-darkness-close" data-play="dismiss-fixture" data-id="${escape(fixture.seat)}" aria-label="Close">${icon("close",14)}</button>`}
     </div>` : ""}
     ${stuck ? `<div class="game-darkness game-stuck" role="status">
       <p><strong>${escape(stuck.name)}'s ${escape(stuck.weapon)} is ${stuck.held ? "stuck to" : "still on"} ${escape(stuck.bearer)}'s shield</strong>
@@ -762,6 +782,9 @@ export function patchGameScreen(element, source) {
     if (nextVoiceSlot && !voiceSlot) liveChat.before(nextVoiceSlot);
     else if (!nextVoiceSlot) voiceSlot?.remove();
     if (liveChat.outerHTML !== nextChat.outerHTML) liveChat.replaceWith(nextChat);
+    const liveJournal = liveRight.querySelector("#game-vale-journal"), nextJournal = nextRight.querySelector("#game-vale-journal");
+    if (nextJournal && !liveJournal) liveRight.querySelector("#game-chat-toggle").before(nextJournal);
+    else if (!nextJournal) liveJournal?.remove();
 
     const menuActions = liveRight.querySelector(".game-menu-actions");
     const nextActions = nextRight.querySelector(".game-menu-actions");

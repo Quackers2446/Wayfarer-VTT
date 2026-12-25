@@ -40,8 +40,8 @@ for(const [key,theme] of Object.entries(THEMES)){
     }
     assert.ok(floor.landmark&&floor.grid[floor.landmark.z][floor.landmark.x]==='#',label+': the landmark stands in rock');
     for(const [room,line] of Object.entries(floor.scenes)){
-      assert.ok(line&&['fight','elite'].includes(floor.rooms[room].type),label);
-      assert.ok(floor.foes.filter(foe=>foe.room===+room).every(foe=>foe.offGuard||foe.dozing),label+': they are busy');
+      assert.ok(line&&['fight','elite','puzzle'].includes(floor.rooms[room].type),label);
+      assert.ok(floor.foes.filter(foe=>foe.room===+room).every(foe=>foe.offGuard||foe.dozing||floor.rooms[room].type==='puzzle'&&foe.asleep),label+': they are busy');
     }
     const held=floor.fixtures.filter(fixture=>fixture.kind==='captive');
     assert.ok(held.length<=1,label);captives+=held.length;
@@ -98,7 +98,7 @@ const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile
   assert.equal(battle.delveNews.length,2,'Entering plays the narration exactly once');
 }
 
-// A barred shortcut lifts only from its own side; the lever works draw it too.
+// A barred shortcut lifts only from its own side; the guarded chest lifts it too.
 {
   const {battle}=await opened('forge',floor=>floor.doors.some(door=>door.barred));
   const door=battle.wallData.doors.find(door=>door.bar),[dx,dy]={north:[0,1],south:[0,-1],west:[1,0],east:[-1,0]}[door.bar];
@@ -111,13 +111,10 @@ const foeIn=(battle,floor,room)=>battle.actors.find(actor=>actor.side==='hostile
   assert.ok(!barredAgainst(door,outside));
 }
 {
-  const {map,battle,aria,floor}=await opened('keep',floor=>floor.doors.some(door=>door.barred)&&floor.puzzles.length);
-  const {room,type,weights,target}=floor.puzzles[0];
-  const values=type==='balance' ? weights.map(weight=>Number(weights.reduce((a,b)=>a+b,0)-weight!==target)) : target.slice();
-  battle.delveFixtures={...battle.delveFixtures,['puzzle-'+room]:{values}};
-  const control=floor.fixtures.find(fixture=>fixture.room===room&&fixture.kind==='lever');
-  Object.assign(aria,{x:control.x,y:control.z});
-  useFixture(battle,map,aria,control.id,'verify');
+  const {map,battle,aria,floor}=await opened('keep',floor=>floor.doors.some(door=>door.barred)&&floor.guards.length);
+  const lock=floor.fixtures.find(fixture=>fixture.kind==='hoard');
+  Object.assign(aria,{x:lock.x-1,y:lock.z});
+  useFixture(battle,map,aria,lock.id,'force',()=>.99);
   assert.ok(battle.wallData.doors.every(door=>!door.bar),'the bar has dropped');
 }
 

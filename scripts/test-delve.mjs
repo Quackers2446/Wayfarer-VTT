@@ -217,7 +217,8 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   await seedDelve(map,battle,monsters);
   const [aria,,cyn,spare]=battle.actors;
   const far=map.pixel.rooms.at(-1);
-  Object.assign(aria,{x:far.x,y:far.z,hp:8,currency:{gp:5},delvePurse:{currency:{gp:5},xp:35}});
+  Object.assign(aria,{x:far.x,y:far.z,hp:8,currency:{gp:5},delvePurse:{currency:{gp:5},xp:35},
+    items:[{name:'Rope',quantity:1},{name:'Dagger',quantity:1,delveLoot:'33333333-test'}]});
   Object.assign(battle,{round:2,order:[aria.id,cyn.id],movement:{actor:aria.id},classReaction:{actor:cyn.id}});
   const online=new Set(['ana','ben']);
   assert.throws(()=>runHubAction('delve-withdraw',battle,map,spare,{online}),/claimed/);
@@ -226,7 +227,12 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.equal(battle.round,2);
   assert.equal(runHubAction('delve-withdraw',battle,map,cyn,{online}).travelExpedition.key,driftwoodMap.key);
   assert.equal(delveResult(battle).status,'withdrawn');
-  assert.equal(delveResult(battle).members.find(member=>member.id===aria.id).copper,500);
+  // Giving up loses what the delve paid, keeps the XP, and leaves what was brought along.
+  const gaveUp=delveResult(battle).members.find(member=>member.id===aria.id);
+  assert.deepEqual([gaveUp.copper,gaveUp.xp,gaveUp.items,gaveUp.lostCopper,gaveUp.lostItems],[0,35,[],500,[['Dagger',1]]]);
+  assert.deepEqual(battle.story.delveRun.payout[aria.id],{currency:{},items:[],xp:35});
+  assert.deepEqual(aria.items.map(item=>item.name),['Rope']);
+  assert.match(delveReceipt(delveResult(battle)).rows.find(row=>row.name===aria.name).summary,/\+35 XP, Run gold and items lost/);
   assert.equal(aria.hp,8);
   assert.deepEqual(aria.currency,{gp:5});
   assert.equal(battle.round,0);
@@ -268,7 +274,8 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   assert.equal(delveResult(battle),undefined);
   assert.equal(runHubAction('delve-return',battle,map,cyn).travelExpedition.key,driftwoodMap.key);
   const result=delveResult(battle);
-  assert.equal(result.status,'cleared');
+  // The first floor's lord pays out, but there are floors below: that is the spoils, not the place cleared.
+  assert.equal(result.status,'spoils');
   assert.equal(result.members[0].copper,copperBalance(foundCoins));
   const hauled=result.members.flatMap(member=>(member.items??[]).map(([name])=>name));
   assert.ok(found.every(name=>hauled.includes(name)||hauled.includes('Unidentified magic item')),hauled.join(', '));

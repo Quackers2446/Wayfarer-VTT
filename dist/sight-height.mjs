@@ -32,10 +32,10 @@ export const hasHeights=(battle,board)=>Boolean(gridFor(battle,board));
 
 /** Feet above the floor something stands: on a bridge when it is on one, else on the ground, plus any flying. */
 export function footFt(battle,board,thing){
-  const grid=gridFor(battle,board);
-  if(!grid)return 0;
+  const flying=thing.dead?0:Number(thing.altitudeFt)||0,grid=gridFor(battle,board);
+  if(!grid)return flying;
   const key=thing.x+':'+thing.y;
-  return (thing.onDeck && grid.decks.get(key) || grid.ground.get(key) || 0)+(thing.dead?0:Number(thing.altitudeFt)||0);
+  return (thing.onDeck && grid.decks.get(key) || grid.ground.get(key) || 0)+flying;
 }
 
 /** Whether anything raised stands between two squares, looked at from `low` feet to `high` feet. */

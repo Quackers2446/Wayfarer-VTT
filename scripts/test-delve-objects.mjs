@@ -2,16 +2,17 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {makeActor,newBattle} from '../dist/combat.mjs';
-import {delveMap,seedDelve} from '../dist/delve.mjs';
+import {delveMap,seedDelve,THEMES} from '../dist/delve.mjs';
 import {delveLootBlock} from '../dist/delve-result.mjs';
-import {BREAKABLE,breakableAt,carriedParts,fixtureCard,gather,lootLying,monsterLoot,part,partsWorth,puzzleSolved,sellParts,smash,useFixture} from '../dist/delve-objects.mjs';
+import {BREAKABLE,breakableAt,carriedParts,fixtureCard,gather,lootLying,monsterLoot,part,partsWorth,sellParts,smash,useFixture} from '../dist/delve-objects.mjs';
 import {shopOffers} from '../dist/shop-stock.mjs';
 import {planShopCommit} from '../dist/shop-authority.mjs';
 import {performTavernChoice,tavernConversation} from '../dist/tavern-life.mjs';
 import {driftwoodMap} from '../dist/driftwood-tavern.mjs';
 import {seedYpHubScene} from '../dist/hub-quests.mjs';
 import {takeLoot} from '../dist/world-interactions.mjs';
-import {vaultControl,vaultMatches} from '../dist/delve-puzzles.mjs';
+import {generateFloor} from '../dist/dungeon-generator.mjs';
+import {slumbers,sleeperDC} from '../dist/sleepers.mjs';
 import {coinText,copperBalance} from '../dist/coin-purse.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
@@ -140,52 +141,106 @@ for(const [kind,choice] of [['shrine','ward'],['fountain','drink']]){
   assert.deepEqual(fixtureCard(battle,map,aria).actions,[]);
 }
 
-// Each lock has a reachable solution and checks it only when asked.
-for(const type of ['balance','circuit','rings']){
-  const {map,battle,found}=await find('keep',floor=>floor.puzzles.find(plan=>plan.type===type));
-  const aria=battle.actors[0],levers=map.pixel.fixtures.filter(fixture=>fixture.room===found.room&&fixture.kind==='lever');
-  const chest=battle.markers.find(marker=>marker.lock==='puzzle-'+found.room);
-  assert.ok(chest,'the vault has a locked chest');
-  assert.ok(delveLootBlock(battle,map,chest));
-  const use=(symbol,choice)=>{
-    const lever=levers.find(entry=>entry.symbol===symbol);
-    beside(map,battle,aria,lever.x,lever.z);
-    useFixture(battle,map,aria,lever.id,choice,()=>0);
-  };
-  const [first]=found.symbols;
-  use(first,'verify');
-  assert.ok(aria.hp<24&&!puzzleSolved(battle,found.room));
-  const queue=[{values:found.initial,moves:[]}], seen=new Set([found.initial.join()]);
-  let solution;
-  for(const {values,moves} of queue){
-    if(vaultMatches(found,values)){solution=moves;break;}
-    for(const symbol of found.symbols){
-      const next=vaultControl(found,values,symbol),key=next.join();
-      if(seen.has(key))continue;
-      seen.add(key);
-      queue.push({values:next,moves:[...moves,symbol]});
+// Every guarded room has something asleep beside a locked chest, and both kinds of guard turn up.
+for(const theme of ['keep','forge','underdark']){
+  const kinds={guardian:0,watch:0};
+  for(let seed=1;seed<=80;seed++){
+    const floor=generateFloor({theme:THEMES[theme],seed,levels:[3,3,3,3]});
+    for(const room of floor.rooms.filter(room=>room.type==='puzzle')){
+      const say=theme+' '+seed+': ',guard=floor.guards.find(entry=>entry.room===room.index);
+      assert.ok(guard,say+'the room is guarded');kinds[guard.kind]++;
+      const chest=floor.chests.find(chest=>chest.room===room.index);
+      assert.equal(chest.lock,'hoard-'+room.index,say+'its chest is locked');
+      assert.ok(floor.fixtures.some(fixture=>fixture.kind==='hoard'&&fixture.x===chest.x&&fixture.z===chest.z),say+'the lock can be worked');
+      const taken=new Set([chest.x+','+chest.z,...floor.props.filter(prop=>prop.kind!=='coins').map(prop=>prop.x+','+prop.z)]);
+      for(const id of guard.keepers){
+        const foe=floor.foes.find(foe=>foe.id===id),side=foe.size==='L'?2:1;
+        assert.ok(foe.asleep&&foe.room===room.index,say+'its keepers sleep');
+        for(let dx=0;dx<side;dx++)for(let dz=0;dz<side;dz++){
+          const cell=(foe.x+dx)+','+(foe.z+dz);
+          assert.ok(floor.grid[foe.z+dz][foe.x+dx]!=='#'&&!taken.has(cell),say+foe.name+' has its own square');
+          taken.add(cell);
+        }
+      }
     }
   }
-  assert.ok(solution?.length,`${type} has a reachable, nontrivial solution`);
-  for(const symbol of solution)use(symbol,'adjust');
-  assert.ok(!puzzleSolved(battle,found.room));
-  use(first,'verify');
-  assert.ok(puzzleSolved(battle,found.room));
-  assert.equal(delveLootBlock(battle,map,chest),'');
+  assert.ok(kinds.guardian&&kinds.watch,theme+' has guardians and sleeping watches');
 }
 
-// A partially pulled lock from an old floor keeps its original rules.
-{
-  const {map,battle,found}=await find('keep',floor=>floor.puzzles[0]);
-  const solution=found.symbols,aria=battle.actors[0];
-  map.pixel.puzzles=[{room:found.room,solution}];
-  battle.delveFixtures={['puzzle-'+found.room]:{pulled:solution.slice(0,1)}};
-  for(const symbol of solution.slice(1)){
-    const lever=map.pixel.fixtures.find(entry=>entry.room===found.room&&entry.symbol===symbol);
-    beside(map,battle,aria,lever.x,lever.z);
-    useFixture(battle,map,aria,lever.id,'pull');
+// There is more than one way into a guarded chest, and no way to be shut out of it for good.
+for(const kind of ['guardian','watch']){
+  let seed=1;
+  while(generateFloor({theme:THEMES.keep,seed,levels:[3,3]}).guards[0]?.kind!==kind)seed++;
+  const open=async()=>{
+    const {map,battle}=await delve(seed),floor=map.pixel,guard=floor.guards[0];
+    const keepers=guard.keepers.map(id=>battle.actors.find(actor=>actor.id===floor.id+':'+id));
+    const lock=floor.fixtures.find(fixture=>fixture.kind==='hoard'&&fixture.room===guard.room);
+    const chest=battle.markers.find(marker=>marker.lock==='hoard-'+guard.room);
+    const [aria,brom]=battle.actors;
+    const stand=(who,{x,y,z})=>Object.assign(who,{x:x-1,y:z??y});
+    const use=(who,choice,roll=.99)=>useFixture(battle,map,who,lock.id,choice,()=>roll);
+    const offers=who=>(fixtureCard(battle,map,who)?.actions??[]).map(action=>action.id.split('|')[1]);
+    return {map,battle,guard,keepers,captain:keepers[0],lock,chest,aria,brom,stand,use,offers};
+  };
+  {
+    // Ease the key off its holder, then turn it.
+    const {map,battle,captain,lock,chest,aria,stand,use,offers}=await open();
+    assert.equal(delveLootBlock(battle,map,chest),'It is locked.');
+    aria.x=aria.y=0;
+    assert.throws(()=>use(aria,'pick'),/Stand beside/);
+    stand(aria,captain);
+    assert.ok(offers(aria).includes('lift'));
+    use(aria,'lift');
+    assert.ok(slumbers(captain),'a light hand wakes nobody');
+    stand(aria,lock);use(aria,'unlock');
+    assert.equal(delveLootBlock(battle,map,chest),'');
+    assert.equal(fixtureCard(battle,map,aria),null,'the chest speaks for itself now');
   }
-  assert.ok(puzzleSolved(battle,found.room));
+  {
+    // A clumsy hand wakes its holder, and the fight knows who did it.
+    const {battle,captain,aria,stand,use}=await open();
+    stand(aria,captain);use(aria,'lift',0);
+    assert.ok(!slumbers(captain));
+    assert.equal(captain.sleeper.wokenBy,aria.id);
+    assert.match(captain.sleeper.news,/wakes/);
+    assert.ok(!battle.delveFixtures['hoard-'+captain.origin.split('-').at(-1)]?.key);
+  }
+  {
+    // Pick it quietly; each character has one go.
+    const {map,battle,keepers,lock,chest,aria,brom,stand,use}=await open();
+    stand(aria,lock);stand(brom,lock);use(aria,'pick',0);
+    assert.ok(delveLootBlock(battle,map,chest));
+    assert.throws(()=>use(aria,'pick'),/already tried/);
+    use(brom,'pick');
+    assert.equal(delveLootBlock(battle,map,chest),'');
+    assert.ok(keepers.every(keeper=>!keeper.sleeper.wokenBy||keeper.sleeper.wokenBy===aria.id));
+  }
+  {
+    // Force it: quick, and loud.
+    const {map,battle,keepers,lock,chest,aria,stand,use}=await open();
+    stand(aria,lock);use(aria,'force');
+    assert.equal(delveLootBlock(battle,map,chest),'');
+    assert.ok(keepers.every(keeper=>!slumbers(keeper)),'everything wakes');
+  }
+  {
+    // Lulled deeper, they hear less.
+    const {captain,lock,aria,stand,use}=await open();
+    const before=sleeperDC(captain);
+    stand(aria,lock);use(aria,'soothe');
+    assert.equal(sleeperDC(captain),Math.max(2,before-5));
+    assert.throws(()=>use(aria,'soothe'),/already tried/);
+  }
+  {
+    // With the guard gone, the key is free for the taking and the lock can simply be broken.
+    const {map,battle,keepers,captain,lock,chest,aria,stand,use,offers}=await open();
+    for(const keeper of keepers)Object.assign(keeper,{hp:0,dead:true});
+    stand(aria,captain);
+    assert.ok(offers(aria).includes('lift'));
+    stand(aria,lock);
+    assert.deepEqual(offers(aria).filter(choice=>choice!=='lift'),['force']);
+    use(aria,'force',0);
+    assert.equal(delveLootBlock(battle,map,chest),'');
+  }
 }
 
 console.log('delve objects ok');

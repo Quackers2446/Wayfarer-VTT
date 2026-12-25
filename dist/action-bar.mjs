@@ -1,3 +1,4 @@
+import {EGG_WINS,eggReady,eggsOf,eggWins,petById,petOut,petsOf} from './pets.mjs';
 import {maneuverActions} from './maneuvers.mjs';
 import {hasFeat,luckLeft} from './feats.mjs';
 import {familiarOf} from "./summons.mjs";
@@ -209,6 +210,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   if(entry.mode==='move' && canAct && actorIsUp(actor) && !incapacitated(actor) && !battle.classReaction && !battle.movement && canMoveThisTurn(battle,actor)) return !exploringMovement(battle,actor) && moveLeft(battle,actor)<=0 ? 'No movement remains.' : '';
   const blocked=baseReason(actor,battle,canAct,entry.data?.anyTurn);
   if(blocked) return blocked;
+  if(entry.actionId==="hatch") return entry.actionReason;
   if(entry.mode==="move") return battle.round && moveLeft(battle,actor)<=0 ? "No movement remains." : "";
   if(entry.mode==="passive") return entry.resource && !entry.toggled && !(actor.resources?.[entry.resource]?.current>=entry.cost) ? "Not enough "+(actor.resources?.[entry.resource]?.name ?? entry.resource)+" remaining." : "";
   const maneuver=String(entry.actionId??'').startsWith('maneuver:') ? entry.actionId.slice(9) : '';
@@ -220,7 +222,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     return "";
   }
   if(!battle.round) {
-    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide","sustain-spell","pocket-familiar","recall-familiar"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
+    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide","sustain-spell","pocket-familiar","recall-familiar","pet"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
     if(entry.mode==="feature" && !entry.data?.outOfCombat) return "Use this class ability during combat.";
   }
   if(entry.mode==="weapon" && stormWeaponReason(actor,entry.data)) return stormWeaponReason(actor,entry.data);
@@ -317,7 +319,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     const scroll=data.castUsage?.scroll && heldScroll(actor,data.castUsage.scroll);
     const staffCast=data.castUsage?.itemOnly===frostCharges;
     const itemId=data.castUsage?.itemId ?? data.castUsage?.replica ?? data.castUsage?.scroll ?? (staffCast?frostCharges:null);
-    const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(itemId ? ":"+itemId : "") :
+    const id=entry.mode+":"+(entry.mode==="spell" ? (data.reference || data.key)+(itemId ? ":"+itemId : "")+(data.label ? ":"+data.label : "") :
       data.name+(data.equipmentId ? ":"+data.equipmentId : "")+(entry.thrown ? ":throw" : ""));
     const source=entry.mode==="spell" ? resolveSpellSource(data) : null;
     const definition=spellEffect?.definition;
@@ -332,7 +334,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
       entry.mode==="potion" ? [data.formula+" healing",...(entry.thrown ? ["Range 30 ft"] : []),data.quantity+" remaining"] :
       entry.mode==="spell" ? [...spellHotbarFacts(data, source, definition),...(itemId ? [data.grantedBy] : [])] : [];
     if(scroll)stats.push(inventoryQuantity(scroll)+" remaining");
-    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.castUsage?.replica ? entry.name : data.name,tab:scroll ? "scroll" : entry.mode,timing,...style,stats,
+    entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.castUsage?.replica || data.label ? entry.name : data.name,tab:scroll ? "scroll" : entry.mode,timing,...style,stats,
       ...(scroll && {quantity:inventoryQuantity(scroll)}),
       description:entry.mode==="spell" ? spellHotbarDescription(source, definition) : entry.mode==="potion" ? entry.thrown ? "Use your action to throw this potion to a creature within 30 feet along a clear path. Consumes one potion and rolls its normal healing." : "Restore hit points with this item." : "Select this attack, then choose a target on the map.",
       resource:data.castUsage?.resource,cost:data.castUsage?.cost ?? (data.castUsage?.maximum ? 1 : undefined),
@@ -374,6 +376,19 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   }
   if(list.some(entry=>entry.mode==="weapon"&&!entry.data.normalRange)) entries.push({id:"passive:nonlethal",actionId:"arm-nonlethal",name:"Knock out",mode:"passive",tab:"passive",timing:"free",instant:true,toggled:Boolean(actor.nonlethal),symbol:"fist",
     description:"When a melee attack would kill a creature, knock it out instead."});
+  // Which of your pets walks with you, changed between fights.
+  if(!battle.round && !actor.summoner) for(const kind of petsOf(actor)) {
+    const out=petOut(actor)===kind, pet=petById(actor,kind);
+    entries.push({id:"common:pet:"+kind,actionId:"pet",petKind:out?null:kind,name:(out?"Send home ":"Call ")+pet.short,mode:"common",tab:"common",timing:"free",instant:true,toggled:out,symbol:"heart",
+      description:pet.perk+(pet.fights && actor.petDown ? " Too hurt to fight until you rest." : "")});
+  }
+  if(!battle.round && !actor.summoner) for(const egg of eggsOf(actor)) {
+    const ready=eggReady(egg), left=EGG_WINS-eggWins(egg);
+    const waiting=ready?"":egg.delveLoot?"Yours once you get out of this delve. It starts warming on your next one.":
+      "Hatches after "+left+" more won delve"+(left===1?"":"s")+".";
+    entries.push({id:"common:egg:"+egg.instanceId,actionId:"hatch",eggId:egg.instanceId,name:ready?"Hatch egg":"Speckled egg",mode:"common",tab:"common",timing:"free",instant:true,symbol:"heart",
+      description:ready?"Draw what comes out of it, name it and choose what it can do.":waiting,actionReason:waiting});
+  }
   if(actor.prone) entries.push({id:"common:stand",actionId:"stand",name:"Stand up",mode:"common",tab:"common",timing:"move",instant:true,symbol:"footprints",description:"Stand from prone by spending half your speed."});
   for(const target of battle.actors.filter(target=>target.side===actor.side && target.x!=null && target.y!=null && !target.dead && target.hp===0 && Math.max(Math.abs(target.x-actor.x),Math.abs(target.y-actor.y))<=1)) {
     entries.push({id:"common:help-up:"+target.id,actionId:"help-up",targetId:target.id,name:"Help Up "+target.name,mode:"common",tab:"common",timing:"action",instant:true,symbol:"heart",description:"Use your action to restore this adjacent unconscious ally to 1 HP."});

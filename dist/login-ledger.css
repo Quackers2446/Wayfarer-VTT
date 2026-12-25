@@ -1,0 +1,87 @@
+/* The Ledger: a parchment page in a wooden cover. Its own colours, so it reads the same on the desk and in a game. */
+.ledger-open{position:relative;display:inline-flex;align-items:center;gap:6px}
+.ledger-open .ledger-icon{width:18px;height:18px}
+.ledger-dot{position:absolute;top:-3px;right:-3px;width:11px;height:11px;border-radius:50%;background:#e8b23c;border:2px solid #2b1b10}
+.ledger-slot:empty{display:none}
+
+.ledger-dialog{--wood:#3a2617;--gilt:#d9a94a;--parchment:#efe2c4;--text:#2c1f12;--soft:#6d5638;
+  width:min(860px,calc(100vw - 20px));max-height:calc(100dvh - 20px);margin:auto;padding:16px 18px 14px;box-sizing:border-box;overflow:auto;
+  color:var(--text);background:var(--parchment);border:6px solid var(--wood);border-radius:12px;
+  box-shadow:0 0 0 2px var(--gilt) inset,0 24px 60px #000a;font-size:.9rem}
+.ledger-dialog::backdrop{background:#0c0805b8}
+.ledger-dialog button,.ledger-dialog select{font:inherit;color:inherit}
+.ledger-icon{width:36px;height:36px;flex:none;image-rendering:pixelated}
+
+.ledger-head{display:flex;justify-content:space-between;align-items:start;gap:12px}
+.ledger-head h2{margin:0;font-size:1.5rem}
+.ledger-head p{margin:2px 0 0;color:var(--soft)}
+.ledger-close{border:1px solid #a98d5c;background:#f7ecd2;border-radius:8px;width:36px;height:36px;cursor:pointer}
+
+.ledger-claim{display:grid;justify-items:center;gap:8px;margin:10px 0 0;text-align:center}
+.ledger-claim p{margin:0;color:var(--soft)}
+.ledger-claim-button{min-width:260px;padding:14px 28px;font-size:1.15rem;font-weight:700;cursor:pointer;
+  color:#2c1b05!important;background:linear-gradient(#f6d47c,#d9a02f);border:2px solid #7a4f12;border-radius:10px;box-shadow:0 4px 0 #7a4f12}
+.ledger-claim-button:active:not(:disabled){translate:0 3px;box-shadow:0 1px 0 #7a4f12}
+.ledger-claim-button:disabled{cursor:default;background:#d8c8a2;border-color:#a08a62;box-shadow:none;color:#6d5638!important}
+.ledger-choice{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;border:0;margin:0;padding:0}
+.ledger-choice legend{width:100%;text-align:center;margin-bottom:6px;font-weight:600}
+.ledger-choice button{display:grid;justify-items:center;gap:4px;width:150px;padding:8px;cursor:pointer;background:#f7ecd2;border:2px solid #b89a68;border-radius:10px}
+.ledger-choice button[aria-pressed="true"]{border-color:#7a4f12;background:#ffe9ad;box-shadow:0 0 0 2px var(--gilt)}
+.ledger-message{min-height:1.2em;margin:8px 0;text-align:center;font-weight:600}
+
+.ledger-tally{display:grid;grid-template-columns:1fr 2fr;gap:10px}
+.ledger-tally p{margin:0;padding:8px 12px;background:#e6d5ae;border-radius:8px}
+.ledger-tally b{font-size:1.2rem}
+.ledger-tally small{display:block;color:var(--soft)}
+.ledger-tally progress{display:block;width:100%;height:8px;accent-color:#a8721d}
+
+.ledger-inbox{margin:10px 0;padding:10px 12px;border:2px solid var(--gilt);border-radius:10px;background:#f7ecd2}
+.ledger-inbox h3{margin:0 0 6px;font-size:1rem}
+.ledger-inbox p{margin:6px 0}
+.ledger-give{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.ledger-give select,.ledger-looks select{padding:5px 8px;border:1px solid #a98d5c;border-radius:6px;background:#fffaf0;max-width:100%}
+.ledger-inbox ul{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0;max-height:132px;overflow:auto}
+.ledger-inbox li{display:flex;align-items:center;gap:6px;padding:4px 6px;background:#e6d5ae;border-radius:8px}
+.ledger-inbox li .ledger-icon{width:22px;height:22px}
+.ledger-inbox li button{border:1px solid #7a4f12;background:#f6d47c;border-radius:6px;padding:2px 10px;cursor:pointer}
+
+.ledger-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;list-style:none;margin:10px 0;padding:0}
+.ledger-day button{position:relative;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;align-items:center;gap:2px;width:100%;height:100%;min-height:92px;
+  padding:4px 2px;background:#f7ecd2;border:2px solid #c3a878;border-radius:8px;cursor:default;overflow:hidden}
+.ledger-day button b{justify-self:start;padding-left:4px;font-size:.78rem;line-height:1;color:var(--soft)}
+.ledger-day button>.ledger-icon{width:32px;height:32px}
+.ledger-day button>.ledger-icon~.ledger-icon{position:absolute;right:4px;top:4px;width:18px;height:18px}
+.ledger-day small{font-size:.68rem;line-height:1.15;text-align:center;overflow-wrap:anywhere}
+.ledger-day.is-big button{border-color:var(--gilt);background:#fbe7b0}
+.ledger-day.is-today button{box-shadow:0 0 0 3px #e8912c,0 0 14px #f6c65a}
+.ledger-day.is-today.is-claimed button{box-shadow:0 0 0 3px #7c9a58}
+.ledger-day.is-aimed button{outline:3px solid #7a4f12;outline-offset:1px}
+.ledger-day.is-claimed button{background:#d9e0b4;border-color:#7c9a58}
+.ledger-day.is-gone button{opacity:.45}
+.ledger-day.is-missed button,.ledger-day.is-today:not(.is-claimed) button{cursor:pointer}
+.ledger-day em{position:absolute;bottom:2px;padding:1px 6px;font-size:.64rem;font-style:normal;font-weight:700;background:#7a4f12;color:#fff4da;border-radius:6px}
+.ledger-stamp{position:absolute;top:2px;right:3px;pointer-events:none}
+.ledger-stamp .ledger-icon{width:24px;height:24px}
+.ledger-day.is-claimed button>.ledger-icon~.ledger-icon{display:none}
+.ledger-day.just-claimed .ledger-stamp{animation:ledger-stamp .4s ease-out}
+@keyframes ledger-stamp{from{scale:2.2;opacity:0}to{scale:1;opacity:1}}
+
+.ledger-note{margin:0 0 8px;color:var(--soft);font-size:.8rem}
+.ledger-looks{margin:8px 0;padding:8px 12px;background:#e6d5ae;border-radius:8px}
+.ledger-looks summary{cursor:pointer;font-weight:600}
+.ledger-looks label{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-top:8px}
+.ledger-foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;color:var(--soft);font-size:.78rem}
+.ledger-foot button{background:none;border:1px solid #a98d5c;border-radius:6px;padding:3px 10px;cursor:pointer}
+
+@media(max-width:640px){
+  .ledger-dialog{padding:10px;border-width:4px}
+  .ledger-grid{gap:3px}
+  .ledger-day button{min-height:62px;border-width:1px}
+  .ledger-day small{display:none}
+  .ledger-day button>.ledger-icon{width:24px;height:24px}
+  .ledger-stamp .ledger-icon{width:16px;height:16px}
+  .ledger-tally{grid-template-columns:1fr}
+  .ledger-claim-button{min-width:0;width:100%}
+  .ledger-choice button{width:calc(33% - 6px);min-width:90px}
+}
+@media(prefers-reduced-motion:reduce){.ledger-day.just-claimed .ledger-stamp{animation:none}}

@@ -30,7 +30,7 @@ function canonical(value) {
   }
   return value;
 }
-const roomItem = item => item.experimentalElixir || item.efaReplica || item.efaGear || item.delveLoot;
+const roomItem = item => item.experimentalElixir || item.efaReplica || item.efaGear || item.delveLoot || item.delveBoon;
 const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** Normalised economy of an actor or a plain `{items, currency, xp}` object. */
@@ -409,6 +409,8 @@ export function freshRoomVitals(actor, {preserveHealth = false,preserveResources
     for (const pool of Object.values(actor.resources ?? {})) if (Number.isFinite(pool.maximum)) pool.current = pool.maximum;
   }
   if (health) applyExpeditionHealth(actor, health);
+  delete actor.petHurt;
+  delete actor.petDown;
   delete actor.tavernHealthCheckpoint;
   delete actor.tavernHealthVisit;
   delete actor.tavernResourceCheckpoint;

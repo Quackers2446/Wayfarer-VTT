@@ -24,6 +24,7 @@ function shopRow(offer, mode, busy, quantities) {
   const verb = mode === 'buy' ? 'Buy' : 'Sell';
   const details = [
     formatPrice(price) + ' each',
+    mode === 'buy' ? offer.note ?? '' : '',
     mode === 'sell' ? offer.owned + ' owned' : attunement ? 'Requires attunement' : '',
   ].filter(Boolean);
   return `<li class="shop-row" data-shop-offer="${escape(key)}" data-shop-item="${escape(name)}" data-shop-price="${price}" data-shop-verb="${verb}">

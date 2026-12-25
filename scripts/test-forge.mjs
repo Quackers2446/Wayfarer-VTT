@@ -32,11 +32,11 @@ for(const room of forge.rooms){
   roomFloor({theme:forge,room});
 }
 
-// Every floor has one sleeper, on open ground in a hoard room with a gilded chest, and in no fight.
+// Every floor has one hoard sleeper (guarded rooms have their own), on open ground in a hoard room with a gilded chest, and in no fight.
 const slept=new Set();
 for(const level of [1,4,9])for(const {step} of DIFFICULTIES)for(let seed=1;seed<=30;seed++){
   const floor=generateFloor({theme:forge,seed,levels:[level,level,level,level],step}),label=level+'/'+step+'/'+seed;
-  const sleepers=floor.foes.filter(foe=>foe.asleep&&!foe.dozing);
+  const sleepers=floor.foes.filter(foe=>foe.asleep&&!foe.dozing&&floor.rooms[foe.room].type!=='puzzle');
   assert.equal(sleepers.length,1,label);
   const [sleeper]=sleepers,side=sleeper.size==='L'?2:1;
   slept.add(sleeper.name);

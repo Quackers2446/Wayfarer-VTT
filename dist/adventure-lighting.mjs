@@ -9,9 +9,11 @@ import {activeHandLight} from './carried-light.mjs';
 import {darkvisionRange} from './equipment.mjs';
 import {creatureSenses,senseReaches} from './creature-senses.mjs';
 import {carriedLights} from './weapon-effects.mjs';
+import {hasPet} from './pets.mjs';
 import {changeStamp} from './change-stamp.mjs';
 import {sceneFixtures} from './adventure-library/wdmm/level-1-lights.mjs';
 import {EYE_FT,footFt,hasHeights,heightBlocks} from './sight-height.mjs';
+import {zoneFills} from './area-height.mjs';
 
 const defaultLighting={mode:'legacy',ambient:'bright',regions:{},sources:[]};
 const presets=new WeakMap(),cellCache=new WeakMap(),motionBoards=new WeakMap();
@@ -73,6 +75,7 @@ function heldLights(battle,map){
       if(torch)list.push({...torch,holder:actor.id,...at});
       for(const item of carriedLights(actor))list.push({holder:actor.id,...at,bright:item.radius,dim:item.dimRadius??item.radius*2,color:item.color??'#ffa856'});
     }
+    if(hasPet(actor,'glow-moth'))list.push({holder:actor.id,...at,bright:10,dim:20,color:'#c9f59a'});
     for(const light of actor.spellLights??[]){
       if(light.expires>(battle.elapsed??0))list.push({...light,holder:actor.id,...at});
     }
@@ -111,17 +114,17 @@ function lightingForBoard(battle,map,config) {
   const walls=battle.wallData??map.wallData;
   const zLights=zoneLights(battle,map);
   const sources=[...emitters(battle,map,config),...zLights.sources];
-  const darkness=(battle.spellZones??[]).filter(zone=>zone.name==='Darkness'&&lightingZoneActive(battle,map,zone))
-    .flatMap(zone=>zone.cells??[]);
+  const darkZones=(battle.spellZones??[]).filter(zone=>zone.name==='Darkness'&&lightingZoneActive(battle,map,zone));
+  const darkness=darkZones.flatMap(zone=>zone.cells??[]);
   // Walls, doors and terrain are large and rarely change, so they contribute a stamp instead of their text.
   const signature=JSON.stringify([map.key,map.offsetX,map.offsetY,map.cellWidth??map.size,map.cellHeight??map.size,battle.wallRevision,
     changeStamp(config),battle.flags?.wdmm_candles_dispelled,changeStamp(battle.terrain),changeStamp(walls?.walls),changeStamp(walls?.doors),changeStamp(walls?.floorBands),
-    sources,darkness,[...zLights.footprint]]);
+    sources,darkness,darkZones.map(zone=>zone.lift??null),[...zLights.footprint]]);
   if(old?.signature===signature&&old.walls===walls)return old;
   // A map's own torches never move, so the signature (which names the map) need not list them.
   const lit=sceneFixtures(map).filter(light=>light.dim>0);
   const heights=hasHeights(battle,map);
-  const next={signature,walls,heights,sources:(lit.length?[...lit,...sources]:sources).map(light=>heights?{...light,ft:footFt(battle,map,light)}:light),darkness:new Set(darkness),footprint:zLights.footprint,cells:new Map()};
+  const next={signature,walls,heights,sources:(lit.length?[...lit,...sources]:sources).map(light=>heights?{...light,ft:footFt(battle,map,light)}:light),darkness:new Set(darkness),darkZones,footprint:zLights.footprint,cells:new Map()};
   cellCache.set(battle,next);
   return next;
 }
@@ -174,9 +177,9 @@ export function sceneLightReader(battle,map) {
   const model=lightingForBoard(battle,map,config);
   return target=>{
     const square=target.x+':'+target.y;
-    if(model.darkness.has(square))return 'magicalDark';
     // A square on a ledge or a bridge is lit apart from the ground under it.
     const up=model.heights ? footFt(battle,map,target) : 0,key=up ? square+'@'+up : square;
+    if(model.darkness.has(square)&&model.darkZones.some(zone=>zone.cells?.includes(square)&&zoneFills(battle,map,zone,target,up+EYE_FT)))return 'magicalDark';
     if (model.cells.has(key)) return model.cells.get(key);
     const region=regionAt(map,...cellCenter(map,target));
     const candleHall=map.module==='WDMM' && region?.id==='09b' && battle.flags?.wdmm_candles_dispelled;

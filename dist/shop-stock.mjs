@@ -1,5 +1,7 @@
 // Mundane PHB prices and DMG item properties come from the bundled 5etools equipment data.
 // Unpriced magic items and scrolls use Wayfarer's fixed quartermaster prices.
+import {PETS,petItem} from './pets.mjs';
+
 const mundane = [
   ['Arrow','Ammunition',5,.05], ['Crossbow Bolt','Ammunition',5,.075],
   ['Torch','Supplies',1,1], ['Lantern','Supplies',5,2], ['Rations (1 day)','Supplies',50,2], ['Oil (flask)','Supplies',10,1],
@@ -23,7 +25,12 @@ const scrolls = [
 ].map(([name,rank]) => ({
   name:'Spell Scroll of '+name,buy:5000,category:'Spell scrolls',scroll:{name,rank,reference:'phb|'+name.toLowerCase()},
 }));
+// Pets the tavern sells. The rest are met in delves (pets.mjs).
+const pets = Object.entries(PETS).filter(([,pet]) => pet.price).map(([kind,pet]) => ({
+  id:'pet|'+kind,category:'Pets',buy:pet.price,available:1,note:pet.perk,item:petItem(kind),
+}));
 export const shopOffers = [
+  ...pets,
   ...gear,
   ...[...magic,...scrolls].map(({name,buy,category,...properties}) => ({
     id:name.toLowerCase()+'|dmg',category,buy,item:{...properties,name,reference:name.toLowerCase()+'|dmg',magic:true},

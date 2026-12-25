@@ -1,14 +1,21 @@
 // Stands in for the game's flat board: same controls in, same pointer answers out, drawn as pixel isometric.
-import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson} from './scene.mjs';
+import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrophies,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,setOccupants,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson,hasChestModel,aimOnBridge,bridgeClickedThrough,setSkyWindow,setForage,setFishingLines,setBoats,setRod,setSkyClock} from './scene.mjs';
+import {fishingLines,picked} from '../wilds.mjs';
+import {boatList} from '../wilds-boats.mjs';
 import {createEyes} from './first-person.mjs';
+import {provideDiceStage} from '../dice-stage.mjs';
 import {CLIMB_NAMES,climbLinks} from '../climbing.mjs';
 import {syncFigures,moveFigures,figureUnder,clearFigures,figures} from './figures.mjs';
+import {notePick} from '../pick.mjs';
 import {createLabels} from './labels.mjs';
 import {chestChances} from '../delve-loot.mjs';
 import {hasExplored} from '../fog-memory.mjs';
 import {looseLights,sceneLighting} from '../adventure-lighting.mjs';
 import {delveLootBlock,delveWon} from '../delve-result.mjs';
+import {trophyHeads} from '../delve-records.mjs';
 import {lootLying} from '../delve-objects.mjs';
+import {petFigures} from '../pet-follow.mjs';
+import {PETS} from '../pets.mjs';
 import {itemIdentity} from '../magic-inventory.mjs';
 import {getWallData} from '../map-walls.mjs';
 import {pixelMapSpace} from './authored-floor.mjs';
@@ -63,10 +70,22 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(saved?.center)centerOn(saved.center);
     }
     const panel=extras.panel(frame);
-    const mine=target=>target.closest?.('.map-controls,.dungeon-panel,.eyes-hud');
+    const mine=target=>target.closest?.('.map-controls,.dungeon-panel,.eyes-hud,.bridge-aim');
+    // A see-through bridge is clicked through to the floor. This turns clicks back onto its planks.
+    const planksButton=frame.appendChild(document.createElement('button'));
+    planksButton.type='button';planksButton.className='bridge-aim';planksButton.hidden=true;
+    let planks=false;
+    const aimPlanks=on=>{
+      planks=on;aimOnBridge(on);
+      planksButton.setAttribute('aria-pressed',String(on));
+      planksButton.textContent=on?'Clicking on top of the bridge · B to go under':'Clicks pass under the bridge · B to click on top';
+    };
+    aimPlanks(false);
+    planksButton.addEventListener('click',event=>{event.stopPropagation();aimPlanks(!planks);},{signal});
     // First person is offered on floors laid square by square; anywhere else the board is as it was.
-    const eyes=canStandOn(floor)?createEyes({floor,frame,battle:()=>current,selected:()=>selected,
-      changed(on){
+    const eyes=canStandOn(floor)?createEyes({floor,frame,battle:()=>current,selected:()=>selected,mine:id=>surface.ownsActor?.(id)??true,
+      changed(on,why){
+        if(why==='back')frame.dispatchEvent(new CustomEvent('look-ended',{bubbles:true}));
         if(!on&&lens.self){
           const figure=figures.get(lens.self);
           if(figure)view.target.set(figure.group.position.x,0,figure.group.position.z);
@@ -75,18 +94,75 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       }}):null;
     if(!eyes)setFirstPerson(false);
     const through=()=>Boolean(eyes?.on);
+    // Dice are thrown from whoever rolled, onto the floor round them, wherever that roller can be seen.
+    if(!floor.authored&&!floor.painted)signal.addEventListener('abort',provideDiceStage(actorId=>{
+      if(!frame.isConnected)return null;
+      const own=through()&&lens.self===actorId,figure=figures.get(actorId);
+      if(!own&&!(figure?.group.visible&&figure.body.visible))return null;
+      const x=own?lens.x:figure.group.position.x,z=own?lens.z:figure.group.position.z;
+      const column=Math.floor(x),row=Math.floor(z),level=footing(column+.5,row+.5);
+      if(!through()){
+        const at=new THREE.Vector3(x,level+.3,z).project(camera);
+        if(Math.abs(at.x)>.85||Math.abs(at.y)>.8)return null;
+      }
+      // Walls, furniture, shut doors and any step up or down stop a die.
+      const open=(c,r)=>{
+        const mark=floor.grid[r]?.[c];
+        return mark!==undefined&&!'#fcp'.includes(mark)&&Math.abs(footing(c+.5,r+.5)-level)<.3
+          &&!doors.some(door=>!door.open&&door.group.visible&&Math.floor(door.edge.x)===c&&Math.floor(door.edge.z)===r);
+      };
+      const walls=[];
+      for(let dz=-3;dz<=3;dz++)for(let dx=-3;dx<=3;dx++)if((dx||dz)&&!open(column+dx,row+dz))walls.push([dx,dz]);
+      // Throw where there is room, leaning toward the viewer on the map and straight ahead through the eyes.
+      const ahead=through()?[Math.sin(lens.yaw),-Math.cos(lens.yaw)]:[Math.sin(view.azimuth),Math.cos(view.azimuth)];
+      let dir=ahead,best=-Infinity;
+      for(let turnBy=0;turnBy<8;turnBy++){
+        const way=[Math.cos(turnBy*Math.PI/4),Math.sin(turnBy*Math.PI/4)];
+        let room=0;
+        while(room<3&&open(column+Math.round(way[0]*(room+1)),row+Math.round(way[1]*(room+1))))room++;
+        const score=room+(way[0]*ahead[0]+way[1]*ahead[1])*(through()?3:1.2);
+        if(score>best){best=score;dir=way;}
+      }
+      // Numbers read upright to whoever is looking: their tops point away.
+      const up=through()?ahead:[-ahead[0],-ahead[1]];
+      return {
+        origin:[column+.5,level+.01,row+.5],
+        // Through the eyes the dice are close, so smaller and thrown further. On the map the renderer enlarges them as needed.
+        room:{walls,dir,up,push:through()?2:1,lane:through()?.85:0,size:through()?.62:1.25},
+        wallHeight:through()?1.6:.2,
+        view(){
+          const element=renderer.domElement;
+          if(!element.isConnected)return null;
+          const eye=activeCamera();
+          return {rect:element.getBoundingClientRect(),projection:eye.projectionMatrix.elements.slice(),world:eye.matrixWorld.elements.slice(),ortho:!lens.first,
+            unit:pixelsPerUnit()};
+        },
+      };
+    }));
+    // Under an open sky, a small window on it sits in the corner of the map.
+    const skyWindow=floor.outdoors&&floor.shelters?frame.appendChild(document.createElement('div')):null;
+    if(skyWindow){skyWindow.className='sky-window';skyWindow.setAttribute('aria-hidden','true');setSkyWindow(skyWindow);}
 
     const local=(x,y)=>{const bounds=surface.getBoundingClientRect();return new THREE.Vector2((x-bounds.left)/bounds.width*2-1,-((y-bounds.top)/bounds.height)*2+1);};
     /** The map pixel a screen point means: a figure, chest or closed door if it is on one, else the floor. */
     function unproject(x,y){
       raycaster.setFromCamera(local(x,y),activeCamera());
+      // Which figure or which level was met matters where one creature can stand under another.
+      const met=(px,pz,{actor,onDeck}={})=>{
+        notePick({x:Math.floor(px),y:Math.floor(pz),actor:actor?.id,onDeck:Boolean(actor ? actor.onDeck : onDeck),altitudeFt:actor?.altitudeFt??0});
+        return mapPoint(px,pz);
+      };
       if(through()){
         const spot=eyes.pick(raycaster);
         // Empty dark is no square at all.
-        return spot?mapPoint(spot.x,spot.z):mapPoint(-1,-1);
+        if(!spot){notePick(null);return mapPoint(-1,-1);}
+        if(spot.actor)return met(spot.x,spot.z,{actor:spot.actor});
+        notePick(null);
+        return mapPoint(spot.x,spot.z);
       }
       const figure=figureUnder(raycaster);
-      if(figure)return mapPoint(figure.x/CELL,figure.y/CELL);
+      if(figure)return met(figure.x/CELL,figure.y/CELL,{actor:figure.actor});
+      notePick(null);
       const chest=chestUnder(raycaster),marker=chest&&floor.chests.find(entry=>entry.id===chest);
       if(marker)return mapPoint(marker.x+.5,marker.z+.5);
       let pickedDoor=null,nearestDoor=Infinity;
@@ -100,9 +176,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(piece)return mapPoint(piece.x,piece.z);
       // Where the ground rises, the ray is met by what is drawn there; anything else is the flat floor.
       const surfaced=!isPainted()&&pickSurface(raycaster);
-      if(surfaced)return mapPoint(surfaced.x,surfaced.z);
+      if(surfaced)return met(surfaced.x,surfaced.z,{onDeck:surfaced.onDeck});
       const point=raycaster.ray.intersectPlane(ground,new THREE.Vector3())??new THREE.Vector3();
-      return mapPoint(point.x,point.z);
+      return met(point.x,point.z);
     }
     // Labels hang from the middle of a standing figure, not from its feet.
     function point(x,y,up=.5){
@@ -127,6 +203,14 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     };
     // For the menu: switch between the map and the character's eyes, where this floor has both.
     surface.switchView=eyes?()=>eyes.toggle():undefined;
+    // Out in the vale: this player's rod, a view taken from where they are, and the hour it is seen at.
+    let angler=null;
+    if(floor.wilds){
+      surface.angle=rod=>{angler=rod?.actorId??null;setRod(rod);};
+      surface.lookOut=eyes?(...where)=>{eyes.lookOut(...where);}:undefined;
+      surface.lookBack=eyes?()=>eyes.lookBack():undefined;
+      surface.skyClock=setSkyClock;
+    }
     // The walking keys mean ahead, back and aside while looking through a character's eyes.
     surface.walkHeading=step=>through()?eyes.step(step):step;
 
@@ -137,11 +221,13 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       overhead:through,
       screen(x,up,z){at3.set(x,up,z).project(activeCamera());return {x:(at3.x+1)/2*view.width,y:(1-at3.y)/2*view.height};},
       ground:(x,z)=>isPainted()?0:footing(x,z),
-      creatures:()=>[...figures.values()].map(({id,actor,body,defeated,group,token,flat})=>
-        ({id,actor,defeated,shown:body.visible&&group.visible,x:group.position.x,z:group.position.z,
+      creatures:()=>[...figures.values()].filter(figure=>!figure.actor.decor).map(({id,actor,body,defeated,group,token,flat,foot,headHeight})=>
+        ({id,actor,defeated,shown:body.visible&&group.visible,x:group.position.x,z:group.position.z,foot,
           // Small folk wear their names lower.
           // (Seen level, heads are where they look to be: no need to clear a figure drawn tall.)
-          top:group.position.y+(through()?token?.group.visible?.68:flat?.3:.82:token?.group.visible||flat?.92:1.6)*group.scale.y*(1+figureScale(actor))/2,drop:.17*group.scale.x})),
+          // A pet's name clears its own picture, hover and all.
+          top:through()&&actor.petKind?group.position.y+(body.position.y+(headHeight??.6)*body.scale.y)*group.scale.y
+            :group.position.y+(through()?token?.group.visible?.68:flat?.3:.82:token?.group.visible||flat?.92:1.6)*group.scale.y*(1+figureScale(actor))/2,drop:.17*group.scale.x})),
     });
     // Loops in the world come from two places: the place itself, and what the fight has put on its floor.
     let air=[],spellLoops=[],airState=null;
@@ -169,10 +255,11 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
 
     // A floor is bigger than the screen: keep whoever is walking in the middle of it.
     let selected=null;
+    const petMemory=new Map();
     function follow(dt){
       if(through())return;
       const id=current?.round?current.actingActorId??current.order?.[current.turn]:selected,figure=id&&figures.get(id);
-      if(!figure?.walk)return;
+      if(!figure?.walk&&!figure?.sailing)return;
       const {x,y,z}=figure.group.position;
       at3.set(x,y+.5,z).project(camera);
       if(Math.abs(at3.x)<.4&&Math.abs(at3.y)<.35)return;
@@ -193,6 +280,16 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(eyes&&(event.code==='KeyV'||event.key.toLowerCase()==='v')&&!event.shiftKey){
         event.preventDefault();event.stopImmediatePropagation();
         if(!event.repeat){held.clear();eyes.toggle();}
+        return;
+      }
+      if(through()&&!event.shiftKey&&(event.code==='KeyM'||event.key.toLowerCase()==='m'||event.key==='Escape'&&eyes.expanded)){
+        event.preventDefault();event.stopImmediatePropagation();
+        if(!event.repeat)eyes.expand(event.key==='Escape'?false:!eyes.expanded);
+        return;
+      }
+      if(!planksButton.hidden&&event.key.toLowerCase()==='b'&&!event.shiftKey){
+        event.preventDefault();event.stopImmediatePropagation();
+        if(!event.repeat)aimPlanks(!planks);
         return;
       }
       if(through()){
@@ -255,6 +352,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       tickSceneEffects();
       if(!drag&&!held.size)follow(dt);
       settle();
+      const clear=!through()&&bridgeClickedThrough();
+      if(planksButton.hidden===clear)planksButton.hidden=!clear;
+      if(!clear&&planks)aimPlanks(false);
       if(floor.authored&&syncDecalWindow())draw();
       labels.place();
     });
@@ -289,7 +389,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(floor.authored)syncDecalWindow();
       const {x,z,w,h}=decalWindow,scaleX=DOTS/space.width,scaleY=DOTS/space.height;
       painter(decal,{x:space.x(x)*scaleX,y:space.y(z)*scaleY,width:w*DOTS,height:h*DOTS,mapWidth:map.width*scaleX,mapHeight:map.height*scaleY,
-        ratio:1,backgroundColor:'#000',decal:true,terrain:Boolean(floor.authored),sceneryMarkers,liftLabel:word=>words.push({...word,x:space.column(word.x)*CELL,y:space.row(word.y)*CELL})});
+        ratio:1,backgroundColor:'#000',decal:true,eyes:through(),terrain:Boolean(floor.authored),sceneryMarkers,liftLabel:word=>words.push({...word,x:space.column(word.x)*CELL,y:space.row(word.y)*CELL})});
       // Say what an unopened chest is and how to open it.
       for(const marker of current?.markers??[]){
         if(floor.authored)break;
@@ -311,8 +411,11 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if((map.pixel?.fixtures||map.module==='Delve')&&current){
         for(const fixture of map.pixel.fixtures??[]){
           if(!areaShown(fixture.x,fixture.z))continue;
-          const name={shrine:'Shrine',fountain:'Spring',trader:'Peddler',lever:fixture.symbol,guide:'Your scout',omen:'Frozen warden',relic:'Rime shard'}[fixture.kind];
-          const up={lever:1,fountain:1.8,trader:1.75,guide:1.5,omen:2.3}[fixture.kind]??1.1;
+          // A guarded chest needs no name of its own: the chest and its keeper are both there to see.
+          const name=fixture.kind==='stray'?!current.delveFixtures?.[fixture.id]?.taken&&PETS[fixture.pet].name
+            :{shrine:'Shrine',fountain:'Spring',trader:'Peddler',guide:'Your scout',omen:'Frozen warden',relic:'Rime shard'}[fixture.kind];
+          if(!name)continue;
+          const up={fountain:1.8,trader:1.75,guide:1.5,omen:2.3}[fixture.kind]??1.1;
           words.push({text:name,color:'#8fe3ff',up,x:(fixture.x+.5)*CELL,y:(fixture.z+.5)*CELL});
         }
         for(const source of lootLying(current,map)){
@@ -342,7 +445,10 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         setDrops(drawingMap.pixel?.fixtures||drawingMap.module==='Delve'?lootLying(battle,drawingMap).map(({id,x,y,onDeck})=>({id,x,z:y,onDeck})):[]);
         setLevers(battle.delveFixtures);
         setBeacons(openLeads(drawingMap,battle));
+        setTrophies(trophyHeads(battle));
         sceneryMarkers=setTrapTiles(options.markers);
+        // A chest standing on the board needs no flat icon under it, which would show faintly through it.
+        for(const marker of options.markers??[])if(hasChestModel(marker.id))sceneryMarkers.add(marker.id);
         const fog=options.fog;
         sight=fog&&(floor.authored||sceneLighting(battle,drawingMap).mode==='authored')?fog:null;
         setCarried(looseSpots(battle,drawingMap,options.visible));
@@ -350,12 +456,25 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         const stood=new Set(battle.actors.filter(actor=>(actor.sceneKey??drawingMap.key)===drawingMap.key&&Number.isInteger(actor.x)&&
           (!options.visible||options.visible.has(actor.id))).flatMap(actor=>actorCells(actor).map(cell=>cell.x+':'+cell.y)));
         setSeen((x,y)=>!fog||fog.visible.has(x+':'+y)||hasExplored(fog.memory,x,y),(x,y)=>!fog||fog.visible.has(x+':'+y)||stood.has(x+':'+y));
+        setOccupants(stood);
+        // Out in the vale: which bushes are bare, and whose float is on the water.
+        if(floor.wilds){
+          setForage(picked(battle));
+          // Your own float is drawn by your rod; the rest are as the room has them.
+          setFishingLines(fishingLines(battle).filter(line=>line.actorId!==angler));
+          setBoats(boatList(battle),id=>figures.get(id)?.base??null);
+        }
         if(floor.painted)setPaintedFog((x,y)=>!sight||sight.visible.has(x+':'+y)?1:hasExplored(sight.memory,x,y)?.3:0);
         if(floor.painted)setPaintedSeats(battle.actors.filter(actor=>(actor.sceneKey??drawingMap.key)===drawingMap.key&&Number.isInteger(actor.x))
           .map(actor=>[actor.x+.5,actor.y+.5]));
         // The candle hall's candles are drawn only while they still float.
         if(floor.authored)setFixtures(sceneFixtures(drawingMap).filter(light=>light.kind!=='candles'||!battle.flags?.wdmm_candles_dispelled));
-        syncFigures({map:drawingMap,battle,options});
+        // Pets at heel, and any creature waiting to be won over, are drawn beside the rest but are not creatures.
+        const pets=petFigures(battle,drawingMap,petMemory).filter(pet=>pet.stray
+          ? !fog||fog.visible.has(pet.x+':'+pet.y)
+          : !options.visible||options.visible.has(pet.id.slice('petfollow:'.length)));
+        syncFigures({map:drawingMap,battle:pets.length?{...battle,actors:[...battle.actors,...pets]}:battle,
+          options:options.visible&&pets.length?{...options,visible:new Set([...options.visible,...pets.map(pet=>pet.id)])}:options});
         airState={battle,key:drawingMap.key,won:delveWon(battle,drawingMap)};
         breathe();
         extras.watch(battle);
@@ -390,7 +509,10 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         listeners.abort();observer.disconnect();stop();labels.destroy();panel.remove();
         stopSettings();clearSceneEffects();delete surface.pixelEffects;
         delete surface.boardProjection;delete surface.walkHeading;delete surface.switchView;
+        delete surface.angle;delete surface.lookOut;delete surface.lookBack;delete surface.skyClock;
         eyes?.destroy();
+        skyWindow?.remove();setSkyWindow(null);
+        aimPlanks(false);planksButton.remove();
         frame.classList.remove('iso-board','iso-pixel');
         renderer.domElement.remove();
       },

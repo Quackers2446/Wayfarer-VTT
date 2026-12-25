@@ -1,3 +1,4 @@
+import {valeMap} from './wilds-map.mjs';
 import {driftwoodMap,hubName} from './driftwood-tavern.mjs';
 import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {cellAt, gridGeometry} from './map-grid.mjs';
@@ -9,7 +10,7 @@ import {alignUndermountainGrid,isDungeonOpening,validUndermountainAlignment} fro
 
 // One canonical battle/character ledger belongs to a room. Scenes contain only
 // physical map data; they never contain another battle, party, XP or inventory.
-export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion','delveFixtures','delveQuest','broken','raisedClimbs','lit','kicked','weather'];
+export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion','delveFixtures','delveQuest','delveRoad','broken','raisedClimbs','lit','kicked','weather'];
 const clone=value=>structuredClone(value);
 function setActorFloor(actor,sceneKey) {
  if(actor.sceneKey!==sceneKey && actor.conditions?.some(effect=>effect.name==='Hidden' && Number.isFinite(effect.stealth))) {
@@ -124,6 +125,10 @@ function refreshTavern(state){
   const stale=entry=>entry?.key===driftwoodMap.key && entry.pixel?.revision!==driftwoodMap.pixel.revision;
   if(stale(state.currentMap))state.currentMap=clone(driftwoodMap);
   for(const scene of Object.values(state.world?.maps??{}))if(stale(scene.map))scene.map=savedMap(clone(driftwoodMap));
+  // The same for the vale.
+  const old=entry=>entry?.key===valeMap.key && entry.pixel?.revision!==valeMap.pixel.revision;
+  if(old(state.currentMap))state.currentMap=clone(valeMap);
+  for(const scene of Object.values(state.world?.maps??{}))if(old(scene.map))scene.map=savedMap(clone(valeMap));
 }
 export function normalizeRoomState(state,map){
  refreshTavern(state);

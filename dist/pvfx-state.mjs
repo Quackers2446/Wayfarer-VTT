@@ -64,7 +64,7 @@ export function auraCues(battle,options={}){
 
 // ---------- F. zones ----------
 /** `seen(zone)` gives the squares of a zone the player can see, or nothing to fall back on `shows`. */
-export function zoneCues(battle,{sceneKey,shows=()=>true,seen}={}){
+export function zoneCues(battle,{sceneKey,shows=()=>true,seen,eyes=false}={}){
   const cues=[];
   for(const zone of battle?.spellZones??[]){
     if(zone.sceneKey&&zone.sceneKey!==sceneKey)continue;
@@ -73,8 +73,23 @@ export function zoneCues(battle,{sceneKey,shows=()=>true,seen}={}){
     const listed=seen?.(zone),allowed=listed&&new Set(listed);
     const open=cell=>allowed?allowed.has(cell.x+':'+cell.y):shows(cell);
     if(allowed&&!allowed.size)continue;
-    const ids=M.ZONES.find(([pattern])=>pattern.test(fxKey(zone.name)))?.[1];
+    const find=list=>list.find(([pattern])=>pattern.test(fxKey(zone.name)));
+    const standing=eyes?find(M.EYES_ZONES):undefined,look=standing?.[2];
+    const ids=standing?.[1]??find(M.ZONES)?.[1]??(eyes?['arcane/magic-circle']:undefined);
     if(!ids)continue;
+    // A cloud seen from inside the room has a body: not a few loops lying on the floor.
+    if(eyes&&M.EYES_CLOUDS.test(fxKey(zone.name))){
+      const held=cells.filter(open),stride=Math.max(1,Math.ceil(held.length/24));
+      for(let i=0;i<held.length;i+=stride)cues.push(on(ids[0],held[i],{key:'zone:'+zone.id+':'+i,ground:true,
+        anchor:'ground',span:2.2,lift:.3,phase:i*230%1400,...look}));
+      continue;
+    }
+    if(M.ZONE_FILLED.test(fxKey(zone.name))){
+      // Each square flickers on its own beat, so a line of them does not pulse as one.
+      for(const cell of cells.filter(open))cues.push(on(ids[0],cell,{key:'zone:'+zone.id+':'+cell.x+':'+cell.y,ground:true,
+        anchor:'ground',span:1.6,phase:Math.abs(cell.x*7+cell.y*13)%16*75}));
+      continue;
+    }
     // Spread the loops over the area: one for about every six squares, evenly picked.
     const count=Math.max(1,Math.min(7,Math.round(cells.length/6)));
     const sorted=cells.filter(open).sort((a,b)=>a.y-b.y||a.x-b.x);
@@ -83,7 +98,7 @@ export function zoneCues(battle,{sceneKey,shows=()=>true,seen}={}){
       const cell=sorted[Math.floor((i+.5)*sorted.length/count)];
       if(!cell)continue;
       const id=ids[i%ids.length];
-      cues.push(on(id,count===1?centre(sorted):cell,{key:'zone:'+zone.id+':'+i,ground:true,anchor:'ground',phase:i*230}));
+      cues.push(on(id,count===1?centre(sorted):cell,{key:'zone:'+zone.id+':'+i,ground:true,anchor:'ground',phase:i*230,...look}));
     }
     // The rim of an area that stays.
     if(cells.length>=12){
@@ -105,21 +120,28 @@ export function shapeOfCells(cells){
   const middle=centre(cells),key=new Set(cells.map(cell=>cell.x+':'+cell.y));
   if(Math.abs(wide-deep)<=1&&!key.has(Math.round(middle.x)+':'+Math.round(middle.y)))return 'ring';
   if(cells.filter(cell=>Math.abs(cell.x-middle.x)<1||Math.abs(cell.y-middle.y)<1).length>cells.length*.75)return 'cross';
-  if(fill>=.4&&fill<.7&&Math.max(wide,deep)>=4)return 'cone';
   return 'patch';
 }
 const telegraphsOf=(battle,sceneKey)=>(battle?.hazardTelegraphs??[]).filter(entry=>!entry.sceneKey||entry.sceneKey===sceneKey);
+// Warning pictures that read the same from any side. Line and cone art points one way on screen, which says
+// nothing about the squares, so every other area only gets cracks.
+const SHAPED=new Set(['circle','ring','cross']);
 export function warningCues(battle,{sceneKey}={}){
   const cues=[];
   for(const entry of telegraphsOf(battle,sceneKey)){
     const cells=cellsOf(entry.cells);
     if(!cells.length)continue;
-    const shape=shapeOfCells(cells),tint=M.WARN_TINT[entry.type];
-    const id=M.WARN[shape]+(tint&&['circle','line','cone'].includes(shape)?'@'+tint:'');
-    const span=Math.max(1.5,Math.min(8,Math.sqrt(cells.length)*1.2));
-    cues.push(on(id,centre(cells),{key:'warn:'+entry.id,ground:true,span,every:1500,anchor:'ground'}));
-    // The squares a restless floor is about to take crack as well.
-    if(shape!=='patch')cues.push(on(M.WARN.patch,cells[Math.floor(cells.length/2)],{key:'crack:'+entry.id,ground:true,every:2100,anchor:'ground'}));
+    // A restless floor takes a ragged third of a room, already lit square by square: no one shape covers it.
+    const shape=String(entry.id).startsWith('surge:')?'patch':shapeOfCells(cells),tint=M.WARN_TINT[entry.type];
+    if(SHAPED.has(shape)){
+      const id=M.WARN[shape]+(tint&&shape==='circle'?'@'+tint:'');
+      const span=Math.max(1.5,Math.min(8,Math.sqrt(cells.length)*1.2));
+      cues.push(on(id,centre(cells),{key:'warn:'+entry.id,ground:true,span,every:1500,anchor:'ground'}));
+    }
+    // A few of the threatened squares crack, out of step with each other.
+    const marks=Math.min(3,cells.length);
+    for(let i=0;i<marks;i++)
+      cues.push(on(M.WARN.patch,cells[Math.floor((i+.5)*cells.length/marks)],{key:'crack:'+entry.id+':'+i,ground:true,every:2100,phase:i*700,anchor:'ground'}));
   }
   return cues;
 }

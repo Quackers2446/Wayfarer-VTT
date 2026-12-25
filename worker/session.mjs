@@ -1808,6 +1808,11 @@ export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     if (pathname.startsWith("/api/")) return sessionRequest(request, env);
+    // The desktop app downloads a copy of this server for offline play. During a closed beta, only members may.
+    if ((pathname === "/desktop-server.mjs" || pathname === "/desktop-migrations.json") && accounts.closedBeta(env)) {
+      const gate = await accounts.requireApproved(request, env);
+      if (gate.error) return gate.error;
+    }
     return env.ASSETS.fetch(request);
   },
 };

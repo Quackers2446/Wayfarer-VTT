@@ -8,9 +8,12 @@ import {applyEquipmentChange,legacyEquipment,planEquipmentChange} from "./equipm
 import {cleanLoadout} from "./loadout-state.mjs";
 import {characterLevelLimit} from "./multiplayer.mjs";
 import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountRequest,accountSettled,accountState,beginDashboardSheetShare,captureBetaInvite,commitCampaignLevel,syncAccount} from './account-client.mjs';
+import {ledgerButton} from './login-ledger.mjs';
 import {accountBadge,mountAccountProfile,mountClosedBetaGate} from './account-view.mjs';
 import {applyTheme} from './theme.mjs';
+import {startSkin} from './ui-skin.mjs';
 applyTheme();
+startSkin();
 import {dismissOnBackdrop} from './modal-dismiss.mjs';
 import './site-search.mjs';
 import './custom-select.mjs';
@@ -18,6 +21,7 @@ import {attachSuggestions, registerSuggestions} from './search-suggestions.mjs';
 import {mountSpellRuleEditor} from './spell-rule-editor.mjs?v=spell-lib-layout';
 import {mountHomebrewDesk} from './homebrew-desk.mjs';
 import {mountMapStudio} from './map-studio.mjs?v=studio-stair-sync-1';
+import {installApp} from './pwa.mjs';
 import {getHomebrew,listHomebrew} from './homebrew-store.mjs?v=species-library';
 import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs?v=species-library';
 import {mountCharacterBuilder} from './character-builder.mjs';
@@ -658,6 +662,14 @@ function render() {
         ${local ? '<a class="nav-link" href="arena.html">'+icon("sword",19)+'<span>Arena</span></a>' : ''}
       </nav>
       <div class="sidebar-bottom">
+        <a class="source-status download-app" href="download.html">
+          <span class="source-icon">${icon("down", 18)}</span>
+          <span><strong>Download app</strong><small>Mac, Windows, Linux</small></span>
+        </a>
+        <button class="source-status install-app" type="button" data-action="install">
+          <span class="source-icon">${icon("down", 18)}</span>
+          <span><strong>Install app</strong><small>Its own window and icon</small></span>
+        </button>
         <button class="source-status" type="button" data-action="source">
           <span class="source-icon">${icon("database", 18)}</span>
           <span><strong>5etools archive</strong><small>${catalog.version ? "Version " + escape(catalog.version) : "Data source"}</small></span>
@@ -671,7 +683,7 @@ function render() {
           page === "play" ? '<a class="button outline" href="#characters">Manage party</a>'
           : page==='spell-library'||page==='homebrew'||page==='map-studio'||page==='profile' ? ''
           : page === "characters" && builderOpen ? button("Import character", "upload", "upload", "outline")
-          : button("Create character", "build-character", "plus")} ${accountBadge()}</div>
+          : button("Create character", "build-character", "plus")} <span class="ledger-slot">${ledgerButton()}</span> ${accountBadge()}</div>
       </div>
       <main id="main" tabindex="-1" class="content">${character ? characterPage(character, section,{shareable:!shareId||sharedSheet.owner,tokenEditable:!shareId||sharedSheet.owner}) : shareId ? dashboardSheetPlaceholder(shareId) : page === "overview" ? overview() : page === "characters" ? charactersPage() : page === "library" ? libraryPage() : page === "profile" ? '<div id="account-profile-mount"></div>' : page === "spell-library" ? '<div id="spell-library-mount"></div>' : page === "homebrew" ? '<div id="homebrew-mount"></div>' : '<div id="play-mount"></div>'}</main>
     </div>
@@ -881,7 +893,7 @@ function gameSheetCharacter(actor) {
     swimSpeed:Number.isFinite(actor.swimSpeed) ? actor.swimSpeed : imported?.swimSpeed,
     flySpeed:Number.isFinite(actor.flySpeed) ? actor.flySpeed : imported?.flySpeed,
     initiative:actor.initiative, tempHp:actor.tempHp,
-    tokenImage:actor.tokenImage, pixelSprite:actor.pixelSprite,pixelPalette:actor.pixelPalette,pixelArt:actor.pixelArt,
+    tokenImage:actor.tokenImage, pixelSprite:actor.pixelSprite,pixelPalette:actor.pixelPalette,pixelArt:actor.pixelArt,frame:actor.frame,
     tokenSession:actor.tokenSession, gameActorId:actor.side === "party" ? actor.id : undefined,
     spellDC:actor.spellDC, spellAttack:actor.spellAttack, spellSlots:actor.slots,sheetUpdatedAt:actor.sheetUpdatedAt,
     roomRecord,
@@ -1173,7 +1185,7 @@ function storeCharacters(characters, name, sourceKey) {
     const species = previous?.sheetEdits?.species ?? character.species;
     const homebrewSpecies = characterSpeciesSnapshot(species, previous?.homebrewSpecies);
     const record = touchCharacter({...character, id, sourceName: name, sourceKey,tokenImage:previous?.tokenImage,
-      pixelSprite:previous?.pixelSprite,pixelPalette:previous?.pixelPalette,pixelArt:previous?.pixelArt,
+      pixelSprite:previous?.pixelSprite,pixelPalette:previous?.pixelPalette,pixelArt:previous?.pixelArt,frame:previous?.frame,
       currency:character.currency ? {...previous?.currency,...character.currency} : previous?.currency,
       rulesEditionOverride:previous?.rulesEditionOverride,sheetEdits:previous?.sheetEdits,
       ...(homebrewSpecies && {homebrewSpecies}),
@@ -1367,6 +1379,15 @@ function getActiveCharacterView(targetElement) {
   const raw = state.characters.find(({id}) => character.gameActorId ? character.gameActorId === "party:"+id : character.id === id);
   return {view, character, raw, isGame: Boolean(isDialog && gameSheet)};
 }
+
+// The Ledger's token frames are kept on the character they are worn by.
+document.addEventListener("wayfarer:ledger-frame", (event) => {
+  const record = state.characters.find(({id}) => id === event.detail?.characterId);
+  if (!record) return;
+  if (event.detail.frame) record.frame = event.detail.frame; else delete record.frame;
+  touchCharacter(record);
+  save();
+});
 
 // A room asks the account record to merge items, gold and XP with its own copy (see character-sync.mjs).
 document.addEventListener("wayfarer:character-economy", (event) => {
@@ -1962,6 +1983,7 @@ async function handleSheetClick(event) {
       break;
     }
     case "source": sourceDialog(); break;
+    case "install": void installApp(notice); break;
     case "adventure": adventureDialog(byId(id)); break;
     case "spell": spellDialog(id); break;
     case "game-sheet-section": if (gameSheet) showGameSheet(gameSheet.character,id); break;

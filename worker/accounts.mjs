@@ -4,6 +4,7 @@ import {planShopCommit,shopCommand} from '../dist/shop-authority.mjs';
 import {validRuleSet} from './spell-rule-schema.mjs';
 import {validPixelArt} from '../dist/pixel-art-schema.mjs';
 import {mergeSheetChanges} from '../dist/shared-character-sheet.mjs';
+import {ledgerRoute,ledgerSummary} from './ledger.mjs';
 
 export function databaseQuotaExceeded(error) {
   for (let cause = error; cause; cause = cause.cause) {
@@ -329,6 +330,16 @@ export const accounts=(()=>{
     return response({ok:true,id,status:'pending',message:'Request submitted. An admin will review it shortly.'});
    }
    if(path==='/api/auth/logout'&&request.method==='POST'){const token=credential(request,sessionCookie);if(token)await env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(await sha(token)).run();return response({ok:true},200,{'Set-Cookie':cookie(sessionCookie,'',0)});}
+   // The desktop app cannot show Google's button, so the player signs in with their own browser. Only the
+   // app that started this holds the verifier, so the one-time code is useless to anyone else.
+   if(path==='/api/auth/desktop-session'&&request.method==='POST'){
+    const {code,verifier}=await jsonBody(request,512),hex64=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+    if(!hex64(code)||!hex64(verifier))return response({message:'Start sign-in again from the app.'},400);
+    const row=await env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=? AND expires_at>? RETURNING user_id').bind(await sha('desktop:'+await sha(verifier)+':'+code),Date.now()).first();
+    if(!row)return response({message:'That sign-in expired. Start again from the app.'},401);
+    const session=random();await env.DB.prepare('INSERT INTO account_sessions(token_hash,user_id,expires_at) VALUES (?,?,?)').bind(await sha(session),row.user_id,Date.now()+30*86400000).run();
+    return response({ok:true},200,{'Set-Cookie':cookie(sessionCookie,session,30*86400)});
+   }
    if(!user)return response({message:'Sign in to access your account.',closedBeta:closedBeta(env)},401);
    if(closedBeta(env) && !(await isApproved(env,user.email))){
     const clear=await clearSession(request,env);
@@ -337,6 +348,12 @@ export const accounts=(()=>{
    const expectedAccount=request.headers.get('X-Wayfarer-Account');
    if(expectedAccount && expectedAccount!==user.id)return response({message:'The signed-in account changed. Reload Wayfarer before syncing.'},403);
    if(path.startsWith('/api/account/shared-sheets'))return await dashboardSheetRoute(request,env,user,path);
+   if(path==='/api/account/desktop-code'&&request.method==='POST'){
+    const {challenge}=await jsonBody(request,512);
+    if(typeof challenge!=='string'||!/^[a-f0-9]{64}$/.test(challenge))return response({message:'Start sign-in again from the app.'},400);
+    const code=random();await env.DB.prepare('INSERT INTO account_sessions(token_hash,user_id,expires_at) VALUES (?,?,?)').bind(await sha('desktop:'+challenge+':'+code),user.id,Date.now()+120000).run();
+    return response({code});
+   }
    if(path==='/api/account/profile'&&request.method==='PUT'){const input=await jsonBody(request,2048);if(!name(input.displayName)||typeof input.bio!=='string'||input.bio.length>240)return response({message:'Enter a display name of 1–24 characters and a bio of up to 240 characters.'},400);await env.DB.prepare('UPDATE account_users SET display_name=?,bio=?,updated_at=? WHERE id=?').bind(input.displayName.trim(),input.bio.trim(),Date.now(),user.id).run();return response({user:profile(await env.DB.prepare('SELECT u.*,p.image_id AS photo_id FROM account_users u LEFT JOIN account_photos p ON p.user_id=u.id WHERE u.id=?').bind(user.id).first())});}
    if(path==='/api/account/photo'){
     if(request.method==='DELETE'){
@@ -354,7 +371,12 @@ export const accounts=(()=>{
     }
    }
    if(path==='/api/account/workspace'){
-    if(request.method==='GET')return response(await workspace(env,user));
+    if(request.method==='GET'){
+     const saved=await workspace(env,user);
+     // Asked for once, at sign-in; the regular syncs leave the Ledger alone.
+     if(url.searchParams.has('ledger'))saved.ledger=await ledgerSummary(env,user.id,url.searchParams.get('zone')).catch(()=>undefined);
+     return response(saved);
+    }
     if(request.method==='PUT'){const input=await jsonBody(request);if(!Number.isSafeInteger(input.revision)||input.revision<0||!validWorkspace(input.workspace))return response({message:'The character library or spell rules are invalid or exceed the 1.5 MB account limit.'},400);const newBuilt=input.workspace.characters.filter(c=>c.creation?.version===1&&c.level>1);
       if(newBuilt.length){
         const stored=await env.DB.prepare('SELECT data FROM account_workspaces WHERE user_id=?').bind(user.id).first();
@@ -369,6 +391,8 @@ export const accounts=(()=>{
     if(request.method==='PUT'){if(Number(request.headers.get('Content-Length'))>1280*1024)return response({message:'Token image is too large.'},413);const reader=request.body?.getReader(),chunks=[];let size=0;if(!reader)return response({message:'Choose a token image.'},400);while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>1280*1024){await reader.cancel();return response({message:'Token image is too large.'},413);}chunks.push(value);}const blob=new Blob(chunks,{type:request.headers.get('Content-Type')});if(!await validToken(blob,token[1]))return response({message:'Invalid token image.'},400);const bytes=await blob.arrayBuffer(),saved=await env.DB.prepare('INSERT INTO account_tokens(user_id,token_id,content_type,body,created_at) SELECT ?,?,?,?,? WHERE COALESCE((SELECT SUM(length(body)) FROM account_tokens WHERE user_id=?),0)+?<=16777216 ON CONFLICT(user_id,token_id) DO NOTHING').bind(user.id,token[1],blob.type,bytes,Date.now(),user.id,bytes.byteLength).run();if(!saved.meta.changes&&!await env.DB.prepare('SELECT token_id FROM account_tokens WHERE user_id=? AND token_id=?').bind(user.id,token[1]).first())return response({message:'Your account token images exceed 16 MB.'},413);return response({ok:true});}
    }
    if(path==='/api/account/shop'&&request.method==='POST')return shopPurchase(request,env,user);
+   if(path==='/api/account/ledger'||path.startsWith('/api/account/ledger/'))
+    return await ledgerRoute(request,env,user,{response,jsonBody,workspace,validWorkspace,isAdminEmail});
    if(path==='/api/account/link-rooms'&&request.method==='POST'){
     const input=await jsonBody(request,16000),roomIds=Array.isArray(input.rooms)?input.rooms.filter(id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id)).slice(0,100):[],presented=await ownerHash(request),owned=presented?await env.DB.prepare('SELECT id,state,revision FROM game_sessions WHERE owner_key_hash=?').bind(presented).all():{results:[]};let linked=0;
     for(const room of owned.results){const existing=await roomOwner(env,room.id);if(existing&&existing.user_id!==user.id)continue;await addRoom(env,user,room.id,true);linked++;
@@ -563,6 +587,9 @@ export const accounts=(()=>{
    return response({message:'This account action is unavailable.'},405);
   }catch(error){
    if(databaseQuotaExceeded(error))throw error;
+   if(/no such table: (?:main\.)?(?:login_ledgers|login_rewards)\b/i.test(error?.message??'')) {
+    return response({message:'The Ledger needs database migration 0018. Ask the site admin to apply it.'},503);
+   }
    if(/no such table: (?:main\.)?account_sheet_shares\b/i.test(error?.message??'')) {
     return response({message:'Shared sheets need database migration 0017. Ask the site admin to apply it.'},503);
    }

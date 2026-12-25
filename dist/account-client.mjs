@@ -60,6 +60,30 @@ const inviteKey='wayfarer-beta-invite-v1';
 let retryAccountAt=0;
 let user=null,googleClientId=null,status='Checking sign-in…',cache=null,conflicts=[],remote=null,ready=false,busy=false,sessionReached=false,closedBeta=false,betaAdmin=false,inviteInfo=null,timer,uploaded=new Set(),googleLoading;
 const notify=()=>document.dispatchEvent(new Event('wayfarer:account-status'));
+// The Ledger (login calendar): what the server last said about it, and its actions.
+let ledger=null;
+const browserZone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone;}catch{return 'UTC';}};
+function keepLedger(next){
+ if(!next)return ledger;
+ ledger=next;
+ // The dice styles read this to know which dice have been earned.
+ try{localStorage.setItem('wayfarer-ledger-cosmetics-v1',JSON.stringify(next.cosmetics??[]));}catch{}
+ notify();return ledger;
+}
+export const accountLedger=()=>user?ledger:null;
+export const accountCharacters=()=>user&&cache?cache.local.characters??[]:[];
+export async function refreshLedger(){return user?keepLedger((await request('/api/account/ledger?zone='+encodeURIComponent(browserZone()))).ledger):null;}
+export async function claimLedgerDay(day,choice){const result=await request('/api/account/ledger/claim',{method:'POST',body:{day,choice,zone:browserZone()}});keepLedger(result.ledger);return result;}
+export async function changeLedger(action,body={}){const result=await request('/api/account/ledger/'+action,{method:'POST',body});keepLedger(result.ledger);return result;}
+export function collectLedgerReward(rewardId,characterId){
+ return campaignAccountAction(async()=>{
+  const base=structuredClone(cache.base);
+  const result=await request('/api/account/ledger/collect',{method:'POST',body:{rewardId,characterId}});
+  acceptCampaignAccount(result.account,base,characterId);
+  keepLedger(result.ledger);
+  return result;
+ });
+}
 export const accountState=()=>({user,googleClientId,status,ready,busy,conflicts,sessionReached,closedBeta,betaAdmin,inviteInfo,pendingInvite:readInvite()});
 export function readInvite(){try{const token=sessionStorage.getItem(inviteKey);return /^[a-f0-9]{32,64}$/.test(token||'')?token:null;}catch{return null;}}
 export function clearInvite(){try{sessionStorage.removeItem(inviteKey);}catch{/* ignore */}inviteInfo=null;}
@@ -98,7 +122,7 @@ export async function syncAccount(){
 }
 export async function resolveAccountConflict(index,choice){const conflict=conflicts[index];if(!conflict)return;const workspace=structuredClone(cache.local),value=choice==='local'?conflict.local:conflict.cloud;if(conflict.kind==='character'){workspace.characters=workspace.characters.filter(c=>c.id!==conflict.id);if(value)workspace.characters.push(value);}else{delete workspace.spellRules[conflict.id];if(value)workspace.spellRules[conflict.id]=value;}conflicts.splice(index,1);cache.local=workspace;cache.conflicts=conflicts;persist();if(conflicts.length){apply(workspace);notify();return;}cache.base=remote.workspace;cache.revision=remote.revision;cache.dirty=true;delete cache.conflicts;delete cache.remote;persist();apply(workspace);await syncAccount();}
 async function adopt(signedIn){
- const guest=read(guestKey,currentWorkspace()),guestRooms=knownRooms(),previousController=localStorage.getItem('wayfarer-player-v1'),old=read(cacheKey(signedIn.id),null);const cloud=await request('/api/account/workspace');user=signedIn;uploaded=new Set(cloud.tokens);
+ const guest=read(guestKey,currentWorkspace()),guestRooms=knownRooms(),previousController=localStorage.getItem('wayfarer-player-v1'),old=read(cacheKey(signedIn.id),null);const cloud=await request('/api/account/workspace?ledger=1&zone='+encodeURIComponent(browserZone()));user=signedIn;uploaded=new Set(cloud.tokens);keepLedger(cloud.ledger);
  const merged=old?.dirty?mergeWorkspaces(old.base,old.local,cloud.workspace):{workspace:cloud.workspace,conflicts:[]};cache={base:cloud.workspace,local:merged.workspace,revision:cloud.revision,dirty:Boolean(old?.dirty)};conflicts=merged.conflicts;remote=cloud;
  const linked=localStorage.getItem('wayfarer-guest-linked-account-v1');if(!linked){stashDrafts('guest');store('wayfarer-device-drafts-v1:'+user.id,read('wayfarer-device-drafts-v1:guest',{builder:null,spells:{}}));const imported=importGuestWorkspace(cache.local,guest);cache.local=imported.workspace;conflicts.push(...imported.conflicts);cache.dirty=JSON.stringify(cache.local)!==JSON.stringify(cloud.workspace);}
  if(old?.conflicts?.length){conflicts=old.conflicts;remote=old.remote;cache.local=old.local;cache.dirty=true;}
@@ -162,7 +186,13 @@ export async function startAccounts(){
  setInterval(()=>{if(Date.now()>=retryAccountAt&&document.visibilityState==='visible'&&!document.querySelector('dialog[open]')&&!document.activeElement?.matches('input,textarea,select')){if(!sessionReached&&!user)void restoreSession();else void syncAccount();}},20000);window.addEventListener('online',()=>{if(!sessionReached&&!user)void restoreSession();else void syncAccount();});window.addEventListener('focus',()=>{if(!ready)return;if(!sessionReached&&!user)void restoreSession();else void syncAccount();});document.addEventListener('wayfarer:library-saved',accountLibraryChanged);
 }
 async function googleScript(){if(window.google?.accounts?.id)return;googleLoading??=new Promise((resolve,reject)=>{const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;script.onload=resolve;script.onerror=()=>{googleLoading=null;reject(Error('Google sign-in could not load. Check your connection or content blocker.'));};document.head.append(script);});await googleLoading;}
-export async function mountGoogleButton(host){if(!host||!googleClientId||user)return;try{await googleScript();if(!host.isConnected)return;const challenge=await request('/api/auth/nonce',{method:'POST'});if(!host.isConnected)return;window.google.accounts.id.initialize({client_id:googleClientId,nonce:challenge.nonce,auto_select:false,callback:async({credential})=>{try{status='Signing in…';notify();const invite=readInvite();const result=await request('/api/auth/google',{method:'POST',body:{credential,...(invite?{invite}:{})}});if(result.inviteRedeemed)clearInvite();store(guestKey,currentWorkspace());closedBeta=Boolean(result.closedBeta??closedBeta);betaAdmin=Boolean(result.betaAdmin);await adopt(result.user);const back=sessionStorage.getItem('wayfarer-auth-return-v1');sessionStorage.removeItem('wayfarer-auth-return-v1');if(back?.startsWith('#game/')||back?.startsWith('#characters/'))location.hash=back;else if(location.hash.startsWith('#invite/'))location.hash='#overview';location.reload();}catch(error){const reset=!localStorage.getItem(ownerKey);if(reset){user=null;cache=null;}status=error.message;notify();if(reset&&host.isConnected){host.innerHTML='';void mountGoogleButton(host);}}}});window.google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with',shape:'rectangular',width:Math.min(320,host.clientWidth||320)});}catch(error){host.textContent=error.message;}}
+export async function mountGoogleButton(host){
+ if(window.wayfarerDesktop){
+  if(!host||user)return;
+  host.innerHTML='<button type="button" class="button">Sign in with your browser</button>';
+  host.firstChild.onclick=()=>window.wayfarerDesktop.signIn();return;
+ }
+ if(!host||!googleClientId||user)return;try{await googleScript();if(!host.isConnected)return;const challenge=await request('/api/auth/nonce',{method:'POST'});if(!host.isConnected)return;window.google.accounts.id.initialize({client_id:googleClientId,nonce:challenge.nonce,auto_select:false,callback:async({credential})=>{try{status='Signing in…';notify();const invite=readInvite();const result=await request('/api/auth/google',{method:'POST',body:{credential,...(invite?{invite}:{})}});if(result.inviteRedeemed)clearInvite();store(guestKey,currentWorkspace());closedBeta=Boolean(result.closedBeta??closedBeta);betaAdmin=Boolean(result.betaAdmin);await adopt(result.user);const back=sessionStorage.getItem('wayfarer-auth-return-v1');sessionStorage.removeItem('wayfarer-auth-return-v1');if(back?.startsWith('#game/')||back?.startsWith('#characters/'))location.hash=back;else if(location.hash.startsWith('#invite/'))location.hash='#overview';location.reload();}catch(error){const reset=!localStorage.getItem(ownerKey);if(reset){user=null;cache=null;}status=error.message;notify();if(reset&&host.isConnected){host.innerHTML='';void mountGoogleButton(host);}}}});window.google.accounts.id.renderButton(host,{theme:'outline',size:'large',text:'signin_with',shape:'rectangular',width:Math.min(320,host.clientWidth||320)});}catch(error){host.textContent=error.message;}}
 export async function listBetaAllowlist(){return request('/api/account/beta/allowlist');}
 export async function addBetaEmail(email,note=''){return request('/api/account/beta/allowlist',{method:'POST',body:{email,note}});}
 export async function removeBetaEmail(email){return request('/api/account/beta/allowlist',{method:'DELETE',body:{email}});}

@@ -2,11 +2,13 @@
 // Arcane Recovery, Font of Magic conversions and Channel Divinity: Turn Undead. class-actions.mjs merges these definitions
 // into the hotbar list and calls `resolveAbility` after its own turn and action validation.
 import {
-  actorIsUp, addCondition, advanceTime, applyDamage, canSee, canStand, condition, distanceFt, endConcentration, endWildShape, heal, joinInitiative, lineClear, log, occupies,
-  recordDamage, removeCondition, rollDice, rollStrike, saveDamageOutcome, savingThrow,
+  actorIsUp, addCondition, advanceTime, applyDamage, canSee, condition, distanceFt, endConcentration, endWildShape, heal, joinInitiative, lineClear, log, occupies,
+  recordDamage, removeCondition, rollDice, rollStrike, roomToGrow, saveDamageOutcome, savingThrow, settleHeights,
 } from "./combat.mjs";
 import {afflictionKind, modsOf} from "./conditions.mjs";
 import {equippedInfusion,wearsHeavyArmor} from "./equipment.mjs";
+import {wornWondrous} from './wondrous-items.mjs';
+import {sceneLighting} from './adventure-lighting.mjs';
 import {isCombatFoe, sameParty} from "./parties.mjs";
 import {captureImpact, recordAction} from "./action-events.mjs";
 import {
@@ -58,6 +60,9 @@ export const abilityDefinitions = [
   {id:'artificer-refuel',name:'Spell-Refueling Ring',itemAction:true,timing:'action',fields:'refuel-ring',outOfCombat:true},
   {id:'artificer-winding-path',name:'Boots of the Winding Path',itemAction:true,timing:'bonus',fields:'winding-path'},
   {id:'artificer-radiance',name:'Toggle Radiant Weapon Light',itemAction:true,timing:'bonus',outOfCombat:true},
+  {id:'wondrous-flame',name:'Flame Tongue · Light or Douse',itemAction:true,timing:'bonus',outOfCombat:true},
+  {id:'wondrous-boots',name:'Boots of Speed · Click Heels',itemAction:true,timing:'bonus',outOfCombat:true},
+  {id:'wondrous-bat',name:'Cloak of the Bat · Spread or Fold',itemAction:true,timing:'bonus',outOfCombat:true},
   {id:'efa-dazzling',name:'Toggle Dazzling Weapon Light',itemAction:true,timing:'bonus',outOfCombat:true},
   {id:'artificer-flash',name:'Flash of Genius',feature:'Flash of Genius',timing:'free',outOfCombat:true},
   {id:"lorehold-bind",name:"Bond Ancient Companion",feature:"Ancient Companion",timing:"free",fields:"lorehold-spirit",point:true,outOfCombat:true},
@@ -107,6 +112,9 @@ export function abilityVisible(actor,definition) {
   if (definition.id === 'artificer-refuel') return Boolean(equippedInfusion(actor,'Spell-Refueling Ring'));
   if (definition.id === 'artificer-winding-path') return Boolean(equippedInfusion(actor,'Boots of the Winding Path'));
   if (definition.id === 'artificer-radiance') return Boolean(equippedInfusion(actor,'Radiant Weapon'));
+  if (definition.id === 'wondrous-flame') return Boolean(wornWondrous(actor,'flame-tongue'));
+  if (definition.id === 'wondrous-boots') return Boolean(wornWondrous(actor,'boots-of-speed'));
+  if (definition.id === 'wondrous-bat') return Boolean(wornWondrous(actor,'cloak-of-the-bat'));
   if (definition.id === 'efa-dazzling') return Boolean(equippedInfusion(actor,'Dazzling Weapon'));
   if (definition.id === "rage") return !isRaging(actor);
   if (definition.id === "end-rage") return isRaging(actor);
@@ -473,11 +481,15 @@ function wildShape(battle,actor,definition,options) {
   if (!choice) throw new Error("Choose an eligible Wild Shape form.");
   const [id,form] = choice;
   if (actor.dragging || actor.carrying) throw new Error("Put down the creature you are moving first.");
-  if (options.map && !canStand(battle,{...actor,creatureSize:form.stats.creatureSize},actor.x,actor.y,options.map)) {
-    throw new Error("This form does not fit here.");
-  }
+  const spot = options.map ? roomToGrow(battle,actor,form.stats.creatureSize,options.map) : actor;
+  if (!spot) throw new Error("This form does not fit here.");
   spend(pool(actor,"wildShape"),definition.cost);
   applyWildShape(actor,id,form,battle.elapsed ?? 0);
+  if (spot.x !== actor.x || spot.y !== actor.y) {
+    actor.wildShape.stepped = {from:{x:actor.x,y:actor.y},to:{x:spot.x,y:spot.y}};
+    Object.assign(actor,actor.wildShape.stepped.to);
+    settleHeights(battle);
+  }
   log(battle,actor.name+" assumes the form of "+form.name+" with "+actor.hp+" HP.");
   recordAction(battle,actor,{outcome:form.name});
 }
@@ -614,6 +626,22 @@ export function resolveAbility(battle,actor,definition,options,random) {
       log(battle,actor.name+(actor.flashOfGeniusArmed ? ' readies Flash of Genius for a failed roll it can save.' : ' stops using Flash of Genius automatically.'));
       break;
     case 'artificer-winding-path': returnThroughWindingPath(battle,actor,options.item,options.map,random); consume(); break;
+    case 'wondrous-flame':
+      actor.flameLit=!actor.flameLit;
+      log(battle,actor.name+(actor.flameLit ? ' speaks the word and the Flame Tongue catches.' : ' lets the Flame Tongue go out.'));
+      consume();
+      break;
+    case 'wondrous-boots':
+      actor.bootsOfSpeed=!actor.bootsOfSpeed;
+      log(battle,actor.name+(actor.bootsOfSpeed ? ' clicks their heels and the boots wake.' : ' stills the Boots of Speed.'));
+      consume();
+      break;
+    case 'wondrous-bat':
+      if (!actor.batFlight && options.map && sceneLighting(battle,options.map).ambient==='bright') throw new Error('The cloak only carries you in dim light or darkness.');
+      actor.batFlight=!actor.batFlight;
+      log(battle,actor.name+(actor.batFlight ? ' spreads the Cloak of the Bat and can fly.' : ' folds the Cloak of the Bat.'));
+      consume();
+      break;
     case 'efa-dazzling':
     case 'artificer-radiance': {
       const weapon=equippedInfusion(actor,definition.id==='efa-dazzling' ? 'Dazzling Weapon' : 'Radiant Weapon');

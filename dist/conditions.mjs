@@ -1,4 +1,4 @@
-// Central conditions + temporary-status model.  Pure data and pure functions: no DOM, no imports.
+// Central conditions + temporary-status model.  Pure data and pure functions: no DOM; the only import is item data.
 //
 // Everything that changes a creature's numbers for a while (a 5e condition, a BG3-style spell status such as
 // Hasted, or a spell effect such as Bless / Mage Armor / Hex) is one entry in `actor.conditions`:
@@ -8,6 +8,8 @@
 // `mods` is the *mechanical status model* (documented in SPELL_ENGINE.md, "Status model").  An entry's effective
 // mods are the preset from `conditionTable[name]` (if the name is a table condition) merged with `entry.mods`.
 // combat.mjs asks `modsOf(actor)` for the merged result, so UI and AI can render everything from one list.
+
+import {wondrousMods} from './wondrous-items.mjs';
 
 export const advantageModes = ['adv', 'dis'];
 export const abilities = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
@@ -142,6 +144,10 @@ export function modsOf(actor,{ignoreBlindness=false,ignoreInvisibility=false}={}
     for (const rider of asArray(entry.mods?.markRiders)) result.markRiders.push({...rider, entry});
   }
   if (actor.prone) merge(result, conditionTable.Prone.mods);
+  if (actor.items?.length) for (const mods of wondrousMods(actor)) {
+    // A cloak of displacement stops shimmering on a wearer who cannot move.
+    if (!mods.displacement || !result.incapacitated && !result.speedZero) merge(result, mods);
+  }
   for (const base of result.acBases) {
     const value = (base.base ?? 0) + (base.dex ? actor.ability?.dex ?? 0 : 0);
     if (value > result.acBase) result.acBase = value;

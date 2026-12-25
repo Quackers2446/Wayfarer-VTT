@@ -125,10 +125,10 @@ export const underdarkRooms=[
     '#c...c#',
     '###D###',
   ],{c:'mushrooms'}),
-  room('runes','puzzle','medium','Three levers of black stone face a chest sealed under a lattice of roots.',[
+  room('runes','puzzle','medium','A chest under a lattice of roots, and something breathing beside it.',[
     '#####D#####',
     '#.........#',
-    '#..L.L.L..#',
+    '#.........#',
     'D.........D',
     '#....C....#',
     '#c.......c#',
@@ -314,6 +314,9 @@ export const underdarkMonsters=[
 ];
 export const underdark={id:'underdark',name:'The Underdark',rooms:underdarkRooms,monsters:underdarkMonsters,
   props:{fire:'glowcap',pillar:'stalagmite',column:'spire',cover:'mushrooms',shrine:'crystals',hazard:'spores'},
+  sleepers:[{name:'Giant Spider',cr:1,size:'L',nickname:'The Full Weaver',upTo:2},{name:'Carrion Crawler',cr:2,size:'L',nickname:'The Curled Crawler',upTo:4},
+    {name:'Umber Hulk',cr:5,size:'L',nickname:'The Slumbering Hulk'}],
+  watch:{names:['Troglodyte','Kuo-toa','Duergar','Quaggoth'],line:'A foraging band lies curled about its takings. One keeps a key knotted to its wrist.'},
   // What lies against the walls, and in which caves: a brood's nest, a seam, someone's last camp.
   sets:{nest:['eggsac','eggsac','bones'],seam:['ore','ore','rubble'],camp:['crate','pot','bones'],pods:['gaspod','gaspod']},
   dress:{'underdark-sinkhole':['camp'],'underdark-crossing':['camp'],'underdark-grove':['pods'],'underdark-hollow':['nest'],

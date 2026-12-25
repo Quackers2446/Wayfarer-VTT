@@ -75,3 +75,56 @@ export const driftwoodTalk = {
     },
   },
 };
+
+// What the regulars make of the heads on the back wall: each speaks of the beaten bosses they care about.
+const TROPHY_TALK={
+  roseanne:{
+    count:"“The Count, over my own bar. He’d hate it, which is the only reason he’s still up there.”",
+    mind:"“That thing with the feelers put two of my regulars off calamari. Worth it.”",
+    dragon:"“Old Smoulder. I had to move a lantern, and I don’t move lanterns for just anybody.”",
+    winter:"“The white one drips when the hearth is high. I’ve put a bowl under it and I’m calling that a feature.”",
+    crown:"She stops wiping the cup. “I said no heads in my house. I’ve made my peace. You came back, every one of you, and that goes on the wall too.”",
+    castellan:"“An empty helmet. Easiest guest I’ve ever had: no tab, no opinions.”",
+    widow:"“I hung her veil where the draught doesn’t reach. She’s cried enough without me helping.”",
+    brood:"“Eight eyes, and every one of them on my pies. Nobody sits under that one twice.”",
+    tremor:"“That mouth took two men and a ladder to hang. The floor has been very polite since.”",
+    tyrant:"“Still warm. I dry dishcloths under it and I won’t be taking questions.”",
+    warden:"“You brought me an anvil. To hang. On my wall. I checked the beams twice.”",
+  },
+  aneirin:{
+    count:"He strikes a chord. “Oh, the Count of the Keep had a very fine collar, and now he has nothing below it. I’m still working on the second verse.”",
+    mind:"“I tried to write about the Mind Below and kept losing the thought. I think that may be the song.”",
+    dragon:"“Old Smoulder rhymes with nothing but shoulder. You could have chosen a more considerate dragon.”",
+    winter:"“A winter ballad, at last. Everyone cries, nobody has to mean it.”",
+    crown:"He sets the lute aside, which you have not seen him do. “That one I’ll play without the lights.”",
+    castellan:"“A knight with nobody inside. I’ve played to rooms like that.”",
+    widow:"He plays three slow notes. “That’s as much of hers as I’ll borrow. She’d want the rest left alone.”",
+    brood:"“The Brood Queen wants a skipping rhyme, and I refuse to teach children that one.”",
+    tremor:"“Old Tremor! Finally, a monster that keeps time. Badly.”",
+    tyrant:"“The Slag Tyrant rhymes with ‘fire ant’ if you drink first. I have.”",
+    warden:"“A hammer that never stopped for anyone. I know a drummer like that.”",
+  },
+  henry:{
+    count:"“There was a Neverwinter seal in that Keep, you know. I’m told its owner no longer objects to anything. Thank you. Quietly.”",
+    crown:"“My family has held Neverwinter a long while, and none of us ever hung a king on a tavern wall. I’m a little jealous.”",
+  },
+  gundren:{
+    dragon:"“A dragon’s head! D’you know what a forge like that is worth with nobody breathing on it?”",
+    mind:"“My brothers would pay good coin to know that thing’s off the deep road.”",
+  },
+  eldeth:{
+    count:"“Good. The dead should stay where they are put.”",
+    dragon:"“Old Smoulder. My mother’s people kept that name on a list. You may strike it off.” She looks at the wall a long while.",
+    crown:"She raises her mug an inch, to you. It is the most you have seen her do for anyone.",
+  },
+  sarith:{
+    mind:"“It is quiet down there now.” He turns the cup. “I slept the whole night. I had forgotten that a person can.”",
+    crown:"“I have seen what stands on things that are patient. You took it off the board. I did not think that was done.”",
+  },
+};
+/** [question, answer] about the newest-weighted trophy this patron has a view on, or null. */
+export function trophyTalk(place,heads){
+  const said=["crown","warden","tyrant","dragon","tremor","brood","mind","widow","castellan","count","winter"]
+    .find(id=>heads.includes(id)&&TROPHY_TALK[place]?.[id]);
+  return said?["Ask about the wall",TROPHY_TALK[place][said]]:null;
+}

@@ -1,5 +1,7 @@
+import {sharesSpace} from './elevation.mjs';
 import {castBestSpell} from './monster-actions.mjs';
 import {runSurges} from './delve-surges.mjs';
+import {advanceFinale,runBossMoves} from './delve-finale.mjs';
 import {regeneratingDown} from './monster-traits.mjs';
 import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {isKennelWolf} from './kennel-wolves.mjs';
@@ -13,7 +15,6 @@ import {modsOf} from './conditions.mjs';
 import {companionInitiativeOwner,ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
 import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
-import {overlaps} from './actor-space.mjs';
 import {canStrike,clingingTo,monsterAction,reelRoper} from './monster-specials.mjs';
 import {crowding,freeWalk,noteTarget,noticed,rankTargets,roundStamp,tryDrop,tryLeap,tryOpenDoor,tryPerch,tryPullUp,tryShove,tryShoveOff} from './enemy-tactics.mjs';
 import {
@@ -74,6 +75,14 @@ function attackTarget(battle, map, actor, targets, weapons, normalRangeOnly = fa
   return null;
 }
 
+const REFUSED_STEP=/^That (space|square) is blocked/;
+// The search that picks a square and the move that checks it can disagree for a large creature on uneven
+// ground. It holds where it is then, rather than leaving its turn unplayable.
+function stepTo(battle,map,actor,step) {
+  try { moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck}); }
+  catch (error) { if (!REFUSED_STEP.test(error.message)) throw error; }
+}
+
 function approach(battle, map, actor, targets, weapons, preferredTargets) {
   const remaining = moveLeft(battle,actor);
   if (!remaining || !targets.length || !weapons.length) return;
@@ -89,11 +98,11 @@ function approach(battle, map, actor, targets, weapons, preferredTargets) {
     turnAction(battle,actor,"dash");
   }
   const step = path.path.slice().reverse().find((cell) => cell.cost <= moveLeft(battle,actor) &&
-    !battle.actors.some((other) => other.id!==actor.id && occupies(other) && overlaps({...actor,...cell},other)));
+    !battle.actors.some((other) => other.id!==actor.id && occupies(other) && sharesSpace(battle,{...actor,...cell},other)));
   if (!step) return;
   if (actor.nimbleEscape && !battle.bonusUsed && targets.some((target) =>
     distanceFt(actor,target) <= 5 && distanceFt({...actor,...step},target) > 5)) turnAction(battle,actor,"bonus-disengage");
-  moveToken(battle,actor,step.x,step.y,map);
+  stepTo(battle,map,actor,step);
 }
 
 function roleApproach(battle, map, actor, targets, weapons, role, {pursue=true,preferredTargets}={}) {
@@ -103,13 +112,13 @@ function roleApproach(battle, map, actor, targets, weapons, role, {pursue=true,p
   if (choice.needsDash && !battle.action && speedOf(actor)>0 &&
       !attackTarget(battle,map,actor,targets,weapons)) turnAction(battle,actor,"dash");
   const remaining=moveLeft(battle,actor);
-  const step=choice.path.findLast(cell=>cell.cost<=remaining && canStand(battle,actor,cell.x,cell.y,map));
+  const step=choice.path.findLast(cell=>cell.cost<=remaining && canStand(battle,{...actor,onDeck:cell.onDeck},cell.x,cell.y,map));
   if (!step) return;
   if (actor.nimbleEscape && !battle.bonusUsed && targets.some((target) =>
     distanceFt(actor, target) <= 5 && distanceFt({...actor, ...step}, target) > 5)) {
     turnAction(battle, actor, "bonus-disengage");
   }
-  moveToken(battle, actor, step.x, step.y, map);
+  stepTo(battle,map,actor,step);
 }
 
 function enemyWeapons(actor) {
@@ -138,7 +147,8 @@ function enemyTurn(battle, map, actor, heroes, random) {
     log(battle, actor.name + " wakes to the noise of fighting.");
     return;
   }
-  if (!canAct(actor) || incapacitated(actor) || actor.escaped || actor.surrendered) return;
+  // A coffin or an anvil has no turn to take.
+  if (!canAct(actor) || incapacitated(actor) || actor.escaped || actor.surrendered || actor.delveAnchor) return;
   if (runDominatedTurn(battle, map, actor, random)) return;
   if (runTurnedTurn(battle, map, actor)) return;
 
@@ -222,7 +232,7 @@ function enemyTurn(battle, map, actor, heroes, random) {
       !attackTarget(battle, map, actor, preferred, strikeWeapons, true)) {
     const step = freeWalk(battle,map,actor,cell => Boolean(attackTarget(battle,map,cell,preferred,strikeWeapons,true)));
     if (step) {
-      moveToken(battle,actor,step.x,step.y,map);
+      stepTo(battle,map,actor,step);
       if (battle.movement) return;
     }
   }
@@ -329,6 +339,8 @@ export function runEnemyTurns(battle, map, random = Math.random) {
   for (let step = 0; battle.round && step < maximum; step++) {
     resolveHazardTelegraphs(battle, map, random, {round: battle.round, turn: battle.turn});
     runSurges(battle, map);
+    advanceFinale(battle, map, random);
+    runBossMoves(battle, map, random);
     if(battle.classReaction) break;
     const reaction = opportunity(battle);
     if (reaction) {
@@ -383,7 +395,12 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       continue;
     }
     if (actor?.side === "hostile") {
-      enemyTurn(battle,map,actor,heroes,random);
+      try { enemyTurn(battle,map,actor,heroes,random); }
+      catch (error) {
+        // Doors, morale and tactics walk too: a refused step ends that creature's turn, not the fight.
+        if (!REFUSED_STEP.test(error.message)) throw error;
+        log(battle,actor.name+' holds its ground.');
+      }
       lastEnemy = actor.name;
       if (battle.movement || battle.classReaction) break;
     } else if (!incapacitated(actor) && (!actor?.stable || actorIsUp(actor))) break;

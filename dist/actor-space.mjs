@@ -37,5 +37,6 @@ export function spaceDistance(a,b){
   const bz=both?b.absoluteAltitudeFt:(Number(b?.altitudeFt)||0);
   return Math.max(planar,Math.abs(az-bz));
 }
-export const touchesArea=(actor,area)=>actorCells(actor).some(({x,y})=>area.has(x+':'+y));
+/** An area of effect may carry `reaches`, its test for height (area-height.mjs). */
+export const touchesArea=(actor,area)=>actorCells(actor).some(({x,y})=>area.has(x+':'+y)) && (area.reaches?.(actor) ?? true);
 export const tokenRadius=(map,actor)=>map.size*(tokenSize(actor)/2-.08)*figureScale(actor);

@@ -1,4 +1,6 @@
+import {EYES_CLOUDS,ZONE_SHADE,fxKey} from './pvfx-map.mjs';
 import {visibleHazardTelegraphs} from './adventure-triggers.mjs';
+import {pickedAt} from './pick.mjs';
 import {dndPaths} from './assets/tw-dnd/paths.mjs';
 import {carriedLights} from "./weapon-effects.mjs";
 import {movingLightBoard,sceneLighting} from './adventure-lighting.mjs';
@@ -16,6 +18,8 @@ import {actorCells,tokenSize,tokenRadius,figureScale,containsCell} from './actor
 import {getWallData,visibleDoorSpans} from "./map-walls.mjs";
 import {perfCount} from "./perf.mjs";
 import {pingNames} from "./tactical-overlays.mjs";
+import {petFigures} from "./pet-follow.mjs";
+import {petArt,PET_DOTS,OWN_DOTS} from "./pixel/pet-art.mjs";
 
 const maxRasterEdge = 4096;
 const maxRasterPixels = 8 * 1024 * 1024;
@@ -34,6 +38,10 @@ export const defeatedCreature = (actor) => !actor.carriedBy && Number.isInteger(
   (Boolean(actor.draggedBy) || actor.dead && actor.side !== "party");
 
 export function tokenAtPoint(map,battle,x,y,visible=null) {
+  // The 2.5D board says which figure the pointer is on, where one creature can stand under another.
+  const pick=pickedAt(Math.floor((x-map.offsetX)/(map.cellWidth ?? map.size)),Math.floor((y-map.offsetY)/(map.cellHeight ?? map.size)));
+  const met=pick?.actor && battle.actors.find(actor=>actor.id===pick.actor);
+  if(met && (!visible || visible.has(met.id))) return met;
   // Match the circles and stacking order used by drawGrid, including corpses.
   for(const drawn of [occupies,defeatedCreature]) for(let i=battle.actors.length-1;i>=0;i--) {
     const actor=battle.actors[i];
@@ -407,6 +415,17 @@ function drawBoardIcon(c, source, x, y, size, color, outlined = false) {
   c.fillStyle = color;
   c.fill(path);
   c.restore();
+}
+
+// Pets at heel are pictures only: no ring, no health, nothing to click.
+const petTrail=new Map();
+function drawPets(c,map,battle,visible) {
+  for (const pet of petFigures(battle,map,petTrail)) {
+    if (!pet.stray && visible && !visible.has(pet.id.slice('petfollow:'.length))) continue;
+    const art=petArt(pet.petKind,pet.pixelArt), [x,y]=cellCenter(map,pet);
+    const width=map.size*art.width/(PET_DOTS[pet.petKind]??OWN_DOTS), height=width*art.height/art.width;
+    c.save();c.imageSmoothingEnabled=false;c.drawImage(art,x-width/2,y+map.size*.4-height,width,height);c.restore();
+  }
 }
 
 function drawToken(c,map,actor,portrait,highlight,scale,hasSummonAnimation) {
@@ -808,6 +827,8 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     const [x,y] = pair.split(":").map(Number);
     c.fillStyle = value === "wall" ? "#111713dd"
       : value === "water" ? "#2a6f9ecc"
+      : value === "deep" ? "#1d5585dd"
+      : value === "solid" ? "#1c3324cc"
       : value === "chasm" ? (map.pixel?.theme === "forge" ? "#c2410cee" : "#05070bee")
       : "#be874a8d";
     c.fillRect(...cellBounds(map,{x,y}));
@@ -821,10 +842,17 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   if (fog && !layered && !decal) drawFog(c,map,fog,fogColor);
 
   for (const zone of battle.spellZones ?? []) {
-    c.fillStyle = zone.tint ?? (zone.name === "Darkness" ? "#160e28a8" : "#b3cad252");
+    c.fillStyle = zone.tint ?? (zone.name === "Darkness" ? "#160e28a8" :
+      ZONE_SHADE.find(([pattern]) => pattern.test(fxKey(zone.name)))?.[1] ??
+      // Through a character's eyes a cloud stands in the air, and a strong wash under it would read as snow.
+      (decal && view.eyes && EYES_CLOUDS.test(fxKey(zone.name)) ? "#b3cad224" : "#b3cad252"));
     for (const key of zone.cells) {
       const [x,y] = key.split(":").map(Number);
-      if (!fog || fog.visible.has(key) || hasExplored(fog.memory,x,y)) c.fillRect(...cellBounds(map,{x,y}));
+      if (!fog || fog.visible.has(key) || hasExplored(fog.memory,x,y)) {
+        c.fillRect(...cellBounds(map,{x,y}));
+        // The web's clip cannot be shown through a character's eyes, so the floor carries its strands.
+        if (decal && view.eyes && /web/i.test(zone.name)) drawStrands(c,cellBounds(map,{x,y}),x,y);
+      }
     }
   }
 
@@ -950,6 +978,7 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     const shown=offset?{...actor,x:actor.x+offset.x,y:actor.y+offset.y}:actor;
     drawToken(c,map,shown,tokenImages?.get(actor.id),highlight(actor),scale,hasSummonAnimation);
   }
+  drawPets(c,map,battle,visible);
   for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:slumbers(actor)?'Zzz… asleep':elevationLabel(battle,actor)});
   for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:slumbers(actor)?'Zzz… asleep':elevationLabel(battle,actor)});
   }
@@ -1000,6 +1029,14 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     c.stroke();
   }
   c.restore();
+}
+
+function drawStrands(c,[left,top,width,height],x,y){
+  const at=(u,v)=>[left+u*width,top+v*height],lean=((x*7+y*13)%5)/10+.3;
+  c.save();c.strokeStyle='#f4f1e8d9';c.lineWidth=Math.max(1,width/18);c.beginPath();
+  for (const [from,to] of [[[0,0],[1,1]],[[1,0],[0,1]],[[0,lean],[1,1-lean]],[[lean,0],[1-lean,1]]]) {c.moveTo(...at(...from));c.lineTo(...at(...to));}
+  c.moveTo(...at(.5,.22));for (const corner of [[.78,.5],[.5,.78],[.22,.5],[.5,.22]]) c.lineTo(...at(...corner));
+  c.stroke();c.restore();
 }
 
 function drawAftermath(c,map,decals,visible){

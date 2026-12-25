@@ -69,7 +69,7 @@ export function freeWalk(battle, map, actor, canAttackFrom) {
   const path = approachPath(battle,actor,map,cell => canAttackFrom(cell) && !provokes(actor,cell),{budget:moveLeft(battle,actor)});
   const end = path?.cost ? path.path.at(-1) : null;
   if (!end) return null;
-  const steps = previewMovement(battle,actor,end.x,end.y,map)?.path ?? path.path;
+  const steps = previewMovement(battle,actor,end.x,end.y,map,{over:end.onDeck})?.path ?? path.path;
   let from = actor;
   for (const step of steps) {
     const to = {...actor, x: step.x, y: step.y};
@@ -86,7 +86,7 @@ export function tryPerch(battle, map, actor, targets, weapons, canAttackFrom) {
   if (!moveLeft(battle,actor) || above(actor)) return false;
   const step = freeWalk(battle,map,actor,cell => above(cell) && canAttackFrom(cell));
   if (!step) return false;
-  moveToken(battle,actor,step.x,step.y,map);
+  moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck});
   return true;
 }
 
@@ -102,7 +102,7 @@ export function tryDrop(battle, map, actor, canAttackFrom, walkCanAttack, random
     const path = spare ? approachPath(battle,actor,map,cell => Boolean(landing(cell)),{budget:spare}) : null;
     if (!path?.cost) return false;
     const edge = path.path.at(-1);
-    moveToken(battle,actor,edge.x,edge.y,map);
+    moveToken(battle,actor,edge.x,edge.y,map,{over:edge.onDeck});
     walked = true;
     if (battle.movement) return true;
   }
@@ -228,7 +228,7 @@ export function tryOpenDoor(battle, map, actor, targets, canAttackFrom, {panic =
       const step = path.path.slice().reverse().find(cell => cell.cost <= moveLeft(battle,actor) &&
         !battle.actors.some(other => other.id !== actor.id && occupies(other) && other.x === cell.x && other.y === cell.y));
       if (!step) continue;
-      moveToken(battle,actor,step.x,step.y,map);
+      moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck});
       if (battle.movement || !reach(actor)) return true;
     }
     battle.wallData ??= structuredClone(map.wallData ?? wallData);

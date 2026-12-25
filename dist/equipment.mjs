@@ -112,7 +112,8 @@ function armorTrained(actor,category,name) {
 export function equipmentDisadvantage(actor,ability,{stealth=false}={}) {
   if (actor.wildShape || !ownsSlot(actor,'armor') && !ownsSlot(actor,'offHand')) return false;
   const {armor,armorRule,shield}=equipmentDefenses(actor);
-  const untrainedArmor=armorRule && !armorTrained(actor,armorRule.category,armor.name);
+  // Elven chain asks for no training.
+  const untrainedArmor=armorRule && armor.wondrous!=='elven-chain' && !armorTrained(actor,armorRule.category,armor.name);
   const untrainedShield=shield && actor.classRules?.edition!=='2024' && !armorTrained(actor,'shield',shield.name);
   if (ability==='cast') return Boolean(untrainedArmor || untrainedShield);
   return Boolean(stealth && armorRule?.stealth || ['str','dex'].includes(ability) && (untrainedArmor || untrainedShield));
@@ -267,6 +268,7 @@ export function equippedAttacks(actor,attacks=actor.attacks ?? []) {
     result.push({...props,...scaled,name:item.name,damage,type:scaled.type ?? suffix?.[1] ?? damageType(weapon?.dmgType),
       reach:scaled.reach ?? (weapon?.property?.includes('R') ? 10 : 5),magical:Boolean(scaled.magical || item.magic || enhancement),
       equipmentId:item.instanceId,equipmentSlot:slot,infusion:item.artificerInfusion?.name,
+      ...(item.wondrous ? {wondrous:item.wondrous} : {}),
       monkWeapon:monkWeapon(scaled,weapon,context.dedicatedWeapon),twoHanded:Boolean(props.twoHanded || twoHands),
       ...(weapon?.type==='R' && range[0] && !scaled.normalRange ? {normalRange:range[0],longRange:range[1] ?? range[0]} : {}),
       ...(weapon?.property?.includes('T') && range[0] ? {thrown:{normalRange:range[0],longRange:range[1]}} : {})});

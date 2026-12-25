@@ -6,6 +6,7 @@ import {enemySpotsExplorer,noticesEnemy} from './exploration.mjs';
 import {observeExplorationStep,sentryVisualContact,usesAdventureStealth} from './stealth-engine.mjs';
 import {sleeperDC,slumbers,wake} from './sleepers.mjs';
 import {skillModifier} from './world-interactions.mjs';
+import {hasPet} from './pets.mjs';
 
 export const canListenAtDoor = door => ['closed','locked'].includes(door?.state);
 
@@ -35,7 +36,7 @@ export function listenAtDoor(battle,map,actor,door,random=Math.random,onMovement
   };
   if(previous)return report(previous.total);
   return withActionEvent(battle,actor,{action:'Listen at '+(door.label||'the door'),kind:'check'},()=>{
-    const total=d20(skillModifier(actor,'perception'),{actor,check:true,random,label:'Perception · listen'}).total;
+    const total=d20(skillModifier(actor,'perception'),{actor,check:true,random,label:'Perception · listen',advantage:hasPet(actor,'tavern-cat')}).total;
     actor.doorListening=[...(actor.doorListening??[]).slice(-23),{door:stamp,total}];
     const clue=report(total);
     log(battle,actor.name+' listens at the door. '+clue);

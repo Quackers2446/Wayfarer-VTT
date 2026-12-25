@@ -1009,6 +1009,26 @@ body:has(.game-main) {
   opacity: .9
 }
 
+.dice-badges b {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  min-width: 26px;
+  padding: 1px 7px;
+  border: 1px solid var(--game-gold-dim);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--game-panel) 70%, #000);
+  color: var(--game-text);
+  font: 700 .95rem/1.5 var(--body);
+  text-align: center;
+}
+
+.dice-badges b.dropped {
+  opacity: .55;
+  text-decoration: line-through;
+}
+
 .dice-theatre canvas {
   position: absolute;
   inset: 0;
@@ -2795,7 +2815,7 @@ body:has(.game-notices) .story-toast-hud {
   gap: 5px;
   flex: 1;
   min-width: 0;
-  height: 76px;
+  height: 92px;
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior: contain;
@@ -2806,9 +2826,9 @@ body:has(.game-notices) .story-toast-hud {
 
 .game-hotbar.expanded .hotbar-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
-  grid-auto-rows: 69px;
-  max-height: min(150px, 25dvh);
+  grid-template-columns: repeat(auto-fill, minmax(82px, 1fr));
+  grid-auto-rows: 88px;
+  max-height: min(190px, 30dvh);
   height: auto;
   overflow-y: auto
 }
@@ -2821,7 +2841,7 @@ body:has(.game-notices) .story-toast-hud {
   --tile-accent: var(--game-gold-soft);
   position: relative;
   display: flex;
-  flex: 0 0 68px;
+  flex: 0 0 82px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -2882,14 +2902,17 @@ body:has(.game-notices) .story-toast-hud {
 }
 
 .hotbar-name {
-  font: 600 .64rem/1.08 var(--body);
+  font: 600 .69rem/1.12 var(--body);
   text-align: center;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+  -webkit-box-pack: center;
   overflow: hidden;
   max-width: 100%;
-  min-height: 14px;
+  /* Two lines are always kept, and never squeezed: "Flaming Sphere" has to read in full. */
+  flex: none;
+  min-height: 2.24em;
   color: var(--game-text);
 }
 
@@ -2897,7 +2920,7 @@ body:has(.game-notices) .story-toast-hud {
   display: flex;
   align-items: center;
   gap: 3px;
-  font: 600 .55rem var(--body);
+  font: 600 .62rem var(--body);
   color: var(--game-muted);
   line-height: 1.1;
   white-space: nowrap
@@ -3384,15 +3407,15 @@ body:has(.game-notices) .story-toast-hud {
   }
 
   .hotbar-grid {
-    height: 73px
+    height: 90px
   }
 
   .hotbar-tile {
-    flex-basis: 66px
+    flex-basis: 80px
   }
 
   .hotbar-name {
-    font-size: .62rem
+    font-size: .68rem
   }
 
   .hotbar-glyph .icon {
@@ -3514,12 +3537,12 @@ body:has(.game-notices) .story-toast-hud {
   }
 
   .hotbar-grid {
-    height: 55px
+    height: 62px
   }
 
   .hotbar-tile {
-    flex-basis: 65px;
-    padding-top: 5px
+    flex-basis: 80px;
+    padding-top: 4px
   }
 
   .hotbar-cost {
@@ -5082,6 +5105,15 @@ body:has(.game-notices) .story-toast-hud {
 }
 .game-top-menu[open] > summary .icon,
 :is(.game-audio, .game-dice-settings)[open] > summary .icon { transform: rotate(180deg); }
+.dice-world {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px;
+  font-size: .85rem;
+  cursor: pointer;
+}
+
 .dice-style-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5282,6 +5314,7 @@ body:has(.game-notices) .story-toast-hud {
     display: none
   }
 
+  .game-compact .game-character .game-button-label,
   .game-compact .game-top-menu .game-button-label,
   .game-compact .game-aim-banner .game-button-label,
   .game-compact .game-actions-sheet-head .game-button-label,
@@ -5505,7 +5538,7 @@ body:has(.game-notices) .story-toast-hud {
   }
 
   .game-compact .game-hotbar.expanded .hotbar-grid {
-    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(80px, 1fr));
     max-height: none
   }
 
@@ -6507,7 +6540,12 @@ body:has(.game-quest):has(.game-fixture) .story-toast-hud { top: calc(max(12px, 
 .delve-board-panel h2 { font-size: 1.7rem; color: #f0d9a0; letter-spacing: .01em; }
 .delve-board-sub { margin: 4px 0 0; color: var(--game-muted); font-size: .9rem; }
 .delve-board-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(260px, 1fr); gap: 18px; align-items: start; }
-.delve-board-pitch { margin: 0 0 10px; line-height: 1.55; color: #e7dcc8; font-size: .98rem; }
+/* Two lines kept for the pitch, so the board does not jump when the destination changes. */
+.delve-board-pitch { margin: 0 0 10px; min-height: 3.1em; line-height: 1.55; color: #e7dcc8; font-size: .98rem; }
+/* The nearby-board story card would lie across the board's own heading. */
+body:has(.delve-board-panel) .story-toast-hud { visibility: hidden; }
+/* So would the tavern regulars' chatter. */
+body:has(.delve-board-panel) .speech-bubble-layer { visibility: hidden; }
 .delve-board-cliff { margin: 0 0 12px; padding: 8px 10px; font-size: .86rem; color: #f2c36b; background: #a05a1822; border: 1px solid #c88a3a55; border-radius: 6px; }
 .delve-board-block { margin-bottom: 14px; }
 .delve-board-block-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 14px; margin-bottom: 8px; }
@@ -7181,3 +7219,31 @@ body:has(.game-quest):has(.game-fixture) .story-toast-hud { top: calc(max(12px, 
 .pvfx-wheel button:hover, .pvfx-wheel button:focus-visible { border-color:var(--theme-accent,#edcf90); outline:2px solid var(--theme-accent,#edcf90); outline-offset:1px; }
 .pvfx-wheel canvas { max-width:100%; max-height:100%; image-rendering:pixelated; }
 .game-board-meta .emote-button { pointer-events:auto; align-self:flex-start; margin-block-end:.25rem; margin-inline-start:.5rem; }
+
+/* Shown over the board only while a see-through bridge is being clicked through. */
+.iso-board > .bridge-aim {
+  position: absolute;
+  top: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  max-width: calc(100% - 24px);
+  padding: 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--game-gold) 48%, transparent);
+  border-radius: 999px;
+  background: var(--game-glass);
+  color: var(--game-text);
+  font-size: .82rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.iso-board > .bridge-aim[hidden] { display: none; }
+.iso-board > .bridge-aim[aria-pressed="true"] { border-color: var(--game-gold); background: #3a2c12; }
+
+/* ---------- readable sizes ---------- */
+/* Nothing a player has to read on the hotbar or the portraits is set under 11px. */
+.hotbar-cost, .hotbar-charge { font-size: .69rem; }
+.game-screen .delve-board-panel :is(.delve-dest-mark, .delve-diff-detail) { font-size: .69rem; }
+.game-screen .game-character .game-character-info :is(strong, small),
+.game-screen .game-character .game-button { font-size: .69rem; }
+.game-compact .hotbar-cost { font-size: .69rem; }

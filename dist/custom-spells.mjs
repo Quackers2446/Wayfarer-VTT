@@ -21,6 +21,7 @@ import {captureImpact,captureSave,recordAction,withActionEvent} from './action-e
 import {customSpellRule} from './spell-rule-store.mjs';
 import {migrateRule} from './spell-rule-schema.mjs';
 import {shapeCells,lineSquares,isAimed,directional,originatesAtCaster,pointCount,pointsConnected} from './spell-shapes.mjs';
+import {aimAt,areaLift,reachOf,lifted,zoneReaches} from './area-height.mjs';
 import {scaledTargets,scaledSize,scaledDuration,extraSlots,casterTier} from './spell-scaling.mjs';
 import {autoFailsSave,endStatuses,modsOf,syncStatusHp} from './conditions.mjs';
 import {fireReactions, silveryBarbsRef, tryCounterspell} from './reactions.mjs';
@@ -44,7 +45,11 @@ export function sizedRule(rule,slot){
  const sized={...rule};for(const field of ['radius','side','length'])if(rule[field]!=null)sized[field]=scaledSize(rule,field,slot);return sized;
 }
 export function customSpellCells(rule,caster,square,map,options={}){return shapeCells(rule.version===2?rule:migrateRule(rule),caster,square,map,options);}
-const touches=(actor,cells)=>actorCells(actor).some(cell=>cells.includes?cells.includes(key(cell.x,cell.y)):cells.has(key(cell.x,cell.y)));
+const touches=(actor,cells)=>actorCells(actor).some(cell=>cells.includes?cells.includes(key(cell.x,cell.y)):cells.has(key(cell.x,cell.y)))&&(cells.reaches?.(actor)??true);
+// Inside a lasting zone: on one of its squares, at a height it fills.
+const within=(battle,map,zone,actor,cells=zone.cells)=>touches(actor,cells)&&zoneReaches(battle,map??adventureBoard(battle),zone,actor);
+// The squares of an area, noting which heights on them it reaches.
+const areaOf=(battle,map,rule,caster,square,options={})=>lifted(shapeCells(rule,caster,square,map,options),square&&map ? reachOf(battle,map,rule,caster,square,options) : undefined);
 const upgradeZone=zone=>{if(zone.rule&&zone.rule.version!==2)zone.rule=migrateRule(zone.rule);return zone.rule;};
 
 // ───────────── formula helpers ─────────────
@@ -187,6 +192,7 @@ export function addEnvironmentZone(battle,map,point,rule,dc,zone,{triggeredBy,pa
     blocksVision:zone.blocksVision===true,difficult:zone.difficult===true,tint:zone.tint ?? '#b07744a6',
     side:'neutral',cells,square,triggered:previous?.triggered ?? {},
     createdElapsed:battle.elapsed ?? 0,expires:(battle.elapsed ?? 0)+zone.duration,
+    ...(!fixedCells && {lift:areaLift(battle,map,square,zoneRule)}),
   };
   battle.spellZones=[...(battle.spellZones ?? []).filter(zone=>zone!==previous),entry];
   if (triggeredBy && rule.effects.some(effect=>effect.trigger==='enter')) {
@@ -209,7 +215,7 @@ function spellBarrierProtects({battle,caster,rule,map,options},target) {
  const origin=options?.delivery ?? caster;
  return battle.spellZones?.find(zone=>zone.rule?.spellBarrier!=null &&
   (zone.sceneKey ?? map?.key)===(target.sceneKey ?? map?.key) && zone.expires>(battle.elapsed ?? 0) &&
-  rule.level<=zone.rule.spellBarrier+extraSlots(zone.rule,zone.slot) && touches(target,zone.cells) && !touches(origin,zone.cells));
+  rule.level<=zone.rule.spellBarrier+extraSlots(zone.rule,zone.slot) && within(battle,map,zone,target) && !within(battle,map,zone,origin));
 }
 
 function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',addAbility=false}={}){
@@ -496,6 +502,11 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  const reaction=options.reaction,usage=ritual?{ritual:true,rank:3}:spell.castUsage&&slot===0?spell.castUsage:undefined,
   effectiveSlot=usage ? usage.rank ?? baseRule.level : slot,map=options.map;
  const spellPath={spellRank:effectiveSlot};
+ if(map){
+  // Where a bridge or a flyer is concerned a square is more than one place.
+  const aim=point=>aimAt(battle,map,caster,point);
+  options={...options,...(options.square&&{square:aim(options.square)}),...(options.end&&{end:aim(options.end)}),...(options.points&&{points:options.points.map(aim)})};
+ }
  if (baseRule.reactionTrigger==='falling' && reaction?.trigger!=='falling') throw Error('Arm this spell to cast it when a creature falls.');
  if (baseRule.reference===silveryBarbsRef && !reaction?.silveryBarbs) throw Error('Arm Silvery Barbs to use it when a foe succeeds on a roll.');
  const rule=prepareMetamagic(caster,spell,formRule(baseRule,options.form),effectiveSlot,battle,options.metamagic,options);
@@ -588,7 +599,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   const chosen=battle.actors.find(actor=>actor.id===heightenedTarget&&occupies(actor));
   const origin=originatesAtCaster(rule)?caster:square;
   const hasSave=chosen&&lineClear(battle,origin,chosen,map)&&rule.effects.some(block=>
-    (block.trigger??'cast')==='cast'&&block.save&&touches(chosen,shapeCells(sized,caster,square,map,{...options,area:block.area})));
+    (block.trigger??'cast')==='cast'&&block.save&&touches(chosen,areaOf(battle,map,sized,caster,square,{...options,area:block.area})));
   if(!hasSave)throw Error("Choose a creature making a save in the spell’s area for Heightened Spell.");
  }
  const teleport=rule.effects.find(block=>block.kind==='teleport');
@@ -597,9 +608,9 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   warped=battle.actors.find(actor=>actor!==caster&&occupies(actor)&&(!map?.key||(actor.sceneKey??map.key)===map.key)&&containsCell(actor,square.x,square.y));
   if(!warped||!canSee(battle,caster,warped,map))throw Error('Choose another creature you can see.');
   const end=options.end;
-  if(!end||distanceFt(caster,end)>rule.range||!canSee(battle,caster,end,map)||!canStand(battle,warped,end.x,end.y,map))throw Error('Choose a visible, unoccupied destination in range.');
+  if(!end||distanceFt(caster,end)>rule.range||!canSee(battle,caster,end,map)||!canStand(battle,{...warped,onDeck:end.onDeck},end.x,end.y,map))throw Error('Choose a visible, unoccupied destination in range.');
  }else if(teleport){
-  if(!canStand(battle,caster,square.x,square.y,map))throw Error('Choose an unoccupied destination that fits the caster.');
+  if(!canStand(battle,{...caster,onDeck:square.onDeck},square.x,square.y,map))throw Error('Choose an unoccupied destination that fits the caster.');
   if(teleport.teleport.sight!==false&&!canSee(battle,caster,square,map))throw Error('You must be able to see the destination.');
  }
  if(rule.effects.some(block=>block.status?.moveDamage?.addAbility||block.repeatDamage?.addAbility||block.damage?.some(component=>component.addAbility)||block.summon?.attacks?.some(attack=>attack.addAbility))&&!Number.isFinite(caster.spellAbility))throw Error('Set the spellcasting ability modifier first.');
@@ -676,10 +687,10 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   const origins=points ?? [originatesAtCaster(rule) ? caster : square];
   let coverReader;
   for(const block of castBlocks){
-   const cells=aimed?shapeCells(sized,caster,square,map,{...options,area:block.area}):null;
+   const cells=aimed?areaOf(battle,map,sized,caster,square,{...options,area:block.area}):null;
    // Cones, lines and auras start at the caster; the caster is not in their own area.
    // An area spreads from its origin; with several points, any burst that reaches the creature counts (once).
-   const pointAreas=points?.map(origin=>shapeCells(sized,caster,origin,map,{area:block.area}));
+   const pointAreas=points?.map(origin=>areaOf(battle,map,sized,caster,origin,{area:block.area}));
    const reached=new Map();
    const affected=aimed ? battle.actors.filter(actor=>{
     if(!occupies(actor)||(actor.sceneKey??map?.key)!==map?.key||!touches(actor,cells)||originatesAtCaster(rule)&&actor.id===caster.id) return false;
@@ -778,11 +789,12 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  for(const block of rule.effects.filter(block=>(block.trigger??'cast')==='cast')){
   if(block.kind==='teleport'&&block.teleport.who==='target'){
    if(warped.side!==caster.side&&resolveSave(ctx,warped,block,'warp'+warped.id)?.saved){log(battle,warped.name+' resists '+rule.name+'.');continue;}
-   warped.x=options.end.x;warped.y=options.end.y;log(battle,warped.name+' is teleported to '+(warped.x+1)+', '+(warped.y+1)+'.');
+   warped.x=options.end.x;warped.y=options.end.y;if(options.end.onDeck)warped.onDeck=true;else delete warped.onDeck;log(battle,warped.name+' is teleported to '+(warped.x+1)+', '+(warped.y+1)+'.');
    checkSpellTethers(battle,map);customZoneTriggers(battle,warped,'enter',undefined,random);refreshFollowZones(battle,warped,map);
   }else if(block.kind==='teleport'){
    const from={x:caster.x,y:caster.y},hop=distanceFt(from,square);
-   caster.x=square.x;caster.y=square.y;log(battle,caster.name+(block.teleport.leap?' leaps to ':' teleports to ')+(square.x+1)+', '+(square.y+1)+'.');
+   caster.x=square.x;caster.y=square.y;if(square.onDeck)caster.onDeck=true;else delete caster.onDeck;
+   log(battle,caster.name+(block.teleport.leap?' leaps to ':' teleports to ')+(square.x+1)+', '+(square.y+1)+'.');
    // A leap is movement the board can animate (and Spring's Momentum counts it); a teleport simply appears.
    if(block.teleport.leap){noteLeap(battle,caster,hop);withActionEvent(battle,caster,{action:'Leaped '+hop+' ft',kind:'move',distance:hop,from,path:[{x:square.x,y:square.y}],leap:true},()=>{});}
    checkSpellTethers(battle,map);customZoneTriggers(battle,caster,'enter',undefined,random);refreshFollowZones(battle,caster,map);
@@ -796,6 +808,11 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  if(rule.persistent&&(!rule.concentration||caster.concentration?.name===rule.name)){
   const zoneRule=structuredClone(sized),cells=shapeCells(zoneRule,caster,square??caster,map,options),effectCells=zoneRule.effects.map(effect=>[...shapeCells(zoneRule,caster,square??caster,map,{...options,area:effect.area})]);
   const zone={id:crypto.randomUUID(),custom:true,caster:caster.id,name:rule.zoneName||rule.name,sceneKey:map?.key,rule:zoneRule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,concentration:rule.concentration,blocksVision:rule.blocksVision===true,blocksRanged:rule.blocksRanged,blocksMovement:rule.blocksMovement,difficult:rule.difficult,difficultFor:rule.difficultFor,tint:rule.tint,side:caster.side,cells:[...cells],effectCells,square:square??{x:caster.x,y:caster.y},end:options.end,hotSide:options.hotSide??'left',triggered:{},createdElapsed:battle.elapsed??0,expires:rule.endNextTurn?(battle.round?null:(battle.elapsed??0)+6):(battle.elapsed??0)+duration,endRound:rule.endNextTurn?battle.round+1:null};
+  if(map){
+   const centred=originatesAtCaster(rule)||!square;
+   if(centred)zone.square={...zone.square,onDeck:Boolean(caster.onDeck),altitudeFt:caster.altitudeFt??0};
+   zone.lift=areaLift(battle,map,centred?caster:square,zoneRule);
+  }
   if (options.alchemicalSavant && !options.alchemicalSavant.used) zone.alchemicalSavant=options.alchemicalSavant;
   if(rule.shape==='aura'&&rule.spellBarrier==null)zone.follow=true;
   battle.spellZones=[...(battle.spellZones??[]),zone];
@@ -873,7 +890,7 @@ export function sustainCustomSpell(battle,caster,aim,map,random=Math.random) {
    }
   } else {
    for(const block of rule.effects){
-    const cells=shapeCells(rule,caster,aim,map,{area:block.area});
+    const cells=areaOf(battle,map,rule,caster,aim,{area:block.area});
     const origin=sustain.mode==='call-lightning'?aim:caster;
     const affected=battle.actors.filter(actor=>occupies(actor)&&(actor.sceneKey ?? map?.key)===map?.key&&touches(actor,cells)&&lineClear(battle,origin,actor,map)&&(sustain.mode!=='sunbeam'||actor!==caster));
     let coverReader;
@@ -904,7 +921,7 @@ export function syncZoneStatuses(battle,random=Math.random){
    if(!block.status?.zone)continue;
    for(const actor of battle.actors){
     if(actor.dead)continue;
-    const inside=occupies(actor)&&touches(actor,zone.cells)&&allowedByAffects(caster,actor,block.affects)&&!(block.excludeTypes&&block.excludeTypes.includes(actor.creatureType));
+    const inside=occupies(actor)&&within(battle,undefined,zone,actor)&&allowedByAffects(caster,actor,block.affects)&&!(block.excludeTypes&&block.excludeTypes.includes(actor.creatureType));
     const entry=(actor.conditions??[]).find(candidate=>candidate.zoneId===zone.id);
     if(inside&&!entry){
      const remaining=zone.expires!=null?Math.max(1,zone.expires-(battle.elapsed??0)):undefined;
@@ -943,8 +960,8 @@ export function customZoneTriggers(battle,actor,phase,from,random=Math.random,op
    const trigger=block.trigger??'cast',stepping=phase==='enter'&&trigger==='step';
    if(trigger!==phase&&!stepping)continue;
    const cells=zone.environment ? zone.cells : zone.effectCells[i];
-   if(!touches(actor,cells))continue;
-   if(phase==='enter'&&!stepping&&from&&touches({...actor,...from},cells))continue;
+   if(!within(battle,undefined,zone,actor,cells))continue;
+   if(phase==='enter'&&!stepping&&from&&within(battle,undefined,zone,{...actor,...from},cells))continue;
    if(!stepping){
     const turn=battle.round?battle.round+':'+battle.order?.[battle.turn]:Math.floor((battle.elapsed??0)/6),stamp=actor.id+':'+phase+':'+i;
     if(zone.triggered[stamp]===turn)continue;zone.triggered[stamp]=turn;
@@ -962,13 +979,17 @@ export function refreshFollowZones(battle,mover,map,random=Math.random){
   if(!zone.custom||!zone.follow||zone.caster!==mover.id||!occupies(mover))continue;
   upgradeZone(zone);
   const before=zone.effectCells;
-  zone.square={x:mover.x,y:mover.y};
+  // Who was inside has to be asked before the zone moves.
+  const were=new Set(battle.actors.flatMap(creature=>zone.rule.effects.map((block,i)=>
+   within(battle,map,zone,creature,before[i]??[]) ? creature.id+':'+i : null)));
+  zone.square={x:mover.x,y:mover.y,onDeck:Boolean(mover.onDeck),altitudeFt:mover.altitudeFt??0};
+  zone.lift=areaLift(battle,map,mover,zone.rule);
   zone.cells=[...shapeCells(zone.rule,mover,mover,map)];
   zone.effectCells=zone.rule.effects.map(effect=>[...shapeCells(zone.rule,mover,mover,map,{area:effect.area})]);
   for(const creature of battle.actors){
    if(creature.id===mover.id||!occupies(creature)||creature.dead)continue;
    for(const [i,block] of zone.rule.effects.entries()){
-    if(!['enter','step'].includes(block.trigger??'cast')||touches(creature,before[i]??[])||!touches(creature,zone.effectCells[i]))continue;
+    if(!['enter','step'].includes(block.trigger??'cast')||were.has(creature.id+':'+i)||!within(battle,map,zone,creature,zone.effectCells[i]))continue;
     const turn=battle.round?battle.round+':'+battle.order?.[battle.turn]:Math.floor((battle.elapsed??0)/6),stamp=creature.id+':enter:'+i;
     if(block.trigger==='enter'){if(zone.triggered[stamp]===turn)continue;zone.triggered[stamp]=turn;}
     runZoneBlock(battle,zone,mover,creature,i,'entered area',random,map);

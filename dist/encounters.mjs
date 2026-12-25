@@ -1,6 +1,7 @@
 import {monsterTraitFields,lairOptions} from './monster-traits.mjs';
 import {withSpecials} from './monster-specials.mjs';
 import {driftwoodMap} from "./driftwood-tavern.mjs";
+import {valeMap} from "./wilds-map.mjs";
 import {delveMap} from "./delve.mjs";
 import {cleanPixelPalette} from "./character-sprites.mjs";
 import {cleanPixelArt} from "./pixel-art-schema.mjs";
@@ -338,6 +339,7 @@ export function partyActor(record) {
     ac:character.equipmentBaseAC ?? character.ac, tokenImage:character.tokenImage,
     pixelSprite:character.pixelSprite,pixelPalette:cleanPixelPalette(character.pixelPalette),
     pixelArt:cleanPixelArt(character.pixelArt),
+    frame:character.frame,
     loadout:character.loadout ? structuredClone(character.loadout) : undefined,
     equipmentRules:{...legacyEquipment(character),ignoreArmorSpeed:!customSpecies && character.classRules?.edition==='2014' && /\bdwarf\b/i.test(character.species ?? '')},
     hp:character.hp ?? character.maxHp, maxHp:character.maxHp, tempHp:character.tempHp ?? 0,
@@ -749,7 +751,7 @@ export const ypHubMaps = [
 ];
 
 // Drawn as pixel isometric from its own floor plan, not from artwork.
-ypHubMaps.push(driftwoodMap);
+ypHubMaps.push(driftwoodMap,valeMap);
 
 /** Hardcoded Cragmaw Hideout stub for hub depart when the archive is not attached yet. */
 const cragmawSource = { width: 165, height: 165, x: -7, y: -13, divisions: 1 };

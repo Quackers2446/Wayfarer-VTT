@@ -35,11 +35,13 @@ for (const themeId of Object.keys(THEMES)) {
   const relFile = 'assets/audio/' + track.file;
   const credit = credits.clips.find(entry => entry.file === relFile);
   assert.ok(credit, `credits.json includes ${relFile}`);
-  assert.equal(credit.license, 'CC-BY-NC-ND-4.0');
-  assert.equal(credit.nonCommercial, true);
+  // The older floors use non-commercial recordings, tracked for removal; the Frozen Reach's are CC BY.
+  assert.equal(credit.license, themeId === 'frost' ? 'CC-BY-4.0' : 'CC-BY-NC-ND-4.0');
+  assert.equal(Boolean(credit.nonCommercial), themeId !== 'frost');
   const bytes = await readFile(new URL('../dist/' + relFile, import.meta.url));
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   assert.equal(sha256, credit.sha256, `${relFile} sha256 matches credits.json`);
+  if (!credit.nonCommercial) continue;
   assert.ok(nonCommercialDoc.includes(relFile), `NONCOMMERCIAL_ASSETS.md documents ${relFile}`);
   assert.ok(nonCommercialDoc.includes(sha256), `NONCOMMERCIAL_ASSETS.md records sha256 for ${relFile}`);
 }
@@ -55,8 +57,7 @@ for (const theme of Object.keys(THEMES)) {
   const map = {module:'Delve',key:'delve:'+theme,pixel:{theme}};
   assert.equal(sceneSoundtrack(map,exploring,hero),BIOME_SOUNDTRACKS[theme]);
   assert.equal(sceneSoundtrack(map,fighting,{id:'scout'}),BIOME_SOUNDTRACKS[theme]);
-  // The Frozen Reach borrows the Underdark's music until it has its own.
-  assert.equal(sceneSoundtrack(map,fighting,hero).file,`delve-${theme==='frost'?'underdark':theme}-combat.mp3`);
+  assert.equal(sceneSoundtrack(map,fighting,hero).file,`delve-${theme}-combat.mp3`);
   trackFiles.add(sceneSoundtrack(map,fighting,hero).file);
 }
 assert.equal(sceneSoundtrack(undermountain,exploring,hero).file,'undermountain-ambient.mp3');
@@ -69,7 +70,7 @@ assert.equal(sceneSoundtrack(portal,fighting),sceneSoundtrack({...portal,key:'/a
 for (const track of [sceneSoundtrack(undermountain,exploring),sceneSoundtrack(undermountain,fighting),
   sceneSoundtrack(driftwood),sceneSoundtrack(portal)]) trackFiles.add(track.file);
 trackFiles.add('aneirin.mp3');
-assert.equal(trackFiles.size,8);
+assert.equal(trackFiles.size,9);
 for (const file of trackFiles) {
   const relFile = 'assets/audio/' + file;
   const credit = credits.clips.find(entry=>entry.file===relFile);

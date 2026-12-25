@@ -165,7 +165,7 @@ export function projectLevelOntoActor(actor, sheet) {
   const oldMaximum = actor.maxHp;
   if (sheet?.level != null) actor.level = sheet.level;
   if (Number.isFinite(sheet?.maxHp)) {
-    actor.maxHp = sheet.maxHp + (actor.aid ?? 0);
+    actor.maxHp = sheet.maxHp + (actor.aid ?? 0) + (actor.maxHpBonusApplied ?? 0);
     const gain = Math.max(0, actor.maxHp - (oldMaximum ?? actor.maxHp));
     actor.hp = Math.min((actor.hp ?? 0) + ((actor.hp ?? 0) > 0 ? gain : 0), actor.maxHp);
   }

@@ -30,7 +30,7 @@
   const KEY='wayfarer-preview-room-v2',KEPT=KEY+':before-first-person',note=document.querySelector('#note');
   const read=key=>{try{return JSON.parse(localStorage.getItem(key));}catch{return null;}};
   const hero=(id,name,extra)=>makeActor({id,name,side:'party',level:3,speed:30,successes:0,
-    ability:{str:14,dex:14,con:14,int:10,wis:12,cha:10},...extra});
+    ability:{str:2,dex:2,con:2,int:0,wis:1,cha:0},...extra});
   const blade=(name,damage,type)=>({name,bonus:5,damage,type,reach:5});
   const bow=(name,bonus,damage,normalRange,longRange)=>({name,bonus,damage,type:'piercing',normalRange,longRange});
   const heroes=()=>[

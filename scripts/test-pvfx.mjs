@@ -45,13 +45,13 @@ assert.equal(effectInfo('fire/fire-cast@no-such-colour').id,'fire/fire-cast','an
 assert.equal(impactTime([]),0);
 
 // Coverage: nothing unknown, and the only effects left unplayed are the scenery loops that were switched off,
-// and one whose only spell went back to its video clip.
+// one whose only spell went back to its video clip, and the two warnings that point one way whatever the squares do.
 const {used,unknown}=reach();
 assert.deepEqual([...unknown],[]);
 const off=['ambient/broken-wire-sparks','ambient/candle-flame','ambient/crystal-glow','ambient/dust-motes','ambient/heat-haze','ambient/lantern-glow',
   'ambient/spores-drift','ambient/underwater-caustics','ambient/wall-torch','ambient/water-sparkle','crafting/cooking-simmer',
   'crafting/quench-steam','smoke/chimney-smoke',
-  'holy/barrier-block'];
+  'holy/barrier-block','telegraphs/aoe-cone-warn','telegraphs/aoe-line-warn'];
 assert.deepEqual(Object.keys(PVFX).filter(id=>!used.has(id)&&!off.includes(id)),[]);
 
 const battle=(extra={},actors=[])=>({actors,markers:[],spellZones:[],round:1,...extra});
@@ -90,8 +90,39 @@ assert.equal(auraCues(battle({},[sick]),{shows:()=>false}).length,0);
 assert.equal(auraCues(battle({},[{...sick,dead:true}])).length,0);
 const zone=battle({spellZones:[{id:'z',name:'Fog Cloud',cells:['1:1','2:1','1:2','2:2']}]});
 assert.ok(zoneCues(zone).length);
+// A wall of fire burns on every square it holds, and only on those the player can see.
+{
+  const cells=['1:1','2:1','3:1','4:1','5:1','6:1','7:1','8:1'],wall=battle({spellZones:[{id:'f',name:'Wall of Fire',cells}]});
+  const flames=zoneCues(wall);
+  assert.deepEqual(flames.map(cue=>cue.at.x+':'+cue.at.y),cells);
+  assert.equal(new Set(flames.map(cue=>cue.key)).size,cells.length);
+  flames.forEach(known);
+  assert.equal(zoneCues(wall,{shows:cell=>cell.x<3}).length,2);
+}
 assert.equal(zoneCues(zone,{shows:()=>false}).length,0);
+// Through a character's eyes no area can show a flat clip, so every one stands as loops.
+{
+  const area=name=>({spellZones:[{id:'z',name,cells:['1:1','2:1','1:2','2:2']}]});
+  assert.equal(zoneCues(area('Moonbeam')).length,0);
+  const beam=zoneCues(area('Moonbeam'),{eyes:true});
+  assert.equal(beam[0].id,'holy/divine-beam');
+  assert.ok(beam[0].sustain,'a one-shot beam is held on its standing frames');
+  assert.equal(zoneCues(area('Fog'),{eyes:true}).length,4,'a cloud stands on square after square');
+  assert.ok(zoneCues(area('Some unheard-of area'),{eyes:true}).length,'nothing is left invisible');
+}
 assert.ok(warningCues(battle({hazardTelegraphs:[{id:'w',type:'fire',cells:['1:1','2:1','3:1','4:1']}]})).length);
+// A ragged patch of floor is marked on its own squares, never with a cone or other shape laid over it.
+for(const [id,cells] of [['surge:floor:2:1',['1:1','2:1','3:1','4:1','1:2','2:2','1:3','1:4']],['w',['1:1','2:1','3:1','4:1']]]){
+  const marks=warningCues(battle({hazardTelegraphs:[{id,type:'fire',cells}]}));
+  assert.equal(marks.length,3);
+  for(const cue of marks){
+    assert.equal(cue.id,'telegraphs/ground-crack-warn');
+    assert.ok(cells.includes(cue.at.x+':'+cue.at.y));
+  }
+}
+// A round blast still shows its ring of warning.
+assert.ok(warningCues(battle({hazardTelegraphs:[{id:'w',type:'fire',cells:['1:1','2:1','3:1','1:2','2:2','3:2','1:3','2:3','3:3']}]}))
+  .some(cue=>cue.id==='telegraphs/aoe-circle-warn@amber'));
 
 // What changed: a new condition, a treasure opened, nothing on a second look, nothing across boards.
 const calm=battle({markers:[{id:'c',type:'treasure',x:3,y:4}]},[actor('foe',6)]);

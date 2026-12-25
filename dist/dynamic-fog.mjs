@@ -3,7 +3,8 @@ import {tokenSize} from './actor-space.mjs';
 import {actorIsUp,condition,hasFeature,occupies,keyAt,canSee,isMagicalDarkness} from './combat.mjs';
 import {creatureSense,senseKeys,senseReaches} from './creature-senses.mjs';
 import {doorBlocksVision,getWallData,mapWalls,mapFloor} from './map-walls.mjs';
-import {groundBlocksSight,squareLevels} from './sight-height.mjs';
+import {EYE_FT,footFt,groundBlocksSight,squareLevels} from './sight-height.mjs';
+import {zoneFills} from './area-height.mjs';
 import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {exploredCells,rememberCells,saveExplored} from './fog-memory.mjs';
 import {actorPartyId} from './parties.mjs';
@@ -186,18 +187,20 @@ function actorVision(battle,map,actor,segments,position) {
   const hasShelter=battle.spellZones?.some(zone=>zone.shelter && lightingZoneActive(battle,map,zone));
   const zones=(battle.spellZones??[]).filter(z=>lightingZoneActive(battle,map,z) && zoneBlocksVision(z) &&
     (!isMagicalDarkness(z) || !(actor.astralVisage || hasFeature(actor,"Devil's Sight"))));
-  const inZone=zones.some(z=>z.cells.includes(keyAt(rulesActor.x,rulesActor.y)));
+  // Fog lying below a bridge, or above a viewer's head, is looked past.
+  const eye=footFt(battle,map,rulesActor)+EYE_FT,level=zones.filter(z=>zoneFills(battle,map,z,rulesActor,eye));
+  const inZone=level.some(z=>z.cells.includes(keyAt(rulesActor.x,rulesActor.y)));
   const {x:ox,y:oy}=origin;
   const polygon=inZone
     ? [{x:ox,y:oy},{x:ox+1,y:oy},{x:ox+1,y:oy+1},{x:ox,y:oy+1}]
-    : polygonFor(origin,zones.length ? [...segments,...zones.flatMap(visionSegmentsForZone)] : segments);
+    : polygonFor(origin,level.length ? [...segments,...level.flatMap(visionSegmentsForZone)] : segments);
   const sensePolygon=(range,walls)=>polygonFor({...origin,vision:{range,angle:360,facing:0}},walls);
   const blindRange=creatureSense(actor,'blindsight');
   const trueRange=creatureSense(actor,'truesight');
   const extraPolygons=[];
   if(blindRange && zones.length) extraPolygons.push(sensePolygon(blindRange,segments));
   if(trueRange && !condition(actor,'Blinded') && zones.some(isMagicalDarkness)) {
-    const otherWalls=zones.filter(zone=>!isMagicalDarkness(zone)).flatMap(visionSegmentsForZone);
+    const otherWalls=level.filter(zone=>!isMagicalDarkness(zone)).flatMap(visionSegmentsForZone);
     extraPolygons.push(sensePolygon(trueRange,otherWalls.length ? [...segments,...otherWalls] : segments));
   }
   const view={polygon,extraPolygons};

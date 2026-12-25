@@ -152,6 +152,134 @@
       "author": "KereneL",
       "license": "CC0-1.0",
       "source": "https://kerenel.itch.io/pixelart-cards"
+    },
+    {
+      "file": "assets/pixel/wildsnature.png",
+      "sha256": "51eedd957ad4ac88988d170aa83a42404ef8fdebff9e6753b6fe80841ab3d5bb",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildshouse.png",
+      "sha256": "acdec09ff389883a48af18ebd344cac4081db0388154d4d13be0089cd376d508",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsruins.png",
+      "sha256": "6787c6e22a4d44ceee4f158309b2519707bdb70c59aca00b3d49006cadcca06e",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsflower.png",
+      "sha256": "a9b10d5432661ee437006ffeac897927dbf0cf9f3856deeee7c30106fcb90560",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsplant.png",
+      "sha256": "63548a84e6c798b37678c8facf85926ee9635f6066de631734d290dbb228b794",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsripple.png",
+      "sha256": "a62e0bcb3cf20b646b7d5b9f07f82bfd0d795df4fec809cc5a013f1ce0740d49",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsfalltop.png",
+      "sha256": "5a2cad70bac692c66b27f4fa5fe23a5f11d4264e29105b9e3d6f513c47aeafdd",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsfallmid.png",
+      "sha256": "d11130a3649d7bd375b2ca56c55ea9e7c55ef935e0cf3ce129aa2ea4b7a3bc31",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsfallfoot.png",
+      "sha256": "b8b0c6d18472790456fcf041af27421421019e403515a0fda80f2bbb2d06fd41",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsflag.png",
+      "sha256": "7ed0d290d0c6c96a8247bd5fef79321155b383e8233d2045e8548534579de8c3",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsboat.png",
+      "sha256": "87642e5a489aafe552946319a42413cf4858c126900635822febaad88831435a",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildssail.png",
+      "sha256": "3a3c7e51ff5a143407bbc509fac5fb6875f83cb92669e0979c26539dbbe12709",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsnet.png",
+      "sha256": "d9b23e908414d522b704e484df6a495e618cdd14a9d2a744ee3c69c8dc0b7787",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsleaf.png",
+      "sha256": "4c46d476572fe8ce8d1f29fade6e1aa25e9c4550ff45b195f67fb344dd16a95c",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsfishicon.png",
+      "sha256": "d2cbc923cd9886a1e8977ca32c9fe073091ecef62982db80dea9034b69998638",
+      "pack": "Ninja Adventure Asset Pack",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
+    },
+    {
+      "file": "assets/pixel/wildsfauna.png",
+      "sha256": "5ec5e375490581a08468019224c67df44035395fe03d92acaf91c423b2bc36ae",
+      "pack": "Ninja Adventure Asset Pack (animal frames packed into one sheet)",
+      "author": "Pixel-boy and AAA",
+      "license": "CC0-1.0",
+      "source": "https://pixel-boy.itch.io/ninja-adventure-asset-pack"
     }
   ],
   "originalSprites": [

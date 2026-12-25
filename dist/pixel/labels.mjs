@@ -73,8 +73,10 @@ export function createLabels(surface,stage){
       for(const creature of creatures){
         // Fallen foes need no tag; a downed hero still does.
         if(!creature.shown||creature.defeated&&creature.actor.side!=='party'||stage.hides?.(creature.x,creature.z))continue;
-        const entry=plate(creature.id,creature.actor),foot=stage.screen(creature.x,stage.ground?.(creature.x,creature.z)??0,creature.z);
-        if(stage.overhead?.()){
+        const entry=plate(creature.id,creature.actor),foot=stage.screen(creature.x,creature.foot??stage.ground?.(creature.x,creature.z)??0,creature.z);
+        // With somebody underneath, on a bridge say, tags hung below the feet would cover them: hang these overhead.
+        const covering=creatures.some(other=>other.shown&&other.top<creature.top-.5&&Math.hypot(other.x-creature.x,other.z-creature.z)<.6);
+        if(covering||stage.overhead?.()){
           const head=stage.screen(creature.x,creature.top,creature.z);
           move(entry.element,head.x-entry.width/2,Math.max(4,head.y-34));
         }else move(entry.element,foot.x-entry.width/2,foot.y+creature.drop*cell);

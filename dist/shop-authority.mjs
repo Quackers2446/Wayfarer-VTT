@@ -25,7 +25,7 @@ const itemKey = item => String(item?.instanceId ?? item?.reference ?? item?.name
 const itemQuantity = item => item?.quantity == null ? 1 : Math.max(0, Math.trunc(Number(item.quantity)) || 0);
 
 export function resaleOffer(item) {
-  if (item?.unidentified || item?.equippedBy || item?.attunedBy || item?.stormforgedWeapon ||
+  if (item?.unidentified || item?.unsellable || item?.equippedBy || item?.attunedBy || item?.stormforgedWeapon ||
       item?.efaReplica || item?.efaGear || item?.experimentalElixir) return null;
   const name = String(item?.name ?? '').toLowerCase();
   const offer = offerById.get(String(item?.reference ?? '').toLowerCase()) ??
@@ -39,9 +39,15 @@ export function tradeEconomy(economy, {kind,offerId,key,quantity}, receiptId) {
   if (kind === 'buy') {
     const offer = offerById.get(offerId);
     if (!offer?.buy) throw Error('That offer is not in stock.');
+    if (offer.item.pet) {
+      if (quantity !== 1 || economy.items.some(item => item.pet === offer.item.pet)) throw Error('That pet is already yours.');
+    }
     const cost = offer.buy * quantity;
     economy.currency = spendCopper(economy.currency,cost);
-    if (offer.item.attunement) {
+    if (offer.item.pet) {
+      // The first pet walks home with them; later ones wait to be called.
+      economy.items.push({...structuredClone(offer.item),...(!economy.items.some(item => item.petOut) && {petOut:true})});
+    } else if (offer.item.attunement) {
       for (let index = 0; index < quantity; index++) economy.items.push({...structuredClone(offer.item),quantity:1,instanceId:receiptId+':'+index});
     } else {
       const existing = economy.items.find(item => itemKey(item) === offer.id && !item.unidentified);

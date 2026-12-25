@@ -3,6 +3,8 @@
 import {distanceFt, lineClear, log, makeActor, occupies} from "./combat.mjs";
 import {bestiaryTokenPath} from "./rules-library.mjs";
 import {DRIFTWOOD} from "./driftwood-tavern.mjs";
+import {isChristmas} from "./season.mjs";
+import {VALE,PEOPLE} from "./wilds-map.mjs";
 
 const YP_FIRST = "/assets/yawning-portal/1st-floor.webp";
 const YP_SECOND = "/assets/yawning-portal/2nd-floor.webp";
@@ -159,12 +161,24 @@ const DRIFTWOOD_PATRONS = [
     greet:["You want something. Surface people always open with their names first."]},
 ];
 
+// Visitors who only drop in for Christmas, and leave when the decorations come down.
+export const CHRISTMAS_PATRONS = [
+  {hubId:"santa",name:"Santa",x:12,y:2,face:[0,1],statName:"Commoner",source:"MM",tokenArt:COMMONER,
+    lines:["Ho, ho, ho. Is that stew? That is stew.", "I checked the list twice. Somebody here has been bringing home mimic teeth.",
+      "Chimneys are easy. It’s the thirty-foot drop to your cellar I object to."],
+    greet:["Come here, then. Have you been good?"]},
+  {hubId:"comet",name:"Comet",x:12,y:10,face:[-1,0],creatureType:"beast",statName:"Elk",source:"MM",tokenArt:bestiaryTokenPath({name:"Elk",source:"MM"}),
+    lines:["Comet snorts and steals a sprig of holly.", "Bells jingle as Comet shakes off the last of the snow."],
+    greet:["Comet noses your pockets for carrots."]},
+];
+
 const patronsByFloor = {
   [YP_FIRST]: HUB_PATRONS,
   [YP_SECOND]: UPSTAIRS_PATRONS,
   [YP_THIRD]: TOP_FLOOR_PATRONS,
   [YP_CELLAR]: CELLAR_PATRONS,
   [DRIFTWOOD]: DRIFTWOOD_PATRONS,
+  [VALE]: PEOPLE.map(({hubId,name,x,z,face,lines})=>({hubId,name,x,y:z,face,statName:"Commoner",source:"MM",tokenArt:COMMONER,lines,greet:[lines[0]]})),
 };
 
 function matchesPatron(actor, spec) {
@@ -190,7 +204,7 @@ function ensurePatron(battle, map, spec) {
     actor = makeActor({
       name: spec.name,
       side: "neutral",
-      creatureType: "humanoid",
+      creatureType: spec.creatureType ?? "humanoid",
       hp: 8,
       maxHp: 8,
       ac: 10,
@@ -239,7 +253,9 @@ export function seedHubPatrons(map, battle) {
   // Lord Henry only drops in: whether he is at the bar is settled each time a party sets out.
   const away = map.key === DRIFTWOOD && battle.story?.driftwood?.henry === false;
   if (away) battle.actors = battle.actors.filter(actor => actor.hubId !== "henry");
-  const patrons = (patronsByFloor[map.key] ?? []).filter(spec => !(away && spec.hubId === "henry"));
+  const festive = map.key === DRIFTWOOD && isChristmas();
+  if (!festive) battle.actors = battle.actors.filter(actor => !CHRISTMAS_PATRONS.some(spec => spec.hubId === actor.hubId));
+  const patrons = [...(patronsByFloor[map.key] ?? []).filter(spec => !(away && spec.hubId === "henry")), ...(festive ? CHRISTMAS_PATRONS : [])];
   const foreignIds = new Set(Object.entries(patronsByFloor)
     .filter(([key]) => key !== map.key).flatMap(([, specs]) => specs.map(spec => spec.hubId)));
   battle.actors = battle.actors.filter(actor=>!foreignIds.has(actor.hubId) ||

@@ -163,7 +163,7 @@ export function applyTheme(preference = readThemePreference()) {
   root.style.setProperty("--darker", colors.ground);
   root.style.setProperty("--gold", colors.accent);
   root.style.setProperty("--ink", mix(colors.ground, "#273329", 0.45));
-  root.style.setProperty("--muted", mix(colors.line, "#5b675d", 0.55));
+  root.style.setProperty("--muted", mix(colors.line, "#3a433b", 0.4));
   root.style.setProperty("--light-muted", colors.muted);
   root.style.setProperty("--page", mix(colors.panel, "#f8f6ef", 0.22));
   root.style.setProperty("--paper", mix(colors.panel, "#fdfcf7", 0.14));

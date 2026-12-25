@@ -5,6 +5,7 @@ import {gearFor, composeToken} from './pixel-gear.mjs';
 import {paintDrawing} from './pixel/art.mjs';
 import {PARTY_DRAWINGS} from './pixel-party.mjs';
 import {currentLookDrawing} from './pixel-current-look.mjs';
+import {petDrawing} from './pixel/pet-art.mjs';
 
 const CELL = 12;
 const draftKey = actor => 'wayfarer.tokenDraft.' + (actor.gameActorId?.replace(/^party:/, '') ?? actor.id);
@@ -13,7 +14,13 @@ const ownDrawing = actor => PARTY_DRAWINGS[String(actor?.name ?? '').toLowerCase
 const WEAPONS = [['mine', 'What I have equipped'], ['sword', 'Sword'], ['dagger', 'Dagger'], ['staff', 'Staff'], ['bow', 'Bow'],
   ['greataxe', 'Greataxe'], ['sword+shield', 'Sword and shield'], ['none', 'Nothing']];
 
-export function pixelTokenEditorMarkup(actor) {
+// Starting shapes for a pet, when the editor is used to hatch one.
+const PET_STARTS = [['tavern-cat', 'Cat'], ['hound', 'Hound'], ['magpie', 'Bird'], ['glow-moth', 'Moth'], ['faerie-dragon', 'Little dragon'], ['red-wyrmling', 'Wyrmling']];
+const blankDrawing = () => ({v: 1, palette: ['#171320', '#f4f1ea', '#d9853b', '#c9372f', '#e8bd4a', '#7fae3e', '#5fb0d8', '#9b56a8'],
+  pixels: '.'.repeat(SIZE * SIZE), parts: '.'.repeat(SIZE * SIZE), hand: [22, 23], belt: [11, 24]});
+
+/** `pet` draws a creature that carries nothing: pet starting shapes, no weapons, and Hatch instead of Save. */
+export function pixelTokenEditorMarkup(actor, {pet = false} = {}) {
   const button = (attributes, label) => `<button type="button" class="button outline small" ${attributes}>${label}</button>`;
   return `<div class="token-editor" data-mode="draw">
     <div class="token-modes">
@@ -37,7 +44,7 @@ export function pixelTokenEditorMarkup(actor) {
         <div class="token-parts">
           <div class="token-row">${TOKEN_PARTS.map(part => `<button type="button" class="button outline small" data-part="${part.code}">
             <span class="token-dot" style="--dot:${part.color}"></span>${part.name}</button>`).join('')}</div>
-          <div class="token-row">${button('data-tool="hand"', 'Place hand')}${button('data-tool="belt"', 'Place belt')}
+          <div class="token-row">${pet ? '' : button('data-tool="hand"', 'Place hand') + button('data-tool="belt"', 'Place belt')}
             <label class="token-color"><input type="checkbox" data-wide checked> Wide brush</label>
             ${button('data-guess', 'Guess for me')}</div>
         </div>
@@ -47,22 +54,23 @@ export function pixelTokenEditorMarkup(actor) {
         <fieldset class="token-preview"><legend>How it moves</legend>
           <div class="token-poses">${['idle', 'walk', 'attack'].map(pose => `<figure><canvas data-pose="${pose}" width="52" height="42"></canvas>
             <figcaption>${{idle: 'Standing', walk: 'Walking', attack: 'Attacking'}[pose]}</figcaption></figure>`).join('')}</div>
-          <div class="token-row"><label class="token-color">Carrying <select data-weapon>${WEAPONS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label>
+          <div class="token-row"${pet ? ' hidden' : ''}><label class="token-color">Carrying <select data-weapon>${WEAPONS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label>
             <label class="token-color"><input type="checkbox" data-in-hand checked> In a fight</label></div>
         </fieldset>
         <div class="token-row token-start"><span>Start over from</span>
+          ${pet ? button('data-template="blank"', 'Blank') + PET_STARTS.map(([id, name]) => button(`data-template="${id}"`, name)).join('') : `
           ${button('data-template="current" hidden', 'How I look now')}
           ${ownDrawing(actor) ? button('data-template="mine"', ownDrawing(actor).name) : ''}
-          ${TOKEN_TEMPLATES.map(template => button(`data-template="${template.id}"`, template.name)).join('')}
+          ${TOKEN_TEMPLATES.map(template => button(`data-template="${template.id}"`, template.name)).join('')}`}
           ${button('data-picture', 'A picture…')}<input type="file" accept="image/*" hidden data-file></div>
       </div>
     </div>
     <p class="sprite-status" role="status"></p>
-    <div class="sprite-footer">${button('data-back', 'Back to sprites')}<button type="button" class="button primary" data-save>Save token</button></div>
+    <div class="sprite-footer">${button('data-back', pet ? 'Not yet' : 'Back to sprites')}<button type="button" class="button primary" data-save>${pet ? 'Hatch' : 'Save token'}</button></div>
   </div>`;
 }
 
-export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
+export function mountPixelTokenEditor(root, actor, {onSave, onBack, pet = false}) {
   const find = selector => root.querySelector(selector);
   const board = find('.token-board'), context = board.getContext('2d'), message = find('.sprite-status');
   let drawing, tool = 'pencil', part = 'h', color = 0, mode = 'draw', stroke = null, busy = false;
@@ -74,11 +82,11 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
   let draft;
   try { draft = cleanPixelArt(JSON.parse(localStorage.getItem(draftKey(actor)))); } catch { /* no draft to restore */ }
   const mine = ownDrawing(actor);
-  drawing = copy(draft ?? saved ?? mine?.drawing ?? templateFor(actor));
+  drawing = copy(draft ?? saved ?? mine?.drawing ?? (pet ? blankDrawing() : templateFor(actor)));
   color = Math.min(1, drawing.palette.length - 1);
   // With nothing drawn yet, begin from how the hero looks now rather than from a stock figure.
   let current;
-  currentLookDrawing(actor).then(look => {
+  if (!pet) currentLookDrawing(actor).then(look => {
     current = look;
     if (!look) return;
     find('[data-template="current"]').hidden = false;
@@ -143,6 +151,7 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
   }
 
   const carried = () => {
+    if (pet) return null;
     const choice = find('[data-weapon]').value;
     if (choice === 'mine') return gearFor({...actor, side: 'party', wildShape: null});
     if (choice === 'none') return null;
@@ -152,7 +161,7 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
   function animate() {
     const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const tick = reduced ? 0 : performance.now() / 1000;
-    const art = cleanPixelArt(data()), inHand = find('[data-in-hand]').checked;
+    const art = cleanPixelArt(data()), inHand = !pet && find('[data-in-hand]').checked;
     for (const canvas of root.querySelectorAll('[data-pose]')) {
       const c = canvas.getContext('2d');
       c.clearRect(0, 0, canvas.width, canvas.height);
@@ -275,6 +284,7 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
       const guess = guessParts(drawing.pixels.join(''));
       Object.assign(drawing, {parts: [...guess.parts], hand: guess.hand, belt: guess.belt});
     });
+    else if (pet && dataset.template) replace(dataset.template === 'blank' ? blankDrawing() : petDrawing(dataset.template));
     else if (dataset.template) replace(dataset.template === 'mine' ? mine.drawing : dataset.template === 'current' ? current : TOKEN_TEMPLATES.find(template => template.id === dataset.template).make());
     else if ('picture' in dataset) find('[data-file]').click();
     else if ('back' in dataset) onBack();
@@ -283,7 +293,7 @@ export function mountPixelTokenEditor(root, actor, {onSave, onBack}) {
       if (!result) return;
       busy = true;
       target.disabled = true;
-      message.textContent = 'Saving your token…';
+      message.textContent = pet ? 'Hatching…' : 'Saving your token…';
       try {
         const key = draftKey(actor);
         await onSave(result);

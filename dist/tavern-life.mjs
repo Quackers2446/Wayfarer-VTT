@@ -1,8 +1,10 @@
-import { DIFFICULTIES, THEMES, delveCheck, delvePlan, delveReadyPeople, delveStayingChoices, delveState, setDelveReady, setDelveStaying, setDelveStep, setDelveTheme } from "./delve.mjs";
+import { DESTINATIONS, DIFFICULTIES, delveCheck, delvePlan, delveReadyPeople, delveStayingChoices, delveState, setDelveReady, setDelveStaying, setDelveStep, setDelveTheme } from "./delve.mjs";
 import {shortRestsLeft} from './class-actions.mjs';
 import { hubExpeditionKey, sameDelveRoster } from "./hub-expeditions.mjs";
 import { delveReceipt } from "./delve-result.mjs";
-import { driftwoodTalk, meelitGreeting } from "./driftwood-talk.mjs";
+import { clearsOf, delveRecords, delveUnlocked, difficultyName, trophyHeads } from "./delve-records.mjs";
+import { CROWN_NEEDS, bossesOf } from "./delve-finale-data.mjs";
+import { driftwoodTalk, meelitGreeting, trophyTalk } from "./driftwood-talk.mjs";
 import { partsList, partsWorth, sellParts } from "./delve-objects.mjs";
 import { addInspiration, actorIsUp, d20, distanceFt, heal, incapacitated, lineClear, log, modifier, occupies, rollDice } from "./combat.mjs";
 import { actorPartyId } from "./parties.mjs";
@@ -11,6 +13,8 @@ import { grantInventoryItem, skillModifier, syncRewardSheets } from "./world-int
 import { buyScrapMeat, MEAT_COST_SP, MEAT_NAME } from "./kennel-wolves.mjs";
 import {inventoryKey,itemIdentity,manageMagicItem} from "./magic-inventory.mjs";
 import {coinText,coinValueText,creditCoins,rewardCoins} from "./coin-purse.mjs";
+import {isChristmas} from "./season.mjs";
+import {runSantaChoice,santaTalk} from "./christmas.mjs";
 
 const first = "yp-first";
 const second = "yp-second";
@@ -26,6 +30,8 @@ const contacts = Object.freeze({
   sarith: {role:"Drow, a long way from home",floor:home},
   rook: {role:"Dealer in the Driftwood’s card corner",floor:home},
   "delve-board": {role:"Where delves are planned",floor:home,feature:"delve-board"},
+  santa: {role:"A very large, very cheerful visitor",floor:home,seasonal:true},
+  comet: {role:"Reindeer, off duty",floor:home,seasonal:true},
   durnan: {role:"Proprietor and former delver",floor:first},
   nella: {role:"Cook",floor:first},
   bram: {role:"Cellar keeper",floor:cellar},
@@ -139,7 +145,7 @@ export async function applyReturnedTavernSupplies(campaignActor, hubActor, campa
 
 export function tavernContact(battle, map, actor, place) {
   const spec = contacts[place];
-  if (!spec || spec.floor !== map?.id) return null;
+  if (!spec || spec.floor !== map?.id || spec.seasonal && !isChristmas()) return null;
   const target = spec.feature
     ? battle.features?.find(feature => feature.hubAction === spec.feature)
     : battle.actors.find(npc => npc.hubId === place && (npc.sceneKey ?? map.key) === map.key);
@@ -183,6 +189,13 @@ export function tavernConversation(battle,map,actor,place,scope) {
     case "delve-board":
       ({text, choices, receipt, supplies, readyPeople, board} = delveBoard(battle,actor,scope));
       break;
+    case "santa":
+      ({text, choices} = santaTalk(battle,actor));
+      break;
+    case "comet":
+      text = actor.patted ? "Comet remembers you and leans, heavily, into your shoulder." : "Comet smells of snow and pine. One antler has a paper chain caught on it.";
+      choices = [choice("comet-pat","Scratch behind the antlers"),choice("comet-bells","Jingle the harness bells")];
+      break;
     case "roseanne":
     case "henry":
     case "gundren":
@@ -191,7 +204,8 @@ export function tavernConversation(battle,map,actor,place,scope) {
     case "aneirin": {
       const talk = driftwoodTalk[place], greeting = meelitGreeting(place,actor);
       const asked = greeting ? undefined : actor.tavernTopics?.[place];
-      const topics = greeting ? {...talk.topics,...greeting.topics} : talk.topics;
+      const wall = trophyTalk(place,Object.values(trophyHeads(battle)));
+      const topics = {...talk.topics,...(wall && {wall}),...greeting?.topics};
       text = greeting?.opening ?? topics[asked]?.[1] ?? talk.opening(battle);
       choices = Object.entries(topics).filter(([id]) => id !== asked).map(([id,[label]]) => choice("ask:"+id,label));
       if (place === "aneirin") choices.unshift(choice("request-song","Ask for a tune"));
@@ -330,7 +344,7 @@ function delveBoard(battle,actor,scope) {
   const check = delveCheck(battle,actor,scope);
   const {members,staying,roster,step,theme,ready,away} = check;
   // The names read mid-sentence: "the Underdark", "the Count's Keep".
-  const where = id => THEMES[id].name.replace(/^The /,"the ");
+  const where = id => DESTINATIONS[id].name.replace(/^The /,"the ");
   if (plan) {
     const departing=delveCheck(battle,actor,{...scope,staying:plan.staying ?? []});
     if (plan.roster && !plan.openedAt && !sameDelveRoster(plan.roster,departing.roster)) return {
@@ -344,14 +358,15 @@ function delveBoard(battle,actor,scope) {
   const name = member => member.name;
   const receipt = delveReceipt(delveState(battle,partyId).lastResult);
   const pitch = {
-    keep:"One floor, with its lord guarding the final chest.",
-    underdark:"Caverns black but for the fungus. A torch shows the way — and shows you. Chasms, webs, and bursting spores.",
-    forge:"Dwarf-cut halls of lava and fire vents. A dragon sleeps on a chest you can rob, if you’re quiet enough.",
+    keep:"Three floors, a lord on each, and the Count waiting at the bottom. Leave after any lord with what you have won.",
+    underdark:"Three floors of caverns black but for the fungus. A torch shows the way — and shows you. Something at the bottom is listening.",
+    forge:"Three floors of dwarf-cut halls, lava and fire vents. Old Smoulder keeps the last hoard.",
     frost:"One great frozen cavern, yours to roam. Win three rime shards from whatever you find out there, and the lord’s gate opens.",
+    crown:"Three floors through the places you have cleared, with their masters sent back, and the Hollow King beneath them all.",
   }[theme];
   const open = plan ? "An open delve waits in " + where(plan.theme ?? "keep").replace("'","’") + ". Planning a new one replaces it." : "";
   const at = Math.max(1,average+step);
-  let text = (open ? open + " " : THEMES[theme].name + ". ") + pitch;
+  let text = (open ? open + " " : DESTINATIONS[theme].name + ". ") + pitch;
   // Fifth level is where characters jump in power, so a floor built across it is a cliff.
   const cliff = average < 5 && average + step >= 5;
   const cliffNote = cliff ? "Fifth level is a big jump in power." : "";
@@ -377,14 +392,19 @@ function delveBoard(battle,actor,scope) {
       (member.staying ? 'delve-include:' : 'delve-stay:')+member.id,
       member.staying ? `Include ${member.name} again` : `Leave ${member.name} at the tavern`,
       member.staying ? 'Everyone confirms the updated roster' : "Disconnected · can join this delve later")),
-    ...Object.keys(THEMES).filter(id => id !== theme).map(id =>
+    ...Object.keys(DESTINATIONS).filter(id => id !== theme && delveUnlocked(battle,partyId,id)).map(id =>
       choice("delve-theme:"+id,"Delve "+where(id).replace("'","’")+" instead")),
     ...DIFFICULTIES.filter(entry => entry.step !== step).map(entry =>
       choice("delve-step:"+entry.step,"Make it "+entry.name,entry.step ? levelsFrom(entry.step) : "Matched to your party")),
   ];
   const board = {
     theme, step, at, average, partySize: levels.length, cliffNote, open: Boolean(plan), joining,
-    themes: Object.entries(THEMES).map(([id,t])=>({id,name:t.name,blurb:{
+    record: delveRecordView(battle,partyId),
+    themes: Object.entries(DESTINATIONS).map(([id,t])=>({id,name:t.name,
+      ...(!delveUnlocked(battle,partyId,id) && {locked:`Sealed · ${CROWN_NEEDS.filter(need=>clearsOf(battle,partyId,need)).length} of ${CROWN_NEEDS.length} cleared`}),
+      ...(clearsOf(battle,partyId,id) && {stamp:"Cleared · "+difficultyName(delveRecords(battle,partyId).places[id].best)}),
+      blurb:{
+      crown:delveUnlocked(battle,partyId,'crown')?"The last delve. The Hollow King waits under the others.":"Clear the Keep, Underdark and Forge to break the seal.",
       keep:"Stone halls and a lord’s hoard.",
       underdark:"Dark caverns, spores, and chasms.",
       forge:"Lava, fire vents, and a dragon.",
@@ -402,6 +422,25 @@ function delveBoard(battle,actor,scope) {
     })),
   };
   return {text,choices,receipt,supplies,readyPeople:delveReadyPeople(battle,check,scope?.players),board};
+}
+
+/** How many of a place's final lords this party has put down, where there is more than one to meet. */
+function lordsBeaten(records,place) {
+  const all=bossesOf(place);
+  return all.length>1 ? ` · ${all.filter(boss=>records.lords[boss.boss]).length} of ${all.length} final lords beaten` : "";
+}
+
+/** The party's trophy wall, as the board lists it. */
+function delveRecordView(battle,partyId) {
+  const records=delveRecords(battle,partyId);
+  if(!records)return null;
+  const places=Object.entries(records.places).filter(([,place])=>place.runs).map(([id,place])=>({
+    name:DESTINATIONS[id]?.name ?? id,
+    line:(place.clears ? `Cleared ${place.clears===1?"once":place.clears+" times"}, hardest ${difficultyName(place.best)}`
+      : `Not yet cleared · reached floor ${place.deepest}`)+lordsBeaten(records,id),
+  }));
+  const lords=Object.entries(records.lords).map(([name,count])=>count>1?name+" × "+count:name);
+  return places.length ? {places,lords} : null;
 }
 
 function runDelveChoice(battle,actor,id,random,scope) {
@@ -471,10 +510,24 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
   let result;
   if (place === "roseanne") state.metRoseanne = true;
   if (place === "delve-board") return runDelveChoice(battle,actor,id,random,scope);
+  if (place === "santa") {
+    const {text,changed,log:line} = runSantaChoice(battle,actor,id,random);
+    for (const changedActor of changed) changedActor.tavernUpdate = crypto.randomUUID();
+    if (line || text) log(battle, line ?? actor.name + " · Santa — " + text);
+    syncRewardSheets(battle);
+    return text;
+  }
+  if (place === "comet") {
+    if (id === "comet-pat") {
+      actor.patted = true;
+      return "Comet’s hind leg starts going like a dog’s.";
+    }
+    return "Every head in the tavern turns to the roof. Comet looks pleased with themself.";
+  }
   if (id === "request-song") return "Aneirin tunes a string, winks, and plays.";
   if (id.startsWith("ask:")) {
     const topic = id.slice(4), greeting = meelitGreeting(place,actor);
-    const [, words] = greeting?.topics[topic] ?? driftwoodTalk[place].topics[topic];
+    const [, words] = greeting?.topics[topic] ?? driftwoodTalk[place].topics[topic] ?? trophyTalk(place,Object.values(trophyHeads(battle)));
     // Keep personal replies in the player's dialogue.
     if (greeting) return words;
     (actor.tavernTopics ??= {})[place] = topic;

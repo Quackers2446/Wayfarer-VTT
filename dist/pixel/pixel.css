@@ -20,7 +20,8 @@
 /* People to talk to: a name, always. */
 .crypt-labels .crypt-plate.friend span,.crypt-labels.far .crypt-plate.friend span{display:block;color:#ffe2a0;font-size:11px}
 /* Said across the top of the board, so it cannot be missed. */
-.pixel-banner{position:absolute;left:50%;top:64px;transform:translateX(-50%);z-index:3;display:grid;justify-items:center;gap:8px;width:max-content;max-width:min(420px,90%);padding:14px 22px;border:1px solid #ffd75e88;border-radius:12px;background:#17131cf2;color:#fff5dd;text-align:center;box-shadow:0 6px 24px #000c}
+/* At the foot of the board: cards that ask something take the top. */
+.pixel-banner{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);z-index:3;display:grid;justify-items:center;gap:8px;width:max-content;max-width:min(420px,90%);padding:14px 22px;border:1px solid #ffd75e88;border-radius:12px;background:#17131cf2;color:#fff5dd;text-align:center;box-shadow:0 6px 24px #000c}
 .pixel-banner b{color:#ffd75e;font-size:19px}
 .pixel-banner[hidden]{display:none}
 /* What a shut chest can give, on the chest itself and in its panel. */
@@ -43,6 +44,9 @@ dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background
 /* First person (dist/pixel/first-person.mjs): the switch, the little map and what is out of view. */
 .eyes-hud{position:absolute;inset:0;z-index:2;pointer-events:none;font-family:inherit}
 .eyes-map{position:absolute;right:12px;top:150px;width:176px;height:176px;border:1px solid #d9b56a88;border-radius:10px;background:#0d0b10dd;box-shadow:0 4px 16px #000a}
+.eyes-map{pointer-events:auto;cursor:zoom-in}
+.eyes-map.big{left:50%;right:auto;top:50%;transform:translate(-50%,-50%);z-index:3;cursor:zoom-out;background:#0d0b10f2}
+.eyes-map-close{position:absolute;left:calc(50% + var(--map-size)/2 - 44px);top:calc(50% - var(--map-size)/2 + 8px);z-index:4;width:36px;height:36px;pointer-events:auto;border:1px solid #d9b56a88;border-radius:8px;background:#1c1620;color:#e8ddc3;cursor:pointer}
 .eyes-help{position:absolute;right:12px;top:332px;width:176px;margin:0;font-size:11px;line-height:1.35;color:#e8ddc3;text-align:center;text-shadow:0 1px 3px #000}
 .eyes-arrows>div{position:absolute;top:44%;display:grid;gap:5px}
 /* Clear of the party strip on the left, and under the little map on the right. */
@@ -53,4 +57,11 @@ dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background
 @media (max-width:700px),(max-height:520px){
   .eyes-map{top:108px;width:112px;height:112px}
   .eyes-help{display:none}
+  /* The big map is wide enough to meet the party portraits, so it goes over them. */
+  .eyes-hud:has(.eyes-map.big){z-index:6}
 }
+/* The window on the sky: the canvas beneath paints inside it. */
+.sky-window{position:absolute;right:12px;top:12px;width:168px;height:68px;box-sizing:border-box;border:1px solid #d9b56a88;box-shadow:0 4px 16px #000a;pointer-events:none}
+.sky-window::after{content:attr(data-phase);position:absolute;left:6px;bottom:3px;font-size:11px;font-weight:700;color:#f4ecd8;text-shadow:0 1px 3px #000,0 0 2px #000}
+.board-frame.eyes .sky-window{display:none}
+@media (max-width:700px){.sky-window{width:104px;height:44px}}

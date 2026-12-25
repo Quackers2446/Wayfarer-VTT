@@ -22,7 +22,7 @@ registerTriggerAction('spawnReinforcements',(battle,map,action,{random})=>{
 /** Schedule an authored fireEffect for a later initiative count. */
 export function scheduleDelayedFireEffect(battle,map,action,actor,{partyId=null,triggerId=null}={}) {
   if (!battle.round || !occupies(actor)) return null;
-  const origin={x:actor.x,y:actor.y};
+  const origin={x:actor.x,y:actor.y,...(actor.onDeck&&{onDeck:true})};
   const zone=action.zone;
   const radius=zone?.radius ?? 0;
   const cells=shapeCells({shape:radius ? 'circle' : 'point',radius},origin,origin,map);

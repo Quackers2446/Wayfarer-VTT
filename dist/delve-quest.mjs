@@ -7,6 +7,7 @@ import {equipmentDisadvantage} from './equipment.mjs';
 import {stealthModifier} from './surprise.mjs';
 import {skillModifier} from './world-interactions.mjs';
 import {tell} from './delve-scenes.mjs';
+import {hoardOpen} from './delve-hoard.mjs';
 
 const fail=message=>{throw Error(message);};
 const questOf=map=>map?.pixel?.quest??null;
@@ -31,7 +32,7 @@ function met(battle,map,goal){
     const fires=floor.props.filter(prop=>prop.kind==='brazier'&&prop.room===goal.room);
     return fires.length>0&&fires.every(prop=>battle.lit?.[prop.x+':'+prop.z]);
   }
-  if(goal.type==='cairn')return Boolean(stateOf(battle,'puzzle-'+goal.room).solved);
+  if(goal.type==='watch')return hoardOpen(battle,goal.room);
   if(goal.type==='colossus')return Boolean(stateOf(battle,goal.fixture).won);
   return Boolean(stateOf(battle,goal.fixture).taken);
 }

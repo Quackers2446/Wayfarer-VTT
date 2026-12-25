@@ -107,8 +107,8 @@ export function followHomunculi(battle,map) {
 function moveHomunculusToward(battle,map,servant,reached) {
   if (!moveLeft(battle,servant) || reached(servant)) return;
   const path = approachPath(battle,servant,map,cell => reached({...servant,...cell}));
-  const step = path?.path.findLast(cell => cell.cost <= moveLeft(battle,servant) && canStand(battle,servant,cell.x,cell.y,map));
-  if (step) moveToken(battle,servant,step.x,step.y,map);
+  const step = path?.path.findLast(cell => cell.cost <= moveLeft(battle,servant) && canStand(battle,{...servant,onDeck:cell.onDeck},cell.x,cell.y,map));
+  if (step) moveToken(battle,servant,step.x,step.y,map,{over:step.onDeck});
 }
 
 export function runHomunculusTurn(battle,map,servant,random) {

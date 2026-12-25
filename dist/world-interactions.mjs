@@ -1,3 +1,4 @@
+import {EGG_WINS,hasPet} from './pets.mjs';
 import {inventoryKey,lootItem,itemIdentity} from "./magic-inventory.mjs";
 import {rummage} from './sleepers.mjs';
 import {perceivedLight,sightPerceptionPenalty} from "./adventure-lighting.mjs";
@@ -114,6 +115,8 @@ const paid=actor=>{actor.rewardsRevision=(actor.rewardsRevision??0)+1;};
 function awardItem(actor,item,newTreasure,runId){
  const treasure=runId ? {...item,delveLoot:runId} : item;
  const first=lootItem(treasure,{newTreasure});
+ // Every egg is its own egg: it keeps its own count of delves.
+ if(item.egg && !first.instanceId)first.instanceId='egg:'+crypto.randomUUID();
  if(first.attunement && !item.instanceId){
   for(let index=0;index<item.quantity;index++){const copy=index?lootItem(treasure,{newTreasure:true}):first;grantInventoryItem(actor,{...copy,quantity:1});}
  }else grantInventoryItem(actor,first);
@@ -149,11 +152,14 @@ export function openChest(battle,actor,source,map){
    currency=receiptCoins(copperBalance(storedCoins),map.key+':'+source.id);
    source.lootCurrency={...currency};
   }
+  // A magpie finds what the others miss.
+  if(hasPet(actor,'magpie'))currency={...currency,sp:(currency.sp??0)+1+Math.floor(Math.random()*6)};
   delete source.sealed;
   source.openedBy=actor.name;
   const found=[...items.map(item=>item.name+(item.quantity>1?' × '+item.quantity:'')+(item.rarity&&item.rarity!=='Supplies'?' ('+item.rarity.toLowerCase()+')':'')),
    ...Object.entries(currency).map(([unit,n])=>n+' '+unit)];
   log(battle,actor.name+' opens '+source.name+': '+(found.join(', ')||'nothing')+'.');
+  if(items.some(item=>item.egg))log(battle,'There is an egg in it! Carry it through '+EGG_WINS+' won delves and it will hatch.');
   rummage(battle,actor,source);
   if(items.length||Object.keys(currency).length)collectLoot(battle,actor,source,map,items,currency);
  });

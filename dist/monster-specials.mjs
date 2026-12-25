@@ -6,6 +6,7 @@ import {
 } from './combat.mjs';
 import {autoFailsSave,canReact,conditionTable,modsOf,syncStatusHp} from './conditions.mjs';
 import {actorCells, sizeRank} from './actor-space.mjs';
+import {areaLift,reachOf} from './area-height.mjs';
 import {customSpellCells} from './custom-spells.mjs';
 import {settleLightingZone} from './adventure-lighting.mjs';
 import {builtinRule} from './spell-library/index.mjs';
@@ -253,7 +254,8 @@ export function deathBurst(battle, actor, {map, random}) {
       const [x,y]=cell.split(':').map(Number);
       return lineClear(battle,actor,{x,y},map);
     });
-    (battle.spellZones??=[]).push({name:'Smoke Cloud',sceneKey,square,cells,blocksVision:true,expires:(battle.elapsed??0)+60});
+    (battle.spellZones??=[]).push({name:'Smoke Cloud',sceneKey,square:{...square,onDeck:Boolean(actor.onDeck)},cells,blocksVision:true,expires:(battle.elapsed??0)+60,
+      lift:areaLift(battle,map,actor,{shape:'radius'},burst.range)});
     log(battle,actor.name+' bursts into a dense cloud of smoke!');
     return;
   }
@@ -280,6 +282,13 @@ export function deathBurst(battle, actor, {map, random}) {
 
 // ── On a hit ──
 export function monsterHit(battle, attacker, target, weapon, {critical, dealt, advantage, map, random}) {
+  if (weapon.euphoria && !target.dead && actorIsUp(target)) {
+    const save = savingThrow(target,'wis',{battle,dc:weapon.euphoria,map,random});
+    log(battle,target.name+' WIS save '+save.total+' vs DC '+weapon.euphoria+(save.saved ? ', succeeds.' : ', fails and is giddy.'));
+    if (!save.saved && !condition(target,'Giddy')) addCondition(battle,target,'Giddy',12,{source:attacker.id,mods:{attackDis:true},
+      summary:'Giddy: disadvantage on attacks.'});
+    return;
+  }
   const hit = hitFor(attacker,weapon);
   if (!hit || target.dead) return;
   if (hit.necrotic) {
@@ -418,8 +427,9 @@ export function followMonsterZones(battle, map) {
   for (const zone of battle.spellZones ?? []) {
     if (!zone.follows) continue;
     const owner = battle.actors.find(actor => actor.id === zone.follows);
-    if (!owner || owner.x === zone.square.x && owner.y === zone.square.y) continue;
-    zone.square = {x: owner.x, y: owner.y};
+    if (!owner || owner.x === zone.square.x && owner.y === zone.square.y && Boolean(owner.onDeck) === Boolean(zone.square.onDeck)) continue;
+    zone.square = {x: owner.x, y: owner.y, onDeck: Boolean(owner.onDeck)};
+    zone.lift = areaLift(battle, map, owner, {shape: 'radius'}, zone.feet);
     zone.cells = around(map, owner, zone.feet);
   }
 }
@@ -435,7 +445,8 @@ function useSelf(battle, map, actor, action, random) {
   } else {
     startConcentration(battle, actor, 'Darkness', 600);
     const zone = {caster: actor.id, follows: actor.id, name: 'Darkness', feet: action.aura, rank: 2, slot: 2, sceneKey: map.key,
-      square: {x: actor.x, y: actor.y}, cells: around(map, actor, action.aura), expires: (battle.elapsed ?? 0) + 600};
+      square: {x: actor.x, y: actor.y, onDeck: Boolean(actor.onDeck)}, cells: around(map, actor, action.aura), expires: (battle.elapsed ?? 0) + 600,
+      lift: areaLift(battle, map, actor, {shape: 'radius'}, action.aura)};
     (battle.spellZones ??= []).push(zone);
     log(battle, 'Darkness pours out of ' + actor.name + '.');
     settleLightingZone(battle, map, zone);
@@ -448,11 +459,12 @@ function aimSpell(battle, map, actor, rule, targets) {
   const fresh = targets.filter(target => actorIsUp(target) && !target.conditions?.some(effect => effect.spellName === rule.name));
   let best = null;
   for (const foe of fresh) {
-    const square = {x: foe.x, y: foe.y};
+    const square = {x: foe.x, y: foe.y, onDeck: Boolean(foe.onDeck), altitudeFt: foe.altitudeFt ?? 0};
     if (distanceFt(actor, square) > rule.range || !canSee(battle, actor, foe, map)) continue;
     let cells;
     try {cells = customSpellCells(rule, actor, square, map);} catch {continue;}
-    const touched = creature => actorCells(creature).some(cell => cells.has(keyAt(cell.x, cell.y)));
+    const reaches = reachOf(battle, map, rule, actor, square);
+    const touched = creature => actorCells(creature).some(cell => cells.has(keyAt(cell.x, cell.y))) && reaches(creature);
     if (friends.some(touched)) continue;
     const count = fresh.filter(touched).length;
     if (count > (best?.count ?? 0)) best = {square, count, foe};

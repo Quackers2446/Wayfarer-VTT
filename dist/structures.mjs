@@ -5,6 +5,7 @@
 import {actorIsUp,addSpellRollModifiers,breakInvisibility,canTakeTurn,checkCast,d20,incapacitated,log,rollDice,spellCells,spellTargetCount,spendCast,
   supportedSpell,turnView,weaponTurnReason} from './combat.mjs';
 import {customSpellCells,sizedRule,spellDamagePreview} from './custom-spells.mjs';
+import {lifted,reachOf} from './area-height.mjs';
 import {nativeSpellDefinitions} from './native-spell-definitions.mjs';
 import {recordAction,withActionEvent} from './action-events.mjs';
 import {rummage} from './sleepers.mjs';
@@ -337,7 +338,7 @@ export function castAtStructure(battle,map,caster,structure,spell,slotLevel,opti
 
 /** The doors and windows an area of effect reaches: any with a side in the area. */
 function reached(battle,map,cells,wallData){
-  return (wallData?.doors??[]).map(door=>doorStructure(battle,map,door)).filter(found=>found&&sideCells(found.segment).some(cell=>cells.has(cell.x+':'+cell.y)));
+  return (wallData?.doors??[]).map(door=>doorStructure(battle,map,door)).filter(found=>found&&sideCells(found.segment).some(cell=>cells.has(cell.x+':'+cell.y)&&(cells.reaches?.(cell)??true)));
 }
 
 /**
@@ -354,7 +355,7 @@ export function splashStructures(battle,map,caster,spell,slotLevel,options={},ra
   let cells;
   try{
     cells=plan.rule
-      ?new Set(customSpellCells(plan.rule,caster,options.square,map,options))
+      ?lifted(new Set(customSpellCells(plan.rule,caster,options.square,map,options)),reachOf(battle,map,plan.rule,caster,options.square,options))
       :spellCells(battle,caster,options.square,plan.native,map,rank);
   }catch{return [];}
   const struck=[];

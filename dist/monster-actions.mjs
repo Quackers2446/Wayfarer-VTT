@@ -6,6 +6,7 @@ import {
 } from './combat.mjs';
 import {customSpellCells} from './custom-spells.mjs';
 import {actorCells} from './actor-space.mjs';
+import {reachOf,lifted} from './area-height.mjs';
 import {recordAction, withActionEvent} from './action-events.mjs';
 import {coverBonus,createCoverReader} from './combat-cover.mjs';
 
@@ -28,7 +29,9 @@ function slotFor(actor, spell) {
   return rank ?? null;
 }
 
-const touching = (cells, actor) => actorCells(actor).some(cell => cells.has(keyAt(cell.x, cell.y)));
+const touching = (cells, actor) => actorCells(actor).some(cell => cells.has(keyAt(cell.x, cell.y))) && (cells.reaches?.(actor) ?? true);
+// Where a creature is, for aiming at: its square, and its level on a bridge or in the air.
+const spotOf = creature => ({x: creature.x, y: creature.y, onDeck: Boolean(creature.onDeck), altitudeFt: creature.altitudeFt ?? 0});
 
 /** Every reasonable way to use one spell right now, scored by what it would likely achieve. */
 function plans(battle, map, actor, spell, slot) {
@@ -71,11 +74,11 @@ function plans(battle, map, actor, spell, slot) {
     return out;
   }
   if (!map) return out;
-  const aims = rule.shape === 'aura' ? [{x: actor.x, y: actor.y}] : foes.map(foe => ({x: foe.x, y: foe.y}));
+  const aims = rule.shape === 'aura' ? [spotOf(actor)] : foes.map(spotOf);
   for (const square of aims) {
     if (rule.range > 0 && distanceFt(actor, square) > rule.range) continue;
     let cells;
-    try {cells = customSpellCells(rule, actor, square, map);} catch {continue;}
+    try {cells = lifted(customSpellCells(rule, actor, square, map), reachOf(battle, map, rule, actor, square));} catch {continue;}
     const hit = foes.filter(foe => touching(cells, foe)).length;
     if (!hit) continue;
     const harmed = friends.filter(friend => touching(cells, friend)).length + Number(rule.shape !== 'aura' && touching(cells, actor));

@@ -117,3 +117,5 @@
 .demo-setting-toggle input:checked::after { background: white; left: 1.18rem; }
 .demo-setting-toggle input:disabled { opacity: .55; cursor: wait; }
 .demo-setting-toggle input:focus-visible { outline: 2px solid var(--green); outline-offset: 3px; }
+.theme-skin-field{display:flex;align-items:flex-start;gap:10px;margin:0 0 14px;line-height:1.45;cursor:pointer}
+.theme-skin-field input{width:20px;height:20px;margin:1px 0 0;flex:none}

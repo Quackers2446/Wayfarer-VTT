@@ -8,8 +8,8 @@ import {passivePerception, stealthModifier} from './surprise.mjs';
 export const NEAR_FT=10,NOISE_FT=30;
 
 export const slumbers=actor=>Boolean(actor?.sleeper && condition(actor,'Asleep'));
-/** Asleep, it listens worse than it would awake. */
-export const sleeperDC=sleeper=>Math.max(5,passivePerception(sleeper)-5);
+/** Asleep, it listens worse than it would awake; lulled deeper worse still, and restless a little better. */
+export const sleeperDC=sleeper=>Math.max(2,Math.max(5,passivePerception(sleeper)-5)+(sleeper.sleeper?.stir??0));
 
 export function putToSleep(battle,actor){
   putToStartingSleep(battle,actor);

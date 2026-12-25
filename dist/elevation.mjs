@@ -1,6 +1,6 @@
 /** Elevation: altitude, feature height, ceilings, and 3D helpers. */
 
-import { actorCells } from "./actor-space.mjs";
+import { actorCells, overlaps, tokenSize } from "./actor-space.mjs";
 import { conditionEntry, modsOf } from "./conditions.mjs";
 import { regionAt } from "./encounters.mjs";
 import { cellCenter } from "./map-grid.mjs";
@@ -162,6 +162,19 @@ export function settleAltitude(battle, actor) {
 /** How high something stands, worked out from where it is: nothing cached. A body lies on the ground. */
 export function standingHeight(battle, thing) {
   return groundUnder(battle, thing) + (thing?.dead ? 0 : altitudeOf(thing));
+}
+
+/** How much headroom a creature takes: ten feet for most, more for the very big. */
+export const tallFt = actor => Math.max(10, tokenSize(actor) * 5);
+
+/**
+ * Whether two things would take up the same space: the same squares, and neither clear over the other.
+ * Under a bridge and on it, or well below someone flying, are different spaces.
+ */
+export function sharesSpace(battle, a, b) {
+  if (!overlaps(a, b)) return false;
+  const first = standingHeight(battle, a), second = standingHeight(battle, b);
+  return Math.abs(first - second) < tallFt(first <= second ? a : b);
 }
 
 /** The thing with its height written on it, so a distance to or from it counts the climb. */

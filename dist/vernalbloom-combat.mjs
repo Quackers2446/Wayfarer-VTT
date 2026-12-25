@@ -3,6 +3,8 @@
 // combat.mjs resetActorTurn calls arrowOfRenewalStart at the start of the caster's turn.
 import {actorIsUp,log,keyAt,occupies,rollDice,savingThrow,addCondition,turnView,recordDamage} from './combat.mjs';
 import {actorCells} from './actor-space.mjs';
+import {zoneReaches} from './area-height.mjs';
+import {adventureBoard} from './adventure-triggers.mjs';
 import {ruleKey} from './rules-library.mjs';
 import {untilStamp} from './custom-spells.mjs';
 import {autoFailsSave} from './conditions.mjs';
@@ -49,7 +51,7 @@ export const inMeadow = (battle, actor) => {
   if (!actor || actor.dead || !occupies(actor)) return false;
   return (battle.spellZones ?? []).some((zone) =>
     ruleKey(zone.rule?.name ?? zone.name ?? '') === meadowKey &&
-    (zone.cells ?? []).some((cell) => actorCells(actor).some((c) => cell === keyAt(c.x, c.y))));
+    (zone.cells ?? []).some((cell) => actorCells(actor).some((c) => cell === keyAt(c.x, c.y))) && zoneReaches(battle, adventureBoard(battle), zone, actor));
 };
 
 /** At the start of the caster's turn, allies standing in their Arrow of Renewal meadow heal and shed Poisoned. */

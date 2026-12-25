@@ -1,9 +1,9 @@
 // Loops that live in the world of the pixel board: billboards on the layer that skips the pixel finish,
 // tested against the board's depth, so walls and furniture hide them and they sit at the board's own dot.
-import {THREE,DOTS,FACES,scene,view,lens,footing} from './scene.mjs';
+import {THREE,DOTS,FACES,LOOT,scene,view,lens,footing} from './scene.mjs';
 import {effectInfo,frameAt,sheet} from '../pvfx.mjs';
 
-const ELEVATION=THREE.MathUtils.degToRad(42),MAX_SPRITES=72;
+const ELEVATION=THREE.MathUtils.degToRad(42),MAX_SPRITES=160;
 const group=new THREE.Group();
 scene.add(group);
 const textures=new Map(),sprites=new Map();
@@ -43,7 +43,8 @@ export function setSceneEffects(cues){
     if(!entry){
       const material=new THREE.SpriteMaterial({transparent:true,depthWrite:false,toneMapped:false});
       const sprite=new THREE.Sprite(material);
-      sprite.layers.set(FACES);sprite.visible=false;
+      // Treasure's shine goes behind the chest, so it is drawn apart from the other loops.
+      sprite.layers.set(key.startsWith('glint:')?LOOT:FACES);sprite.visible=false;
       sprite.center.set(info.px/info.w,1-info.py/info.h);
       group.add(sprite);
       entry={sprite,start:performance.now()-(cue.phase??0),frame:-2};
@@ -52,6 +53,7 @@ export function setSceneEffects(cues){
     }
     Object.assign(entry,{cue,info});
     entry.sprite.material.opacity=cue.alpha??1;
+    entry.sprite.material.color.set(cue.tint??0xffffff);
   }
 }
 
@@ -65,7 +67,8 @@ export function tickSceneEffects(now=performance.now()){
     const {sprite,cue,info}=entry;
     let elapsed=still?0:now-entry.start;
     if(cue.every&&!still)elapsed%=Math.max(cue.every,info.duration);
-    const frame=frameAt(info,elapsed,cue.every?false:true);
+    // A sustained one-shot flickers on the frames where it stands at its full height.
+    const frame=cue.sustain?cue.sustain[0]+Math.floor(elapsed/110)%(cue.sustain[1]-cue.sustain[0]+1):frameAt(info,elapsed,cue.every?false:true);
     const base=textureOf(info);
     // Through a character's eyes, a mote right in front of them would fill the view.
     sprite.visible=frame>=0&&Boolean(base)&&!(lens.first&&Math.hypot(cue.at.x+.5-lens.x,cue.at.y+.5-lens.z)<1.3);

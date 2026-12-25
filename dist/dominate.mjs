@@ -1,10 +1,10 @@
 // Dominate Person / Dominate Beast: telepathic commands (free) and total control (action).
+import {sharesSpace} from './elevation.mjs';
 import {
   actorIsUp, approachPath, canTakeTurn, diceTerms, distanceFt, incapacitated, lineClear,
   log, moveLeft, moveToken, occupies, rollStrike, speedOf, swingsOf, turnAction, turnView,
 } from './combat.mjs';
 import {recordAction} from './action-events.mjs';
-import {overlaps} from './actor-space.mjs';
 
 export const DOMINATE_ORDERS = [
   {id: 'attack', label: 'Attack', needsTarget: true},
@@ -94,8 +94,8 @@ function moveToward(battle, map, actor, target, weapons = []) {
   const canDash = !battle.action && speedOf(actor) > 0;
   if (path.cost > moveLeft(battle, actor) && canDash) turnAction(battle, actor, 'dash');
   const step = path.path.slice().reverse().find((cell) => cell.cost <= moveLeft(battle, actor) &&
-    !battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor, ...cell}, other)));
-  if (step) moveToken(battle, actor, step.x, step.y, map);
+    !battle.actors.some((other) => other.id !== actor.id && occupies(other) && sharesSpace(battle, {...actor, ...cell}, other)));
+  if (step) moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck});
 }
 
 function moveAway(battle, map, actor, from) {
@@ -108,14 +108,14 @@ function moveAway(battle, map, actor, from) {
     const fallback = approachPath(battle, actor, map, (cell) => distanceFt(cell, from) > start);
     if (!fallback?.cost) return;
     const step = fallback.path.slice().reverse().find((cell) => cell.cost <= moveLeft(battle, actor) &&
-      !battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor, ...cell}, other)));
-    if (step) moveToken(battle, actor, step.x, step.y, map);
+      !battle.actors.some((other) => other.id !== actor.id && occupies(other) && sharesSpace(battle, {...actor, ...cell}, other)));
+    if (step) moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck});
     return;
   }
   if (path.cost > moveLeft(battle, actor) && !battle.action && speedOf(actor) > 0) turnAction(battle, actor, 'dash');
   const step = path.path.slice().reverse().find((cell) => cell.cost <= moveLeft(battle, actor) &&
-    !battle.actors.some((other) => other.id !== actor.id && occupies(other) && overlaps({...actor, ...cell}, other)));
-  if (step) moveToken(battle, actor, step.x, step.y, map);
+    !battle.actors.some((other) => other.id !== actor.id && occupies(other) && sharesSpace(battle, {...actor, ...cell}, other)));
+  if (step) moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck});
 }
 
 function executeOrder(battle, map, actor, order, random) {

@@ -1,4 +1,4 @@
-import {vaultChallenge} from './delve-puzzles.mjs';
+import {GUARD_KINDS,planGuard} from './delve-guards.mjs';
 // Strings hand-built rooms into one dungeon floor (see DUNGEON_PLAN.md). The same seed, party and
 // difficulty always give the same floor. This only decides what is where; it draws nothing.
 import {readRoom,variants,MARKS} from './dungeon-rooms.mjs';
@@ -12,10 +12,10 @@ const THRESHOLDS=[[25,50,75,100],[50,100,150,200],[75,150,225,400],[125,250,375,
   [300,600,900,1400],[350,750,1100,1700],[450,900,1400,2100],[550,1100,1600,2400],[600,1200,1900,2800],
   [800,1600,2400,3600],[1000,2000,3000,4500],[1100,2200,3400,5100],[1250,2500,3800,5700],[1400,2800,4300,6400],
   [1600,3200,4800,7200],[2000,3900,5900,8800],[2100,4200,6300,9500],[2400,4900,7300,10900],[2800,5700,8500,12700]];
-const CR_XP={0.125:25,0.25:50,0.5:100,1:200,2:450,3:700,4:1100,5:1800,6:2300,7:2900,8:3900,9:5000,10:5900,11:7200};
+const CR_XP={0.125:25,0.25:50,0.5:100,1:200,2:450,3:700,4:1100,5:1800,6:2300,7:2900,8:3900,9:5000,10:5900,11:7200,12:8400,13:10000,14:11500,15:13000};
 const MULTIPLIERS=[.5,1,1.5,2,2.5,3,4,5];
 /** Raise this whenever the same seed would build a different floor. A saved run keeps its floor, not just its seed. */
-export const GENERATOR_VERSION=11;
+export const GENERATOR_VERSION=12;
 // Rock between neighbouring rooms' slots: a two-wide passage with a square of wall on each side.
 const GAP=4,SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 const SIDE={north:[0,-1],south:[0,1],west:[-1,0],east:[1,0]};
@@ -241,21 +241,27 @@ function deploy(group,spots,order=()=>spots,heightOf=()=>0,roams=()=>true){
 }
 
 // ---------- who is waiting ----------
-export function muster(node,theme,rng,{levels,step,seen,perch=false}){
+export function muster(node,theme,rng,{levels,step,seen,perch=false,lord=null,banned=null}){
   const bars=thresholds(levels,step),size=levels.length;
   const level=Math.max(1,Math.round(levels.reduce((a,b)=>a+b,0)/size)+step);
-  const target=node.type==='boss'?bars.deadly:node.type==='elite'?bars.hard:bars.medium+(bars.hard-bars.medium)*rng.next()*.5;
+  // A named boss brings more help when the fight turns, so it starts with less.
+  let target=node.type==='boss'?bars.deadly*(lord?.cr?.8:1):node.type==='elite'?bars.hard:bars.medium+(bars.hard-bars.medium)*rng.next()*.5;
+  // The last boss has its trick and its reinforcements, so its escort is sized for the party as it really is, not
+  // for the deeper floor it stands on.
+  if(node.type==='boss'&&lord?.under)target=thresholds(levels.map(level=>Math.max(1,level-lord.under)),step).deadly*(size<2?.5:1);
   const cap=Math.max(.25,level+(node.type==='boss'?2:1));
-  const most=Math.min(8,size*2);
+  const most=Math.min(theme.crowd??8,size*2);
   // A boss room always has its lord: a party too weak for any of them meets the least.
-  const lords=node.type==='boss'?theme.monsters.filter(monster=>monster.boss):[];
-  let leaders=lords.filter(monster=>monster.cr<=cap&&adjustedXP([monster.cr],size)<=target);
+  const fresh=theme.monsters.filter(monster=>monster.boss&&!banned?.has(monster.boss)&&!banned?.has(monster.name));
+  const lords=node.type!=='boss'?[]:lord?[lord]:fresh.length?fresh:theme.monsters.filter(monster=>monster.boss);
+  // A named boss is chosen by the party's level, so it stands whatever the room's budget says.
+  let leaders=lord&&node.type==='boss'?[lord]:lords.filter(monster=>monster.cr<=cap&&adjustedXP([monster.cr],size)<=target);
   const outmatched=lords.length>0&&!leaders.length;
   if(outmatched){const least=Math.min(...lords.map(monster=>monster.cr));leaders=lords.filter(monster=>monster.cr===least);}
   const strongest=Math.max(0,...leaders.map(monster=>monster.cr));
   // Choose among similarly strong bosses before filling the room to its budget.
   const leader=leaders.length?rng.pick(leaders.filter(monster=>CR_XP[monster.cr]>=CR_XP[strongest]*.6)):null;
-  const roster=theme.monsters.filter(monster=>!monster.lordOnly && monster.cr<=Math.min(cap,leader?.cr??cap) && monster!==leader);
+  const roster=theme.monsters.filter(monster=>!monster.lordOnly && monster.cr<=Math.min(cap,leader?.cr??cap) && monster!==leader && monster.name!==leader?.name);
   const front=roster.filter(monster=>!monster.ranged),back=roster.filter(monster=>monster.ranged);
   let best=null;
   for(let attempt=0;attempt<300;attempt++){
@@ -297,7 +303,7 @@ function standing(node,grid,doors){
  * One floor: `levels` is the party's character levels, `step` the difficulty from -2 to +2.
  * Squares are [x,z]; `grid` rows use the room marks, with '#' for everything solid between rooms.
  */
-export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
+export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0,lord=null,banned=null}){
   // An open floor lays itself out its own way; what it returns has the same shape.
   if(theme.generate)return theme.generate({theme,seed,levels,step});
   const rng=random(seed),{nodes,road,loops}=layout(rng,theme),used=new Map();
@@ -419,7 +425,7 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
     }
     if(!['fight','elite','boss'].includes(node.type))continue;
     const perch=spots.some(spot=>highest(spot)>0);
-    const fight=muster(node,theme,rng,{levels,step,seen,perch});
+    const fight=muster(node,theme,rng,{levels,step,seen,perch,lord,banned});
     for(const name of new Set(fight.group.map(monster=>monster.name)))seen.set(name,(seen.get(name)??0)+1);
     fights.push({room:node.index,target:fight.target,worth:fight.worth});
     // What they are busy with when the party finds them. A lord waits for no one.
@@ -472,7 +478,7 @@ export function generateFloor({theme,seed=1,levels=[3,3,3,3],step=0}){
   for(let z=gate.top+1;z<gate.top+gate.d-1;z++)for(let x=gate.left+1;x<gate.left+gate.w-1;x++)if(grid[z][x]==='.')start.push([x,z]);
   start.sort((a,b)=>(Math.abs(b[0]-way.x)+Math.abs(b[1]-way.z))-(Math.abs(a[0]-way.x)+Math.abs(a[1]-way.z)));
 
-  const extra=furnishings(nodes,grid,props,{doors,chests,foes,uneven,start:start.slice(0,Math.max(4,levels.length)),depth,theme,seed});
+  const extra=furnishings(nodes,grid,props,{doors,chests,foes,scenes,uneven,start:start.slice(0,Math.max(4,levels.length)),depth,theme,seed});
   // Now and then a plain chest in a treasure room is no chest at all. The lord's, the locked and the hoards never are.
   const lies=seeded(seed*6151+17);
   for(const chest of chests)if(!chest.boss&&!chest.lock&&chest.grade!=='gilded'&&rooms[chest.room].type==='chest'&&lies()<.35)chest.mimic=true;
@@ -546,7 +552,7 @@ export function roomFloor({theme,room,seed=1}){
   const climbs=read.links.map((link,i)=>({id:link.kind+'-'+i,kind:link.kind,x:link.x+1,z:link.z+1,tx:link.tx+1,tz:link.tz+1,...(link.kind==='rock'&&{dc:12})}));
   return {version:GENERATOR_VERSION,id:theme.id+'-room',seed,step:0,theme:theme.id,title:room.name,cols,rows,grid:grid.map(line=>line.join('')),area,rooms,halls:[],doors,props,chests,foes,fights:[],start,
     ...(raised.length&&{platforms:[{kind:'floor',name:'the upper floor',room:0,cells:raised}]}),...(climbs.length&&{climbs}),
-    ...furnishings([{index:0,left:1,top:1,w:read.cols,d:read.rows,type:room.type}],grid,props,{doors,chests,foes,start,depth:3,theme,seed,dressed:false}),
+    ...furnishings([{index:0,left:1,top:1,w:read.cols,d:read.rows,type:room.type}],grid,props,{doors,chests,foes,scenes:{},start,depth:3,theme,seed,dressed:false}),
     ...dressing(grid,area,rooms,rng,props)};
 }
 
@@ -649,7 +655,6 @@ function dressRooms(nodes,grid,props,{doors,chests,fixtures,foes,start,uneven,th
 }
 
 // ---------- things to use and things to break ----------
-const LEVERS=['Moon','Sun','Star'];
 /** What a peddler has in the pack: more, and better, the deeper the floor. */
 export function stock(depth){
   const potion=(name,formula,price,quantity)=>({name,price,quantity,item:{name,reference:'dmg|'+name.toLowerCase(),magic:true,formula}});
@@ -658,26 +663,61 @@ export function stock(depth){
     {name:'Rations (1 day)',price:50,quantity:6,item:{name:'Rations (1 day)',reference:'rations (1 day)|phb',weight:2}}];
 }
 
-/** Fixtures for the quiet rooms, the lever locks, and loose things along the walls. Its own stream of chance. */
-function furnishings(nodes,grid,props,{doors,chests,foes,start,uneven,depth,theme,seed,dressed=true}){
-  const rng=random(seed*13+5),fixtures=[],puzzles=[];
+/** Lock a room's chest and lay something to sleep beside it. */
+function standGuard(node,chest,{grid,doors,props,chests,uneven,foes,scenes,theme,depth,rng}){
+  const ways=doors.flatMap(door=>door.cells);
+  const free=(x,z)=>x>node.left&&z>node.top&&x<node.left+node.w-1&&z<node.top+node.d-1&&grid[z][x]==='.'&&!uneven?.has(x+','+z)&&
+    !touching(ways,x,z)&&!props.some(prop=>prop.x===x&&prop.z===z)&&!foes.some(foe=>foe.x===x&&foe.z===z);
+  const plan=planGuard({kind:rng.pick(GUARD_KINDS),theme,depth,rng,chest,free});
+  if(!plan)return null;
+  const keepers=plan.keepers.map(({size,...keeper})=>{
+    const foe={id:'foe-'+foes.length,...keeper,room:node.index,leader:false,asleep:true,...(size&&{size})};
+    foes.push(foe);return foe.id;
+  });
+  for(const {kind,x,z,solid} of plan.props){props.push({kind,x,z,room:node.index});if(solid)grid[z][x]='c';}
+  // A cracked column, for anyone who would rather open with a crash.
+  column(node,{theme,grid,doors,props,chests,uneven,foes,rng});
+  Object.assign(chest,{lock:'hoard-'+node.index,grade:chest.grade==='gilded'||plan.kind==='guardian'?'gilded':'iron'});
+  scenes[node.index]=plan.line;
+  return {room:node.index,kind:plan.kind,keepers};
+}
+
+/** Now and then a creature waits in a quiet corner that will come along if treated well. Its own stream of chance. */
+function strayPet(nodes,grid,props,{doors,chests,fixtures,foes,start,uneven,seed}){
+  const rng=random(seed*31+11);
+  if(rng.next()>=.3)return;
+  const roll=rng.next(),pet=roll<.6?'glow-moth':roll<.9?'faerie-dragon':'red-wyrmling';
+  const ways=doors.flatMap(door=>door.cells),taken=[...props,...chests,...fixtures,...foes];
+  const spots=nodes.flatMap(node=>{
+    const free=[];
+    for(let z=node.top+1;z<node.top+node.d-1;z++)for(let x=node.left+1;x<node.left+node.w-1;x++)
+      if(grid[z]?.[x]==='.'&&!uneven?.has(x+','+z)&&!touching(ways,x,z)&&!taken.some(thing=>thing.x===x&&thing.z===z)&&
+        !start?.some(([sx,sz])=>Math.abs(sx-x)<5&&Math.abs(sz-z)<5))free.push({x,z,room:node.index});
+    return free;
+  });
+  if(spots.length)fixtures.push({id:'fx-'+fixtures.length,kind:'stray',pet,...spots[Math.floor(rng.next()*spots.length)]});
+}
+
+/** Fixtures for the quiet rooms, the guarded chests, and loose things along the walls. Its own stream of chance. */
+function furnishings(nodes,grid,props,{doors,chests,foes,scenes,start,uneven,depth,theme,seed,dressed=true}){
+  const rng=random(seed*13+5),fixtures=[],guards=[];
   for(const prop of props){
-    if(!['shrine','crystals','trader','lever','fountain'].includes(prop.kind))continue;
+    if(!['shrine','crystals','trader','fountain'].includes(prop.kind))continue;
     const node=nodes.find(node=>node.index===prop.room),mark=grid[prop.z][prop.x];
-    const kind={S:'shrine',T:'trader',L:'lever',W:'fountain'}[mark];
+    const kind={S:'shrine',T:'trader',W:'fountain'}[mark];
     if(!kind)continue;
     fixtures.push({id:'fx-'+fixtures.length,kind,x:prop.x,z:prop.z,room:node.index,...(kind==='trader'&&{stock:stock(depth)})});
   }
-  for(const room of new Set(fixtures.filter(entry=>entry.kind==='lever').map(entry=>entry.room))){
-    const levers=fixtures.filter(entry=>entry.kind==='lever'&&entry.room===room),names=rng.shuffle(LEVERS);
-    levers.forEach((lever,i)=>lever.symbol=names[i%3]);
-    const order=rng.shuffle(LEVERS);
-    puzzles.push({room,...vaultChallenge(names,order,seed+room)});
-    // The levers hold this room's chest shut, and it is a better chest for it.
-    for(const chest of chests.filter(chest=>chest.room===room))Object.assign(chest,{lock:'puzzle-'+room,grade:chest.grade==='gilded'?'gilded':'iron'});
+  for(const node of nodes.filter(node=>node.type==='puzzle')){
+    const chest=chests.find(chest=>chest.room===node.index);
+    const guard=chest&&standGuard(node,chest,{grid,doors,props,chests,uneven,foes,scenes,theme,depth,rng});
+    if(!guard)continue;
+    guards.push(guard);
+    fixtures.push({id:'fx-'+fixtures.length,kind:'hoard',x:chest.x,z:chest.z,room:node.index});
   }
   if(dressed&&theme.sets)dressRooms(nodes,grid,props,{doors,chests,fixtures,foes,start,uneven,theme,rng});
-  return {fixtures,puzzles};
+  if(dressed)strayPet(nodes,grid,props,{doors,chests,fixtures,foes,start,uneven,seed});
+  return {fixtures,guards};
 }
 
 /** Wall lamps and litter. Neither gets in anyone's way. */

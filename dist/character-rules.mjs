@@ -1,11 +1,12 @@
 import {normalizeThundersmithCharacter,sheetStormAttacks,stormPool,stormSpellCards,thunderJumpPool,thundersmithConfig} from "./thundersmith-rules.mjs";
 import {itemSpellGrants,weaponDamageRiders} from "./weapon-effects.mjs";
+import {bracersAC} from './wondrous-items.mjs';
 import {hestiaSpells} from './hestias-fury.mjs';
 import {hasVernalbloom,vernalbloomPools,vernalbloomSpells} from './vernalbloom.mjs';
 import {hasWandOfFear,wandPool,wandSpells} from './wand-of-fear.mjs';
 import {applyStaffOfFrost,frostCharges} from './staff-of-frost.mjs';
 import {sheetOverrides, wornArmorClass} from "./sheet-editor.mjs";
-import {equipmentArmorClass,grantedDarkvision,legacyEquipment} from "./equipment.mjs";
+import {equipmentArmorClass,equipmentDefenses,grantedDarkvision,legacyEquipment} from "./equipment.mjs";
 import {gearBonus} from "./magic-inventory.mjs";
 import {applySpellGrantEdits, storedSpellRows,workbookSpell} from "./character-spells.mjs";
 import {applySpellChoices, arcanumUse, buildClassFeatures, classChosenSpells, classKey, loadFeatureData, selectedFeatNames, subclassKey} from "./class-features.mjs";
@@ -550,7 +551,7 @@ export function enrichCharacter(record) {
     character.equipmentRules=legacyEquipment(character);
     character.equipmentBaseAC=character.ac;
     const armorClass=equipmentArmorClass(character);
-    if (Number.isFinite(armorClass)) character.ac=armorClass+gearBonus(character,"ac");
+    if (Number.isFinite(armorClass)) character.ac=armorClass+gearBonus(character,"ac")+bracersAC(character,equipmentDefenses(character));
   }
   const currentAttacks = attackContext(character);
   const originalAttacks = attackContext({...record, spellcastingAbility:record.spellcastingAbility ?? character.spellcastingAbility,

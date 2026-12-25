@@ -45,7 +45,7 @@ svg{vertical-align:middle;flex:none}
 .brand{display:flex;align-items:center;gap:11px;text-decoration:none;margin:0 6px 43px}
 .brand>div{display:flex;flex-direction:column;gap:4px}
 .brand strong{font:600 1.55rem/1 var(--display);letter-spacing:0}
-.brand span{font-size:.66rem;color:var(--gold,#d3bc89);font-weight:700;letter-spacing:.14em;white-space:nowrap}
+.brand span{font-size:.69rem;color:var(--gold,#d3bc89);font-weight:700;letter-spacing:.14em;white-space:nowrap}
 .nav-label{margin:0 12px 10px;font-size:.71rem;letter-spacing:.15em;font-weight:700;color:var(--theme-muted,#a8b3a4)}
 .sidebar nav{display:grid;gap:5px}
 .nav-link{display:flex;align-items:center;gap:11px;min-height:45px;border-radius:8px;text-decoration:none;color:color-mix(in srgb,var(--theme-text,#c8d2c3) 75%,var(--theme-muted,#a8b3a4));font-size:.9rem;font-weight:600;padding:8px 12px;border:1px solid transparent}
@@ -141,10 +141,10 @@ h1,h2,h3{font-family:var(--display);line-height:1.15;font-weight:600}
 .shared-dashboard-sheets li{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
 .shared-dashboard-sheets li:last-child{border-bottom:0}
 .shared-dashboard-sheets li span{color:var(--muted)}
-.character-default-tag{display:inline-block;margin-top:2px;color:var(--gold,#8a6b2b);font-weight:700}
+.character-default-tag{display:inline-block;margin-top:2px;color:color-mix(in srgb,var(--gold,#c4a35a) 25%,#4a3610);font-weight:700}
 .character-default-btn{display:block;width:100%;margin:0;padding:8px 12px;border:0;border-top:1px solid #e8e8da;background:#f5f5ec;color:var(--ink,#2c4334);font:650 .78rem/1.2 var(--body,system-ui);cursor:pointer;text-align:left}
 .character-default-btn:hover{background:#efeede}
-.character-default-btn[aria-pressed=true]{background:color-mix(in srgb,var(--gold,#c4a35a) 22%,#f5f5ec);color:var(--gold,#6e5420)}
+.character-default-btn[aria-pressed=true]{background:color-mix(in srgb,var(--gold,#c4a35a) 22%,#f5f5ec);color:color-mix(in srgb,var(--gold,#c4a35a) 25%,#4a3610)}
 .character-open{display:flex;flex:1;align-items:center;gap:11px;padding:14px 12px}
 .card-level{margin-left:auto;color:var(--ink,#465e4a);font-weight:700}
 .character-info{min-width:0;flex:1}
@@ -253,7 +253,7 @@ td:first-child{font-weight:600}
   .brand{margin:0;gap:8px}
   .brand img{width:35px;height:35px}
   .brand strong{font-size:1.3rem}
-  .brand span{font-size:.62rem}
+  .brand span{font-size:.69rem}
   .nav-label{display:none}
   .sidebar nav{display:flex;flex-wrap:wrap;gap:4px;grid-row:2;grid-column:1/-1}
   .nav-link{padding:6px 9px;min-height:36px;font-size:.83rem;gap:6px}
@@ -337,3 +337,13 @@ html{min-height:100%;background:var(--deep);overscroll-behavior:none}body{min-he
 .wall-aim-preview{z-index:3;opacity:.55;}
 .wall-aim-preview[data-blend="screen"]{mix-blend-mode:screen;opacity:.65;}
 @media(prefers-reduced-motion:reduce){.zone-loop-effect,.wall-aim-preview{display:none!important}.wall-fire-embers{animation:none;opacity:.8;}}
+
+/* Install button, shown only where the browser can install, and the new-version notice. */
+.source-status.install-app{display:none;margin-bottom:8px}
+.can-install .source-status.install-app{display:flex}
+.source-status.download-app{display:none;margin-bottom:8px;text-decoration:none}
+.can-download .source-status.download-app{display:flex}
+.update-banner{position:fixed;top:max(12px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);z-index:10000;display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 24px);padding:10px 12px 10px 16px;border:1px solid var(--gold,#e8ce91);border-radius:10px;background:var(--green,#26382c);color:var(--theme-text,#faf5e2);box-shadow:0 8px 28px rgb(0 0 0/.45)}
+.update-banner[hidden]{display:none}
+.update-banner button{min-height:34px;padding:4px 12px;border:1px solid var(--gold,#e8ce91);border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.update-banner button[data-update=reload]{background:var(--gold,#e8ce91);color:#1b2a20}

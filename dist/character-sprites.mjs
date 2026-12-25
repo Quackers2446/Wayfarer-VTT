@@ -73,7 +73,8 @@ export function stockPixelPalette(sprite,value) {
 }
 
 export function partyPixelSprite(actor) {
-  if (actor.side !== "party" || actor.summoner || actor.wildShape) return;
+  // A hatched pet is summoned into a fight, but it still looks the way its owner drew it.
+  if (actor.side !== "party" || actor.summoner && !(actor.petKind && actor.pixelArt) || actor.wildShape) return;
   if (actor.pixelSprite === "class") return;
   if (actor.pixelSprite === "custom" && cleanPixelArt(actor.pixelArt)) return "custom";
   if (Object.hasOwn(PIXEL_SPRITES,actor.pixelSprite) || Object.hasOwn(STOCK_PIXEL_SPRITES,actor.pixelSprite)) return actor.pixelSprite;

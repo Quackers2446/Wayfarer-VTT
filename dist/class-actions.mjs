@@ -1,3 +1,4 @@
+import {restPet} from './pets.mjs';
 import {bonusStrikeWeapons} from './feats.mjs';
 import {exhaustionLevel,setExhaustion} from './survival.mjs';
 import {greaterSpellsLongRest} from './greater-spells.mjs';
@@ -6,6 +7,7 @@ import {stormWeapons} from "./thundersmith-rules.mjs";
 import {resolveStormAction,stormActions} from "./thundersmith-play.mjs";
 import {martialArtsWeapon} from "./attack-scaling.mjs";
 import {equippedAttacks,equippedInfusion,equipmentAllowsBladesong,equipmentDisadvantage,equipmentMonk,managesWeapons} from "./equipment.mjs";
+import {wondrousBoost,wornWondrous} from './wondrous-items.mjs';
 import {
   turnView, canTakeTurn, actorIsUp, addCondition, addInspiration, advanceTime, canSee, condition, currentActor, d20, distanceFt, endWildShape, hasFeature, heal, incapacitated,
   log, occupies, rollDice, savingThrow, speedOf, applyDamage,
@@ -307,13 +309,14 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   let modifier = actor.skillBonuses?.[name];
   if (!Number.isFinite(modifier)) throw new Error("Complete this skill’s modifier on the character sheet.");
   if(name === "athletics" && actor.astralArms) modifier+=Math.max(0,(actor.ability.wis ?? 0)-(actor.ability.str ?? 0));
+  if(name === "athletics") modifier+=wondrousBoost(actor,'str');
   const astral = actor.astralVisage && ["insight","intimidation"].includes(name);
   const acrobatics = actor.bladesong && name === "acrobatics";
   const raging = name === "athletics" && isRaging(actor);
   const lorehold=loreholdCheck(battle,actor,name);
   const physical=name==='athletics' ? 'str' : ['acrobatics','stealth','sleight of hand'].includes(name) ? 'dex' : null;
   const spirit=name==='athletics' && spiritCheck(battle,actor,'Bear') || name==='perception' && spiritCheck(battle,actor,'Hawk');
-  const result = d20(modifier+lorehold.bonus,{actor,check:true,ability:physical,battle,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit),
+  const result = d20(modifier+lorehold.bonus,{actor,check:true,ability:physical,battle,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit || name==='stealth' && wornWondrous(actor,'cloak-of-the-bat')),
     disadvantage:equipmentDisadvantage(actor,physical,{stealth:name==='stealth'}),
     random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.
@@ -398,6 +401,7 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
   for (const actor of heroes) {
     withActionEvent(battle,actor,{action:long ? "Long rest · 8 hours" : "Short rest · 1 hour",kind:"rest"},()=>{
     if (actor.wildShape && (long || actor.wildShape.expires <= (battle.elapsed ?? 0)+3600)) endWildShape(battle,actor);
+    restPet(actor);
     if (hasClassTrait(actor,"Ancient Companion")) {
       actor.loreholdRestReady=true;
       syncLoreholdLessons(battle,actor);

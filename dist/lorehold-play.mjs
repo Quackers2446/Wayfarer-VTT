@@ -147,8 +147,8 @@ export function runLoreholdCompanionTurn(battle,map,actor,random) {
     const reached=cell=>distanceFt(cell,target)<=range && canSee(battle,cell,target,map);
     if (!reached(actor) && moveLeft(battle,actor)) {
       const path=approachPath(battle,actor,map,cell=>reached({...actor,...cell}));
-      const step=path?.path.findLast(cell=>cell.cost<=moveLeft(battle,actor) && canStand(battle,actor,cell.x,cell.y,map));
-      if (step) moveToken(battle,actor,step.x,step.y,map);
+      const step=path?.path.findLast(cell=>cell.cost<=moveLeft(battle,actor) && canStand(battle,{...actor,onDeck:cell.onDeck},cell.x,cell.y,map));
+      if (step) moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck});
       if (battle.movement || battle.classReaction) return;
     }
     if (reached(actor) && order==='strike') {

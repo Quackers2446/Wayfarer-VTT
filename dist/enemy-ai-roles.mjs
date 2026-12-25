@@ -1,7 +1,8 @@
 import {sceneLighting,sceneLightReader} from './adventure-lighting.mjs';
-import {hasHighGround} from './elevation.mjs';
-import {actorCells, creatureSize, overlaps, tokenSize} from './actor-space.mjs';
+import {hasHighGround,sharesSpace} from './elevation.mjs';
+import {actorCells, creatureSize, tokenSize} from './actor-space.mjs';
 import {hazardMatchesEncounter, runAdventureHooks, writeSceneFlag} from './adventure-triggers.mjs';
+import {adventureBoard} from './adventure-triggers.mjs';
 export {scheduleHazardTelegraph, visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {
   actorIsUp, addCondition, approachPath, joinInitiative, autoFailsSave, canSee, canStand, d20, diceTerms, distanceFt, keyAt, lineClear, log, moveLeft, moveToken,
@@ -11,6 +12,7 @@ import {captureSave,withActionEvent} from './action-events.mjs';
 import {cunning,tryOpenDoor} from './enemy-tactics.mjs';
 import {actorPartyId} from './parties.mjs';
 import {shapeCells} from './spell-shapes.mjs';
+import {aimAt,burstReach,beamReach,eruptionReaches,lifted,zoneReaches} from './area-height.mjs';
 import {coverBonus as rulesCoverBonus,createCoverReader} from './combat-cover.mjs';
 import {addEnvironmentZone, applyEnvironmentEffects, customZoneTriggers} from './custom-spells.mjs';
 import {environmentRule} from './adventure-schema.mjs';
@@ -256,7 +258,7 @@ function borderGoal(map,actor,{x,y}) {
 
 function pathWithinBudget(battle,map,actor,route,budget) {
   if (!route) return null;
-  const last=route.path.findLastIndex(cell=>cell.cost<=budget && canStand(battle,actor,cell.x,cell.y,map));
+  const last=route.path.findLastIndex(cell=>cell.cost<=budget && canStand(battle,{...actor,onDeck:cell.onDeck},cell.x,cell.y,map));
   if (last<0) return null;
   return {path:route.path.slice(0,last+1),cost:route.path[last].cost};
 }
@@ -293,7 +295,7 @@ export function fleeTowardExit(battle, map, actor, random = scopedRollRandom()) 
   if (!movement) return false;
   if (route.cost>remaining && !battle.action) turnAction(battle,actor,'dash');
   const step=movement.path.at(-1);
-  moveToken(battle,actor,step.x,step.y,map);
+  moveToken(battle,actor,step.x,step.y,map,{over:step.onDeck});
   if (!battle.movement && actorIsUp(actor) && goal(actor)) raiseAlarm(battle,map,actor,random);
   return true;
 }
@@ -348,7 +350,7 @@ function hazardPenalty(battle, cell) {
   let penalty = 0;
   const keys = actorCells(cell).map(({x, y}) => keyAt(x, y));
   for (const zone of battle.spellZones ?? []) {
-    if (!zone.cells?.some((key) => keys.includes(key))) continue;
+    if (!zone.cells?.some((key) => keys.includes(key)) || !zoneReaches(battle,adventureBoard(battle),zone,cell)) continue;
     const damaging = zone.rule?.effects?.some((block) => block.damage?.length) ||
       /fire|spike|moonbeam|cloudkill|spirit guardians|wall of fire|sickening/i.test(zone.name || '');
     if (damaging || zone.difficult || zone.environment) penalty += damaging ? 12 : 4;
@@ -402,7 +404,7 @@ function adjacentPassable(battle, map, cell, actor) {
     const x = cell.x + dx, y = cell.y + dy;
     if (x < 0 || y < 0 || x >= map.cols || y >= map.rows) continue;
     if (canStand(battle, {...actor, x, y}, x, y, map) ||
-        battle.actors.some((other) => occupies(other) && overlaps({...actor, x, y}, other))) open += 1;
+        battle.actors.some((other) => occupies(other) && sharesSpace(battle, {...actor, x, y}, other))) open += 1;
   }
   return open;
 }
@@ -634,12 +636,13 @@ export function rechargeAbilityCells(battle, map, actor, aim, ability) {
   const out = new Set();
   if (!aim || !Number.isInteger(aim.x) || !Number.isInteger(aim.y) ||
       aim.x<0 || aim.x>=map.cols || aim.y<0 || aim.y>=map.rows) return out;
+  aim = aimAt(battle,map,actor,aim);
   // A placed burst also needs a clear line of effect to a centre in range.
   if (shape === 'radius' || shape === 'point') {
     const range = Math.max(0, Number(ability.range) || 0);
     if (distanceFt(actor,aim)>range || !mapFloor(map,aim.x,aim.y,battle) ||
         battle.terrain?.[keyAt(aim.x,aim.y)]==='wall' || !lineClear(battle,actor,aim,map)) return out;
-    if (shape === 'point') return new Set([keyAt(aim.x,aim.y)]);
+    if (shape === 'point') return lifted(new Set([keyAt(aim.x,aim.y)]),burstReach(battle,map,aim,{shape}));
   }
   const size = rechargeAreaSize(ability);
   const rule = shape === 'radius'
@@ -653,12 +656,12 @@ export function rechargeAbilityCells(battle, map, actor, aim, ability) {
     // Walls and full cover clip the area just as they block a spell's area.
     if (cell && lineClear(battle, origin, cell, map)) out.add(key);
   }
-  return out;
+  return lifted(out, shape === 'radius' ? burstReach(battle,map,aim,rule) : beamReach(battle,map,actor,aim,shape,size));
 }
 
 function rechargeVictims(battle,map,actor,cells) {
   return battle.actors.filter(target=>target!==actor && actorIsUp(target) && occupies(target) &&
-    (target.sceneKey ?? map.key)===(actor.sceneKey ?? map.key) && actorCells(target).some(cell=>cells.has(keyAt(cell.x,cell.y))));
+    (target.sceneKey ?? map.key)===(actor.sceneKey ?? map.key) && actorCells(target).some(cell=>cells.has(keyAt(cell.x,cell.y))) && (cells.reaches?.(target) ?? true));
 }
 
 function countAoeActors(actors,side,eligible) {
@@ -672,7 +675,7 @@ function countAoeActors(actors,side,eligible) {
 
 export function scoreAoeCells(battle,cells,{side='hostile',ignore=null}={}) {
   const occupants=battle.actors.filter(actor=>actor.id!==ignore && actorIsUp(actor) && occupies(actor) &&
-    actorCells(actor).some(cell=>cells.has(keyAt(cell.x,cell.y))));
+    actorCells(actor).some(cell=>cells.has(keyAt(cell.x,cell.y))) && (cells.reaches?.(actor) ?? true));
   return countAoeActors(occupants,side);
 }
 
@@ -827,7 +830,7 @@ export function resolveHazardTelegraphs(battle, map, random = Math.random, scope
       const victims=battle.actors.filter(actor=>actorIsUp(actor) && occupies(actor) &&
         (!hazardScene || (actor.sceneKey ?? map?.key ?? null)===hazardScene) &&
         (!hazard.partyId || actor.side!=='party' || actorPartyId(actor)===hazard.partyId) &&
-        actorCells(actor).some(cell=>cells.has(keyAt(cell.x,cell.y))));
+        actorCells(actor).some(cell=>cells.has(keyAt(cell.x,cell.y))) && eruptionReaches(battle,map,hazard.origin,actor));
       for (const actor of victims) applyHazardToActor(battle,map,hazard,actor,random);
       if (hazard.zone && hazard.origin) {
         const point=normalizedMapPoint(map,hazard.origin.x+.5,hazard.origin.y+.5);

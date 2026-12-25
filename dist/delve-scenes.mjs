@@ -31,5 +31,5 @@ export function tellDelveRoom(battle,map,actor) {
   if(!line||battle.delveScenes?.[room]||!battle.actors.some(foe=>foe.side==='hostile'&&actorIsUp(foe)&&
     foe.origin===map.pixel.theme+'-room-'+room&&delveRoomInside(map,foe)===room))return;
   (battle.delveScenes??={})[room]=true;
-  tell(battle,'You walk in on them',line);
+  tell(battle,map.pixel.rooms?.[room]?.type==='puzzle'?'Tread softly':'You walk in on them',line);
 }

@@ -9,9 +9,11 @@ import {freshRoomVitals} from "./character-sync.mjs";
 import {sceneFields} from "./room-state.mjs";
 import { actorIsUp, canStand, distanceFt, lineClear, log, makeActor, occupies, placeToken } from "./combat.mjs";
 import { regionCells, YP_ROOF_KEY, ypHubMaps } from "./encounters.mjs";
-import { DELVE_BOARD, DRIFTWOOD, DRIFTWOOD_DOOR, driftwoodMap, isDriftwood } from "./driftwood-tavern.mjs";
+import { BAR_LEDGER, DELVE_BOARD, DRIFTWOOD, DRIFTWOOD_DOOR, VALE_DOOR, driftwoodMap, isDriftwood } from "./driftwood-tavern.mjs";
+import { VALE, isVale, valeMap, ARRIVAL } from "./wilds-map.mjs";
+import { seedVale, seedValeGround } from "./wilds.mjs";
 import { delveState, isDelve } from "./delve.mjs";
-import { delveReceipt, delveResult, extractionStatus, voteToExtract } from "./delve-result.mjs";
+import { delvePaid, delveReceipt, delveResult, extractionStatus, voteToExtract } from "./delve-result.mjs";
 import { floorTerrain } from "./dungeon-generator.mjs";
 import { triboarAmbushMap } from "./goblin-ambush.mjs";
 import { HUB_TABLES, nearHubTable, seedHubPatrons, sitAtHubTable, talkToPatron } from "./hub-ambience.mjs";
@@ -204,6 +206,19 @@ export function ypFloorGeometry(map,battle,sceneAlignment) {
 /** Bind the latest published template once per floor version, then preserve its played state. */
 export async function ensureYpFloorScenery(state,map) {
   if (!state || !isYpHub(map)) return state;
+  // Nor does the vale: it is drawn from its own plan, and its camps are filled as somebody arrives.
+  if (isVale(map)) {
+    const draft = clientFloorBattle(state,map);
+    if (map.key !== state.currentMap?.key && draft._ypFloorKey !== map.key) {
+      for (const key of sceneFields) delete draft[key];
+      Object.assign(draft,{terrain:{},markers:[],features:[]});
+    }
+    draft._ypFloorKey = map.key;
+    await seedVale(map,draft,{roster:state.battle.actors});
+    seedHubPatrons(map,draft);
+    Object.assign(state,commitHubFloorState(state,map,draft));
+    return state;
+  }
   // The Driftwood draws itself: there is no published template to bind.
   if (isDriftwood(map)) {
     const draft = clientFloorBattle(state,map);
@@ -441,7 +456,8 @@ export function hubPartyQuest(battle, partyId = DEFAULT_PARTY_ID) {
 
 /** The next person or notice the tavern is waiting on this party to approach. Reads only. */
 export function hubPrompts(battle, map, partyId) {
-  if (!isYpHub(map)) return [];
+  // Nothing in the vale is waiting on anybody.
+  if (!isYpHub(map) || isVale(map)) return [];
   if (isDriftwood(map)) {
     const roseanne = battle.actors.find(entry => entry.hubId === "roseanne" && occupies(entry) && (entry.sceneKey ?? map.key) === map.key);
     const state = delveState(battle, partyId);
@@ -677,11 +693,22 @@ function seedDriftwood(map, battle) {
     proximityMessage: "The delve board. A map of the Count’s Keep is pinned in the middle of it.",
     ...DELVE_BOARD, hubAction: "delve-board",
   });
+  ensureHubFeature(battle, {
+    id: "YPHub|driftwood|book|ledger", regionId: "room-0", kind: "object", name: "The Ledger", state: "hinted",
+    presentAs: "none", surfaceText: "A thick book lies open on the bar, a quill across the page.", proximityFt: 10,
+    proximityMessage: "The Driftwood’s ledger lies open on the bar.",
+    ...BAR_LEDGER, hubAction: "bar-ledger",
+  });
   seedHubPatrons(map, battle);
 }
 
 export function seedYpHubScene(map, battle) {
   if (!isYpHub(map)) return;
+  if (isVale(map)) {
+    seedValeGround(map, battle);
+    seedHubPatrons(map, battle);
+    return;
+  }
   if (isDriftwood(map)) {
     hubQuest(battle);
     seedDriftwood(map, battle);
@@ -989,7 +1016,9 @@ export function hubActions(battle, map, actor, { hubSessionId, parties, roster =
     }
     if (actorFloor === DRIFTWOOD) {
       if (nearHubFeature(battle, actor, "delve-board", DELVE_BOARD.x, DELVE_BOARD.y)) actions.push({id: "delve-board", label: "Look at the delve board"});
+      if (nearHubFeature(battle, actor, "bar-ledger", BAR_LEDGER.x, BAR_LEDGER.y)) actions.push({id: "bar-ledger", label: "Sign the Ledger"});
       if (nearCell(actor, DRIFTWOOD_DOOR.x, DRIFTWOOD_DOOR.y)) actions.push({id: "walk-portal", label: "Walk to the Yawning Portal"});
+      if (nearCell(actor, VALE_DOOR.x, VALE_DOOR.y)) actions.push({id: "walk-wilds", label: "Walk out to Glasswater Vale"});
     }
     if (actorFloor === YP_FIRST && (nearCell(actor, PORTAL_DOOR.x, PORTAL_DOOR.y, 15) ||
         nearCell(actor, PORTAL_STREET.x, PORTAL_STREET.y, 15))) {
@@ -1040,8 +1069,8 @@ export function hubActions(battle, map, actor, { hubSessionId, parties, roster =
     const atStart = actor.x >= start.x && actor.x < start.x + start.w && actor.y >= start.z && actor.y < start.z + start.d;
     const {waiting,status} = extractionStatus(battle,map,actor,online);
     if (delveResult(battle)) actions.push({id:"delve-return",label:"Return to Driftwood Tavern"});
-    else if (atStart || status==="cleared") actions.push({id:"delve-return",label:waiting.size>1?"Vote to return to Driftwood":
-      status==="cleared"?"Extract to Driftwood":"Withdraw to Driftwood"});
+    else if (atStart || delvePaid(status)) actions.push({id:"delve-return",label:waiting.size>1?"Vote to return to Driftwood":
+      delvePaid(status)?"Extract to Driftwood":"Withdraw to Driftwood"});
   }
 
   if (isEntryWell(map) && isPlayerCharacter(actor) && occupies(actor) && distanceFt(actor,wellRope(map))<=10) {
@@ -1067,8 +1096,17 @@ function addDiscovery(battle, map, key, name, entries) {
 export function tavernDoor(map) {
   if (!isYpHub(map)) return null;
   if (isDriftwood(map)) return {action:"walk-portal", name:"the door", square:{...DRIFTWOOD_DOOR}, label:"To the Yawning Portal", door:true};
+  if (isVale(map)) return {action:"walk-home", name:"the lane home", square:{x:73,y:54}, label:"To the Driftwood Tavern", door:true};
   if (map.key === YP_FIRST) return {action:"walk-driftwood", name:"the front door", square:{...PORTAL_DOOR}, label:"To the Driftwood Tavern", door:true};
   return null;
+}
+
+/** Every door on this floor: the Driftwood has one to the city and one down to the vale. */
+export function tavernDoors(map) {
+  const first = tavernDoor(map);
+  if (!first) return [];
+  return isDriftwood(map)
+    ? [first, {action:"walk-wilds", name:"the back door", square:{...VALE_DOOR}, label:"Out to Glasswater Vale", door:true}] : [first];
 }
 
 /**
@@ -1077,7 +1115,7 @@ export function tavernDoor(map) {
 export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPanel=false,parties,roster=battle.actors,online} = {}) {
   const actions = partyPanel ? hubDepartureActions(battle,map,actor,{hubSessionId,partyPanel,parties}) :
     hubActions(battle,map,actor,{hubSessionId,parties,roster,online});
-  const crossing = !partyPanel && tavernDoor(map)?.action === actionId && occupies(actor) && actorIsUp(actor);
+  const crossing = !partyPanel && tavernDoors(map).some(door => door.action === actionId) && occupies(actor) && actorIsUp(actor) && !battle.round;
   const withdrawing = !partyPanel && actionId === "delve-withdraw" && isDelve(map) && isPlayerCharacter(actor) && actorIsUp(actor);
   if (!crossing && !withdrawing && !actions.some(entry=>entry.id===actionId)) {
     throw new Error(partyPanel ? "Choose a living character in your party before departing." : "Move closer to use that.");
@@ -1113,11 +1151,19 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
   if (actionId === "walk-portal") {
     return {travelActor: ypDefaultMap(), landing: {...PORTAL_DOOR}, together: true, status: "You walk across the city to the Yawning Portal."};
   }
+  if (actionId === "walk-wilds") {
+    return {travelActor: structuredClone(valeMap), landing: {x:ARRIVAL.x,y:ARRIVAL.z}, together: true, status: "You take the back path down to Glasswater Vale."};
+  }
+  if (actionId === "walk-home") {
+    return {travelActor: structuredClone(driftwoodMap), landing: {...VALE_DOOR}, together: true, status: "You walk back up the lane to the Driftwood."};
+  }
   if (actionId === "walk-driftwood") {
     return {travelActor: structuredClone(driftwoodMap), landing: {...DRIFTWOOD_DOOR}, together: true, status: "You walk back to the Driftwood Tavern."};
   }
   // The board opens as a conversation in the play layer.
   if (actionId === "delve-board") return {status: "You look over the delve board."};
+  // The calendar belongs to the player's account, so the play layer opens it.
+  if (actionId === "bar-ledger") return {status: "You turn to today’s page."};
 
   const quest = hubQuest(battle, map, actor);
 

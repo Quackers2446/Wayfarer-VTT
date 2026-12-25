@@ -45,10 +45,10 @@ export const frostEvents=[
     text:'Three cold iron braziers ring a circle of old stones. Frost lies thick in the bowls.',
     lead:'The old wardens kept three signal fires. Light all three and, the story goes, the ice gives back what it took.',
     scene:'The frozen dead stand watch round fires that went out long ago.',won:'As the third flame catches, the ice at the centre splits and yields a shard.'},
-  {type:'cairn',name:'The Rune Cairn',band:cold,fight:'fight',
-    text:'A cairn of carved stones, three levers set into its face, and a chest sealed in rime beneath them.',
-    lead:'There is a cairn with a lock of three levers. The wardens never did trust a plain key.',
-    scene:'Small shapes are chipping at the cairn, trying to get the chest out.',won:'The cairn grinds open, and a shard drops from its crown.'},
+  {type:'watch',name:'The Raiders’ Camp',fight:'puzzle',
+    text:'A fire burned low, bedrolls, an empty keg, and a strongbox in the middle of it all. Somebody is snoring.',
+    lead:'The raiders lifted a shard and locked it in their strongbox. They drink themselves to sleep, I hear.',
+    won:'Under the lid, wrapped in sacking, a shard of blue ice hums in your hand.'},
   {type:'colossus',name:'The Frozen Warden',
     text:'A warden twice your height stands sealed in clear ice, a shard of blue light clutched to its chest.',
     lead:'One warden never left his post. He is still holding his shard, ice and all.',
@@ -59,10 +59,44 @@ export const frostEvents=[
     won:'You have the shard. Its cold bites through your glove.'},
 ];
 
+/**
+ * What waits between those places. A floor uses all of them once, shuffled, though never an ambush first.
+ * `band` is who does the ambushing; `left` is said when the party walks away instead of answering.
+ */
+export const frostRoad=[
+  {kind:'ambush',name:'Ambush on the trail',band:beasts,text:'The snow ahead stands up and growls. Something has been keeping pace with you.'},
+  {kind:'ambush',name:'Ambush from the drifts',band:raiders,text:'Shapes burst out of the drifts on either side. They were waiting for the next fool along this trail.'},
+  {kind:'tracks',name:'Fresh tracks',band:dead,text:'A line of dragging footprints crosses your path, too fresh for the wind to have filled. Whatever made them is close.',
+    left:'The tracks and whatever made them are behind you now.'},
+  {kind:'blizzard',name:'The wind rises',text:'The far wall of the cavern vanishes in white, and the white is coming this way.'},
+  {kind:'stranger',name:'A stranded traveller',text:'Someone sits hunched in the lee of a rock, frost in their beard, too cold to stand but not too cold to wave.',
+    left:'You leave the traveller to the cold.'},
+  {kind:'sledge',name:'A buried sledge',text:'The curve of a sledge runner sticks out of a drift. Nobody has come back for it.',
+    left:'The sledge stays where the snow put it.'},
+];
+
+/**
+ * The places to shelter in that hold no shard: each floor has as many as there is room for, of these.
+ * Furniture is [kind, squares away from the door, squares north or south, extra]; `loot` is where the chest is.
+ */
+export const frostShelters=[
+  {type:'cabin',name:'A Hunter’s Cabin',safe:true,loot:[2,1],
+    text:'Somebody banked the fire before they left. Pelts, a bunk, and a door that shuts the wind out.',
+    furniture:[['hearth',0,-2,{lit:true}],['bunk',2,-2],['table',1,1],['stool',0,1],['firewood',-2,-2]]},
+  {type:'cabin',name:'The Silent Homestead',loot:[2,1],band:['Zombie','Skeleton','Specter'],
+    text:'Frost has grown across the inside of everything. The table is still laid.',
+    scene:'The family sits where the cold found them, and turn their heads together.',
+    furniture:[['table',0,0],['bunk',2,-2],['barrel',-2,1],['stool',1,0],['bones',1,1]]},
+  {type:'grotto',cave:true,name:'An Ice Grotto',text:'The wind stops at the mouth. Blue light comes off the walls, and something was cached here.'},
+];
+
 export const frost={
   id:'frost',name:'The Frozen Reach',open:true,floors:1,generate:generateOpenFloor,
+  // Smaller bands than the default eight: with this much ground to cross, a fight shouldn't drag.
+  crowd:6,
   props:{column:'spire'},
-  rooms:[],monsters:frostMonsters,sleepers:frostSleepers,
+  rooms:[],monsters:frostMonsters,sleepers:frostSleepers,road:frostRoad,
+  watch:{names:['Tribal Warrior','Berserker'],line:'Raiders lie snoring round their fire. One sleeps with the strongbox key in their fist.'},
   history:'The wardens of the Reach sealed their last lord behind the Rime Gate and broke the key into shards. The cold has been looking after them ever since.',
   landmark:{kind:'spire',line:'Across the snow a spire of black ice catches the light. The Rime Gate stands beneath it.'},
 };
