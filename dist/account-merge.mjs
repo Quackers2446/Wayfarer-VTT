@@ -1,4 +1,5 @@
 import {applyRecordEconomy,reconcileEconomy,recordEconomy} from './character-sync.mjs';
+import {settleLevelXp} from './campaign-progression.mjs';
 
 const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const emptyWorkspace=()=>({characters:[],spellRules:{},active:null,preferredCharacter:null});
@@ -11,7 +12,8 @@ export function mergeWorkspaces(base,local,cloud){
  function merge(kind,id,b,l,r){if(equal(l,r))return l;if(equal(l,b))return r;if(equal(r,b))return l;conflicts.push({kind,id,name:l?.name??r?.name??id,local:l,cloud:r});return l;}
  const index=items=>new Map((items??[]).map(item=>[item.id,item]));const b=index(base.characters),l=index(local.characters),r=index(cloud.characters);
  for(const id of new Set([...r.keys(),...l.keys(),...b.keys()])){
-   let previous=b.get(id), here=l.get(id), there=r.get(id);
+   // Settle all three alike, so making up a level's XP never reads as an edit on one side.
+   let [previous,here,there]=[b,l,r].map(side=>side.has(id)?settleLevelXp(structuredClone(side.get(id))):undefined);
    if(previous&&here&&there&&(there.shopRevision??0)>(previous.shopRevision??0)){
      const {merged}=reconcileEconomy(recordEconomy(previous),recordEconomy(here),recordEconomy(there));
      const withTrade=character=>applyRecordEconomy({...structuredClone(character),shopRevision:there.shopRevision},merged);

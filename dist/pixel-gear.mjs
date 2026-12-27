@@ -1,5 +1,6 @@
 // What a character carries, as small drawings: in hand in a fight, on the belt or back otherwise.
 import {legacyEquipment, slotItem, equipmentItem} from './equipment.mjs';
+import {boardFlair} from './item-art.mjs';
 
 const COLORS = {k: '#1b1622', S: '#e8eef5', s: '#9aa7b8', W: '#a8673a', w: '#6e3f22', G: '#e0ac46', L: '#7a4a2a', l: '#4f2f1c',
   R: '#d8483d', B: '#6fd3f0', C: '#e8dfc0'};
@@ -53,7 +54,11 @@ export function gearFor(actor) {
     .filter(attack => !attack.unarmed && !attack.spell)
     .map(attack => weaponShape(attack.baseWeapon ?? attack.name)).find(Boolean);
   const off = managed('offHand') ? held('offHand') : legacyEquipment(actor).shield ? 'shield' : undefined;
-  return main || off ? {...(main && {main}), ...(off && {off})} : null;
+  if (!main && !off) return null;
+  // An enchanted weapon in the hand takes its own colours.
+  const weapon = boardFlair(actor)?.weapon, art = weapon && (weapon.slot === 'offHand' ? off : main) && weapon.colors;
+  const tint = art && {[weapon.slot === 'offHand' ? 'off' : 'main']: {S: art.b, s: art.a, G: art.c, B: art.e, W: art.h, w: art.d}};
+  return {...(main && {main}), ...(off && {off}), ...(tint && {tint})};
 }
 
 // Lean the top of a drawing: 1 tips it a dot sideways for every dot of height.
@@ -74,10 +79,13 @@ const RAKE = .45;
  */
 export function gearLayers(gear, {w, h, hand, belt, shield, rake = RAKE}, {inHand = false, attacking = false, bob = 0, sway = 0} = {}) {
   const layers = [];
-  const place = (drawing, x, y, behind) => layers.push({rows: drawing.rows, behind,
+  let colors;
+  const place = (drawing, x, y, behind) => layers.push({rows: drawing.rows, behind, ...(colors && {colors: {...COLORS, ...colors}}),
     x: x - drawing.grip[0], y: Math.min(y - drawing.grip[1], h - drawing.rows.length) + bob});
   const center = Math.round(w / 2);
   for (const [slot, shape] of Object.entries(gear ?? {})) {
+    if (slot === 'tint') continue;
+    colors = gear.tint?.[slot];
     const second = slot === 'off';
     if (shape === 'shield') {
       const face = GEAR[shield] ?? GEAR.shield;
@@ -102,7 +110,7 @@ export function gearLayers(gear, {w, h, hand, belt, shield, rake = RAKE}, {inHan
   return layers;
 }
 
-export function paintGear(c, layer, ox, oy, colors = COLORS) {
+export function paintGear(c, layer, ox, oy, colors = layer.colors ?? COLORS) {
   layer.rows.forEach((row, y) => [...row].forEach((dot, x) => {
     if (!colors[dot]) return;
     c.fillStyle = colors[dot];

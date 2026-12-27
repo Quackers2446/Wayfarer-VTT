@@ -14,6 +14,7 @@ import {performTavernChoice,tavernConversation} from '../dist/tavern-life.mjs';
 import {openChest,resolveLootRolls,searchRegion,takeLoot,useFeature} from '../dist/world-interactions.mjs';
 import {actorPartyId} from '../dist/parties.mjs';
 import {copperBalance} from '../dist/coin-purse.mjs';
+import {xpAtLevel} from '../dist/campaign-progression.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
 const hero=(name,extra={})=>makeActor({id:name,name,side:'party',level:3,hp:24,maxHp:24,ac:15,x:9,y:12,...extra});
@@ -312,7 +313,8 @@ for(const {step} of DIFFICULTIES)for(let seed=1;seed<=20;seed++){
   const payout=battle.story.delveRun.payout;
   assert.equal(saveDelveResult(hub,'party-1',plan.id,result,payout),true);
   assert.equal(saveDelveResult(hub,'party-1',plan.id,result,payout),false);
-  assert.equal(leader.xp,25);
+  // A hero short of their level's minimum is made up to it, and the run's XP goes on top.
+  assert.equal(leader.xp,xpAtLevel(0,leader.level)+25);
   assert.equal(leader.currency?.gp??0,0);
 }
 

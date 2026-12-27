@@ -53,6 +53,10 @@ const PAINTED={
     '..kooooooooooook','....ooooooooook.','....koowwwwook..','....kBkk..kkBk..','...kk.......kk..']),
   duck0:art(['.......kkk..','......kGGGk.','......kGkGoo','......kGGk..','..kk..kwwk..','.kbbkkkbbk..','.kbbttttbbk.','..ktttttttk.','...kkkkkkk..']),
   duck1:art(['............','.......kkk..','......kGGGk.','......kGkGoo','..kk..kGGk..','.kbbkkkwwk..','.kbbttttbbk.','..ktttttttk.','...kkkkkkk..']),
+  // Ripe wheat, to stand in the city's fields.
+  wheat:art([
+    '...y....y...','..yTy..yTy..','...y....y.y.','..yTy..yTyTy','...y.y..y.y.','...yTyT.y..t','..t.y.y.t..t',
+    '..t..t..t.t.','...t.t.t..t.','...t.t.t.t..','....ttt.t...','....tt.tt...']),
   heron0:art([
     '.....kkk......','....kWWWk.....','yyyykWkWk.....','....kWWkk.....','.....kWk......','.....kWk......','....kWk.......',
     '....kWWkkkk...','....kWWWWWWkk.','....kWSSSSSSSk','.....kWSSSSkk.','......kkkkk...','.......y.y....','.......y.y....',

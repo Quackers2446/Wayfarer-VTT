@@ -118,7 +118,7 @@ const write=async (as,controller,edit)=>{
   assert.ok(resumed.revision>paused.revision);
 }
 
-// A player who brings a sheet keeps edit access after releasing its play seat.
+// Anyone seated in the room may edit any sheet, and the one who brought it stays its owner.
 const imported=mk('party:sheet-guest','Guest Sheet');
 const addToParty=await write('guest',guest,battle=>{
   battle.actors.push(imported);
@@ -134,15 +134,17 @@ assert.equal((await write('guest',guest,battle=>{
   other.currency.gp+=5;
   syncRewardSheets(battle);
   battle.sheets[hero.id].level=5;
-})).status,403,'mirroring earned gold cannot grant permission to edit another character’s build');
+})).status,200,'another player can edit a character’s build');
+assert.equal((await saved()).battle.sheetOwners[hero.id],host,'editing does not take ownership');
 assert.equal((await write('guest',guest,battle=>{battle.controllers[imported.id]=guest;})).status,200);
 assert.equal((await write('guest',guest,battle=>{delete battle.controllers[imported.id];})).status,200);
 assert.equal((await write('host',host,battle=>{battle.controllers[imported.id]=host;})).status,200);
-assert.equal((await write('host',host,battle=>{battle.sheets[imported.id].items.push({name:'Wrong owner'});})).status,403);
+assert.equal((await write('host',host,battle=>{battle.sheets[imported.id].items.push({name:'Host’s gift'});})).status,200);
 assert.equal((await write('host',host,battle=>{
   battle.sheetOwners[imported.id]=host;
-  battle.sheets[imported.id].items.push({name:'Still wrong'});
-})).status,403);
+  battle.sheets[imported.id].items.pop();
+})).status,200);
+assert.equal((await saved()).battle.sheetOwners[imported.id],guest,'a save cannot reassign the owner');
 assert.equal((await write('guest',guest,battle=>{
   battle.sheets[imported.id].items.push({name:'Field journal'});
 })).status,200);
@@ -160,8 +162,8 @@ assert.equal((await setEditors('host',host,[friend])).status,403,'an editor cann
 assert.equal((await setEditors('guest',guest,[])).status,200);
 assert.equal((await write('host',host,battle=>{
   battle.sheets[imported.id].items=[];
-})).status,403,'revoked editors cannot save');
-assert.equal((await saved()).battle.sheets[imported.id].items.length,2);
+})).status,200,'no invitation is needed');
+assert.equal((await saved()).battle.sheets[imported.id].items.length,0);
 
 const base={name:'Guest Sheet',sheetEdits:{scores:{str:12,wis:12}},items:[{name:'Field journal',quantity:1}]};
 const ownerEdit=structuredClone(base),editorEdit=structuredClone(base);

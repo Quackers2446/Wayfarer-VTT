@@ -7,6 +7,7 @@ import {placeName} from '../delve-records.mjs';
 import {authoredFloor,forgetPaintedFloor,paintedFloor} from './authored-floor.mjs';
 import {tavernPlans} from './tavern-plans.mjs';
 import {mapPlans} from './map-plans.mjs';
+import {VALE_ID,boardFloor} from '../wilds-map.mjs';
 
 let onShow=null,made=null,queue=Promise.resolve(),request=null,disposeFloor=null;
 const sceneIdentity=(map,floor)=>floor.authored?floor:map.key;
@@ -87,7 +88,8 @@ export function warmPixelBoard(){
 }
 
 export function createPixelCamera(frame,controls,map,...rest){
-  return pixelCamera(map.pixel,frame,controls,map,...rest);
+  // The open country is too big to travel with the room: every browser lays it out for itself.
+  return pixelCamera(map.pixel.world===VALE_ID?boardFloor:map.pixel,frame,controls,map,...rest);
 }
 
 export function createAuthoredPixelCamera(frame,controls,map,...rest){

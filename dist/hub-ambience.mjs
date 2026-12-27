@@ -4,7 +4,7 @@ import {distanceFt, lineClear, log, makeActor, occupies} from "./combat.mjs";
 import {bestiaryTokenPath} from "./rules-library.mjs";
 import {DRIFTWOOD} from "./driftwood-tavern.mjs";
 import {isChristmas} from "./season.mjs";
-import {VALE,PEOPLE} from "./wilds-map.mjs";
+import {VALE,FOLK} from "./wilds-map.mjs";
 
 const YP_FIRST = "/assets/yawning-portal/1st-floor.webp";
 const YP_SECOND = "/assets/yawning-portal/2nd-floor.webp";
@@ -178,7 +178,7 @@ const patronsByFloor = {
   [YP_THIRD]: TOP_FLOOR_PATRONS,
   [YP_CELLAR]: CELLAR_PATRONS,
   [DRIFTWOOD]: DRIFTWOOD_PATRONS,
-  [VALE]: PEOPLE.map(({hubId,name,x,z,face,lines})=>({hubId,name,x,y:z,face,statName:"Commoner",source:"MM",tokenArt:COMMONER,lines,greet:[lines[0]]})),
+  [VALE]: FOLK.map(({hubId,name,x,z,face,lines,shop,arena})=>({hubId,name,x,y:z,face,post:Boolean(shop||arena),statName:"Commoner",source:"MM",tokenArt:COMMONER,lines,greet:[lines[0]]})),
 };
 
 function matchesPatron(actor, spec) {
@@ -235,7 +235,8 @@ function ensurePatron(battle, map, spec) {
     actor.statName ??= spec.statName;
     actor.source ??= spec.source;
     actor.tokenArt ??= spec.tokenArt;
-    if (actor.x == null) { actor.x = spec.x; actor.y = spec.y; }
+    // A keeper stands at their own door, wherever an older save left them.
+    if (actor.x == null || spec.post) { actor.x = spec.x; actor.y = spec.y; }
   }
   // Drop duplicate copies (template at saved seat + seed at default seat).
   battle.actors = battle.actors.filter((entry) => {

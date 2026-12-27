@@ -9,21 +9,23 @@ export const STATE_PATCH_VERSION = 1;
 
 const ACTOR_FIELDS = [
   "x", "y", "hp", "maxHp", "tempHp", "dead", "prone", "stable", "successes", "failures",
-  "conditions", "resources", "concentration", "altitude", "absoluteAltitude", "altitudeFt", "absoluteAltitudeFt", "onDeck", "dragging",
+  "conditions", "resources", "concentration", "altitude", "absoluteAltitude", "altitudeFt", "absoluteAltitudeFt", "lifted", "onDeck", "dragging",
   "carrying", "initiativeRoll", "defeatedAt", "defeatedElapsed", "resurrectedAt", "pocketed", "replacedBy", "replacementFor",
   "kennelAlly", "awareness", "handLight", "spellLights", "partyId", "tokenImage", "marker", "sceneKey", "smiteWindow", "arcaneRecoveryReady", "relentlessUses", "maneuverReactions",
   "enemyTarget", "huntedAt", "slots", "agathys", "tempExpires", "mocked", "dodging", "disengaged", "reactionUsed", "steadyAim",
   "rechargeActions", "rechargeRolledAt", "rechargeReady",
   "artificerWorkshop", "efaWorkshop", "efaDrainedRank", "efaElixirChoices", "windingPath", "flashOfGeniusArmed", "homunculusInfusionReady",
-  "chronalShiftArmed", "masteryOfDeathArmed", "hitDiceSpent", "hitDiceReady", "items", "currency", "combatFumble", "xp",
+  "chronalShiftArmed", "masteryOfDeathArmed", "hitDiceSpent", "hitDiceReady", "items", "currency", "stash", "journal", "combatFumble", "xp", "wingedFlight",
+  "turnStart", "actedCombat", "leftFight", "guardedFrom", "arcaneWard", "divineStrikeTurn", "divineFuryTurn", "traitSneakTurn", "traitMartialTurn",
+  "traitSurpriseTurn", "guidedStrikeArmed", "relentlessSpent", "sneakTurn", "colossusTurn",
 ];
 
 const BATTLE_FIELDS = [
   "round", "turn", "order", "movement", "spent", "classReaction", "enemyInspiration", "playerInspiration", "earlyMovement",
   "sharedEnded", "sharedTurns", "turnClock", "controllers", "sheetEditors", "log", "truceVotes", "fogEnabled",
-  "elapsed", "action", "attacksMade", "cast", "dash", "bonusUsed", "martialAttack", "kiAction", "flurry",
+  "elapsed", "boutId", "boutResult", "boutYield", "action", "attacksMade", "cast", "dash", "bonusUsed", "martialAttack", "kiAction", "flurry",
   "actionSurged", "deathRolled", "beastMultiattack", "astralOnly",
-  "showDmArtwork", "authoredLighting", "rest", "story", "flags", "parley", "kennelAggro", "sceneProps", "wallRevision", "parties", "markers", "lootRolls", "spellRules", "spellZones", "fogMemory", "fogMemoryByActor", "explored",
+  "showDmArtwork", "authoredLighting", "rest", "story", "flags", "parley", "kennelAggro", "sceneProps", "wallRevision", "parties", "markers", "lootRolls", "spellRules", "spellZones", "surfaces", "fogMemory", "fogMemoryByActor", "explored",
 ];
 
 const ROOM_FIELDS = ["updatedAt"];

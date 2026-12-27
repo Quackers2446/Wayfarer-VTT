@@ -1,3 +1,4 @@
+import {catchAlight,surfaceTriggers} from './surfaces.mjs';
 import {coverBonus,createCoverReader} from './combat-cover.mjs';
 import {settleLightingZone} from './adventure-lighting.mjs';
 import {actorPartyId} from './parties.mjs';
@@ -12,9 +13,11 @@ import {savantRollBonus} from './artificer-rules.mjs';
 // Data-driven spell engine (rule schema v2).  Pure: no DOM, randomness is injected, all state lives in `battle` (JSON).
 // A rule is cast with castCustomSpell(); persistent areas live in battle.spellZones and are driven by customZoneTriggers().
 import {resolveSpellAnimation,spellVisualEvent,formRule} from './spell-animation-library.mjs';
-import {withMagic,actorIsUp,occupies,incapacitated,canTakeTurn,turnView,distanceFt,lineClear,canStand,rollDice,d20,armorClass,savingThrow,applyDamage,recordDamage,saveDamageOutcome,heal,log,checkCast,spendCast,startConcentration,endConcentration,addCondition,hasFeature,charmedBy,breakInvisibility,advanceTime,spendObjectAction,addSpellRollModifiers,addInspiration,seekSpellAttack,resolveAttackHit,considerRiposte,attackMode,canSee,checkSpellTethers,joinInitiative,applyAttackRiders,fleeFrom,condition as getCondition,removeCondition,weaponAttackForSpell,criticalLands} from './combat.mjs';
+import {withMagic,actorIsUp,occupies,incapacitated,canTakeTurn,turnView,distanceFt,lineClear,canStand,rollDice,d20,armorClass,savingThrow,applyDamage,recordDamage,saveDamageOutcome,heal,log,checkCast,spendCast,startConcentration,endConcentration,addCondition,hasFeature,charmedBy,breakInvisibility,advanceTime,spendObjectAction,speedOf,addSpellRollModifiers,addInspiration,seekSpellAttack,resolveAttackHit,considerRiposte,attackMode,canSee,checkSpellTethers,joinInitiative,applyAttackRiders,fleeFrom,condition as getCondition,removeCondition,weaponAttackForSpell,criticalLands,placeToken} from './combat.mjs';
+import {isFloatingDisk,hopeful} from './utility-spells.mjs';
+import {heldActions} from './held-spells.mjs';
 import {ceilingOverActor} from './elevation.mjs';
-import {heatMetalEquipment,heatMetalContact,spellSustainActions} from './spell-sustain.mjs';
+import {heatMetalEquipment,heatMetalContact,spellSustainActions,meteorsFree} from './spell-sustain.mjs';
 import {containsCell,actorCells} from './actor-space.mjs';
 import {mapFloor,crossesMapWall} from './map-walls.mjs';
 import {captureImpact,captureSave,recordAction,withActionEvent} from './action-events.mjs';
@@ -34,6 +37,8 @@ import {finishResurrection,specialSpells} from './greater-spells.mjs';
 import {expireShelters,hutDuration,makeShelter,shelterBlocksPath,tinyHutRitual} from './camp-shelter.mjs';
 import {consumeDiamonds,curableConditions,diamondPayment,resurrectionTarget,reviveInPlace,restoreCondition} from './spell-recovery.mjs';
 import {noteLeap} from './vernalbloom-combat.mjs';
+import {blessedHealer,healingBonus,potentCantrip,raiseArcaneWard,schoolCode,sculptedFrom,spellDamageBonus} from './subclass-passives.mjs';
+import {spellByKey} from './rules-library.mjs';
 export {lineSquares};
 const key=(x,y)=>x+':'+y;
 const isMagicMissile=rule=>ruleKey(rule.name)==='magic missile';
@@ -101,8 +106,12 @@ function addStatus(ctx,target,spec){
  if(ctx.reaction?.damageType)props.triggerType=ctx.reaction.damageType;
  const until=untilStamp(battle,spec.until,caster,target);if(until)props.until=until;
  props.statusOnly=!spec.tableCondition;
+ if(spec.repeatSave){props.repeatSave=spec.repeatSave;props.repeatWhen='end';props.dc=ctx.dc;props.spellName=rule.name;}
+ if(spec.endsSpell)props.endsSpell=true;
  target.conditions=(target.conditions??[]).filter(entry=>!(entry.name===name&&(entry.spell===rule.reference||entry.rollModifiers&&!entry.spell)));
- addCondition(battle,target,name,until?Math.max(duration,12):duration||6,props);
+ addCondition(battle,target,name,until?Math.max(duration,12):duration||6,props,
+  rule.sustain==='meteors'?caster.concentration.sustain.meteors+' small meteors take up orbit around '+target.name+'.':
+  name===rule.name?target.name+' gains '+name+'.':undefined);
 }
 
 export function triggerSpellMovement(battle,actor,map,random) {
@@ -234,6 +243,13 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
   if(!inside&&block.targetHpAbove==null&&(block.slay||block.noInitialSave)&&rule.shape==='creature')log(battle,target.name+' has too many hit points for '+rule.name+' — nothing happens.');
   return inside;
  });
+ if(block.save&&recipient==='targets'){
+  const spared=sculptedFrom(caster,rule,slot,targets);
+  if(spared.size){
+   log(battle,caster.name+' sculpts '+rule.name+' around '+targets.filter(target=>spared.has(target.id)).map(target=>target.name).join(', ')+'.');
+   targets=targets.filter(target=>!spared.has(target.id));
+  }
+ }
  if(!targets.length)return;
  if(kind==='teleport'||kind==='summon'){return;}
  if(block.cureChoice){
@@ -266,10 +282,12 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
   // Mass Heal: one pool of hit points, given to the most badly hurt first.
   let pool=block.damage.reduce((sum,component)=>sum+rollDice(componentFormula(component,rule,slot,ctx.level,ctx.ability),{random,label:rule.name}).total,0);
   for(const target of [...targets].sort((a,b)=>(b.maxHp-b.hp)-(a.maxHp-a.hp))){
-   const restored=heal(target,Math.min(pool,target.maxHp-target.hp));pool-=restored;
+   let restored=heal(target,Math.min(pool,target.maxHp-target.hp));pool-=restored;
+   if(restored)restored+=heal(target,healingBonus(caster,slot));
    if(restored){captureImpact(battle,target,{amount:restored,healing:true});log(battle,target.name+' regains '+restored+' HP from '+rule.name+'.');}
    for(const entry of curableConditions(target,block.cure??[]))removeCondition(target,entry);
   }
+  blessedHealer(battle,caster,targets,slot);
   return;
  }
  const components=addAbility?(block.damage??[]).map(component=>({...component,addAbility:true})):block.damage??[];
@@ -277,7 +295,10 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
   // Toll the Dead: the smaller die against a creature that has not lost any hit points.
   if(component.fullHpDie&&targets[0]&&targets[0].hp>=targets[0].maxHp)component={...component,
    formula:component.formula.replace(/d\d+/i,'d'+component.fullHpDie),upcast:component.upcast?.replace(/d\d+/i,'d'+component.fullHpDie)};
-  const bonus=savantRollBonus(ctx.options?.alchemicalSavant,component.type,healing);
+  // Potent Spellcasting, Empowered Evocation and Elemental Affinity each add to one damage roll of a casting.
+  const subclass=!healing&&ctx.empower&&!ctx.empower.used ? spellDamageBonus(caster,rule,component.type) : 0;
+  if(subclass)ctx.empower.used=true;
+  const bonus=savantRollBonus(ctx.options?.alchemicalSavant,component.type,healing)+subclass;
   const result=rollDice(componentFormula(component,rule,slot,ctx.level,ctx.ability)+(bonus ? '+'+bonus : ''),{
    random,doubleDice:critical&&!healing,selectRerolls:healing ? undefined : ctx.empoweredRerolls,
    label:rule.name+' · '+(healing?'healing':block.chaos?'damage':component.type),diceResult:Boolean(block.chaos)
@@ -312,13 +333,14 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
   const saved=save?.saved;
   let dealt=0;
   if(healing){
-   for(const {result} of rolls){const restored=heal(target,loreholdHealing(target,Math.max(0,result.total),random));captureImpact(battle,target,{amount:restored,healing:true});log(battle,target.name+' regains '+restored+' HP ('+result.breakdown+').');}
+   let life=healingBonus(caster,slot);
+   for(const {result} of rolls){const most=hopeful(target)?result.total+(result.dice??[]).reduce((sum,die)=>sum+die.faces-die.value,0):result.total;const restored=heal(target,loreholdHealing(target,Math.max(0,most),random)+life);life=0;captureImpact(battle,target,{amount:restored,healing:true});log(battle,target.name+' regains '+restored+' HP ('+result.breakdown+').');}
    if (ctx.slottedCast && !ctx.unicornUsed && rolls.some(({result})=>result.total>0)) {
     ctx.unicornUsed=true;
     unicornHealing(battle,caster);
    }
   }else if(damageByType.size){
-   const {scale,note}=saveDamageOutcome(target,block.save,save,block.onSave==='half');
+   const {scale,note}=saveDamageOutcome(target,block.save,save,block.onSave==='half'||Boolean(saved)&&potentCantrip(caster,rule));
    // Round the whole hit once, reserving each type's share for resistances and immunities.
    let rolled=0,applied=0;
    const parts=Array.from(damageByType,([type,amount])=>{
@@ -334,6 +356,7 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
    }).damage;
   }
   if(rule.sustain==='heat-metal' && dealt>0)ctx.heatedContact=target.id;
+  if(rule.reference==='phb|guardian of faith'&&ctx.wardZone&&dealt>0)spendGuardian(battle,ctx.wardZone,dealt);
   if(block.cure?.length&&!saved){
    const ended=curableConditions(target,block.cure);
    for(const entry of ended){removeCondition(target,entry);log(battle,entry.name+' ends on '+target.name+'.');}
@@ -414,6 +437,7 @@ function applyBlock(ctx,targets,block,{critical=false,multiplier=1,entryKey='',a
    if(battle.round)battle.action='witch-bolt';
   }
  }
+ if(healing)blessedHealer(battle,caster,targets,slot);
 }
 
 // Prismatic Spray: each creature is struck by a random ray, or two on an 8.
@@ -473,6 +497,28 @@ function nextChaosTarget(ctx,from,hitTargets) {
 }
 
 // ───────────── casting ─────────────
+// An attack spell loosed at a square on a hunch: whoever stands there is the target, seen or not.
+function aimGuess(battle,caster,rule,map,options,spellPath){
+ if(!rule.attack||rule.shape!=='creature')throw Error(rule.name+' needs a creature, not a square.');
+ const at=options.guessedSquare,origin=options.delivery??caster;
+ if(!map||!Number.isInteger(at?.x)||!Number.isInteger(at?.y)||at.x<0||at.y<0||at.x>=map.cols||at.y>=map.rows||containsCell(caster,at.x,at.y))throw Error('Choose a different square on the grid.');
+ const square=aimAt(battle,map,caster,at);
+ if(distanceFt(origin,square)>rule.range)throw Error('That square is out of range.');
+ if(options.cover==='full'||!lineClear(battle,origin,square,map,spellPath))throw Error('Full cover blocks the spell.');
+ const creature=battle.actors.find(actor=>actor!==caster&&occupies(actor)&&(actor.sceneKey??map.key)===map.key&&containsCell(actor,at.x,at.y)&&!actor.untargetable&&!modsOf(actor).banished);
+ return {square:{...square,sceneKey:map.key},creature};
+}
+// Nothing there: every bolt still rolls, and misses. A shard that bursts either way bursts where it lands.
+function missGuess(ctx,square,blocks,count){
+ const {battle,caster,rule,random}=ctx;
+ for(let shot=0;shot<count;shot++){
+  const roll=d20(caster.spellAttack,{disadvantage:true,actor:caster,random,label:rule.name+' attack'});
+  log(battle,'Spell attack on guessed square — '+roll.breakdown+' = '+roll.total+', miss.');
+  recordAction(battle,caster,{outcome:'Miss',total:roll.total,roll:roll.breakdown,target:'guessed square'});
+ }
+ for(const block of blocks.filter(block=>block.splash&&block.always))
+  applyImpact(ctx,{...square,id:'guessed-square',side:'neutral'},block,{hit:false,entryKey:'guess'});
+}
 const hostileBlock=block=>block.kind!=='healing'&&(block.damage?.length||block.save||block.condition&&block.condition!=='Invisible'||block.slay||block.status?.escape);
 function targetProblem(caster,chosen,filter){
  if(!filter)return '';
@@ -509,9 +555,14 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  }
  if (baseRule.reactionTrigger==='falling' && reaction?.trigger!=='falling') throw Error('Arm this spell to cast it when a creature falls.');
  if (baseRule.reference===silveryBarbsRef && !reaction?.silveryBarbs) throw Error('Arm Silvery Barbs to use it when a foe succeeds on a roll.');
- const rule=prepareMetamagic(caster,spell,formRule(baseRule,options.form),effectiveSlot,battle,options.metamagic,options);
+ const prepared=prepareMetamagic(caster,spell,formRule(baseRule,options.form),effectiveSlot,battle,options.metamagic,options);
+ // The school travels with the rule, so areas and sustained spells still know it later.
+ const school=schoolCode(prepared.school ?? spell.school ?? spellByKey(spell.reference ?? spell.key)?.school);
+ const rule=school ? {...prepared,school} : prepared;
  if(options.cover==='full'&&(rule.shape==='creature'||rule.attack))throw Error('Full cover blocks the spell.');
  if(rule.hearing&&[target,...(options.targets??[])].some(chosen=>chosen&&(chosen.conditions??[]).some(entry=>entry.name==='Deafened')))throw Error('That creature cannot hear you.');
+ const guess=options.guessedSquare?aimGuess(battle,caster,rule,map,options,spellPath):null;
+ if(guess){target=guess.creature;options={...options,targets:[]};}
  if(rule.shape==='creature'&&rule.effects.some(hostileBlock)&&charmedBy(caster,target))throw Error('This character is charmed by the target.');
  // Hex / Hunter's Mark style spells: once the marked creature is down, recasting moves the mark for a bonus action and no slot.
  const marks=rule.transfer&&caster.concentration?.name===rule.name?markedEntries(battle,caster,rule):[];
@@ -530,7 +581,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  }
  if(rule.sustain==='call-lightning' && ceilingOverActor(battle,map,caster)<20)
   throw Error('The ceiling is too low for a storm cloud.');
- if(rule.sustain==='heat-metal'&&!Number.isFinite(caster.spellDC))throw Error('Set this character’s spell save DC first.');
+ if((['heat-metal','eyebite','grasping-vine'].includes(rule.sustain)||rule.effects.some(block=>block.special==='levitate'))&&!Number.isFinite(caster.spellDC))throw Error('Set this character’s spell save DC first.');
  if(rule.sustain==='flame-blade'&&!Number.isFinite(caster.spellAttack))throw Error('Set this character’s spell attack bonus first.');
  const revival=rule.effects.find(block=>block.kind==='revive')?.revive;
  const cureBlock=rule.effects.find(block=>block.cureChoice);
@@ -567,7 +618,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   if(rule.shape==='wall'&&(!options.end||!Number.isInteger(options.end.x)||!Number.isInteger(options.end.y)||options.end.x<0||options.end.y<0||options.end.x>=map.cols||options.end.y>=map.rows||distanceFt(square,options.end)>sized.length-5||!lineClear(battle,square,options.end,map,spellPath)))throw Error('Choose a clear wall endpoint within its length.');
   if(rule.shape==='movable'&&!canStand(battle,{id:'spell-sphere'},square.x,square.y,map))throw Error('Place the sphere in an unoccupied square.');
  }else if(rule.shape==='creature'){
-  if(!chosenTargets.length)throw Error('Choose a creature in range with a clear path.');
+  if(!chosenTargets.length&&!guess)throw Error('Choose a creature in range with a clear path.');
   if(spec?.cluster && chosenTargets.some(chosen=>chosenTargets.some(other=>distanceFt(chosen,other)>spec.cluster))) {
    throw Error('The targets must be within '+spec.cluster+' ft of each other.');
   }
@@ -649,6 +700,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  if(rule.castSeconds)advanceTime(battle,rule.castSeconds,random);
  if(rule.persistent)bindAdventureBoard(battle,map);
  deliverChannelMagic(battle,options.delivery,spell);
+ if(!transferring)raiseArcaneWard(battle,caster,rule,effectiveSlot);
  spendMetamagic(battle,caster,options.metamagic,log,effectiveSlot);
  if(!rule.attack)breakInvisibility(battle,caster);
  const duration=scaledDuration(rule,effectiveSlot);
@@ -668,7 +720,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
  }
  if (reaction?.silveryBarbs && reaction.skipBuff) return;
  const ctx={battle,caster,coverTarget:options.delivery ? null : target,coverSource:options.delivery??caster,rule:transferring?{...rule,duration:Math.max(6,(caster.concentration?.expires??0)-(battle.elapsed??0))}:rule,slot:effectiveSlot,dc:caster.spellDC,level:caster.level??1,ability:caster.spellAbility,random,map,reaction,options,saves:new Map(),heightenedTarget,carefulTargets:rule.carefulTargets,empoweredRerolls:empoweredRerolls(battle,caster,rule.empowered?{used:false}:null,log),
-  slottedCast:rule.level>0 && !usage && !transferring};
+  slottedCast:rule.level>0 && !usage && !transferring,empower:{used:false}};
  const castBlocks=rule.effects.filter(block=>(block.trigger??'cast')==='cast'&&!['teleport','summon','special'].includes(block.kind??'damage'));
  const once=block=>['self','source'].includes(block.to??'targets');
  const seeking=rule.seeking ? {used:false} : null;
@@ -680,7 +732,8 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   }
   caster.concentration.sustain={mode:rule.sustain,rule:structuredClone(sized),slot:effectiveSlot,dc:ctx.dc,ability:ctx.ability,
    attack:caster.spellAttack,sceneKey:map?.key,origin:{x:caster.x,y:caster.y},targetId:target?.id,equipment,
-   ...(rule.sustain==='call-lightning' && map?.weather==='storm' ? {storm:true} : {}),round:battle.round,combat:battle.combatId};
+   ...(rule.sustain==='call-lightning' && map?.weather==='storm' ? {storm:true} : {}),
+   ...(rule.sustain==='meteors' && {meteors:6+2*extraSlots(rule,effectiveSlot),free:true}),round:battle.round,combat:battle.combatId};
  }
  let anyHit=!rule.attack,volleyIndex=0;
  const runArea=()=>{
@@ -725,6 +778,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
   const agonizing=eldritch&&hasFeature(caster,'Agonizing Blast')&&Number.isFinite(caster.spellAbility);
   const groups=spec?.sharedRoll?[...new Set(entries)].map(creature=>({creature,count:entries.filter(entry=>entry===creature).length})):entries.map(creature=>({creature,count:1}));
   const chaos=castBlocks.some(block=>block.chaos), hitTargets=new Set();
+  if(guess&&!chosenTargets.length)missGuess(ctx,guess.square,castBlocks,count);
   for(const [index,{creature,count:multiplier}] of groups.entries()){
    if(creature.dead)continue;
    let critical=false,hit=true,diverted=false;
@@ -746,8 +800,10 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
     }
     critical=hit&&criticalLands(creature,roll.kept===20||Boolean(mode.autoCrit));
     endStatuses(creature,'onAttacked');endStatuses(caster,'onAttack');caster.mocked=false;
-    log(battle,'Spell attack on '+creature.name+' — '+roll.breakdown+' = '+roll.total+(critical?', critical hit.':hit?', hit.':', miss.'));
-    recordAction(battle,caster,{outcome:critical?'Critical hit':hit?'Hit':'Miss',total:roll.total,roll:roll.breakdown,target:creature.name,targetActor:creature.id});
+    const label=guess?'guessed square':creature.name;
+    log(battle,'Spell attack on '+label+' — '+roll.breakdown+' = '+roll.total+(critical?', critical hit.':hit?', hit.':', miss.'));
+    recordAction(battle,caster,{outcome:critical?'Critical hit':hit?'Hit':'Miss',total:roll.total,roll:roll.breakdown,target:label,targetActor:guess?undefined:creature.id});
+    if(guess&&hit&&battle.round&&creature.side==='hostile'&&caster.side!=='hostile')joinInitiative(battle,creature,random);
    }
    anyHit||=hit;volleyIndex=index;
    const retaliates=hit && rule.attack && wildSurgeRetaliates(creature);
@@ -799,7 +855,7 @@ export function castCustomSpell(battle,caster,target,spell,slot,options={},rando
    if(block.teleport.leap){noteLeap(battle,caster,hop);withActionEvent(battle,caster,{action:'Leaped '+hop+' ft',kind:'move',distance:hop,from,path:[{x:square.x,y:square.y}],leap:true},()=>{});}
    checkSpellTethers(battle,map);customZoneTriggers(battle,caster,'enter',undefined,random);refreshFollowZones(battle,caster,map);
   }else if(block.kind==='special'){
-   specialSpells[block.special]({battle,caster,target,options,random,map});
+   specialSpells[block.special]({battle,caster,target,options,random,map,rule});
   }else if(block.kind==='summon'){
    spawnSummons(battle,caster,rule,block.summon,square,effectiveSlot,{map,canStand,form:summonForm,type:summonType,random});
   }
@@ -843,13 +899,14 @@ export function triggerPhantasm(battle,caster,map,random) {
  });
 }
 
-export function sustainCustomSpell(battle,caster,aim,map,random=Math.random) {
+export function sustainCustomSpell(battle,caster,aim,map,random=Math.random,options={}) {
  const sustain=caster.concentration?.sustain;
  const action=spellSustainActions[sustain?.mode];
  if(!action||sustain.sceneKey!==map?.key)throw Error('There is no active spell to sustain here.');
  const {rule,slot,dc,ability}=sustain;
  const target=battle.actors.find(actor=>actor.id===sustain.targetId);
  const view=turnView(battle,caster);
+ if(Object.hasOwn(heldActions,sustain.mode))return sustainHeld(battle,caster,aim,map,random,options);
  if(action.timing==='bonus'){
   const active=target && occupies(target) && (target.sceneKey ?? map?.key)===map?.key &&
    !sustain.equipment?.dropped && heatMetalEquipment(target,battle).some(item=>item.id===sustain.equipment?.id);
@@ -859,8 +916,9 @@ export function sustainCustomSpell(battle,caster,aim,map,random=Math.random) {
   if(battle.round)view.bonusUsed=true;
  } else {
   if(action.aim==='creature'){
-   if(!actorIsUp(aim)||!occupies(aim)||distanceFt(caster,aim)>5||!lineClear(battle,caster,aim,map))
-    throw Error('Choose a creature in reach of Flame Blade.');
+   if(aim?.id ? !actorIsUp(aim)||!occupies(aim) : !Number.isInteger(aim?.x)||!Number.isInteger(aim?.y)||containsCell(caster,aim.x,aim.y))
+    throw Error('Choose a creature or a square in reach of Flame Blade.');
+   if(distanceFt(caster,aim)>5||!lineClear(battle,caster,aim,map))throw Error('That is out of Flame Blade’s reach.');
   } else {
    if(!Number.isInteger(aim?.x)||!Number.isInteger(aim?.y)||aim.x<0||aim.y<0||aim.x>=map?.cols||aim.y>=map?.rows||
     !canSee(battle,caster,aim,map)||sustain.mode==='call-lightning'&&distanceFt(sustain.origin,aim)>60||
@@ -876,13 +934,23 @@ export function sustainCustomSpell(battle,caster,aim,map,random=Math.random) {
    for(const block of rule.effects)applyBlock(ctx,[target],block);
    heatMetalContact(ctx,target,sustain.equipment,addStatus);
   } else if(sustain.mode==='flame-blade'){
-   const mode=attackMode(battle,caster,aim,{},false,distanceFt(caster,aim));
+   const guessedSquare=aim.id?undefined:aim;
+   if(guessedSquare){
+    aim=battle.actors.find(actor=>actor!==caster&&occupies(actor)&&(actor.sceneKey??map.key)===map.key&&containsCell(actor,guessedSquare.x,guessedSquare.y)&&!actor.untargetable&&!modsOf(actor).banished);
+    if(!aim){
+     const miss=d20(sustain.attack,{disadvantage:true,actor:caster,random,label:'Flame Blade attack'});
+     log(battle,'Flame Blade attack on guessed square · '+miss.total+' misses.');
+     return;
+    }
+   }
+   const label=guessedSquare?'guessed square':aim.name;
+   const mode=attackMode(battle,caster,aim,{guessedSquare,map},false,distanceFt(caster,aim));
    const roll=d20(sustain.attack,{...mode,actor:caster,random,label:'Flame Blade attack'});
    addInspiration(caster,roll,random);
    addSpellRollModifiers(caster,roll,'attack',random);
    const hit=resolveAttackHit(battle,caster,aim,roll,{map,spell:true},random);
    const critical=hit&&criticalLands(aim,roll.kept===20||mode.autoCrit);
-   log(battle,'Flame Blade attack on '+aim.name+' · '+roll.total+(hit?' hits.':' misses.'));
+   log(battle,'Flame Blade attack on '+label+' · '+roll.total+(hit?' hits.':' misses.'));
    if(hit){
     const retaliates=wildSurgeRetaliates(aim);
     applyBlock(ctx,[aim],{kind:'damage',damage:[{formula:'3d6',type:'fire',upcast:'1d6',upcastStep:2}]},{critical});
@@ -900,6 +968,41 @@ export function sustainCustomSpell(battle,caster,aim,map,random=Math.random) {
    }
   }
  });
+}
+
+// The deed is chosen and checked first, so a bad aim spends nothing.
+function sustainHeld(battle,caster,aim,map,random,options){
+ const sustain=caster.concentration.sustain,{rule,slot,dc,ability}=sustain,action=spellSustainActions[sustain.mode];
+ if(!actorIsUp(caster)||incapacitated(caster))throw Error('Choose a conscious character.');
+ const ctx={battle,caster,map,random,rule,slot,options:{},dc,ability,level:caster.level??1,saves:new Map()};
+ const heal=target=>applyBlock(ctx,[target],{kind:'healing',trigger:'cast',damage:[{formula:'2d6',type:'healing'}]},{entryKey:'sustain'});
+ // Each meteor is a blast of its own: everyone within 5 feet of where it lands saves.
+ const burst=spot=>{
+  const cells=areaOf(battle,map,{...rule,shape:'circle',radius:5},caster,spot),parts=[{formula:'2d6',type:'fire'}];
+  const visual=resolveSpellAnimation(rule.name,rule,{distanceFt:distanceFt(caster,spot)});
+  withActionEvent(battle,caster,{action:rule.name+' · Meteor',kind:'spell',...spellVisualEvent(visual,caster,null,{square:spot,diameter:3})},()=>{
+   const affected=battle.actors.filter(actor=>occupies(actor)&&(actor.sceneKey??map?.key)===map?.key&&touches(actor,cells)&&lineClear(battle,spot,actor,map));
+   let coverReader;
+   const coverFor=actor=>coverBonus(battle,map,spot,actor,undefined,{reader:coverReader??=createCoverReader(battle,map)});
+   log(battle,caster.name+' hurls a meteor.');
+   applyBlock({...ctx,coverFor,saves:new Map()},affected,{kind:'damage',save:'dex',onSave:'half',damage:parts},{entryKey:'sustain'});
+   if(battle.round&&caster.side==='party')for(const actor of affected)if(actor.side==='hostile'&&!actor.dead)joinInitiative(battle,actor,random);
+  });
+  options.blasted?.(cells,parts);
+  catchAlight(battle,{random,map});
+ };
+ const free=meteorsFree(battle,sustain);
+ if(free && battle.round && !canTakeTurn(battle,caster))throw Error('Wait for your turn.');
+ const deed=heldActions[sustain.mode](ctx,aim,{choice:options.choice,points:options.points,speedOf,heal,burst});
+ if(free){ /* It came with the casting. */ }
+ else if(action.timing==='bonus'){
+  const view=turnView(battle,caster);
+  checkCast(view,caster,0,0,'bonus',{itemPower:true});
+  if(battle.round)view.bonusUsed=true;
+ }else spendObjectAction(battle,caster,action.name);
+ sustain.round=battle.round;
+ sustain.combat=battle.combatId;
+ return withActionEvent(battle,caster,{action:action.name,kind:'spell',target:aim?.name,targetActor:aim?.id},()=>withMagic(deed));
 }
 
 // ───────────── zones ─────────────
@@ -936,15 +1039,22 @@ export function syncZoneStatuses(battle,random=Math.random){
  dropOrphanZoneStatuses(battle);
 }
 export function expireCustomZones(battle){const before=battle.spellZones?.length??0;expireShelters(battle);battle.spellZones=(battle.spellZones??[]).filter(zone=>{if(!zone.custom)return true;upgradeZone(zone);if(!battle.round&&zone.endRound!=null&&(battle.elapsed??0)>=(zone.createdElapsed??0)+6)return false;if(zone.expires!=null&&zone.expires<=(battle.elapsed??0))return false;if(zone.endRound!=null && (battle.round>zone.endRound || battle.actors.find(actor=>actor.id===zone.caster)?.dead && battle.round===zone.endRound && battle.turn>battle.order.indexOf(zone.caster)))return false;return true;});if(before!==battle.spellZones.length)dropOrphanZoneStatuses(battle);}
-function zoneContext(battle,zone,caster,random){return {battle,caster,rule:zone.rule,slot:zone.slot,dc:zone.dc,level:zone.level??caster.level??1,ability:zone.ability??caster.spellAbility,random,saves:new Map(),options:{alchemicalSavant:zone.alchemicalSavant}};}
+function zoneContext(battle,zone,caster,random){return {battle,caster,rule:zone.rule,slot:zone.slot,dc:zone.dc,level:zone.level??caster.level??1,ability:zone.ability??caster.spellAbility,random,saves:new Map(),options:{alchemicalSavant:zone.alchemicalSavant},wardZone:zone.id};}
 function runZoneBlock(battle,zone,caster,actor,index,label,random,map){
  const block=zone.rule.effects[index];
  const resolve=()=>applyBlock({...zoneContext(battle,zone,caster,random),map:map??adventureBoard(battle),environment:Boolean(zone.environment)},
   [actor],block,{entryKey:'zone'+index});
  withActionEvent(battle,zone.environment ? actor : caster,{action:zone.name+' · '+label,kind:zone.environment ? 'hazard' : 'spell',
   target:actor.name,targetActor:actor.id},()=>zone.environment ? resolve() : withMagic(resolve));
+ // Cordon of Arrows: each firing uses up one of the planted arrows.
+ if(zone.rule.charges&&(zone.spent=(zone.spent??0)+1)>=zone.rule.charges+(zone.rule.chargesPerSlot??0)*Math.max(0,zone.slot-zone.rule.level)){
+  battle.spellZones=battle.spellZones.filter(entry=>entry!==zone);
+  log(battle,'The '+zone.name+' has no arrows left.');
+ }
 }
 export function customZoneTriggers(battle,actor,phase,from,random=Math.random,options={}){
+ // Whatever is lying on the floor acts at the same moments the spell areas do.
+ if(!options.onlyZone)surfaceTriggers(battle,actor,phase,from,random);
  const {onlyZone}=options;
  expireCustomZones(battle);syncZoneStatuses(battle,random);if(!actor||!occupies(actor))return;
  for(const zone of (onlyZone ? [onlyZone] : [...(battle.spellZones??[])])){
@@ -972,12 +1082,38 @@ export function customZoneTriggers(battle,actor,phase,from,random=Math.random,op
  if(phase==='end')battle.spellZones=(battle.spellZones??[]).filter(zone=>!zone.custom||zone.endRound==null||zone.caster!==actor.id||battle.round<zone.endRound);
 }
 // Auras follow their caster.  Creatures newly inside trigger the aura's `enter` blocks.
+function spendGuardian(battle,zoneId,dealt){
+ const zone=(battle.spellZones??[]).find(entry=>entry.id===zoneId);
+ if(!zone||(zone.spent=(zone.spent??0)+dealt)<60)return;
+ battle.spellZones=battle.spellZones.filter(entry=>entry!==zone);
+ log(battle,'The Guardian of Faith is spent and fades.');
+}
+
+// The disk stays within a step of its caster, wherever they end up.
+function followDisk(battle,mover,map){
+ for(const disk of battle.actors){
+  if(!isFloatingDisk(disk)||disk.summoner!==mover.id||disk.dismissed||!occupies(mover)||disk.x!=null&&distanceFt(disk,mover)<=5)continue;
+  const spot=[[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[1,-1],[-1,1],[1,1]].map(([dx,dy])=>({x:mover.x+dx,y:mover.y+dy}))
+   .find(cell=>canStand(battle,disk,cell.x,cell.y,map));
+  if(!spot)continue;
+  disk.sceneKey=mover.sceneKey??map.key;
+  placeToken(battle,disk,spot.x,spot.y,map);
+ }
+}
+
 export function refreshFollowZones(battle,mover,map,random=Math.random){
  if(!map)return;
+ followDisk(battle,mover,map);
  expireShelters(battle);
  for(const zone of battle.spellZones??[]){
   if(!zone.custom||!zone.follow||zone.caster!==mover.id||!occupies(mover))continue;
   upgradeZone(zone);
+  if(zone.rule.barsLiving){
+   const next=new Set(shapeCells(zone.rule,mover,mover,map));
+   const forced=battle.actors.some(creature=>creature.id!==mover.id&&creature.summoner!==mover.id&&occupies(creature)&&!creature.dead&&(creature.sceneKey??map.key)===map.key&&
+    !['undead','construct'].includes(creature.creatureType)&&actorCells(creature).some(cell=>next.has(key(cell.x,cell.y)))&&!actorCells(creature).some(cell=>zone.cells.includes(key(cell.x,cell.y))));
+   if(forced){log(battle,zone.name+' is pushed against the living and breaks.');endConcentration(battle,mover);continue;}
+  }
   const before=zone.effectCells;
   // Who was inside has to be asked before the zone moves.
   const were=new Set(battle.actors.flatMap(creature=>zone.rule.effects.map((block,i)=>
@@ -1027,6 +1163,7 @@ export function moveCustomSphere(battle,caster,zoneId,square,map,random=Math.ran
    const context={...zoneContext(battle,zone,caster,random),map};
    for(const block of zone.rule.effects.filter(block=>block.trigger==='ram'))applyBlock(context,[target],block);
   });
+  catchAlight(battle,{random,map});
   log(battle,caster.name+' moves '+zone.name+(target?' into '+target.name:'')+'.');if(!battle.round)advanceTime(battle,6);
  });
 }

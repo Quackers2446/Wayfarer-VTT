@@ -22,6 +22,7 @@ import {activeInfusions,applyInfusion,brewElixir,chooseRestElixir,drinkElixir,en
 import {efaElixirs,efaLevel,elixirs,hasArtificerFeature,infusionLimit,infusionResistanceTypes,knownInfusions,suppliesHeld} from './artificer-rules.mjs';
 import {efaActions,efaActionVisible,efaFields,efaReason,useEfaAction} from './efa-artificer.mjs';
 import {inventoryKey,itemIdentity} from './magic-inventory.mjs';
+import {subclassDefinitions,subclassHidden,subclassReason,subclassVisible,useSubclassAbility} from './subclass-actions.mjs';
 import {abjureExtraplanar,callWildCompanion,divineSense,momentaryStasis,ownedSpirit,placeSpirit,spiritChoices,watchersWill} from './subclass-play.mjs';
 import {summonForms} from './summons.mjs';
 import {applyWildShape,beastChoice,beastChoiceSorts,eligibleWildShapes} from "./wild-shape.mjs";
@@ -63,6 +64,7 @@ export const abilityDefinitions = [
   {id:'wondrous-flame',name:'Flame Tongue · Light or Douse',itemAction:true,timing:'bonus',outOfCombat:true},
   {id:'wondrous-boots',name:'Boots of Speed · Click Heels',itemAction:true,timing:'bonus',outOfCombat:true},
   {id:'wondrous-bat',name:'Cloak of the Bat · Spread or Fold',itemAction:true,timing:'bonus',outOfCombat:true},
+  {id:'wondrous-wings',name:'Winged Boots · Take Wing or Land',itemAction:true,timing:'bonus',outOfCombat:true},
   {id:'efa-dazzling',name:'Toggle Dazzling Weapon Light',itemAction:true,timing:'bonus',outOfCombat:true},
   {id:'artificer-flash',name:'Flash of Genius',feature:'Flash of Genius',timing:'free',outOfCombat:true},
   {id:"lorehold-bind",name:"Bond Ancient Companion",feature:"Ancient Companion",timing:"free",fields:"lorehold-spirit",point:true,outOfCombat:true},
@@ -84,6 +86,7 @@ export const abilityDefinitions = [
   {id:'spirit-totem',name:'Spirit Totem',feature:'Spirit Totem',timing:'bonus',resource:'spiritTotem',cost:1,point:true,fields:'spirit-totem',outOfCombat:true},
   {id:'move-spirit-totem',name:'Move Spirit Totem',feature:'Spirit Totem',timing:'bonus',point:true,outOfCombat:true},
   ...efaActions,
+  ...subclassDefinitions,
 ];
 export const abilityIds = new Set(abilityDefinitions.map(({id}) => id));
 
@@ -104,6 +107,7 @@ export function longDeathTarget(battle,actor,target,map) {
 }
 
 export function abilityVisible(actor,definition) {
+  if (subclassHidden(actor,definition)) return false;
   if (definition.roll || definition.id==='claim-bolstered-slot') return wildMagicVisible(actor,definition);
   if (definition.fields==='efa') return efaActionVisible(actor,definition);
   if (['artificer-drink','efa-drink'].includes(definition.id)) return availableElixirs(actor,definition).length>0;
@@ -115,6 +119,7 @@ export function abilityVisible(actor,definition) {
   if (definition.id === 'wondrous-flame') return Boolean(wornWondrous(actor,'flame-tongue'));
   if (definition.id === 'wondrous-boots') return Boolean(wornWondrous(actor,'boots-of-speed'));
   if (definition.id === 'wondrous-bat') return Boolean(wornWondrous(actor,'cloak-of-the-bat'));
+  if (definition.id === 'wondrous-wings') return Boolean(wornWondrous(actor,'winged-boots'));
   if (definition.id === 'efa-dazzling') return Boolean(equippedInfusion(actor,'Dazzling Weapon'));
   if (definition.id === "rage") return !isRaging(actor);
   if (definition.id === "end-rage") return isRaging(actor);
@@ -169,6 +174,7 @@ function undeadNearby(battle,actor,map) {
 
 /** A player-facing reason this ability cannot be used right now, or "" when it can. */
 export function abilityReason(actor,battle,definition,map) {
+  if (subclassVisible(definition)) return subclassReason(actor,battle,definition);
   if (definition.fields==='efa') return efaReason(battle,actor,definition.id,map);
   switch (definition.id) {
     case 'chronal-shift': return actor.chronalShiftArmed || pool(actor,'chronalShift')?.current ? '' : 'No uses remain until a long rest.';
@@ -373,7 +379,9 @@ function startRage(battle,actor,random) {
   battle.bonusUsed = true;
   endConcentration(battle,actor);
   const bonus = rageDamageBonus(actor);
-  const rage=addCondition(battle,actor,RAGE,RAGE_SECONDS,{mods:rageMods(),attacked:false,hurt:false,
+  // A mindless rage throws off what has hold of the barbarian.
+  if (hasClassTrait(actor,'Mindless Rage')) actor.conditions=actor.conditions?.filter(effect=>!['Charmed','Frightened'].includes(effect.name));
+  const rage=addCondition(battle,actor,RAGE,RAGE_SECONDS,{mods:rageMods(actor),attacked:false,hurt:false,
     summary:"Rage: +"+bonus+" damage with Strength weapons, resistance to bludgeoning, piercing and slashing, advantage on Strength checks and saves. No spells or concentration."});
   log(battle,actor.name+" flies into a rage"+(bonus ? " (+"+bonus+" melee damage)" : "")+".");
   if (rage && hasClassTrait(actor,'Wild Surge')) startWildSurge(battle,actor,rage,random);
@@ -515,7 +523,12 @@ function turnUndead(battle,actor,random,map) {
   const threshold = destroyUndeadCR(actor);
   log(battle,actor.name+" presents a holy symbol: Turn Undead (DC "+dc+").");
   for (const target of targets) {
-    const save = savingThrow(target,"wis",{battle,map,random,dc});
+    const turning=target.traits?.find?.(trait=>/^Turn (Immunity|Resistance)$/.test(trait.name))?.name;
+    if (turning==='Turn Immunity') {
+      log(battle,target.name+" can’t be turned.");
+      continue;
+    }
+    const save = savingThrow(target,"wis",{battle,map,random,dc,advantage:turning==='Turn Resistance'});
     if (save.saved) {
       log(battle,target.name+" Wisdom save "+save.total+" vs DC "+dc+" — resists.");
       continue;
@@ -535,6 +548,7 @@ function turnUndead(battle,actor,random,map) {
 /** Run the ability end to end, spending its own costs. Returns true when the id belongs to this module. */
 export function resolveAbility(battle,actor,definition,options,random) {
   if (!abilityIds.has(definition.id)) return false;
+  if (useSubclassAbility(battle,actor,definition,options,random)) return true;
   const reason = abilityReason(actor,battle,definition,options.map);
   if (reason) throw new Error(reason);
   const inCombat = Boolean(battle.round);
@@ -634,6 +648,11 @@ export function resolveAbility(battle,actor,definition,options,random) {
     case 'wondrous-boots':
       actor.bootsOfSpeed=!actor.bootsOfSpeed;
       log(battle,actor.name+(actor.bootsOfSpeed ? ' clicks their heels and the boots wake.' : ' stills the Boots of Speed.'));
+      consume();
+      break;
+    case 'wondrous-wings':
+      actor.wingedFlight=!actor.wingedFlight;
+      log(battle,actor.name+(actor.wingedFlight ? ' lifts off on the Winged Boots.' : ' settles to the ground.'));
       consume();
       break;
     case 'wondrous-bat':

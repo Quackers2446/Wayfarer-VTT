@@ -9,11 +9,19 @@ import {noticesEnemy} from '../dist/exploration.mjs';
 import {lootContents,openChest} from '../dist/world-interactions.mjs';
 import {delveLootBlock} from '../dist/delve-result.mjs';
 import {copperBalance} from '../dist/coin-purse.mjs';
-import {ARRIVAL,BOATS,CAMPS,CHESTS,DOCK,FIRES,FORAGE,ISLE,ISLE_LANDING,PEOPLE,VALE,WILDLIFE,valeFloor,valeMap,valeReach,walkable,waterAt} from '../dist/wilds-map.mjs';
+import {ARRIVAL,CITY_DOOR,BOATS,CAMPS,CHESTS,DOCK,FIRES,FORAGE,ISLE,ISLE_LANDING,FOLK,HILL,MERE_ISLE,PEOPLE,TOWNSFOLK,VALE,WAYPOSTS,WILDLIFE,boardFloor,CHUNK,valeFloor,valeMap,valeReach,walkable,waterAt} from '../dist/wilds-map.mjs';
 import {MOORINGS,boatList,boatOf,boatable,sail,tidyBoats} from '../dist/wilds-boats.mjs';
 import {partyFollowers} from '../dist/party-follow.mjs';
 import {CAMP_BACK_MS,REGROW_MS,bagOf,campRoll,castSpot,picked,reelIn,rescue,seedVale,seedValeGround,setLine,fishingLines,
-  setValeMonsters,settleCamps,strength,valeCard,valeMoved,valeState,valeUse,valeWiped,watersAt} from '../dist/wilds.mjs';
+  setValeMonsters,settleCamps,strength,valeCard,valeMoved,valeState,valeUse,valeWiped,watersAt,canCast,castCells} from '../dist/wilds.mjs';
+import {FISH,bulk,cheapest,creelWorth,fishPrice,lured,shoal,sizeWord,swim} from '../dist/wilds-fishing.mjs';
+import {performTavernChoice,tavernConversation} from '../dist/tavern-life.mjs';
+import {dressPixels,seasonOf} from '../dist/pixel/seasons.mjs';
+import {TOWN_SHOPS,PIE_COPPER} from '../dist/town-shops.mjs';
+import {shopOffers} from '../dist/shop-stock.mjs';
+import {resaleOffer,tradeEconomy} from '../dist/shop-authority.mjs';
+import {equipmentItem} from '../dist/equipment.mjs';
+import {loadRules} from '../dist/rules-library.mjs';
 
 const {monsters}=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url),'utf8'));
 setValeMonsters(monsters);
@@ -35,7 +43,7 @@ const fixed=value=>()=>value;
 
 // ---------- the ground ----------
 {
-  assert.equal(valeFloor.cols,80);assert.equal(valeFloor.rows,64);
+  assert.equal(valeFloor.cols,208);assert.equal(valeFloor.rows,160);
   const reached=valeReach(),key=(x,z)=>x+','+z;
   const has=(x,z)=>reached.has(key(x,z))||reached.has(x+':'+z);
   assert.ok(has(ARRIVAL.x,ARRIVAL.z));
@@ -43,8 +51,8 @@ const fixed=value=>()=>value;
     for(let dx=-far;dx<=far;dx++)for(let dz=-far;dz<=far;dz++)if(has(x+dx,z+dz))return true;
     return false;
   };
-  const onIsle=spot=>Math.hypot(spot.x-ISLE.x,spot.z-ISLE.z)<=ISLE.r+1;
-  for(const person of PEOPLE)assert.ok(beside(person.x,person.z,2),person.name+' can be walked to');
+  const onIsle=spot=>[ISLE,MERE_ISLE].some(isle=>Math.hypot(spot.x-isle.x,spot.z-isle.z)<=isle.r+1);
+  for(const person of FOLK)assert.ok(beside(person.x,person.z,2),person.name+' can be walked to');
   for(const fire of FIRES)assert.ok(beside(fire.x,fire.z,2),'a campfire can be reached');
   for(const bush of FORAGE)assert.ok(onIsle(bush)||beside(bush.x,bush.z),bush.id+' can be picked');
   for(const chest of CHESTS)assert.ok(onIsle(chest)||beside(chest.x,chest.z),chest.id+' can be opened');
@@ -57,6 +65,42 @@ const fixed=value=>()=>value;
   assert.ok(walkable(ISLE_LANDING.x,ISLE_LANDING.z),'there is somewhere to land on the isle');
   assert.ok(!has(ISLE_LANDING.x,ISLE_LANDING.z),'and only a boat gets you there');
   assert.ok(waterAt(Math.floor(ISLE.x)-7,Math.floor(ISLE.z)),'the lake is wet');
+}
+
+// ---------- Bellwater, and the country round it ----------
+{
+  const reached=valeReach(),has=(x,z)=>reached.has(x+':'+z);
+  assert.ok(has(CITY_DOOR.x,CITY_DOOR.y+1),'you step out of the Driftwood onto open street');
+  assert.ok(valeFloor.wilds.buildings.filter(house=>house.x>=80&&house.z>=80).length>40,'the Driftwood is one house of many');
+  for(const boat of BOATS)assert.ok(waterAt(boat.x,boat.z),boat.id+' is moored on the water, not the grass');
+  for(const post of WAYPOSTS)assert.ok(has(post.land[0],post.land[1]),post.name+' can be travelled to');
+  // The server's limits: a room's walls, and the map that travels with it.
+  assert.ok(valeMap.wallData.walls.length<=2000,'few enough walls to save');
+  assert.ok(JSON.stringify(valeMap).length<512*1024,'a map small enough to share');
+  assert.equal(valeMap.pixel.wilds,undefined,'the scenery stays in the browser');
+  assert.equal(boardFloor.area[CHUNK][CHUNK]!==boardFloor.area[0][0],true,'the board is built a piece at a time');
+
+  const battle=await vale(),[aria]=battle.actors,state=valeState(battle);
+  for(const person of TOWNSFOLK){
+    assert.ok(battle.actors.some(actor=>actor.hubId===person.hubId),person.name+' is out');
+    stand(aria,person.x,person.z+1);
+    assert.ok(ids(valeCard(battle,valeMap,aria)).includes('vale|talk|'+person.hubId));
+  }
+  // A signpost takes you to any other you have a right to know.
+  const post=WAYPOSTS.find(entry=>entry.id==='driftwood'),quay=WAYPOSTS.find(entry=>entry.id==='quay');
+  const wild=WAYPOSTS.find(entry=>entry.place&&!state.places.includes(entry.place));
+  stand(aria,post.x,post.z+1);
+  const offered=ids(valeCard(battle,valeMap,aria));
+  assert.ok(!offered.includes('vale|travel|'+post.id));
+  assert.ok(!offered.includes('vale|travel|'+wild.id),'not to somewhere nobody has found');
+  assert.throws(()=>valeUse(battle,valeMap,aria,'travel',wild.id));
+  assert.ok(!offered.includes('vale|travel|'+quay.id),'even the town is painted on only once it has been walked');
+  state.places.push(quay.place);
+  assert.equal(valeUse(battle,valeMap,aria,'travel',quay.id).moved,true);
+  assert.ok(distanceFt(aria,{x:quay.land[0],y:quay.land[1]})<=10);
+  // And the view from Lantern Hill, on the V key.
+  stand(aria,HILL.x0+8,HILL.z0+8);
+  assert.equal(valeCard(battle,valeMap,aria).view,'overlook');
 }
 
 // ---------- there and back ----------
@@ -170,6 +214,17 @@ const fixed=value=>()=>value;
   assert.equal(bagOf(battle,aria).berries,0);
   assert.equal(aria.tempHp,6);assert.equal(brom.tempHp,6);
 
+  // Temporary hit points don't add up: a meal that would help nobody stays uneaten, and says why.
+  bagOf(battle,aria).fish.push({id:'trout',cm:30});
+  const meal=6; // a grilled fish at level 2 matches the stew
+  aria.tempHp=brom.tempHp=meal+4;
+  assert.throws(()=>valeUse(battle,valeMap,aria,'cook','fish',{now:21}),/don’t add up/);
+  assert.equal(bagOf(battle,aria).fish.length,1);
+  brom.tempHp=0;
+  assert.match(valeUse(battle,valeMap,aria,'cook','fish',{now:21}).status,/Brom now has/);
+  assert.equal(aria.tempHp,meal+4);assert.ok(brom.tempHp>0);
+  assert.equal(bagOf(battle,aria).fish.length,0);
+
   // Perrin wants a trout.
   const perrin=battle.actors.find(actor=>actor.hubId==='perrin');
   assert.ok(perrin,'Perrin is by his dock');
@@ -182,6 +237,11 @@ const fixed=value=>()=>value;
   assert.equal(bagOf(battle,aria).fish.length,0);
   assert.ok(!ids(valeCard(battle,valeMap,aria)).includes('vale|errand|perrin'));
   assert.equal(valeUse(battle,valeMap,aria,'talk','perrin',{random:fixed(0)}).speech.actorId,perrin.id);
+  // At Christmas his memory is handed to the card, not squeezed into a bubble.
+  const season=globalThis.wayfarerSeason;globalThis.wayfarerSeason='christmas';
+  const told=valeUse(battle,valeMap,aria,'memory','perrin');
+  assert.equal(told.memory.who,'Old Perrin');assert.match(told.memory.words,/Sixty winters/);assert.equal(told.speech,undefined);
+  globalThis.wayfarerSeason=season;
 
   // Sorrel brews from herbs, and trades two potions for a moonberry.
   const sorrel=battle.actors.find(actor=>actor.hubId==='sorrel');
@@ -296,6 +356,65 @@ const fixed=value=>()=>value;
   assert.equal(bagOf(battle,aria).fish.length,12);
 }
 
+// ---------- what a catch is worth ----------
+{
+  for(const [id,fish] of Object.entries(FISH).filter(([,fish])=>!fish.junk)){
+    assert.equal(fishPrice(id,fish.min),fish.price[0],id);
+    assert.equal(fishPrice(id,fish.max),fish.price[1],id);
+    for(let cm=fish.min+1;cm<=fish.max;cm++)assert.ok(fishPrice(id,cm)>=fishPrice(id,cm-1),id+' never loses value as it grows');
+  }
+  assert.ok(fishPrice('pike',110)>=500&&fishPrice('moonfish',30)>=1000,'the great ones are worth gold');
+  assert.equal(sizeWord('trout',55),'A trophy');assert.equal(sizeWord('trout',20),'A small one');
+  const haul=[{id:'trout',cm:50},{id:'trout',cm:22},{id:'pike',cm:90}];
+  assert.equal(cheapest(haul),1);assert.equal(cheapest(haul,'pike'),2);assert.equal(cheapest(haul,'carp'),-1);
+
+  const battle=await vale(),[aria]=battle.actors;
+  // A full creel makes room for a better fish.
+  bagOf(battle,aria).fish=Array.from({length:12},()=>({id:'minnow',cm:5}));
+  assert.match(reelIn(battle,aria,{id:'pike',cm:100}),/goes back/);
+  assert.equal(bagOf(battle,aria).fish.length,12);
+  assert.ok(bagOf(battle,aria).fish.some(fish=>fish.id==='pike'));
+
+  // Mme Roseanne buys for the Driftwood's kitchen.
+  bagOf(battle,aria).fish=haul.map(fish=>({...fish}));
+  seedYpHubScene(driftwoodMap,battle);
+  const roseanne=battle.actors.find(actor=>actor.hubId==='roseanne');
+  Object.assign(aria,{sceneKey:roseanne.sceneKey??driftwoodMap.key,x:roseanne.x+1,y:roseanne.y});
+  const offer=tavernConversation(battle,driftwoodMap,aria,'roseanne').choices.find(entry=>entry.id==='sell-fish');
+  assert.ok(offer,'she is offered the catch');
+  const had=copperBalance(aria.currency??{});
+  performTavernChoice(battle,driftwoodMap,aria,'roseanne','sell-fish');
+  assert.equal(copperBalance(aria.currency)-had,creelWorth(haul));
+  assert.equal(bagOf(battle,aria).fish.length,0);
+  assert.ok(!tavernConversation(battle,driftwoodMap,aria,'roseanne').choices.some(entry=>entry.id==='sell-fish'));
+}
+
+// ---------- aiming at what swims ----------
+{
+  const battle=await vale(),[aria]=battle.actors;
+  stand(aria,DOCK.x,DOCK.z);
+  const cells=castCells(aria);
+  assert.ok(cells.length>4&&cells.every(cell=>canCast(aria,cell)),'there is water to aim at');
+  assert.ok(!canCast(aria,{x:DOCK.x,y:DOCK.z}),'not onto the dock underfoot');
+  assert.ok(!canCast(aria,{x:DOCK.x+30,y:DOCK.z}),'not the far side of the lake');
+  const spot=cells[cells.length-1];
+  setLine(battle,aria,true,spot);
+  assert.deepEqual(fishingLines(battle)[0].to,{x:spot.x+.5,z:spot.y+.5},'the others see the float where it was thrown');
+  setLine(battle,aria,true,{x:ARRIVAL.x,y:ARRIVAL.z});
+  assert.deepEqual(fishingLines(battle)[0].to.x,castSpot(aria).x+.5,'a throw at dry land falls back to open water');
+
+  const wet=(x,z)=>waterAt(x,z)&&!walkable(x,z);
+  const shadows=shoal('shore','Day',cells,Math.random,4);
+  assert.equal(shadows.length,4);
+  assert.ok(shadows.every(shadow=>FISH[shadow.id]&&!FISH[shadow.id].junk&&shadow.cm>0),'only fish cast shadows');
+  for(let i=0;i<600;i++)for(const shadow of shadows)swim(shadow,.05,wet);
+  assert.ok(shadows.every(shadow=>wet(Math.floor(shadow.x),Math.floor(shadow.z))),'they stay in the water');
+  const [first]=shadows;
+  assert.equal(lured([first],first.x+.5,first.z),first,'a float dropped by one is noticed');
+  assert.equal(lured([first],first.x+4,first.z),null);
+  assert.ok(bulk('pike',100)>bulk('minnow',6));
+}
+
 // ---------- walking about ----------
 {
   const battle=await vale(),[aria]=battle.actors;
@@ -360,5 +479,66 @@ const fixed=value=>()=>value;
   for(const actor of [aria,brom]){assert.equal(actor.hp,1);assert.ok(walkable(actor.x,actor.y));}
   assert.ok(foe.hp>0,'the camps are as they were');
   assert.throws(()=>rescue(battle,valeMap));
+}
+// ---------- High Street's shops ----------
+{
+  const battle=await vale(),[aria,brom]=battle.actors;
+  const keeper=id=>battle.actors.find(actor=>actor.hubId===id);
+  const beside=(actor,id)=>{const who=keeper(id);assert.ok(who,id+' is there');stand(actor,who.x,who.y+1);assert.ok(walkable(actor.x,actor.y),id+' can be walked up to');};
+  stand(brom,ARRIVAL.x,ARRIVAL.z);
+  const reached=valeReach();
+  for(const [id,shop] of Object.entries(TOWN_SHOPS)){
+    const house=valeFloor.wilds.buildings.find(entry=>entry.shop===id);
+    assert.ok(house,shop.name+' is built');
+    assert.deepEqual([keeper(shop.keeper).x,keeper(shop.keeper).y],shop.post,shop.name+' is kept at its own door');
+    assert.ok(reached.has(shop.post[0]+':'+(shop.post[1]+1)),shop.name+' can be reached from the Driftwood');
+    beside(aria,shop.keeper);
+    const card=valeCard(battle,valeMap,aria);
+    assert.equal(card.title,shop.name);
+    assert.ok(ids(card).includes('vale|shop|'+id),shop.name+' opens its counter');
+    assert.ok(shopOffers.some(offer=>offer.buy&&shop.sells(offer)),shop.name+' has something to sell');
+  }
+  // A keeper left somewhere else by an older save goes back to the door.
+  Object.assign(keeper('bw-maud'),{x:117,y:119});seedYpHubScene(valeMap,battle);
+  assert.deepEqual([keeper('bw-maud').x,keeper('bw-maud').y],TOWN_SHOPS.bakery.post);
+
+  // New goods can be bought, never sold, so loot is worth no more than it was.
+  const purse={items:[],currency:{gp:600}};
+  tradeEconomy(purse,{kind:'buy',offerId:'longsword|phb',quantity:1},'sword-receipt');
+  tradeEconomy(purse,{kind:'buy',offerId:'wayfarer|wand of magic missiles',quantity:1},'wand-receipt');
+  assert.equal(copperBalance(purse.currency),60000-1500-50000);
+  for(const item of purse.items)assert.equal(resaleOffer(item),null,item.name+' is not bought back');
+  globalThis.fetch=async()=>new Response(await readFile(new URL('../dist/rules.json',import.meta.url)));
+  await loadRules();
+  for(const offer of shopOffers.filter(offer=>offer.category==='Weapons'))
+    assert.equal(equipmentItem(offer.item)?.kind,'weapon',offer.item.name+' can be held');
+
+  // Maud's pie: once a day, paid for.
+  beside(aria,'bw-maud');aria.currency={sp:12};
+  valeUse(battle,valeMap,aria,'pie','',{now:1_000_000});
+  assert.equal(aria.tempHp,6);assert.equal(copperBalance(aria.currency),120-PIE_COPPER);
+  aria.tempHp=0;
+  assert.throws(()=>valeUse(battle,valeMap,aria,'pie','',{now:1_000_000}),/can’t be done/);
+
+  // The chapel heals whoever is at the door, the fallen too.
+  beside(aria,'bw-aldous');stand(brom,aria.x+1,aria.y);
+  aria.currency={gp:10};aria.hp=5;Object.assign(brom,{hp:0,prone:true,conditions:[{name:'Unconscious'}]});
+  valeUse(battle,valeMap,aria,'mend');
+  assert.deepEqual([aria.hp,brom.hp],[24,24]);assert.equal(copperBalance(aria.currency),400,'3 gp a head at level 3');
+  assert.ok(!brom.conditions.some(effect=>effect.name==='Unconscious'));
+  assert.throws(()=>valeUse(battle,valeMap,aria,'mend'),/can’t be done/,'nobody pays when nobody is hurt');
+}
+
+// ---------- the seasons ----------
+{
+  const on=month=>seasonOf(new Date(2027,month,15));
+  assert.deepEqual([11,0,1,2,5,8,10].map(on),['winter','winter','winter','spring','summer','autumn','autumn']);
+  // A leaf-green dot takes the season; summer leaves the sheet as drawn, and the animals are never dressed.
+  const leaves=(name,season)=>{const data=Uint8ClampedArray.from([116,163,52,255]);dressPixels(data,1,1,name,season);return [...data];};
+  assert.deepEqual(leaves('oak','summer'),[116,163,52,255]);
+  assert.ok(leaves('oak','winter')[2]>200,'snow on the crown');
+  assert.ok(leaves('oak','autumn')[0]>leaves('oak','autumn')[1],'turned');
+  assert.deepEqual(leaves('pine','autumn'),[116,163,52,255],'pines keep their green');
+  assert.deepEqual(leaves('deer0','winter'),[116,163,52,255]);
 }
 console.log('wilds ok');

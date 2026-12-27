@@ -81,6 +81,21 @@ const longDeathMonk=level=>hero('Monk (Way of the Long Death)',level);
   assert.equal(monk.resources.ki.current,3);
 }
 {
+  // Kill after kill adds up, onto whatever damage has left of it.
+  const monk=longDeathMonk(3),foes=[1,2,3,4].map(()=>foe({hp:1})),battle=fight(monk,...foes);
+  const kill=target=>applyDamage(battle,target,1,'force',false,()=>.5,monk);
+  kill(foes[0]);kill(foes[1]);
+  assert.equal(monk.tempHp,10);
+  applyDamage(battle,monk,7,'force',false,()=>.5,foes[3]);
+  assert.equal(monk.tempHp,3);
+  kill(foes[2]);
+  assert.equal(monk.tempHp,8);
+  // Someone else’s larger ward replaces the pool and is not added to.
+  monk.tempHp=20;
+  kill(foes[3]);
+  assert.equal(monk.tempHp,20);
+}
+{
   const monk=longDeathMonk(6),enemy=foe({initiative:-20}),ally=hero('Fighter',6),distant=foe({x:9}),
     blind=foe({x:4}),immune=foe({x:5,conditionImmune:['frightened']}),saved=foe({x:8});
   Object.assign(ally,{x:2,y:3,initiative:-15});

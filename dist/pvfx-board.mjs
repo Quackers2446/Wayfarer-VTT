@@ -4,7 +4,7 @@ import {createPvfxStage,preload} from './pvfx.mjs';
 import {chosenVisual,eventCues,hitCues,keepsClip,moveCues} from './pvfx-cues.mjs';
 import {auraCues,changeCues,promptCues,snapshot,treasureCues,warningCues,zoneCues} from './pvfx-state.mjs';
 import {atmosphereCues} from './pvfx-atmosphere.mjs';
-import {DAMAGE,EMOTES,KEEP_CLIP_ZONES,UI,ZONES,fxKey} from './pvfx-map.mjs';
+import {DAMAGE,KEEP_CLIP_ZONES,UI,ZONES,fxKey} from './pvfx-map.mjs';
 import {firstPersonChosen} from './pixel/eyes-choice.mjs';
 import {onPixelSettings,pixelReplaces,pixelSettings,weatherFor} from './pvfx-settings.mjs';
 import {delveWon} from './delve-result.mjs';
@@ -47,7 +47,7 @@ export function createBoardPixels(getView,{onSettled,onBoard}={}){
     const marker=entry=>see(entry)&&entry.state!=='hidden'&&(!markerIds||markerIds.has(entry.id));
     // Areas follow the same sight as the zone clips they stand in for: a cloud does not hide itself.
     const area=shows({fogEnabled:view.fogEnabled,sight:view.zoneSight??view.sight});
-    const ground=[...warningCues(battle,{sceneKey:key}).filter(cue=>area({x:Math.round(cue.at.x),y:Math.round(cue.at.y)})),
+    const ground=[...warningCues(battle,{sceneKey:key,eyes:eyes(view)}).filter(cue=>area({x:Math.round(cue.at.x),y:Math.round(cue.at.y)})),
       ...zoneCues(battle,{sceneKey:key,shows:area,eyes:eyes(view),
         // Exactly the squares the zone clips would show, the near face of a cloud included.
         // A zone that light or daylight has put out, or another party's scenery, shows nothing.
@@ -122,16 +122,7 @@ export function createBoardPixels(getView,{onSettled,onBoard}={}){
       if(!view?.battle||event.visible===false)return;
       const see=shows(view),end=event.pushTo??event.path?.at(-1)??event;
       if(!Number.isFinite(end?.x)||event.side!=='party'&&!see(end))return;
-      const cues=moveCues(event,view.battle,{isWater:isWater(view)});
-      if(event.side==='party'&&/^(moved|jumped)/i.test(event.action??''))cues.push({id:UI.click,at:{x:end.x,y:end.y},anchor:'ground'});
-      world.play(cues);
-    },
-    emote(actorId,emote){
-      const view=getView(),entry=EMOTES.find(([name])=>name===emote);
-      const actor=view?.battle?.actors.find(actor=>actor.id===actorId);
-      if(!entry||!actor||!Number.isFinite(actor.x))return;
-      if(visibleIds&&!visibleIds.has(actorId)&&!shows(view)(actor))return;
-      world.play([{id:entry[2],at:{x:actor.x,y:actor.y,creatureSize:actor.size},anchor:'head',hold:2200}]);
+      world.play(moveCues(event,view.battle,{isWater:isWater(view),arrive:view.motion?.remaining(event.actor)??0}));
     },
     /** Who and what the player can see now, so nothing is given away by an effect. */
     sight(actors,markers){visibleIds=actors??null;markerIds=markers??null;},

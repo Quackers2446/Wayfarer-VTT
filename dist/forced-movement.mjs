@@ -77,7 +77,7 @@ function fallOnto(battle, target, want, height, map, random) {
 }
 
 // Returns the number of feet actually moved.
-export function forcedMove(battle, target, origin, feet, map, {mode = 'away', maxSize, random = Math.random} = {}) {
+export function forcedMove(battle, target, origin, feet, map, {mode = 'away', maxSize, careful = false, random = Math.random} = {}) {
   if (!actorIsUp(target) && target.hp !== 0 || target.x == null) return 0;
   if (maxSize && !sizeAtMost(creatureSize(target), maxSize)) {log(battle, target.name + ' is too large to be moved.'); return 0;}
   const from = origin.x == null ? centre(origin) : centre(origin), to = centre(target);
@@ -93,6 +93,9 @@ export function forcedMove(battle, target, origin, feet, map, {mode = 'away', ma
     const here = {x: target.x, y: target.y};
     if (want.x === here.x && want.y === here.y) continue;
     if (Math.max(Math.abs(want.x - here.x), Math.abs(want.y - here.y)) > 1) break;
+    // Marched by a spell, not shoved: nobody walks over an edge or off a ledge.
+    if (careful && (!canStand(battle, target, want.x, want.y, map) || crossesMapWall(map, here, want, battle) ||
+      !canFly(target) && groundUnder(battle, target) - groundUnder(battle, {...target, ...want}) >= 10)) break;
     if (!canStand(battle, target, want.x, want.y, map) || crossesMapWall(map, here, want, battle)) {
       if (!crossesMapWall(map, here, want, battle) && overDrop(battle, target, want, map)) {
         goOver(battle, target, origin, want, map, random);

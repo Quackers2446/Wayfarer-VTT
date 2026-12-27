@@ -1,12 +1,11 @@
 import {isMeelit} from "./thundersmith-rules.mjs";
-import {burstOn} from './pvfx.mjs';
 import {attackContext} from "./attack-scaling.mjs";
 import {openLevelUp} from "./level-up-view.mjs";
-import {canLevelUp,characterLevel,characterXp} from './campaign-progression.mjs';
-import {inventoryKey,manageMagicItem} from "./magic-inventory.mjs";
+import {canLevelUp,characterLevel,characterXp,settleLevelXp,xpAtLevel} from './campaign-progression.mjs';
+import {mergeJournal} from './journal.mjs';
+import {inventoryKey,inventoryKey as itemKey,manageMagicItem} from "./magic-inventory.mjs";
 import {applyEquipmentChange,legacyEquipment,planEquipmentChange} from "./equipment.mjs";
 import {cleanLoadout} from "./loadout-state.mjs";
-import {characterLevelLimit} from "./multiplayer.mjs";
 import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountRequest,accountSettled,accountState,beginDashboardSheetShare,captureBetaInvite,commitCampaignLevel,syncAccount} from './account-client.mjs';
 import {ledgerButton} from './login-ledger.mjs';
 import {accountBadge,mountAccountProfile,mountClosedBetaGate} from './account-view.mjs';
@@ -18,19 +17,15 @@ import {dismissOnBackdrop} from './modal-dismiss.mjs';
 import './site-search.mjs';
 import './custom-select.mjs';
 import {attachSuggestions, registerSuggestions} from './search-suggestions.mjs';
-import {mountSpellRuleEditor} from './spell-rule-editor.mjs?v=spell-lib-layout';
-import {mountHomebrewDesk} from './homebrew-desk.mjs';
-import {mountMapStudio} from './map-studio.mjs?v=studio-stair-sync-1';
+import {mountSpellRuleEditor,mountHomebrewDesk,mountMapStudio,mountCharacterBuilder,mountDungeonBuilder} from './lazy-screens.mjs';
 import {installApp} from './pwa.mjs';
 import {getHomebrew,listHomebrew} from './homebrew-store.mjs?v=species-library';
 import {itemToSheetEntry, itemToAttack, featureToSheetEntry} from './homebrew-schema.mjs?v=species-library';
-import {mountCharacterBuilder} from './character-builder.mjs';
 import {syncCharacterTokenRooms} from "./token-room-sync.mjs";
-import {applyRecordEconomy,economyDiffers,economyOf,mergeEconomy,recordEconomy,syncActorEconomy} from "./character-sync.mjs";
+import {applyRecordEconomy,besideStash,economyDiffers,economyOf,mergeEconomy,recordEconomy,syncActorEconomy} from "./character-sync.mjs";
 import {applyAuthoredRoomFields,inventoryEditKey,roomCharacterRecord} from "./shared-character-sheet.mjs";
-import {COIN_UNITS, itemKey} from "./item-exchange.mjs";
-import {addGold} from "./coin-purse.mjs";
-import {addRoomGold, currentRoomSheet, roomSheetSharing, roomSheetStatus, saveRoomCharacter, setRoomSheetEditors, setGamePixelSprite, setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./play.mjs?v=workbook-subclasses";
+import {COIN_UNITS, addGold} from "./coin-purse.mjs";
+import {addRoomGold, currentRoomSheet, roomSheetStatus, saveRoomCharacter, setGamePixelSprite, setGameTokenImage, syncLocalCharacterToken, showPlay, syncAccountCharacters} from "./lazy-screens.mjs";
 import {mountPixelSpritePicker,paintBoardPreviews,pixelSpritePickerMarkup} from "./pixel-sprite-picker.mjs";
 import {mountPixelTokenEditor,pixelTokenEditorMarkup} from "./pixel-token-editor.mjs";
 import {archiveName, attachArchive, formatEntries, fullSpell, hasArchive, loadRules, restoreArchive, spellByKey, spellFacts} from "./rules-library.mjs";
@@ -55,6 +50,7 @@ import {saveSheetSpell, storedSpellRows} from "./character-spells.mjs";
 import {readSheetEdits, validateSheetEdits} from "./sheet-editor.mjs";
 import {escape, plural, text} from "./format.mjs";
 import {readCharacters,savedCharacterRecords} from "./characters.mjs";
+import {vendorScript} from "./vendor-scripts.mjs";
 import {icon} from "./icons.mjs";
 
 const app = document.querySelector("#app");
@@ -69,6 +65,7 @@ const navItems = [
   ["spell-library", "Spell library", "sparkles"],
   ["homebrew", "Homebrew", "flame"],
   ["map-studio", "Map Studio", "map"],
+  ["dungeon-builder", "Dungeon builder", "map"],
   ["play", "Rooms", "dice"],
 ];
 const featured = [
@@ -355,7 +352,7 @@ function touchCharacter(character) {
 }
 
 function arrangeCharacters() {
-  state.characters = savedCharacterRecords(state.characters);
+  state.characters = savedCharacterRecords(state.characters).map(settleLevelXp);
   state.characters = orderedCharacters(state.characters);
 }
 
@@ -660,6 +657,7 @@ function render() {
         '<a class="nav-link' + (id === page ? ' nav-current" aria-current="page"' : '"') + ' href="#' + id + '">' +
         icon(art, 19) + '<span>' + label + '</span></a>').join("")}
         ${local ? '<a class="nav-link" href="arena.html">'+icon("sword",19)+'<span>Arena</span></a>' : ''}
+        <button class="nav-link nav-button" type="button" data-action="field-journal">${icon("book",19)}<span>Field Journal</span></button>
       </nav>
       <div class="sidebar-bottom">
         <a class="source-status download-app" href="download.html">
@@ -681,17 +679,18 @@ function render() {
         <nav class="crumb" aria-label="Breadcrumb">${breadcrumb}</nav>
         <div class="account-topbar-actions">${character || shareId ? '<a class="button outline" href="#characters">Back to character sheets</a>' :
           page === "play" ? '<a class="button outline" href="#characters">Manage party</a>'
-          : page==='spell-library'||page==='homebrew'||page==='map-studio'||page==='profile' ? ''
+          : page==='spell-library'||page==='homebrew'||page==='map-studio'||page==='dungeon-builder'||page==='profile' ? ''
           : page === "characters" && builderOpen ? button("Import character", "upload", "upload", "outline")
           : button("Create character", "build-character", "plus")} <span class="ledger-slot">${ledgerButton()}</span> ${accountBadge()}</div>
       </div>
-      <main id="main" tabindex="-1" class="content">${character ? characterPage(character, section,{shareable:!shareId||sharedSheet.owner,tokenEditable:!shareId||sharedSheet.owner}) : shareId ? dashboardSheetPlaceholder(shareId) : page === "overview" ? overview() : page === "characters" ? charactersPage() : page === "library" ? libraryPage() : page === "profile" ? '<div id="account-profile-mount"></div>' : page === "spell-library" ? '<div id="spell-library-mount"></div>' : page === "homebrew" ? '<div id="homebrew-mount"></div>' : '<div id="play-mount"></div>'}</main>
+      <main id="main" tabindex="-1" class="content">${character ? characterPage(character, section,{shareable:!shareId||sharedSheet.owner,tokenEditable:!shareId||sharedSheet.owner}) : shareId ? dashboardSheetPlaceholder(shareId) : page === "overview" ? overview() : page === "characters" ? charactersPage() : page === "library" ? libraryPage() : page === "profile" ? '<div id="account-profile-mount"></div>' : page === "spell-library" ? '<div id="spell-library-mount"></div>' : page === "homebrew" ? '<div id="homebrew-mount"></div>' : page === "dungeon-builder" ? '<div id="dungeon-builder-mount"></div>' : '<div id="play-mount"></div>'}</main>
     </div>
   </div>`;
   if(page==='profile')mountAccountProfile(document.querySelector('#account-profile-mount'));
   if (page === "library") renderResults();
   if(page==='spell-library')void mountSpellRuleEditor(document.querySelector('#spell-library-mount'));
   if(page==='homebrew')mountHomebrewDesk(document.querySelector('#homebrew-mount'));
+  if(page==='dungeon-builder')mountDungeonBuilder(document.querySelector('#dungeon-builder-mount'));
   const replacement = replacementReturn();
   if(page==='characters' && !character && (builderOpen || replacement)){
     const cap = async () => {
@@ -699,6 +698,7 @@ function render() {
       const identity = accountState().user?.id ?? localStorage.getItem("wayfarer-player-v1");
       if (!identity) return {maxLevel:1,uncapped:false};
       try {
+        const {characterLevelLimit} = await import("./multiplayer.mjs");
         const limit = await characterLevelLimit(identity,replacement?.campaign);
         return {maxLevel:limit.maxLevel,uncapped:Boolean(limit.uncapped)};
       }
@@ -793,7 +793,8 @@ document.addEventListener("wayfarer:request-level-up", async event => {
         if(!canLevelUp(current) || characterLevel(current)!==before.level) {
           throw Error('The character’s level or experience changed. Reopen the wizard.');
         }
-        const updated=touchCharacter({...current,sheetEdits:{...edits,xp:characterXp(current)},
+        const xp=xpAtLevel(characterXp(current),after.level);
+        const updated=touchCharacter({...current,xp,sheetEdits:{...edits,xp},
           sheetUpdatedAt:Math.max(Date.now(),(current.sheetUpdatedAt ?? 0)+1)});
         state.characters=previous.map(character=>character.id===raw.id ? updated : character);
         arrangeCharacters();
@@ -806,15 +807,15 @@ document.addEventListener("wayfarer:request-level-up", async event => {
       document.dispatchEvent(new CustomEvent("wayfarer:character-sheet-updated",{detail:{characterId:raw.id}}));
       notice(after.name+" reached level "+after.level+".");
       // Once the wizard has closed.
-      setTimeout(()=>{burstOn(null,'ui/level-up',{scale:4});burstOn(null,'explosions/firework-burst',{scale:3,at:[.5,.3]});},120);
+      setTimeout(()=>void import('./pvfx.mjs').then(({burstOn})=>{burstOn(null,'ui/level-up',{scale:4});burstOn(null,'explosions/firework-burst',{scale:3,at:[.5,.3]});}).catch(()=>{}),120);
     },{campaign:true});
   } catch(error) { notice(error.message); }
 });
 
 document.addEventListener("wayfarer:actor-items", (event) => {
   if (!dialog.open || gameSheet?.character?.gameActorId !== event.detail?.actorId) return;
-  const {items,currency,campRecovery,loadout,ac,handLight}=event.detail;
-  showGameSheet({...gameSheet.character,items,currency,campRecovery,loadout,ac,handLight,inventoryStamp:JSON.stringify(items)},gameSheet.section);
+  const {items,currency,campRecovery,loadout,ac,handLight,hp,maxHp}=event.detail;
+  showGameSheet({...gameSheet.character,items,currency,campRecovery,loadout,ac,handLight,hp,maxHp,inventoryStamp:JSON.stringify(items)},gameSheet.section);
 });
 
 document.addEventListener("wayfarer:marker", (event) => {
@@ -857,7 +858,6 @@ function showGameSheet(character, section = "overview") {
   const summary=character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '';
   openDialog(character.name, subtitle, summary+characterPage(character,section,{embedded:true,tokenEditable:character.roomSheetEditable,levelEditable:false}), "users", true, "game-sheet-dialog", {
     portrait:tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession),
-    actions:character.roomCanShare ? button("Share sheet","share-room-sheet","users","outline small") : "",
   });
   const appearance=dialog.querySelector('.sheet-appearance');
   if (appearanceOpen && appearance) appearance.open=true;
@@ -881,7 +881,7 @@ function gameSheetCharacter(actor) {
   const abilities = imported?.abilities ?? [["STR","Strength"],["DEX","Dexterity"],["CON","Constitution"],
     ["INT","Intelligence"],["WIS","Wisdom"],["CHA","Charisma"]].map(([abbr,label]) => ({abbr,label}));
   return {
-    sourceName:"Game token", characterClass:"", species:"", skills:[], items:[], level:actor.level,
+    sourceName:"Game token", characterClass:"", species:"", skills:[], level:actor.level,
     ...imported, id:roomRecord?.id ?? imported?.id ?? actor.id, name:actor.name, hp:actor.hp, maxHp:actor.maxHp,
     rulesDetails:imported?.rulesDetails ?? localSheet?.rulesDetails,
     spells:actor.sharedSheet ? storedSpellRows(imported.spells ?? actor.spells) : localSheet?.spells ?? storedSpellRows(actor.spells),
@@ -899,7 +899,7 @@ function gameSheetCharacter(actor) {
     roomRecord,
     inventoryStamp:JSON.stringify(actor.items),
     attacks:actor.attacks,resources:actor.resources,classRules:actor.classRules,
-    xp:actor.xp ?? imported?.xp,currency:actor.currency ?? imported?.currency,delvePurse:actor.delvePurse,
+    xp:xpAtLevel(actor.xp ?? imported?.xp,actor.level),currency:actor.currency ?? imported?.currency,delvePurse:actor.delvePurse,
     campRecovery:actor.campRecovery,loadout:actor.loadout,wildShape:actor.wildShape,handLight:actor.handLight,
     equipmentRules:actor.equipmentRules ?? (localSheet && legacyEquipment(localSheet)),
     items:(actor.items ?? imported?.items ?? []).map((item) => ({...item,quantity:item.quantity ?? potions.get(item.name)})),
@@ -907,26 +907,6 @@ function gameSheetCharacter(actor) {
 }
 
 document.addEventListener("wayfarer:inspect", (event) => showGameSheet(gameSheetCharacter(event.detail)));
-
-function openRoomSheetSharing(character) {
-  const {gameActorId,tokenSession}=character;
-  const sharing=roomSheetSharing(gameActorId);
-  if (!sharing) return;
-  const {link,people,editors}=sharing;
-  openSubeditor({
-    title:"Share "+character.name+"'s sheet",iconName:"users",submitLabel:"Save access",
-    subtitle:"Send the link, then grant edit access after the player joins the room.",
-    formHtml:`<label>Sheet link<input id="shared-sheet-link" type="url" readonly value="${escape(link)}"></label>
-      <button class="button small outline" type="button" data-action="copy-shared-sheet-link">Copy link</button>
-      <fieldset class="sheet-share-players"><legend>Who can edit</legend>
-      ${people.length ? people.map(([id,name])=>`<label class="sheet-editor-check"><input type="checkbox" name="editor" value="${escape(id)}"${editors.includes(id) ? " checked" : ""}> ${escape(name)}</label>`).join("") :
-        "<p>Players appear here after they join the room.</p>"}</fieldset>`,
-    onSave:async form=>{
-      await setRoomSheetEditors(gameActorId,tokenSession,form.getAll("editor"),editors);
-      notice("Sheet access saved.");
-    },
-  });
-}
 
 function syncOwnedRoomSheets(changes) {
   let changed=false;
@@ -999,8 +979,8 @@ document.addEventListener("wayfarer:room-sheet-state",()=>{
   const character=gameSheet?.character;
   if (!dialog.open || !character?.gameActorId || !dialog.querySelector('.character-sheet')) return;
   const actor=currentRoomSheet(character.gameActorId);
-  const {equipmentRound,equipmentTurn,equipmentChangeUsed,roomInventoryEditable,roomCanShare,activeEffects}=roomSheetStatus(character.gameActorId);
-  if (!actor || character.roomInventoryEditable!==roomInventoryEditable || character.roomCanShare!==roomCanShare ||
+  const {equipmentRound,equipmentTurn,equipmentChangeUsed,roomInventoryEditable,activeEffects}=roomSheetStatus(character.gameActorId);
+  if (!actor || character.roomInventoryEditable!==roomInventoryEditable ||
       actor.sheetUpdatedAt!==character.sheetUpdatedAt || JSON.stringify(actor.items)!==character.inventoryStamp) {
     showGameSheet(actor ? gameSheetCharacter(actor) : character,gameSheet.section);
     return;
@@ -1191,6 +1171,12 @@ function storeCharacters(characters, name, sourceKey) {
       ...(homebrewSpecies && {homebrewSpecies}),
       sheetUpdatedAt:previous?.sheetUpdatedAt,
       spellGrantEdits:previous?.spellGrantEdits,updatedAt:previous?.updatedAt});
+    if (previous?.stash) {
+      record.stash = previous.stash;
+      const pack = besideStash({items:record.items,currency:character.currency && record.currency},previous.stash);
+      record.items = pack.items;
+      if (character.currency) record.currency = pack.currency;
+    }
     if (homebrewSpecies !== (previous?.homebrewSpecies ?? null)) record.sheetUpdatedAt = Date.now();
     if (index < 0) state.characters.push(record);
     else state.characters[index] = record;
@@ -1213,11 +1199,11 @@ document.addEventListener("wayfarer:homebrew-saved", () => {
   }).catch(()=>{});
 });
 
-function decodeWorkbook(blob) {
+async function decodeWorkbook(blob) {
   const bytes = new Uint8Array(blob);
   if (bytes.length > 20 * 1024 * 1024) throw new Error("The workbook exceeds 20 MB.");
   if (bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error("This file is not an Excel workbook.");
-  const result = readCharacters(bytes, window.XLSX);
+  const result = readCharacters(bytes, await vendorScript("xlsx.full.min.js", "XLSX"));
   if (!result.length) throw new Error("No character sheet recognized. Include a Character Name and a class, species, level, or ability score.");
   return result;
 }
@@ -1236,7 +1222,7 @@ async function runImport(entries) {
     await loadCharacterRules().catch(()=>{});
     for (const {name, load, sourceKey = name} of entries) {
       try {
-        const characters = decodeWorkbook(await load());
+        const characters = await decodeWorkbook(await load());
         storeCharacters(characters, name, sourceKey);
         count += characters.length;
       } catch (error) {
@@ -1403,6 +1389,23 @@ document.addEventListener("wayfarer:character-economy", (event) => {
   }
 });
 
+/** The Field Journal for every saved character, with whatever the room knows about your heroes folded in. */
+async function showFieldJournal({roomHeroes = [], current} = {}) {
+  try {
+    const {openFieldJournal} = await import('./journal-view.mjs');
+    const heroes = new Map(state.characters.map(({id, name, journal, items}) => [id, {id, name, journal, items}]));
+    for (const actor of roomHeroes) {
+      const id = actor.id.startsWith('party:') ? actor.id.slice(6) : actor.id, saved = heroes.get(id);
+      heroes.set(id, {id, name: saved?.name ?? actor.name, journal: mergeJournal(undefined, actor.journal, saved?.journal),
+        items: [...saved?.items ?? [], ...actor.items ?? []]});
+    }
+    openFieldJournal({heroes: [...heroes.values()], current: current?.startsWith('party:') ? current.slice(6) : current});
+  } catch {
+    notice('The Field Journal did not open. Reload and try again.');
+  }
+}
+document.addEventListener("wayfarer:field-journal", (event) => void showFieldJournal(event.detail));
+
 document.addEventListener("wayfarer:committed-character-economy", (event) => {
   const {characterId,before,after} = event.detail;
   const record = state.characters.find(({id}) => id === characterId);
@@ -1421,7 +1424,7 @@ async function updateActiveCharacter(targetElement,mutator,{syncInventory=false,
   const {character,isGame,dashboardShare}=active;
   const raw=active.raw && state.characters.find(entry=>entry.id===active.raw.id);
   const access=isGame && roomSheetStatus(character.gameActorId);
-  if (isGame && !access.roomSheetEditable) throw Error('This sheet is read-only. Ask its owner for edit access.');
+  if (isGame && !access.roomSheetEditable) throw Error('This sheet is read-only.');
   const base=isGame ? character.roomRecord : dashboardShare ? active.raw : raw;
   if (!base) return false;
   const draft=structuredClone(base);
@@ -1484,9 +1487,6 @@ async function handleSheetClick(event) {
       await openDashboardSheetSharing(id || active?.character.id,active?.dashboardShare?.id);
       break;
     }
-    case "share-room-sheet":
-      if (gameSheet) openRoomSheetSharing(gameSheet.character);
-      break;
     case "copy-shared-sheet-link": {
       const input=document.querySelector("#shared-sheet-link");
       if (!input) break;
@@ -1517,10 +1517,14 @@ async function handleSheetClick(event) {
       } else {
         try {
           const quickSwap=Boolean(control.closest('.equipment-overview'));
+          let equipped;
           const updated=await updateActiveCharacter(control,raw=>{
             const view={...active.character,items:raw.items,loadout:raw.loadout};
-            applyEquipmentChange(raw,planEquipmentChange(view,{slot,grip,item:raw.items?.[index]}));
+            const change=planEquipmentChange(view,{slot,grip,item:raw.items?.[index]});
+            applyEquipmentChange(raw,change);
+            equipped=item ? change.item : null;
           },{syncInventory:true});
+          if (updated && equipped) void import('./item-flourish.mjs').then(module=>module.flourishItem(equipped));
           if (updated && quickSwap) focusGearSlot(app,slot);
         } catch (error) {notice(error.message);}
       }
@@ -1537,9 +1541,12 @@ async function handleSheetClick(event) {
         break;
       }
       try {
-        await updateActiveCharacter(control, character => {
-          manageMagicItem(character, control.dataset.id, control.dataset.magic, {afterRest:Boolean(character.campRecovery)});
+        const action=control.dataset.magic;
+        let changed;
+        const saved=await updateActiveCharacter(control, character => {
+          changed=manageMagicItem(character, control.dataset.id, action, {afterRest:Boolean(character.campRecovery)});
         });
+        if (saved && (action==='equip' || action==='attune')) void import('./item-flourish.mjs').then(module=>module.flourishItem(changed,action==='attune' ? 'Attuned' : 'Equipped'));
       } catch (error) {
         notice(error.message);
       }
@@ -1861,6 +1868,7 @@ async function handleSheetClick(event) {
             if (details.alignment) { char.alignment = details.alignment; char.sheetEdits.alignment = details.alignment; }
             if (details.player) { char.player = details.player; char.sheetEdits.player = details.player; }
             if (details.xp != null) { char.xp = details.xp; char.sheetEdits.xp = details.xp; }
+            if (details.level > active.character.level) char.xp = char.sheetEdits.xp = xpAtLevel(details.xp ?? characterXp(char), details.level);
           });
         }
       });
@@ -1984,6 +1992,7 @@ async function handleSheetClick(event) {
     }
     case "source": sourceDialog(); break;
     case "install": void installApp(notice); break;
+    case "field-journal": void showFieldJournal(); break;
     case "adventure": adventureDialog(byId(id)); break;
     case "spell": spellDialog(id); break;
     case "game-sheet-section": if (gameSheet) showGameSheet(gameSheet.character,id); break;

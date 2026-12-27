@@ -341,6 +341,16 @@ function reached(battle,map,cells,wallData){
   return (wallData?.doors??[]).map(door=>doorStructure(battle,map,door)).filter(found=>found&&sideCells(found.segment).some(cell=>cells.has(cell.x+':'+cell.y)&&(cells.reaches?.(cell)??true)));
 }
 
+/** A burst that is not a cast of its own: doors and windows standing in these squares take it. */
+export function burstStructures(battle,map,caster,cells,parts,random=Math.random){
+  const wallData=battle.wallData??map.wallData;
+  if(!wallData?.doors?.length)return [];
+  return reached(battle,map,cells,wallData).map(structure=>{
+    inflict(battle,map,structure,formulas(parts,random,false),caster,random);
+    return structure.id;
+  });
+}
+
 /**
  * After an area spell has gone off, whatever doors and windows stood in it take the damage too.
  * They make no saves; this is not a cast of its own and spends nothing.

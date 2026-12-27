@@ -162,6 +162,17 @@ export function createCombatCues({skipDice = false} = {}) {
   const activeCues = [];
   const impactAnimations = new Set();
   const pendingMonsters = new Set();
+  // Walks already kicked up while their save was still out, so the saved copy does not puff again.
+  const walked = new Map();
+  const walkKey = event => {
+    const end=event.path?.at(-1) ?? event;
+    return [event.actor,event.kind,event.from?.x,event.from?.y,end.x,end.y].join();
+  };
+  const alreadyWalked = event => {
+    const key=walkKey(event),at=walked.get(key);
+    walked.delete(key);
+    return at!==undefined && performance.now()-at<5000;
+  };
 
   const hasDice = event => Boolean(event?.rolls?.some(roll => roll.dice?.length) && (event.kind !== "initiative" || event.side === "party"));
   const backlogDepth = () => queue.length + inFlight + (isRolling ? 1 : 0);
@@ -210,6 +221,13 @@ export function createCombatCues({skipDice = false} = {}) {
     const following=scroller && scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop<24;
     for (const event of events) {
       if (!showsInActivity(event)) continue;
+      // Held news waits for the wheel or the cards to finish; another browser's clock may differ, so never longer.
+      const wait=event.holdMs ? Math.min(event.holdMs,event.time+event.holdMs-Date.now()) : 0;
+      if(wait>0) {
+        const cycle=generation, {holdMs,...now}=event;
+        setTimeout(()=>{if(cycle===generation) appendFeed([now]);},wait);
+        continue;
+      }
       const visible=visibleEvent(event,view.sight,view.fogEnabled);
       if(!visible) continue;
       if(movementEvent(event)) for(const line of feed.children) if(line.dataset.kind==='move' && line.dataset.actor===event.actor) line.remove();
@@ -538,6 +556,7 @@ export function createCombatCues({skipDice = false} = {}) {
     pixels.reset();
     impactAnimations.clear();
     pendingMonsters.clear();
+    walked.clear();
     queue = [];
     isRolling = false;
     reactionHold = false;
@@ -580,7 +599,8 @@ export function createCombatCues({skipDice = false} = {}) {
       if(!feed.childElementCount && latest===cursor) appendFeed(events.filter(allowed));
       if (latest > cursor) {
         const fresh=events.filter(event=>event.id>cursor && allowed(event));
-        const grouped=groupActions(fresh.filter(event=>!movementEvent(event)),view.sight,view.fogEnabled);
+        // Tales are only read, never acted out on the board.
+        const grouped=groupActions(fresh.filter(event=>!movementEvent(event) && event.kind!=='tale'),view.sight,view.fogEnabled);
         const hostileRolls=grouped.filter(event=>event.side==='hostile' && hasDice(event));
         if (hostileRolls.length>=4) for (const event of hostileRolls) event.compactDice=true;
         const presented = grouped.flatMap(event => event.partyEvents ?? [event]);
@@ -589,7 +609,7 @@ export function createCombatCues({skipDice = false} = {}) {
         const byId=new Map(presented.map(event=>[event.id,event]));
         appendFeed(fresh.map(event=>byId.get(event.id) ?? event),event=>queued.has(event.id));
         for(const event of immediate) view.onReveal?.(event);
-        for(const event of immediate) if(movementEvent(event) && !monsterStep(event)) pixels.moved(event);
+        for(const event of immediate) if(movementEvent(event) && !monsterStep(event) && !alreadyWalked(event)) pixels.moved(event);
         const wasIdle = !queue.length && !inFlight && !isRolling;
         for(const event of grouped)if(pacedMonster(event))pendingMonsters.add(event.id);
         const steps=fresh.filter(monsterStep).map(event=>({...event,step:true,visible:true}));
@@ -648,6 +668,16 @@ export function createCombatCues({skipDice = false} = {}) {
       pixels.sight(actors, markers);
       if (settled()) pixels.refresh();
     },
+    /** Tokens that have just set off ahead of their save: the dust goes up with the feet. */
+    walkStarted(events) {
+      for(const event of events) {
+        const key=walkKey(event),now=performance.now();
+        // A save that is tried again walks the same way; the first puff stands for it.
+        if(now-(walked.get(key) ?? -Infinity)<5000) continue;
+        walked.set(key,now);
+        pixels.moved(event);
+      }
+    },
     previewDice(actor) {
       if (dice.isPlaying || !settled()) return;
       dice.play({
@@ -656,7 +686,6 @@ export function createCombatCues({skipDice = false} = {}) {
       },undefined,false,{preview:true});
     },
     aimPreview(preview) { zoneVisuals.aimPreview(preview); },
-    emote: pixels.emote,
     reset,
     get monsterActionsPending() {return pendingMonsters.size>0;},
     get diceEnabled() {return !skipDice && dice.enabled;},

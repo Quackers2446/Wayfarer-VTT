@@ -48,6 +48,11 @@ export const conditionTable = {
     mods: {speedMultiplier: 2, acBonus: 2, save: {dex: 'adv'}, extraAction: true}},
   Slowed: {summary: 'Speed halved, -2 AC and DEX saves, no reactions.',
     mods: {speedMultiplier: .5, acBonus: -2, saveBonus: {dex: -2}, noReactions: true}},
+  // Left by what gets thrown (surfaces.mjs).
+  Oiled: {summary: 'Soaked in oil: the next fire does 5 more damage.', mods: {}},
+  Wet: {summary: 'Soaked through: resists fire, takes double lightning and cold.', mods: {resist: ['fire'], vulnerable: ['lightning', 'cold']}},
+  Corroded: {summary: 'Acid is eating the armor: -2 AC.', mods: {acBonus: -2}},
+  Burning: {summary: 'On fire: 1d4 fire damage each turn. Use an action to beat it out (Dex DC 10).', mods: {}},
   Hidden: {summary: 'Observers can spot you if your Stealth check falls short.', mods: {}},
   Surprised: {summary: 'Can’t move or take an action on your first turn of combat, and can’t take a reaction until that turn ends.',
     mods: {incapacitated: true, noReactions: true}},
@@ -92,6 +97,7 @@ const merge = (target, mods) => {
   if (mods.attackedFar === 'adv') target.attackedFarAdv = true;
   if (mods.attackedFar === 'dis') target.attackedFarDis = true;
   if (mods.strengthCheckDis) target.strengthCheckDis = true;
+  if (mods.strengthCheckAdv) target.strengthCheckAdv = true;
   for (const [ability, mode] of Object.entries(mods.save ?? {})) {
     if (mode === 'adv') (target.saveAdv[ability] = true);
     if (mode === 'dis') (target.saveDis[ability] = true);
@@ -144,7 +150,7 @@ export function modsOf(actor,{ignoreBlindness=false,ignoreInvisibility=false}={}
     for (const rider of asArray(entry.mods?.markRiders)) result.markRiders.push({...rider, entry});
   }
   if (actor.prone) merge(result, conditionTable.Prone.mods);
-  if (actor.items?.length) for (const mods of wondrousMods(actor)) {
+  for (const mods of wondrousMods(actor)) {
     // A cloak of displacement stops shimmering on a wearer who cannot move.
     if (!mods.displacement || !result.incapacitated && !result.speedZero) merge(result, mods);
   }
@@ -176,6 +182,21 @@ export function expireTurnStatuses(actors, subject, when, round) {
   return removed;
 }
 
+/** A status timed by a turn would last forever once that turn can no longer come: when the fight is over,
+ *  or, given the creature whose turn it waits on, when that creature has stopped taking turns. */
+export function clearTurnStatuses(actors, subject) {
+  let removed = false;
+  for (const actor of actors) {
+    if (!actor.conditions?.length) continue;
+    const kept = actor.conditions.filter(entry => {
+      const waits = entry.until?.actor ?? entry.untilTurn;
+      return !waits || Boolean(subject) && waits !== subject.id;
+    });
+    if (kept.length !== actor.conditions.length) {removed = true; actor.conditions = kept; syncStatusHp(actor);}
+  }
+  return removed;
+}
+
 // End statuses that declare `ends: {onAttacked | onDamaged | onHit | onAttack}`.
 export function endStatuses(actor, event) {
   if (!actor?.conditions?.length) return [];
@@ -186,6 +207,14 @@ export function endStatuses(actor, event) {
 
 // Maximum-HP statuses: keep `maxHp` consistent with whichever bonuses are currently active.
 export function syncStatusHp(actor) {
+  // Levitation over: whoever was lifted floats back to where they were.
+  if (actor.lifted != null && !actor.conditions?.some(entry => entry.lift)) {
+    const fell = (actor.altitudeFt ?? 0) - actor.lifted;
+    if (actor.lifted) actor.altitudeFt = actor.lifted;
+    else delete actor.altitudeFt;
+    if (actor.absoluteAltitudeFt != null) actor.absoluteAltitudeFt -= fell;
+    delete actor.lifted;
+  }
   const wanted = modsOf(actor).maxHpBonus, applied = actor.maxHpBonusApplied ?? 0;
   if (wanted === applied) return;
   actor.maxHp += wanted - applied;

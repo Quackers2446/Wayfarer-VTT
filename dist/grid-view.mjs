@@ -1,3 +1,4 @@
+import {surfacesAt} from './surfaces.mjs';
 import {EYES_CLOUDS,ZONE_SHADE,fxKey} from './pvfx-map.mjs';
 import {visibleHazardTelegraphs} from './adventure-triggers.mjs';
 import {pickedAt} from './pick.mjs';
@@ -841,6 +842,13 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
   // When layered, fog is painted on the token overlay so vision changes don't rebuild artwork.
   if (fog && !layered && !decal) drawFog(c,map,fog,fogColor);
 
+  for (const surface of surfacesAt(battle, map.key)) {
+    for (const key of surface.cells) {
+      const [x,y] = key.split(":").map(Number);
+      if (!fog || fog.visible.has(key) || hasExplored(fog.memory,x,y)) drawSurface(c,cellBounds(map,{x,y}),surface.kind,x,y);
+    }
+  }
+
   for (const zone of battle.spellZones ?? []) {
     c.fillStyle = zone.tint ?? (zone.name === "Darkness" ? "#160e28a8" :
       ZONE_SHADE.find(([pattern]) => pattern.test(fxKey(zone.name)))?.[1] ??
@@ -852,6 +860,8 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
         c.fillRect(...cellBounds(map,{x,y}));
         // The web's clip cannot be shown through a character's eyes, so the floor carries its strands.
         if (decal && view.eyes && /web/i.test(zone.name)) drawStrands(c,cellBounds(map,{x,y}),x,y);
+        // Nor can the meadow's: the floor carries its flowers.
+        if (decal && view.eyes && /arrow of renewal/i.test(zone.name)) drawBlossoms(c,cellBounds(map,{x,y}),x,y);
       }
     }
   }
@@ -1037,6 +1047,23 @@ function drawStrands(c,[left,top,width,height],x,y){
   for (const [from,to] of [[[0,0],[1,1]],[[1,0],[0,1]],[[0,lean],[1,1-lean]],[[lean,0],[1-lean,1]]]) {c.moveTo(...at(...from));c.lineTo(...at(...to));}
   c.moveTo(...at(.5,.22));for (const corner of [[.78,.5],[.5,.78],[.22,.5],[.5,.22]]) c.lineTo(...at(...corner));
   c.stroke();c.restore();
+}
+
+const BLOSSOMS=['#ff9fc4','#c9a6ff','#ffd766','#fff6ea'];
+/** Two small flowers to a square, placed and coloured by the square so they hold still between redraws. */
+function drawBlossoms(c,[left,top,width,height],x,y){
+  const dot=Math.max(1,width/14);
+  c.save();
+  for(let i=0;i<2;i++){
+    const roll=Math.imul(x*73856093^y*19349663^(i+1)*83492791,2654435761)>>>0;
+    const u=left+(.14+(i*.4)+((roll>>>4)%28)/100)*width,v=top+(.16+((roll>>>12)%68)/100)*height;
+    const square=(dx,dy,colour)=>{c.fillStyle=colour;c.fillRect(u+dx*dot-dot/2,v+dy*dot-dot/2,dot,dot);};
+    square(-1.6,1.6,'#2f7a35');square(1.6,1.6,'#2f7a35');
+    const petal=BLOSSOMS[(roll>>>20)%BLOSSOMS.length];
+    for(const [dx,dy] of [[0,-1],[-1,0],[1,0],[0,1]]) square(dx,dy,petal);
+    square(0,0,'#ffe27a');
+  }
+  c.restore();
 }
 
 function drawAftermath(c,map,decals,visible){
@@ -1445,4 +1472,27 @@ export function gridPosition(map, surface, event) {
 export function terrainAt(battle,x,y,mode) {
   if (mode === "clear") delete battle.terrain[keyAt(x,y)];
   else battle.terrain[keyAt(x,y)] = mode;
+}
+
+// What lies on the floor, each told apart by colour and by its own marks.
+// Wash, marks, and a rim round each square: much of the floor it lies on is brown wood.
+const SURFACE_LOOK={oil:['#12100acc','#f5d76ee6','#d8b23ecc'],water:['#2f6fb866','#cfe8ff88','#8cc4f5aa'],ice:['#bfe9ff8c','#ffffffcc','#e8f8ffcc'],
+  fire:['#ff5a1f8c','#ffd24ae6','#ffb43ccc'],bearings:['#0000003d','#dfe4ecf5','#c9ced688']};
+function drawSurface(c,[left,top,width,height],kind,x,y){
+  const [wash,mark,rim]=SURFACE_LOOK[kind],line=Math.min(width,height)*.05;
+  c.save();
+  c.fillStyle=wash;c.fillRect(left,top,width,height);
+  c.strokeStyle=rim;c.lineWidth=line;c.strokeRect(left+line,top+line,width-line*2,height-line*2);
+  c.fillStyle=mark;
+  // Placed from the square's own numbers, so they stay put from one paint to the next.
+  const at=step=>[left+width*(.12+((x*37+y*17+step*29)%71)/100),top+height*(.12+((x*13+y*43+step*53)%67)/100)];
+  for(let step=0;step<(kind==='bearings'?7:3);step++){
+    const [px,py]=at(step),size=Math.min(width,height);
+    c.beginPath();
+    if(kind==='fire'){c.moveTo(px,py-size*.16);c.lineTo(px+size*.07,py+size*.05);c.lineTo(px-size*.07,py+size*.05);}
+    else if(kind==='ice')c.rect(px,py,size*.2,size*.03);
+    else c.ellipse(px,py,size*(kind==='bearings'?.05:kind==='oil'?.13:.1),size*(kind==='bearings'?.05:.05),0,0,Math.PI*2);
+    c.fill();
+  }
+  c.restore();
 }

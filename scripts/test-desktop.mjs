@@ -171,6 +171,10 @@ try{
   assert.deepEqual((await send('/app.mjs')).bytes,changed);
   assert.equal((await send('/version.json')).json().build,next.build);
   assert.equal((await send(room)).status,200,'offline rooms still open on the new server code');
+  const later={...next,build:'fedcba9876543210'};
+  await writeFile(path.join(site,'version.json'),JSON.stringify(later));
+  assert.equal((await send('/version.json')).json().build,next.build,'a plain look does not go to the live site');
+  assert.equal((await send('/version.json?check')).json().build,later.build,'opening a room fetches the deploy at once');
   await stopLive();await app.close();app=await createDesktopServer(options);
   assert.deepEqual((await send('/app.mjs')).bytes,changed,'the update is still there offline');
   step('downloads a new deploy and keeps it');

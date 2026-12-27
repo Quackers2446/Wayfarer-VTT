@@ -4,6 +4,7 @@ import {paintTokenFace} from '../monster-art.mjs';
 import {figureScale,tokenSize} from '../actor-space.mjs';
 import {defeatedCreature} from '../grid-view.mjs';
 import {altitudeOf} from '../elevation.mjs';
+import {FOOT} from './relief.mjs';
 import {stockPixelPalette,raisedPortrait} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {gearFor,composeToken,paintSpectre} from '../pixel-gear.mjs';
@@ -12,6 +13,10 @@ import {HOVERING,isMonsterAtlasSprite,monsterSprites,monsterTile,SPRAWLED,TILE} 
 import {festiveArt,FESTIVE_DOTS} from './festive.mjs';
 import {petArt,PET_DOTS,PET_HOVER} from './pet-art.mjs';
 import {ledgerCosmetics} from '../login-rewards.mjs';
+import {disguiseSprite,sizeShift} from '../utility-spells.mjs';
+import {SUMMON_ART} from './summon-art.mjs';
+import {cleanView} from '../clean-view.mjs';
+import {boardFlair,ITEM_SHAPES} from '../item-art.mjs';
 
 // The camera looks down, so figures are built taller to come out the right shape on screen.
 const uprightGeometry=new THREE.PlaneGeometry(1,1).translate(0,.5,0),UPRIGHT=1/Math.cos(THREE.MathUtils.degToRad(42));
@@ -93,6 +98,8 @@ const monster=actor=>actor.petKind?false:actor.side!=='party'?!actor.hubId&&!act
 const VISITORS={santa:'santa',comet:'reindeer'};
 function tokenArt(actor,picture){
   if(VISITORS[actor.hubId]||actor.petKind||actor.delveAnchor)return null;
+  // Conjured helpers and disguises have a standing sprite of their own.
+  if(actor.summoner&&SUMMON_ART[actor.name]||disguiseSprite(actor))return null;
   if(monster(actor))return picture??null;
   // A patron nobody has drawn is a raised token, not one more copy of the same stock figure.
   if((actor.hubPatron||actor.hubId)&&!art.person(actor))return picture??{path:'initial:'+actor.name};
@@ -167,7 +174,7 @@ function animateVisitor(figure,t){
 function animate(figure,t){
   if(figure.spectre)return animateSpectre(figure,t);
   if(figure.visitor)return animateVisitor(figure,t);
-  const base=figure.tile??art.spriteFor(figure.actor), palette=figure.actor.wildShape?undefined:figure.actor.pixelPalette;
+  const worn=disguiseSprite(figure.actor),base=(worn?null:figure.tile)??art.spriteFor(figure.actor), palette=figure.actor.wildShape?undefined:figure.actor.pixelPalette;
   // A player's drawing has its own swing; it shows while the token lunges.
   const strike=figure.striking&&!figure.down&&art.isDrawing(base);
   figure.drawn=art.isDrawing(base);
@@ -177,13 +184,14 @@ function animate(figure,t){
   // Weapons are in hand in a fight and put away otherwise; the fallen drop them out of sight.
   const gear=figure.down||base.startsWith('hero_')?null:figure.gear, inHand=Boolean(state?.battle.round||state?.options.armed);
   const carried=gear?JSON.stringify(gear)+inHand+Boolean(figure.striking):'';
-  const share=figure.drawnPet?PET_SHARE:figureScale(figure.actor);
-  if(name===figure.painted&&paletteKey===figure.paletteKey&&carried===figure.carried&&share===figure.share)return;
+  figure.holds=Boolean(gear);
+  const share=figure.drawnPet?PET_SHARE:figureScale(figure.actor),grown=growth(figure.actor);
+  if(name===figure.painted&&paletteKey===figure.paletteKey&&carried===figure.carried&&share===figure.share&&grown===figure.grown)return;
   if(paletteKey!==figure.paletteKey){
     figure.paletteKey=paletteKey;
     figure.look=art.person(figure.actor)??stockPixelPalette(base,palette);
   }
-  figure.painted=name;figure.carried=carried;figure.share=share;
+  figure.painted=name;figure.carried=carried;figure.share=share;figure.grown=grown;
   const {w,h}=art.size(name);
   const sprite=figure.sprite??=document.createElement('canvas');sprite.width=w;sprite.height=h;
   const s=sprite.getContext('2d',{willReadFrequently:true});art.tile(s,name,0,0);
@@ -197,7 +205,7 @@ function animate(figure,t){
   figure.texture.needsUpdate=true;
   // Drawings are bigger pictures than the tileset's: a whole one spans a square, so small folk stay small.
   const unit=isMonsterAtlasSprite(base)?TILE:base==='holo'?art.HOLO_TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
-  const scale=share<1?Math.min(1,MEDIUM_TALL*share*unit/inkHeight(figure,base)):1;
+  const scale=(share<1?Math.min(1,MEDIUM_TALL*share*unit/inkHeight(figure,base)):1)*grown;
   const wide=figure.canvas.width/unit*scale,tall=figure.canvas.height/unit*scale;
   figure.frameLift=(anchors.lift ?? 0)*scale/unit*UPRIGHT;
   figure.headHeight=inkHeight(figure,base)*scale/unit*UPRIGHT;
@@ -211,6 +219,8 @@ function animate(figure,t){
     sheet.position.set(0,figure.flat?.04:0,figure.flat?tall/2:0);
   }
 }
+// Enlarge/Reduce, as it shows on the board.
+const growth=actor=>[.7,1,1.35][sizeShift(actor)+1];
 // At Christmas everyone standing gets a hat, perched on the head or on the rim of a token.
 let hatParts=null;
 function hatFor(figure){
@@ -229,9 +239,9 @@ function hatFor(figure){
   return figure.hat;
 }
 function wearHat(figure,token){
-  const bare=!isFestive()||figure.down||figure.spectre||figure.visitor||figure.actor.petKind||figure.flat;
+  const bare=!isFestive()||figure.down||figure.spectre||figure.visitor||figure.actor.petKind||figure.flat||figure.actor.summoner&&SUMMON_ART[figure.actor.name];
   if(bare){if(figure.hat)figure.hat.visible=false;return;}
-  const hat=hatFor(figure),share=figureScale(figure.actor),wide=.4*Math.max(.7,share);
+  const hat=hatFor(figure),share=figureScale(figure.actor)*growth(figure.actor),wide=.4*Math.max(.7,share);
   hat.visible=true;
   hat.scale.set(wide,wide*(lens.first?1:UPRIGHT),1);
   if(token){
@@ -250,7 +260,7 @@ function clearBones(figure){
   figure.crumbled.removeFromParent();figure.crumbled=null;
 }
 function remove(figure){
-  figure.group.removeFromParent();clearBones(figure);figure.texture.dispose();figure.material.dispose();figure.hidden.dispose();
+  clearFlair(figure);figure.group.removeFromParent();clearBones(figure);figure.texture.dispose();figure.material.dispose();figure.hidden.dispose();
   const {token}=figure;
   if(token)for(const part of [token.texture,token.face,token.side,token.through])part.dispose();
   figures.delete(figure.id);redrawShadows();
@@ -260,6 +270,105 @@ export function clearFigures(){
   for(const figure of figures.values())remove(figure);
   state=null;
 }
+// Worn magic: a ring of its rarity's light underfoot, and the finest weapon hanging at the shoulder.
+const flairRing=new THREE.RingGeometry(.4,.62,40).rotateX(-Math.PI/2),flairSheet=new THREE.PlaneGeometry(1,1);
+function weaponTexture(colors,shape){
+  const canvas=document.createElement('canvas');canvas.width=canvas.height=14;
+  const c=canvas.getContext('2d');
+  const rows=ITEM_SHAPES[shape],paint=(dx,dy,color)=>rows.forEach((row,y)=>[...row].forEach((dot,x)=>{
+    if(!colors[dot])return;
+    c.fillStyle=color??colors[dot];c.fillRect(x+1+dx,y+1+dy,1,1);
+  }));
+  // A dark rim keeps a pale blade readable over a pale floor.
+  for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]])paint(dx,dy,'#100c18');
+  paint(0,0);
+  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+  texture.magFilter=texture.minFilter=THREE.NearestFilter;texture.generateMipmaps=false;
+  return texture;
+}
+function clearFlair(figure){
+  const {flair}=figure;
+  if(!flair)return;
+  flair.ring.removeFromParent();flair.ring.material.dispose();
+  if(flair.blade){flair.blade.removeFromParent();flair.blade.material.map.dispose();flair.blade.material.dispose();}
+  figure.flair=null;
+}
+function setFlair(figure,worn){
+  // A sprite that holds its weapon already needs no second one in the air.
+  const weapon=worn?.weapon&&!(figure.holds&&!figure.token?.group.visible)?worn.weapon:null;
+  const key=worn?JSON.stringify([worn.color,worn.rank,weapon?.shape,weapon?.colors,weapon?.lit]):'';
+  if((figure.flair?.key??'')===key)return;
+  clearFlair(figure);
+  if(!worn)return;
+  const ring=mesh(flairRing,new THREE.MeshBasicMaterial({color:worn.color,transparent:true,opacity:.45,
+    depthWrite:false,toneMapped:false}),figure.group,{cast:false,receive:false});
+  // With the token faces, after the pixel finish, so the rarity's colour is not bleached out.
+  ring.position.y=.022;ring.layers.set(FACES);
+  let blade=null;
+  if(weapon){
+    blade=mesh(flairSheet,new THREE.MeshBasicMaterial({map:weaponTexture(weapon.colors,weapon.shape),transparent:true,alphaTest:.1,toneMapped:false}),
+      figure.body,{cast:false,receive:false});
+    blade.layers.set(FACES);blade.scale.setScalar(.64);
+  }
+  figure.flair={key,ring,blade,rank:worn.rank,lit:Boolean(weapon?.lit)};
+}
+function moveFlair(figure,t,still,hidden){
+  const {flair}=figure;
+  if(!flair)return;
+  const phase=t*(flair.lit?5:1.8)+figure.id.length,pulse=still?0:Math.sin(phase);
+  flair.ring.visible=!hidden;
+  flair.ring.material.opacity=Math.min(1,.66+flair.rank*.08+pulse*(.1+flair.rank*.025));
+  flair.ring.scale.setScalar(1+pulse*.03);
+  if(flair.blade){
+    flair.blade.visible=!hidden;
+    flair.blade.position.set(.46,.62+(still?0:Math.sin(t*2.1+figure.id.length)*.05),.12);
+  }
+}
+
+// Flight: the shadow stays on the floor, with a ring there and a dashed line up to whoever is in the air.
+const flightRing=new THREE.RingGeometry(.3,.42,28).rotateX(-Math.PI/2),flightDash=new THREE.BoxGeometry(.07,.32,.07).translate(0,.16,0);
+const flightPaint=new THREE.MeshBasicMaterial({color:0xbfe0ff,transparent:true,opacity:.9,depthWrite:false,toneMapped:false});
+/** One dash to every five feet, so the height can be counted. */
+const DASH=5*FOOT;
+// How far below the surface a swimmer rides.
+const SWIM_DEPTH=.42;
+const WATERLINE=[new THREE.Plane(new THREE.Vector3(0,1,0),.03)];
+/** Hides whatever of a figure is below the surface, and floats its rings on it. */
+function dunk(figure,under){
+  const wet=under>.02;
+  if(!wet&&!figure.clipped)return;
+  figure.clipped=wet;
+  for(const root of [figure.body,figure.token?.group])root?.traverse(part=>{if(part.material)part.material.clippingPlanes=wet?WATERLINE:null;});
+  const lift=wet?under/figure.group.scale.y:0;
+  figure.edge.position.y=.02+lift;figure.ring.position.y=.025+lift;
+}
+function moveFlight(figure,rise,scale){
+  figure.blob.position.y=.015-rise/scale;
+  const dashes=rise<.05?0:Math.min(60,Math.max(1,Math.floor(rise/DASH+.05)));
+  if((figure.flight?.userData.dashes??0)!==dashes){
+    figure.flight?.removeFromParent();figure.flight=null;
+    if(dashes){
+      const flight=figure.flight=new THREE.Group();flight.userData.dashes=dashes;figure.group.add(flight);
+      const ring=mesh(flightRing,flightPaint,flight,{cast:false,receive:false});ring.position.y=.03;ring.layers.set(FACES);
+      for(let i=0;i<dashes;i++){const dash=mesh(flightDash,flightPaint,flight,{cast:false,receive:false});dash.position.y=i*DASH+.08;dash.layers.set(FACES);}
+    }
+  }
+  // Undo the figure's own size, so the line is measured in squares of the floor.
+  if(figure.flight){figure.flight.position.y=-rise/scale;figure.flight.scale.setScalar(1/scale);}
+}
+/** How far above the floor the flyer over a point is drawn, so effects aimed at a creature find it up there. */
+export function riseAt(x,z){
+  let rise=0;
+  for(const figure of figures.values()){
+    const {position,scale}=figure.group,half=scale.x/2;
+    if(Math.abs(position.x-x)>=half||Math.abs(position.z-z)>=half)continue;
+    // Someone standing underneath keeps the effect on the ground.
+    if(!figure.rise)return 0;
+    rise=Math.max(rise,figure.rise);
+  }
+  return rise;
+}
+
 /** Take the latest battle from the game. */
 export function syncFigures(next){
   state=next;
@@ -291,8 +400,9 @@ export function syncFigures(next){
     figure.hp=actor.hp;
     setToken(figure,figure.tile||figure.spectre?null:tokenArt(actor,options.tokenImages?.get(actor.id)));
     if(!figure.painted)animate(figure,0);
+    setFlair(figure,actor.side==='party'&&!actor.wildShape&&!figure.down&&!figure.visitor&&!cleanView()?boardFlair(actor):null);
     const ring=options.selected===actor.id?selectedRing:options.target===actor.id?targetRing:options.hovered===actor.id?hoverRing:null;
-    figure.ring.visible=Boolean(ring);if(ring)figure.ring.material=ring;
+    figure.ring.visible=Boolean(ring)&&!cleanView();if(ring)figure.ring.material=ring;
   }
   for(const figure of [...figures.values()])if(!present.has(figure.id))remove(figure);
   // Token art, drawings, the party's sprites and monster sprites have finer dots than the board; four render dots to one of its own fit them.
@@ -311,12 +421,22 @@ export function moveFigures(dt,t){
   const animateLift=!reducedMotion?.matches;
   for(const figure of figures.values()){
     const at=standing(figure.actor),{position}=figure.group;
+    // Walked by hand, it goes anywhere on the floor, so there is no step between squares to hop.
+    figure.free=Boolean(state.options.tokenPositions?.get(figure.id)?.free);
     // A token between squares is mid-step, so give it a little hop.
     const part=value=>Math.abs(value-Math.round(value-.5)-.5);
     // A live fight moves freely, so there are no steps to hop between.
     // Sitting in a boat, a figure is carried: no steps, and its own place along the planks.
     const seat=figure.actor.aboard?seatOf(figure.id):null;
-    const hop=state.options.free||seat?0:Math.sin(Math.min(1,Math.max(part(at.x-at.span/2+.5),part(at.z-at.span/2+.5)))*Math.PI)*.16;
+    // Height above the floor, drawn to the same scale as ledges, and climbed to rather than jumped to.
+    const wanted=seat?0:altitudeOf(figure.actor)*FOOT;
+    figure.rise??=wanted;
+    const climb=wanted-figure.rise;
+    figure.rising=Math.abs(climb)>.01;
+    figure.rise=figure.rising&&animateLift?figure.rise+climb*Math.min(1,dt*5):wanted;
+    if(figure.rising)redrawShadows();
+    // Flyers glide, with no steps to hop between.
+    const hop=state.options.free||figure.free||seat||figure.rise?0:Math.sin(Math.min(1,Math.max(part(at.x-at.span/2+.5),part(at.z-at.span/2+.5)))*Math.PI)*.1;
     // A figure that has only just appeared starts where it stands, not at the corner of the board.
     if(!figure.placed){position.x=at.x;position.z=at.z;figure.placed=true;}
     const was=seat&&figure.base?figure.base:position;
@@ -350,13 +470,20 @@ export function moveFigures(dt,t){
     figure.foot=up?planks:floorFoot(at.x,at.z);figure.aloft=up;
     // Where it would stand, without the seat: the boat is drawn under that.
     (figure.base??=new THREE.Vector3()).set(at.x,0,at.z);
-    position.set(at.x+(seat?.x??0),seat?seat.y:hop+figure.foot+Math.min(1.4,Math.max(0,altitudeOf(figure.actor))/15),at.z+(seat?.z??0));
+    const bob=figure.rise&&animateLift&&!figure.actor.dead?Math.sin(t*2.2+figure.id.length)*.05:0;
+    // In deep water a swimmer rides low, the surface across their middle.
+    const swims=!seat&&!up&&!figure.rise&&state.battle?.terrain?.[Math.floor(at.x)+':'+Math.floor(at.z)]==='deep';
+    figure.sunk=(figure.sunk??0)+((swims?1:0)-(figure.sunk??0))*Math.min(1,dt*9);
+    figure.blob.visible=!swims;
+    const under=figure.sunk*(SWIM_DEPTH-(animateLift&&swims?Math.sin(t*3+figure.id.length)*.04:0));
+    position.set(at.x+(seat?.x??0),seat?seat.y:hop*(1-figure.sunk)+figure.foot+figure.rise+bob-under,at.z+(seat?.z??0));
     const hover=figure.lift && figure.lift+Math.sin(t*3+figure.id.length)*.08;
     figure.body.position.y=figure.down||token?0:hover+(animateLift ? figure.frameLift : 0);
     // A pet underfoot would fill the view from the eyes, so it draws in as it gets close.
     const underfoot=lens.first&&figure.actor.petKind?THREE.MathUtils.clamp(Math.hypot(position.x-lens.x,position.z-lens.z)/2.4,.4,1):1;
     figure.group.scale.setScalar(at.span*underfoot);
-    const share=figureScale(figure.actor);figure.blob.scale.setScalar(share);
+    moveFlight(figure,figure.rise?figure.rise+bob:0,at.span*underfoot);
+    const share=figureScale(figure.actor)*growth(figure.actor);figure.blob.scale.setScalar(share);
     figure.body.rotation.y=facing;
     const fallen=figure.down?1:0;
     if(figure.fall!==fallen){figure.fall=THREE.MathUtils.clamp(figure.fall+Math.sign(fallen-figure.fall)*dt*1.8,0,1);redrawShadows();}
@@ -385,6 +512,8 @@ export function moveFigures(dt,t){
     if(!crumbles&&figure.crumbled){clearBones(figure);redrawShadows();}
     figure.body.visible=!crumbles;
     wearHat(figure,token);
+    dunk(figure,under);
+    moveFlair(figure,t,!animateLift,figure.down||lens.first&&figure.id===lens.self);
     if(figure.ring.visible)figure.ring.scale.setScalar(1+Math.sin(t*4)*.035);
   }
   const over=new Set(),under=new Set();let chosen=null;

@@ -253,6 +253,8 @@ export const keepMonsters=[
   {name:'Wight',cr:3,boss:'The Warden',ranged:true},{name:'Mummy',cr:3,boss:'The Chamberlain'},
   {name:'Flameskull',cr:4,boss:'The Ash Archivist',ranged:true},{name:'Ghost',cr:4,boss:'The Unquiet Count'},
   {name:'Flesh Golem',cr:5},{name:'Vampire Spawn',cr:5,boss:'The Pale Heir'},{name:'Wraith',cr:5,boss:'The Last Castellan'},
+  // What cleans the floors now that nobody else does.
+  {name:'Gelatinous Cube',cr:2,size:'L',boss:'The Clean Floor'},{name:'Black Pudding',cr:4,size:'L'},
 ];
 export const keep={id:'keep',name:"The Count's Keep",rooms:keepRooms,monsters:keepMonsters,
   sleepers:[{name:'Giant Bat',cr:.25,size:'L',nickname:'The Roosting Bat',upTo:2},{name:'Ogre Zombie',cr:2,size:'L',nickname:'The Porter',upTo:5},
@@ -268,6 +270,7 @@ export const keep={id:'keep',name:"The Count's Keep",rooms:keepRooms,monsters:ke
   landmark:{kind:'statue',line:'Far off, a blue lantern burns above the stonework: the founder’s statue. Whatever rules here now sits under it.'},
   // What a band is doing when the party walks in on it, by who is in it.
   scenes:[
+    {for:['Gelatinous Cube','Black Pudding'],pieces:['pot','bones'],line:'This floor is suspiciously clean. A helmet hangs, motionless, in mid-air.'},
     {for:['Giant Rat','Swarm of Rats'],pieces:['bones','crate'],line:'Something rustles through splintered crates, pulling scraps into the cracks.'},
     {for:['Giant Bat'],pieces:['bones','bones'],line:'Discarded bones litter the floor beneath a stirring mass in the rafters.'},
     {for:['Gray Ooze'],pieces:['bones','rack'],line:'The bottom of the weapon rack has dissolved. Something is eating its way up.'},

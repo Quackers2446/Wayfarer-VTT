@@ -540,6 +540,7 @@ export const ZONES = [
  * or whose loop lies too flat to read from eye height. `sustain` holds a one-shot on its standing frames.
  */
 export const EYES_ZONES = [
+  [/arrow of renewal/, ['nature/sprout-burst'], {sustain: [10, 17], scale: .65}],
   [/moonbeam/, ['holy/divine-beam'], {sustain: [5, 9], tint: '#bcd4ff'}],
   [/sunbeam/, ['holy/divine-beam'], {sustain: [5, 9]}],
   [/black tentacles|arms of hadar/, ['shadow/shadow-tendrils']],
@@ -609,9 +610,9 @@ export const STATUSES = {
   sanctuary: status(20, 'holy/sanctuary', 'holy/aegis-ward', true),
   'death ward': status(19, 'holy/halo-crown', 'holy/halo-crown', true),
   'armor of agathys': status(18, 'ice/frost-armor', 'ice/cryo-crystal-ring', true),
-  'mage armor': status(33, 'status/fortify-armor', 'ui/shield-gain', true),
+  'mage armor': status(33, null, 'status/fortify-armor', true),
   barkskin: status(26, 'nature/barkskin-ward', 'nature/sprout-burst', true),
-  'temporary hit points': status(27, 'status/fortify-armor', 'ui/shield-gain', true),
+  'temporary hit points': status(27, null, 'status/fortify-armor', true),
   dodging: status(11, 'status/invincible-shimmer', 'movement/dodge-roll-whoosh', true),
   disengaged: status(32, null, 'smoke/smoke-bomb', true),
   inspiration: status(28, 'status/power-up-aura', 'emotes/lightbulb-idea', true),
@@ -620,6 +621,7 @@ export const STATUSES = {
   reduced: status(29, null, 'ui/debuff-arrow'),
   'absorb elements': status(19, 'status/reflect-barrier', 'status/reflect-barrier@holy', true),
   'spirit guardians': status(21, 'holy/paladin-aura', 'holy/holy-nova', true),
+  'minute meteors': status(19, 'status/shielded-orbit@holy', null, true),
   'aura of protection': status(34, 'holy/paladin-aura@frost', null, true),
   regenerating: status(17, 'holy/regen-aura', null, true),
   'mirror image': status(22, 'scifi/energy-shield', 'scifi/hologram-glitch', true),
@@ -630,14 +632,17 @@ export const STATUSES = {
   taunting: status(26, 'status/taunt-aura', 'telegraphs/boss-roar-wave', true),
   'water breathing': status(35, 'water/bubble-shield', null, true),
   'weapon stuck': status(30, null, 'impacts/metal-clang'),
+  // The penalties for a natural 1: one bead of sweat as it happens, and nothing hanging over them after.
+  fumbled: status(5, null, 'emotes/sweat-drop'),
   // The fall itself is shown as the blow lands (HIT.prone), so nothing more is played or looped.
   prone: status(36, null, null),
 };
 /** Condition names from the rules that are one of the above by another name. */
 export const STATUS_ALIASES = [
+  [/^(overextended|lost aim|arcane backlash|off balance)$/, 'fumbled'],
   [/rage/, 'rage'], [/hunters mark/, 'hunters mark'], [/hex/, 'hex'], [/curse|mummy rot|life drained|strength drained/, 'cursed'],
   [/faerie fire/, 'faerie fire'], [/frost|chill|frozen|ray of frost/, 'frozen'], [/burn|alight|on fire|ignite/, 'burning'],
-  [/wet|soaked|drench/, 'soaked'], [/snared|entangle|web/, 'restrained'], [/turned/, 'turned'], [/exhaust|drain|lost aim|halaster/, 'cursed'],
+  [/wet|soaked|drench|oiled/, 'soaked'], [/corroded/, 'poisoned'], [/snared|entangle|web/, 'restrained'], [/turned/, 'turned'], [/exhaust|drain|halaster/, 'cursed'],
   [/infection|disease|spore|venom|poison/, 'poisoned'], [/stasis/, 'paralyzed'], [/dragons breath/, 'dragons breath'],
   [/storm|thunder|lightning/, 'overcharged'], [/duel|taunt/, 'taunting'], [/inspir/, 'bardic inspiration'], [/enlarge/, 'enlarged'],
   [/sleep/, 'asleep'], [/mirror image/, 'mirror image'], [/darkmantle/, 'blinded'], [/hypnotic/, 'charmed'], [/fear|whisper/, 'frightened'],

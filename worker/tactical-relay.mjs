@@ -32,7 +32,8 @@ export function sameTacticalScope(left, right) {
 
 export function tacticalPayload(message, meta) {
   const scope = meta.tactical;
-  if (!scope || message.revision !== meta.tacticalRevision || message.actorId !== scope.actorId) return null;
+  // A ping or an aim means nothing on an out-of-date board; a wave does.
+  if (!scope || message.type !== 'emote' && message.revision !== meta.tacticalRevision || message.actorId !== scope.actorId) return null;
   const point = (x,y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < scope.cols && y < scope.rows;
   const packet = {type:message.type, by:meta.controller, actorId:scope.actorId, roomId:meta.sessionId,
     sceneKey:scope.sceneKey, partyId:scope.partyId, revision:meta.tacticalRevision, source:meta.tacticalSource};

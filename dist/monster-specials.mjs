@@ -2,13 +2,18 @@
 // auras that test you as your turn starts, and the odd thing a monster does instead of attacking.
 import {
   actorIsUp, addCondition, addSpellRollModifiers, armorClass, breakInvisibility, canSee, castSpell, condition, d20, distanceFt, incapacitated, keyAt, lineClear, log, occupies,
-  recordDamage, removeCondition, resolveReactionStrike, rollDice, saveDamageOutcome, savingThrow, startConcentration, supportedSpell,
+  recordDamage, removeCondition, resolveReactionStrike, rollDice, saveDamageOutcome, savingThrow, speedOf, startConcentration, supportedSpell,
+  canStand,
 } from './combat.mjs';
+import {canFly, groundUnder, syncAbsoluteAltitude, WALK_STEP_FT} from './elevation.mjs';
+import {crossesMapWall} from './map-walls.mjs';
+import {noteDeath} from './journal.mjs';
 import {autoFailsSave,canReact,conditionTable,modsOf,syncStatusHp} from './conditions.mjs';
 import {actorCells, sizeRank} from './actor-space.mjs';
 import {areaLift,reachOf} from './area-height.mjs';
-import {customSpellCells} from './custom-spells.mjs';
+import {customSpellCells, customZoneTriggers, refreshFollowZones} from './custom-spells.mjs';
 import {settleLightingZone} from './adventure-lighting.mjs';
+import {touchElement} from './surfaces.mjs';
 import {builtinRule} from './spell-library/index.mjs';
 import {captureSave,recordAction,withActionEvent} from './action-events.mjs';
 import {wildSurgeRetaliates,wildSurgeRetaliation} from './wild-magic-barbarian.mjs';
@@ -24,7 +29,44 @@ const chillingGaze = (dc, damage) => ({name: 'Chilling Gaze', range: 30, save: '
   inures: 3600, repeat: true, free: true,
   when: (battle, actor, targets) => !(actor.rechargeActions?.some(entry => entry.ready) && targets.some(target => distanceFt(actor, target) <= 30))});
 
+// A dragon's dread, a ghost's face, a vrock's screech: everyone close enough saves at once.
+const dread = (name, range, dc, extra = {}) => ({name, range, save: 'wis', dc, condition: 'Frightened', repeat: true, all: true, uses: 1,
+  inures: 86400, seconds: 60, ...extra});
+const charm = {name: 'Charm', range: 30, save: 'wis', dc: 17, condition: 'Charmed', uses: 1, sight: true, seconds: 86400,
+  repeat: true, repeatWhen: 'damaged'};
+const screech = {name: 'Stunning Screech', range: 20, save: 'con', dc: 14, condition: 'Stunned', all: true, uses: 1, untilItsNextTurn: true};
+// A vampire's fist can take hold instead of striking, and only a held or helpless creature can be bitten.
+const vampire = (strike, bite) => ({hits: {[strike]: {grab: 18}, [bite]: {heldOnly: true, necrotic: '3d6'}}, routine: [strike, bite], actions: [charm]});
+
 const MONSTERS = {
+  'themberchaud|oota': {actions: [dread('Frightful Presence', 120, 19, {free: true})]},
+  'ancient white dragon|mm': {actions: [dread('Frightful Presence', 120, 16, {free: true})]},
+  // The cube takes in whatever its pseudopod catches.
+  'gelatinous cube|mm': {hits: {Pseudopod: {hold: 12, restrain: true}}},
+  'harpy|mm': {actions: [{name: 'Luring Song', range: 60, save: 'wis', dc: 11, condition: 'Charmed', all: true, uses: 1, inures: 86400,
+    mods: {incapacitated: true, noReactions: true}, repeat: true, ends: {onDamaged: true}, seconds: 60}]},
+  // Turning to stone a little at a time: it holds for the turn, and a fresh save shakes it off.
+  'basilisk|mm': {auras: [{name: 'Petrifying Gaze', range: 30, save: 'con', dc: 12, condition: 'Restrained', sight: true}]},
+  // A ray of each kind that holds, once; after that the one that simply hurts.
+  'spectator|mm': {actions: [
+    {name: 'Paralyzing Ray', range: 90, save: 'con', dc: 13, condition: 'Paralyzed', repeat: true, uses: 1, sight: true, seconds: 60},
+    {name: 'Fear Ray', range: 90, save: 'wis', dc: 13, condition: 'Frightened', repeat: true, uses: 1, sight: true, seconds: 60},
+    {name: 'Wounding Ray', range: 90, save: 'con', dc: 13, damage: '3d10', type: 'necrotic', recharge: 1, sight: true},
+  ]},
+  'displacer beast|mm': {displaced: true},
+  'ghost|mm': {actions: [dread('Horrifying Visage', 60, 13, {sight: true})]},
+  'cloaker|mm': {actions: [dread('Moan', 60, 13, {repeat: false, untilItsNextTurn: true})]},
+  'vrock|mm': {actions: [screech]},
+  'reduced-threat vrock|tftyp': {actions: [screech]},
+  'quasit|mm': {actions: [{name: 'Scare', range: 20, save: 'wis', dc: 10, condition: 'Frightened', repeat: true, uses: 1, seconds: 60}]},
+  'scarecrow|mm': {actions: [{name: 'Terrifying Glare', range: 30, save: 'wis', dc: 11, condition: 'Paralyzed', gaze: true, untilItsNextTurn: true,
+    uses: 2}]},
+  'jackalwere|mm': {actions: [{name: 'Sleep Gaze', range: 30, save: 'wis', dc: 10, condition: 'Asleep', gaze: true, uses: 1, seconds: 600,
+    ends: {onDamaged: true}, sleep: true}]},
+  'dretch|mm': {actions: [{name: 'Fetid Cloud', range: 10, save: 'con', dc: 11, condition: 'Poisoned', all: true, uses: 1, untilItsNextTurn: true}]},
+  'sea hag|mm': {auras: [{name: 'Horrific Appearance', range: 30, save: 'wis', dc: 11, condition: 'Frightened', inures: 86400, sight: true}]},
+  'vampire|mm': vampire('Unarmed Strike (Vampire Form Only)', 'Bite (Bat or Vampire Form Only)'),
+  'strahd von zarovich|cos': vampire('Unarmed Strike (Vampire or Wolf Form Only)', 'Bite'),
   'yeti|mm': {fearsFire: true, actions: [chillingGaze(13, '3d6')]},
   'abominable yeti|mm': {fearsFire: true, actions: [chillingGaze(18, '6d6')]},
   'young remorhaz|mm': {heated: '2d6'},
@@ -117,6 +159,10 @@ export function withSpecials(data, attacks, multiattack) {
   const swap = special === 'wight|mm' ? 'Life Drain' : special === 'drider|mm' ? 'Bite' : null;
   if (swap && routine?.length) routine = [{...routine[0], names: [...new Set([swap, ...(routine[0].names ?? [routine[0].name])])]}, ...routine.slice(1)];
   if (special === 'vampire spawn|mm' && routine) routine = [{name: 'Claws', disadvantage: false}, {name: 'Bite', names: ['Bite', 'Claws'], disadvantage: false}];
+  // Claw or punch first, then the bite if something is held; the punch again if nothing is.
+  if (entry.routine) routine = [{name: entry.routine[0]}, {name: entry.routine[1], names: [entry.routine[1], entry.routine[0]]}];
+  // Listed first, the bite is what gets chosen whenever it may be used.
+  if (entry.routine) list = [...list.filter(a => a.name === entry.routine[1]), ...list.filter(a => a.name !== entry.routine[1])];
   if (special === 'roper|mm') routine=[...Array.from({length:4},()=>({name:'Tendril'})),{name:'Reel',reel:true},{name:'Bite'}];
   if (swap === 'Life Drain' || swap === 'Bite') list = [...list.filter(a => a.name === swap), ...list.filter(a => a.name !== swap)];
   if (special === 'vampire spawn|mm') list = [...list.filter(a => a.name === 'Bite'), ...list.filter(a => a.name !== 'Bite')];
@@ -166,7 +212,7 @@ export const grabs = (battle, attacker, target, weapon) => Boolean(weapon.onHit?
 function lifeDrain(battle, target, amount) {
   if (!amount || target.dead) return;
   if (amount >= target.maxHp) {
-    target.hp = 0; target.dead = true;
+    target.hp = 0; target.dead = true; noteDeath(target);
     log(battle, target.name + '’s life is drained away entirely.');
     return;
   }
@@ -188,7 +234,7 @@ function sapStrength(battle, target, amount) {
   const sap = (entry?.sap ?? 0) + amount;
   log(battle, target.name + ' loses ' + amount + ' Strength until a rest.');
   if (sap >= score) {
-    target.hp = 0; target.dead = true;
+    target.hp = 0; target.dead = true; noteDeath(target);
     log(battle, target.name + ' has no strength left to live.');
     return;
   }
@@ -261,6 +307,10 @@ export function deathBurst(battle, actor, {map, random}) {
   }
   withActionEvent(battle,actor,{action:'Death Burst',kind:'feature'},()=>{
     log(battle,actor.name+' bursts, dealing '+burst.type+' damage nearby!');
+    if(map) touchElement(battle,around(map,actor,burst.range).filter(cell=>{
+      const [x,y]=cell.split(':').map(Number);
+      return lineClear(battle,actor,{x,y},map);
+    }),burst.type,{sceneKey,by:actor.name,random,map});
     const ability=burst.save??'dex';
     const reader=map&&ability==='dex' ? createCoverReader(battle,map) : null;
     const victims=battle.actors.filter(other=>other!==actor && !other.dead && occupies(other) &&
@@ -295,7 +345,7 @@ export function monsterHit(battle, attacker, target, weapon, {critical, dealt, a
     const roll = rollDice(hit.necrotic, {doubleDice: critical, random, label: weapon.name + ' · necrotic'});
     const outcome = recordDamage(battle, target, roll.total, 'necrotic', roll.breakdown, false, random, attacker, {sameHit: true, map});
     lifeDrain(battle, target, outcome?.damage);
-    const healed = Math.min(attacker.maxHp - attacker.hp, outcome?.damage ?? 0);
+    const healed = hit.feeds === false ? 0 : Math.min(attacker.maxHp - attacker.hp, outcome?.damage ?? 0);
     if (healed > 0) {attacker.hp += healed; log(battle, attacker.name + ' drinks and regains ' + healed + ' HP.');}
     return;
   }
@@ -307,12 +357,19 @@ export function monsterHit(battle, attacker, target, weapon, {critical, dealt, a
     addCondition(battle, target, 'Grappled', 86400, {source: attacker.id, grappler: attacker.id, escape: {ability: 'str', dc: hit.grab}},
       attacker.name + ' seizes ' + target.name + ' (escape DC ' + hit.grab + ').');
   }
-  if (hit.hold && !heldBy(target, attacker) && (hit.limit ? canStrike(battle,attacker,target,weapon) : !holding(battle,attacker))) {
-    const pinned = hit.restrain && (hit.limit || sizeRank(target) <= sizeRank({creatureSize: 'M'}));
+  const fits = !hit.maxSize || sizeRank(target) <= sizeRank({creatureSize: hit.maxSize});
+  if (hit.hold && fits && !heldBy(target, attacker) && (hit.limit ? canStrike(battle,attacker,target,weapon) : !holding(battle,attacker))) {
+    const pinned = hit.restrain && (hit.limit || hit.maxSize || sizeRank(target) <= sizeRank({creatureSize: 'M'}));
     const mods=pinned ? {...conditionTable.Restrained.mods,...(hit.limit ? {save:{...conditionTable.Restrained.mods.save,str:'dis'},strengthCheckDis:true} : {})} : null;
-    addCondition(battle, target, 'Grappled', 86400, {source: attacker.id, grappler: attacker.id, reach: hit.reach,
+    const grip = addCondition(battle, target, 'Grappled', 86400, {source: attacker.id, grappler: attacker.id, reach: hit.reach,
       escape: {ability: 'str', chooseAbility:Boolean(hit.limit), dc: hit.hold}, ...(mods ? {mods} : {})},
       attacker.name + ' wraps up ' + target.name + (pinned ? ', restraining them' : '') + ' (escape DC ' + hit.hold + ').');
+    // A mind flayer's grip can leave the mind reeling for as long as it holds.
+    if (grip && hit.holdStuns) {
+      const save = savingThrow(target, 'int', {battle, dc: hit.holdStuns, map, random});
+      log(battle, target.name + ' INT save ' + save.total + ' vs DC ' + hit.holdStuns + (save.saved ? ', succeeds.' : ', fails and is stunned.'));
+      if (!save.saved) grip.mods = {...grip.mods, ...conditionTable.Stunned.mods};
+    }
   }
   if (hit.attach && !clingingTo(battle, attacker) && distanceFt(attacker, target) <= 5) {
     const engulfs = advantage && sizeRank(target) <= sizeRank({creatureSize: 'M'});
@@ -328,12 +385,24 @@ export function monsterHit(battle, attacker, target, weapon, {critical, dealt, a
   if (save.saved) return;
   if (hit.spores) infectWithSpores(battle,target,random);
   if (hit.drain) lifeDrain(battle, target, dealt);
+  if (hit.saveDamage) {
+    const roll = rollDice(hit.saveDamage, {random, label: attacker.name + ' · ' + weapon.name});
+    recordDamage(battle, target, roll.total, hit.saveType, roll.breakdown, false, random, attacker, {sameHit: true, map});
+    if (!actorIsUp(target)) return;
+  }
+  if (hit.petrify && !condition(target, 'Restrained') && !condition(target, 'Petrified')) {
+    addCondition(battle, target, 'Restrained', 86400, {source: attacker.id, repeatSave: 'con', repeatWhen: 'end', dc: hit.dc,
+      spellName: 'Petrification', tally: {successes: 1, failures: 1, becomes: 'Petrified'}},
+      target.name + ' begins to turn to stone.');
+  }
   if (hit.rot && !condition(target, 'Mummy Rot')) {
     addCondition(battle, target, 'Mummy Rot', 2592000, {statusOnly: true, noHealing: true, lifts: 'long'},
       target.name + ' is cursed with mummy rot and can’t regain hit points until a long rest.');
   }
   if (hit.condition && !condition(target, hit.condition)) {
-    addCondition(battle, target, hit.condition, hit.seconds, {source: attacker.id, ...(hit.repeat ? {repeatSave: hit.save, dc: hit.dc} : {})});
+    const until = hit.untilNextTurn ? {until: {when: 'end', actor: attacker.id, round: (battle.round ?? 0) + 1}} : {};
+    addCondition(battle, target, hit.condition, hit.seconds ?? 12, {source: attacker.id, ...until,
+      ...(hit.noHealing ? {noHealing: true} : {}), ...(hit.repeat ? {repeatSave: hit.save, dc: hit.dc} : {})});
     if (hit.sleepBy && save.total <= hit.dc - hit.sleepBy) {
       addCondition(battle, target, 'Asleep', hit.seconds, {source: attacker.id, ends: {onDamaged: true}},
         target.name + ' slumps unconscious. Damage or a shake wakes them.');
@@ -352,9 +421,36 @@ export function specialRiders(actor, weapon) {
 }
 
 // ── Turn-start auras ──
-function addle(battle, actor, source, map, random) {
-  const roll = rollDice('1d8', {random, label: source}).total;
-  // 1–6 loses the turn (the wandering on a 5 or 6 is left to stillness); 7–8 lashes out at whoever is near.
+const WAYS = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]];
+
+// A 5 or 6 on the gibbering die spends all of its movement whichever way chance points, which can carry it
+// out of earshot. It pulls up short of walls, creatures and drops.
+function stagger(battle, actor, map, random) {
+  let feet = map ? speedOf(actor) : 0;
+  if (feet && actor.prone) {actor.prone = false; feet /= 2;}
+  const [dx, dy] = WAYS[Math.floor(random() * WAYS.length)], from = {x: actor.x, y: actor.y};
+  let spent = 0, moved = 0;
+  while (feet && actorIsUp(actor)) {
+    const here = {x: actor.x, y: actor.y}, next = {x: here.x + dx, y: here.y + dy};
+    const difficult = actorCells({...actor, ...next}).some(cell => ['difficult', 'water', 'deep'].includes(battle.terrain[keyAt(cell.x, cell.y)]) || doughy(battle, actor, cell));
+    spent += difficult ? 10 : 5;
+    if (spent > feet || !canStand(battle, actor, next.x, next.y, map) || crossesMapWall(map, here, next, battle)) break;
+    if (!canFly(actor) && Math.abs(groundUnder(battle, {...actor, ...next}) - groundUnder(battle, actor)) > WALK_STEP_FT) break;
+    actor.x = next.x; actor.y = next.y;
+    syncAbsoluteAltitude(battle, actor);
+    moved += 5;
+    customZoneTriggers(battle, actor, 'enter', here, random);
+    refreshFollowZones(battle, actor, map);
+  }
+  log(battle, actor.name + (moved ? ' staggers ' + moved + ' ft.' : ' cannot stagger anywhere.'));
+  if (moved) recordAction(battle, actor, {kind: 'forced-move', action: 'Staggers ' + moved + ' ft', from, pushTo: {x: actor.x, y: actor.y}, sceneKey: map.key});
+}
+
+const babble = roll => roll >= 7 ? 'Lashes out' : roll >= 5 ? 'Staggers off' : 'Babbles';
+
+/** What a failed save against gibbering does with the turn, by the d8. */
+function addle(battle, actor, roll, map, random) {
+  if (roll === 5 || roll === 6) stagger(battle, actor, map, random);
   if (roll >= 7) {
     const near = battle.actors.filter(entry => entry !== actor && actorIsUp(entry) && occupies(entry) && distanceFt(actor, entry) <= 5 && lineClear(battle, actor, entry, map));
     const weapon = (actor.attacks ?? []).find(entry => !entry.normalRange && Number.isFinite(entry.bonus));
@@ -364,6 +460,7 @@ function addle(battle, actor, source, map, random) {
       resolveReactionStrike(battle, actor, victim, weapon, {reaction: true, map}, random);
     }
   }
+  if (!actorIsUp(actor)) return;
   addCondition(battle, actor, 'Confused', 12, {mods: {incapacitated: true, noReactions: true}, until: {when: 'end', actor: actor.id, round: battle.round}},
     actor.name + ' is confused and loses this turn (rolled ' + roll + ').');
 }
@@ -371,6 +468,13 @@ function addle(battle, actor, source, map, random) {
 /** Called as a creature's turn begins: everything hostile and close enough to trouble it. */
 export function monsterAuras(battle, actor, map, random) {
   if (!battle.round || !actorIsUp(actor) || !occupies(actor)) return;
+  let addled = 0;
+  // A displacer beast is never quite where it looks: until something lands, and again from each of its turns.
+  for (const beast of battle.actors) {
+    if (!known(beast)?.displaced || !actorIsUp(beast) || beast !== actor && beast.hp < beast.maxHp || condition(beast, 'Displaced')) continue;
+    addCondition(battle, beast, 'Displaced', 86400, {statusOnly: true, mods: {attackedBy: 'dis', displacement: true}, ends: {onDamaged: true}},
+      beast.name + ' shimmers: it is never quite where it seems to be.');
+  }
   for (const source of battle.actors) {
     const auras = known(source)?.auras;
     if (!auras || source.side === actor.side || !actorIsUp(source) || !occupies(source) || incapacitated(source)) continue;
@@ -381,29 +485,39 @@ export function monsterAuras(battle, actor, map, random) {
       if (aura.grounded && actor.flySpeed) continue;
       const immunityKey=aura.inures===86400 ? aura.name+':'+source.id : aura.name;
       if ((actor.inured?.[immunityKey] ?? -1) > (battle.elapsed ?? 0)) continue;
-      const save = savingThrow(actor, aura.save, {battle, dc: aura.dc, map, random, frighten: aura.condition === 'Frightened'});
-      log(battle, source.name + '’s ' + aura.name + ': ' + actor.name + ' ' + aura.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + aura.dc +
-        (save.saved ? ', succeeds.' : ', fails.'));
-      if (save.saved) {
-        if (aura.inures) (actor.inured ??= {})[immunityKey] = (battle.elapsed ?? 0) + (aura.inures===true ? 3600 : aura.inures);
-      } else if (aura.addles) {
-        addle(battle, actor, aura.name, map, random);
-      } else {
-        addCondition(battle, actor, aura.condition, 12, {source: source.id, ...(aura.mods ? {mods: aura.mods, statusOnly: true} : {}),
-          until: {when: 'start', actor: actor.id, round: battle.round + 1}});
-      }
+      // Its own event, so the roll and what came of it show over the creature's head.
+      withActionEvent(battle, actor, {action: aura.name + ' saving throw', kind: 'save'}, () => {
+        const save = savingThrow(actor, aura.save, {battle, dc: aura.dc, map, random, frighten: aura.condition === 'Frightened'});
+        log(battle, source.name + '’s ' + aura.name + ': ' + actor.name + ' ' + aura.save.toUpperCase() + ' save ' + save.total + ' vs DC ' + aura.dc +
+          (save.saved ? ', succeeds.' : ', fails.'));
+        let outcome = save.saved ? 'Resists' : aura.condition;
+        if (save.saved) {
+          if (aura.inures) (actor.inured ??= {})[immunityKey] = (battle.elapsed ?? 0) + (aura.inures===true ? 3600 : aura.inures);
+        } else if (aura.addles) {
+          // Two mouthers are two saves, but only one lost turn.
+          addled ||= rollDice('1d8', {random, label: aura.name}).total;
+          outcome = babble(addled);
+        } else {
+          addCondition(battle, actor, aura.condition, 12, {source: source.id, ...(aura.mods ? {mods: aura.mods, statusOnly: true} : {}),
+            until: {when: 'start', actor: actor.id, round: battle.round + 1}});
+        }
+        recordAction(battle, actor, {outcome});
+      });
     }
   }
+  // Last, so that ground which grabbed its feet this turn also stops the stagger.
+  if (addled) addle(battle, actor, addled, map, random);
 }
 
 // ── Things done instead of, or before, attacking ──
 function victimsFor(battle, map, actor, action, targets) {
   const inRange = targets.filter(target => actorIsUp(target) && distanceFt(actor, target) <= action.range &&
-    lineClear(battle, actor, target, map) && (!action.sight || canSee(battle,actor,target,map)));
+    lineClear(battle, actor, target, map) && (!action.sight || canSee(battle,actor,target,map)) &&
+    !((target.inured?.[action.name] ?? -1) > (battle.elapsed ?? 0)) && !(action.sleep && target.sleepImmune));
   // A glare or a gaze only takes someone who can see it, and nobody who has already shaken it off.
-  if (action.glare || action.gaze) return inRange.filter(target => canSee(battle, target, actor, map) && !condition(target, action.condition) &&
-    !((target.inured?.[action.name] ?? -1) > (battle.elapsed ?? 0))).slice(0, 1);
+  if (action.glare || action.gaze) return inRange.filter(target => canSee(battle, target, actor, map) && !condition(target, action.condition)).slice(0, 1);
   const fresh = inRange.filter(target => !condition(target, action.condition));
+  if (action.all) return fresh;
   if (!action.burst) return fresh.slice(0, 1);
   // Catch as many foes as possible without splashing a friend.
   const caught = centre => battle.actors.filter(entry => entry !== actor && actorIsUp(entry) && occupies(entry) && distanceFt(centre, entry) <= action.burst);
@@ -486,8 +600,17 @@ function innateSpell(battle, map, actor, action, targets, random) {
 }
 
 /** Use one signature action if the moment is right. Returns true when nothing is left for the turn. */
-export function monsterAction(battle, map, actor, targets, random) {
-  const actions = known(actor)?.actions;
+/** The signature moves a creature could make right now, for a DM choosing by hand. */
+export function readySpecials(battle, map, actor, targets) {
+  const spent = actor.spentSpecials ?? {};
+  return (known(actor)?.actions ?? []).filter(action =>
+    !(action.recharge ? spent[action.name] : action.uses && (spent[action.name] ?? 0) >= action.uses) &&
+    !(action.free && actor.freeActionRound === battle.round) && !(battle.action && !action.free) &&
+    !(action.when && !action.when(battle, actor, targets, map)));
+}
+
+export function monsterAction(battle, map, actor, targets, random, only) {
+  const actions = known(actor)?.actions?.filter(action => !only || action.name === only);
   if (!actions || battle.action || actor.side !== 'hostile') return false;
   const spent = actor.spentSpecials ??= {};
   for (const action of actions) {
@@ -591,6 +714,7 @@ function resolveAction(battle, actor, target, action, map, random) {
     // Something that doesn't feel the cold isn't frozen by it.
     if ((target.immune ?? []).includes(action.type) || !actorIsUp(target)) return;
   }
-  if (!save.saved) addCondition(battle, target, action.condition, 60, {source: actor.id, ...until, ...(action.mods ? {mods:action.mods} : {}),
-    ...(action.repeat ? {repeatSave: action.save, dc: action.dc} : {})});
+  if (!save.saved && action.condition) addCondition(battle, target, action.condition, action.seconds ?? 60, {source: actor.id, ...until,
+    ...(action.mods ? {mods:action.mods} : {}), ...(action.ends ? {ends: {...action.ends}} : {}),
+    ...(action.repeat ? {repeatSave: action.save, dc: action.dc, ...(action.repeatWhen ? {repeatWhen: action.repeatWhen} : {})} : {})});
 }

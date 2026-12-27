@@ -103,11 +103,13 @@ and it counts: the way forward opens and there is a reward. Proposed (your call)
 The game gives XP only for defeated creatures today, so this needs a new award. The Keep is
 mostly undead, so it leans on sneaking; talking matters more in the Warring Caves.
 
-**Rests.** Decided 24 December 2026: **HP and spell slots carry between floors, with a limited
-rest at the stairs.** That gives "go deeper or leave" real stakes. Not built yet: today each
-floor is a fresh start. As generated, one floor is about one full adventuring day (below), so
-the rest at the stairs has to give a good part back, or three floors will be a wipe. The game
-already allows two short rests between long rests; a shrine is a safe place to spend one.
+**Rests.** Decided and built 24 December 2026: **HP and spell slots carry between floors, with a
+limited rest at the stairs.** Half of the HP lost and of the spell slots spent at each level comes
+back, rounded up (warlock slots too). A hero at 0 HP gets up with half; the dead stay dead.
+Hurt pets are put right. Class resources, hit dice and lasting conditions are carried as they are.
+As generated, one floor is about one full adventuring day (below), so whether half is enough over
+three floors needs playtesting. The game already allows two short rests between long rests; a
+shrine is a safe place to spend one.
 
 Between floors, each player also picks **1 of 3 gifts** (a temporary feat, an extra spell
 slot, a free revive), and the party chooses to go deeper or leave with what it has.
@@ -332,8 +334,6 @@ and targeted Dexterity saves that allow cover.
 
 - The run's purse, leaving and wiping. Today a chest opened on a floor pays your saved
   character at once.
-- Stairs: HP and spell slots don't carry between floors; each floor is a fresh start. (Decided: they
-  should carry, with a limited rest; see **Rests**.)
 - XP for slipping past enemies. Talking a foe down already awards XP.
 - Trapped and locked chests, and the pick-1-of-3 chest room. Mimics already appear in delves.
 - Squeezing through narrow gaps. Floors are built so nobody needs to.
@@ -415,9 +415,26 @@ Which places are cabins or caves, what is in them and the forest's look are my c
 
 ## Finishing a run: bosses, results, the tavern's memory, boons (built 2026-12-24)
 
-- **A bottom to reach.** The Keep, the Underdark and the Forge each end in a named boss met nowhere else
-  (The Count, The Mind Below, Old Smoulder), picked by party level and size (`dist/delve-finale-data.mjs`).
-  Each calls up help at half health (`dist/delve-finale.mjs`). Floor lords don't repeat within a run.
+- **A bottom to reach.** The Keep, the Underdark and the Forge each end in one of three named bosses, met
+  nowhere else; a run picks one the party has not beaten while there are any. Stats follow party level and
+  size (`dist/delve-finale-data.mjs`). Each calls up help at half health and has a trick of its own
+  (`dist/delve-finale.mjs`). Floor lords don't repeat within a run.
+
+  | Place | Boss | Trick |
+  |---|---|---|
+  | Keep | The Count | heals while his coffins stand |
+  | Keep | The Iron Castellan | rows of spikes rise |
+  | Keep | The Weeping Lady | her wail lands round each hero |
+  | Underdark | The Mind Below | takes half damage while the thrall stones stand |
+  | Underdark | The Brood Queen | egg sacs hatch spiders |
+  | Underdark | Old Tremor | burrows, then bursts up where the ground glows |
+  | Forge | Old Smoulder | embers fall round each hero |
+  | Forge | The Slag Tyrant | rows of slag |
+  | Forge | The Anvil Warden | takes half damage while the anvils stand |
+  | Hollow Crown | The Hollow King | the crown's light falls round each hero |
+
+  A final room's escort is sized for the party's own level, not for the deeper floor it stands on. The
+  things to break are drawn in `dist/delve-anchors.mjs`.
 - **Two ways out.** `cleared` means the boss fell. `spoils` means the party left after a floor lord.
   Going deeper and leaving before the next lord falls still forfeits the run's gold and items.
 - **Results screen** (`dist/delve-summary.mjs`): one card per hero with XP, loot, level-up and a few moments

@@ -12,7 +12,7 @@ globalThis.document = {
   removeEventListener() {},
 };
 
-const { makeActor, newBattle, distanceFt, fallingDamage, canFly } = await import("../dist/combat.mjs");
+const { makeActor, newBattle, distanceFt, fallingDamage, canFly, changeAltitude } = await import("../dist/combat.mjs");
 const { spaceDistance, planarDistance } = await import("../dist/actor-space.mjs");
 const { normalizeFeature } = await import("../dist/room-features.mjs");
 const {
@@ -53,7 +53,7 @@ battle.terrain = {};
 battle.features = [];
 battle.actors = [];
 ensureElevationDefaults(battle, map);
-assert.equal(battle.ceilingFt, 10, "LMoP defaults to 10 ft ceiling");
+assert.equal(battle.ceilingFt, 30, "LMoP defaults to 30 ft ceiling");
 
 const ledge = normalizeFeature({
   kind: "object", name: "Stone ledge", heightFt: 10, x: 3, y: 3, state: "revealed",
@@ -92,7 +92,9 @@ assert.equal(absoluteAltitude(battle, hero), 10);
 assert.equal(distanceFt(hero, foe), 5, "same absolute height, adjacent → 5 ft melee");
 
 battle.regionCeilings = { hall: 20 };
-assert.equal(ceilingAt(battle, map, 1, 1), 10, "entry inherits map ceiling");
+assert.equal(ceilingAt(battle, map, 1, 1), 30, "entry inherits map ceiling");
+assert.equal(ceilingAt({ ceilingFt: 10 }, map, 1, 1), 30, "a board saved with the old default gets the new headroom");
+assert.equal(ceilingAt({ ceilingFt: 10, ceilingChosen: true }, map, 1, 1), 10, "a chosen low roof stays");
 // hall polygon may or may not contain cell depending on grid — set directly:
 battle.regionCeilings.entry = 20;
 assert.equal(ceilingAt(battle, map, 1, 1), 20);
@@ -111,6 +113,19 @@ setAltitude(battle, map, faller, 30, { force: true });
 assert.equal(altitudeOf(faller), 30);
 const fall = fallingDamage(battle, faller, 30, { slowFall: false }, () => 0.99);
 assert.ok(fall.damage > 0, "30 ft fall deals damage");
+// Flying down to land is not a fall; losing the flight up there is.
+for (const force of [false, true]) {
+  const bird = makeActor({ name: "Bird", side: "party", hp: 30, maxHp: 30, ac: 14, initiative: 1, x: 6, y: 6, speed: 30, flySpeed: 60 });
+  battle.actors.push(bird);
+  setAltitude(battle, map, bird, 30, { force: true });
+  changeAltitude(battle, bird, 0, map, { force });
+  assert.deepEqual([altitudeOf(bird), bird.hp, Boolean(bird.prone)], [0, 30, false], "landed unhurt");
+  setAltitude(battle, map, bird, 30, { force: true });
+  delete bird.flySpeed;
+  changeAltitude(battle, bird, 0, map, { force: true });
+  assert.ok(bird.hp < 30 && bird.prone, "without flight it is a fall");
+  battle.actors.pop();
+}
 battle.ceilingFt = 10;
 
 const elev = normalizeElevation({ ceilingFt: 10, regions: { a: 20, b: "nope" } });

@@ -1,9 +1,11 @@
+import {THROW_RANGE,flasksHeld} from './surfaces.mjs';
+import {keyLabel,keyOf} from './keybinds.mjs';
 import {EGG_WINS,eggReady,eggsOf,eggWins,petById,petOut,petsOf} from './pets.mjs';
 import {maneuverActions} from './maneuvers.mjs';
 import {hasFeat,luckLeft} from './feats.mjs';
 import {familiarOf} from "./summons.mjs";
 import {replicaSpellRanks} from './efa-artificer.mjs';
-import {spellSustainActions} from "./spell-sustain.mjs";
+import {spellSustainActions,meteorsFree,meteorsThrown} from "./spell-sustain.mjs";
 import {stormAmmoCount,stormWeaponReason,thundermongerReady} from "./thundersmith-play.mjs";
 import {thundermongerDice} from "./thundersmith-rules.mjs";
 import {carriesSpellItem} from "./weapon-effects.mjs";
@@ -143,7 +145,7 @@ function spellHotbarDescription(source, definition) {
   const range = catalogRange(source?.range);
   const school = schoolNames[source?.school] || "";
   return [school, range && ("Range " + range)].filter(Boolean).join(" · ")
-    || "Attach your 5etools ZIP in Rooms to load this spell’s full entry.";
+    || definition?.notes || "Attach your 5etools ZIP in Rooms to load this spell’s full entry.";
 }
 
 function resolveSpellSource(data) {
@@ -190,7 +192,6 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
   battle=turnView(battle,actor);
   if(entry.controlZone){const cast=entryReason(actor,battle,{...entry,controlZone:null},canAct,map),control=entryReason(actor,battle,{mode:'common',timing:'bonus',actionId:'control-spell-zone'},canAct,map);return cast&&control?cast:'';}
   if(entry.inspect) return "";
-  if(entry.unbacked) return entry.unbacked;
   // Ending concentration is free and may happen on any turn (PHB).
   if(entry.actionId==='end-concentration') {
     if(!canAct) return "This character is controlled by another player.";
@@ -222,7 +223,7 @@ export function entryReason(actor,battle,entry,canAct=true,map) {
     return "";
   }
   if(!battle.round) {
-    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide","sustain-spell","pocket-familiar","recall-familiar","pet"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
+    if(entry.mode==="common" && !["help-up","interact","control-spell-zone","zone-beam","end-concentration","search","investigate","use-feature","jump","hide","sustain-spell","pocket-familiar","recall-familiar","pet","throw-flask"].includes(entry.actionId)) return "No turn budget is needed while exploring.";
     if(entry.mode==="feature" && !entry.data?.outOfCombat) return "Use this class ability during combat.";
   }
   if(entry.mode==="weapon" && stormWeaponReason(actor,entry.data)) return stormWeaponReason(actor,entry.data);
@@ -307,6 +308,10 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     description:"Leap up to "+jumpReachFt(actor)+" ft in one arc, over creatures, rough ground and hazards. In combat: "+(actor.stepOfTheWind ? "" : "a bonus action and ")+JUMP_MOVE_COST+" ft of movement; leaving an enemy's reach still provokes. Walls stop you, and some ledges make you fall."}];
   entries.push({id:"common:hide",actionId:"hide",name:"Hide",mode:"common",tab:"common",timing:"action",
     instant:true,symbol:"eye",description:"Beat each observing enemy’s passive Perception. Within 10 ft in their eyeline, you also need at least 30. Hide lasts for 60 ft of travel or 1 in-game minute."});
+  const flasks=flasksHeld(actor,battle);
+  if(flasks.length)entries.push({id:'common:throw-flask',actionId:'throw-flask',name:'Throw',mode:'common',tab:'potion',timing:'action',instant:false,symbol:'potion',flasks,
+    stats:flasks.map(flask=>flask.label+' ×'+flask.quantity),
+    description:'Throw something from your pack: oil, fire, acid and the rest. Choose which, then a square within '+THROW_RANGE+' feet.'});
   const staffPowers=new Set(list.filter(entry=>entry.mode==="spell" && entry.data.castUsage?.itemOnly===frostCharges)
     .map(entry=>ruleKey(entry.data.name)));
   for(const [index,entry] of list.entries()) {
@@ -331,12 +336,12 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
         (rider.natural ? " on natural "+rider.natural+(rider.natural<20 ? "+" : "") : "")),
       ...(data.stormAmmo ? [stormAmmoCount(actor)+" rounds"] : []),
       data.normalRange ? "Range "+data.normalRange+"/"+(data.longRange || data.normalRange)+" ft" : "Reach "+(data.reach || 5)+" ft"] :
-      entry.mode==="potion" ? [data.formula+" healing",...(entry.thrown ? ["Range 30 ft"] : []),data.quantity+" remaining"] :
+      entry.mode==="potion" ? [...(data.formula ? [data.formula+" healing"] : []),...(entry.thrown ? ["Range 30 ft"] : []),data.quantity+" remaining"] :
       entry.mode==="spell" ? [...spellHotbarFacts(data, source, definition),...(itemId ? [data.grantedBy] : [])] : [];
     if(scroll)stats.push(inventoryQuantity(scroll)+" remaining");
     entries.push({...entry,id,index,name:entry.thrown ? "Throw "+data.name : data.castUsage?.replica || data.label ? entry.name : data.name,tab:scroll ? "scroll" : entry.mode,timing,...style,stats,
       ...(scroll && {quantity:inventoryQuantity(scroll)}),
-      description:entry.mode==="spell" ? spellHotbarDescription(source, definition) : entry.mode==="potion" ? entry.thrown ? "Use your action to throw this potion to a creature within 30 feet along a clear path. Consumes one potion and rolls its normal healing." : "Restore hit points with this item." : "Select this attack, then choose a target on the map.",
+      description:entry.mode==="spell" ? spellHotbarDescription(source, definition) : entry.mode==="potion" ? entry.thrown ? "Use your action to throw this potion to a creature within 30 feet along a clear path. Consumes one potion and rolls its normal healing." : data.formula ? "Restore hit points with this item." : "Drink it to take on its effect." : "Select this attack, then choose a target on the map.",
       resource:data.castUsage?.resource,cost:data.castUsage?.cost ?? (data.castUsage?.maximum ? 1 : undefined),
       level:data.level ?? 0});
   }
@@ -411,7 +416,7 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
   if(actor.familiar && battle.round)entries.push({id:"common:familiar-help",actionId:"familiar-help",name:"Help attack",mode:"common",
     tab:"common",timing:"action",instant:false,symbol:"hand",description:"Distract an adjacent enemy so your ally has advantage on its next attack."});
   const escapeEffect=escapeOf(actor);
-  if(escapeEffect && battle.round)entries.push({id:"common:escape",actionId:"escape",name:escapeEffect.extinguish?"Extinguish flames":
+  if(escapeEffect && battle.round)entries.push({id:"common:escape",actionId:"escape",name:escapeEffect.extinguish||escapeEffect.name==="Burning"?"Extinguish flames":
     escapeEffect.phantasm?"Investigate illusion":escapeEffect.stuckOn?"Pull weapon free":"Break free",mode:"common",tab:"common",timing:"action",instant:true,symbol:"hand",
     ...(escapeEffect.stuckOn && {stuckOn:escapeEffect.stuckOn}),
     description:escapeEffect.stuckOn?"Use your action next to the shield bearer: a Strength check to get your "+escapeEffect.stuck+" back.":"Use your action to end or attempt to break this effect."});
@@ -420,9 +425,11 @@ export function buildActionBar(actor,battle,list,{canAct=true,features=[],filter
     description:"Leave your weapon on the shield and move freely. Pull it free later, or collect it when the bearer drops."});
   const sustain=actor.concentration?.sustain;
   const sustainAction=spellSustainActions[sustain?.mode];
-  if(sustainAction && !sustain.equipment?.dropped && (sustainAction.timing!=='bonus' || !battle.round || sustain.round!==battle.round || sustain.combat!==battle.combatId))
+  if(sustainAction && !sustain.equipment?.dropped && !meteorsThrown(battle,sustain) && (sustain.mode!=='heat-metal' || !battle.round || sustain.round!==battle.round || sustain.combat!==battle.combatId))
     entries.push({id:"common:sustain-spell",actionId:"sustain-spell",...sustainAction,mode:"common",tab:"spell",instant:!sustainAction.aim,
-      ...(sustain.rule ? ruleSpellStyle(sustain.rule) : spellStyles.attack),description:"Use the active spell without spending another slot."});
+      ...(sustain.rule ? ruleSpellStyle(sustain.rule) : spellStyles.attack),description:"Use the active spell without spending another slot.",
+      ...(sustain.mode==='meteors' && {timing:meteorsFree(battle,sustain)?'free':'bonus',
+        description:sustain.meteors+" meteors circling. Hurl one or two: each bursts for 2d6 fire within 5 ft (Dex save halves)."})});
   if(actor.concentration?.bolt) entries.push({id:"common:witch-bolt",actionId:"witch-bolt",name:"Sustain Witch Bolt",mode:"common",tab:"spell",timing:"action",instant:true,...spellStyles.attack,description:"Deal the sustained damage of your current Witch Bolt without spending another spell slot."});
   for(const thrall of thrallsOf(battle,actor)) {
     const controlled=thrall.dominateControl?.from===actor.id;
@@ -583,7 +590,7 @@ export function hotbarDetailModel(entry,actor={},extras={}) {
     else if(data.castUsage?.resource) pushFact(facts,"Uses",
       (data.castUsage.cost ?? 1)+" "+(actor.resources?.[data.castUsage.resource]?.name ?? data.castUsage.resource));
   } else if(entry.mode==="potion") {
-    pushFact(facts,"Healing",data.formula);
+    if(data.formula) pushFact(facts,"Healing",data.formula);
     pushFact(facts,"Quantity",data.quantity);
     if(entry.thrown) pushFact(facts,"Range","30 ft");
   } else if(entry.mode==="feature") {
@@ -640,12 +647,14 @@ function unavailableLabel(reason) {
 }
 
 export function renderActionTile(entry,actor,selected,shortcut) {
+  // Your own key is what the tile shows; its number only while that number still does the same thing.
+  const own=keyOf('action:'+entry.id),shown=own ? keyLabel(own) : shortcut;
   const cost=costs(entry,actor),id="hotbar-tip-"+(shortcut ?? entry.id.replace(/[^a-z\d]/gi,'-'));
   return `<button type="button" id="${escape('hotbar-tile-'+entry.id)}" class="hotbar-tile tone-${entry.mode}${entry.reason ? " unavailable" : ""}${entry.contextual ? " contextual" : ""}"
     data-play="hotbar-select" data-id="${escape(entry.id)}"${entry.spellRole ? ' data-spell-role="'+escape(entry.spellRole)+'"' : ''}${shortcut!=null ? ' data-hotbar-shortcut="'+shortcut+'"' : ''}
     aria-label="${escape(entry.name+' · '+cost.join(' + '))}" aria-pressed="${selected===entry.id || entry.toggled ? 'true' : 'false'}"
     aria-disabled="${Boolean(entry.reason)}" aria-describedby="${escape(id)}">
-    ${shortcut!=null ? '<kbd>'+shortcut+'</kbd>' : ''}${entry.cost && entry.resource ? '<span class="hotbar-charge">'+costQuantity(entry)+' '+escape(entry.resource===frostCharges ? 'ch.' : entry.resource==='focus-points' ? 'Focus' : actor.resources[entry.resource]?.name==='Ki' ? 'Ki' : 'use')+'</span>' : entry.tab==='scroll' || entry.mode==='potion' ? '<span class="hotbar-charge">×'+(entry.quantity ?? entry.data.quantity)+'</span>' : entry.mode==='spell' ? '<span class="hotbar-charge">'+(entry.level ? 'L'+entry.level : 'C')+'</span>' : ''}
+    ${shown!=null && shown!=='' ? '<kbd>'+escape(String(shown))+'</kbd>' : ''}${entry.cost && entry.resource ? '<span class="hotbar-charge">'+costQuantity(entry)+' '+escape(entry.resource===frostCharges ? 'ch.' : entry.resource==='focus-points' ? 'Focus' : actor.resources[entry.resource]?.name==='Ki' ? 'Ki' : 'use')+'</span>' : entry.tab==='scroll' || entry.mode==='potion' ? '<span class="hotbar-charge">×'+(entry.quantity ?? entry.data.quantity)+'</span>' : entry.mode==='spell' ? '<span class="hotbar-charge">'+(entry.level ? 'L'+entry.level : 'C')+'</span>' : ''}
     <span class="hotbar-glyph">${icon(entry.symbol,27)}</span><span class="hotbar-name">${escape(entry.name.replace(/^Cunning Action · /,''))}</span>
     ${entry.reason ? `<span class="hotbar-cost hotbar-unavailable-reason">${escape(unavailableLabel(entry.reason))}</span>` :
       `<span class="hotbar-cost timing-${entry.timing}"><i></i>${escape(entry.toggled!=null ? entry.toggled ? 'On' : 'Off' : timingNames[entry.timing] ?? entry.timing)}</span>`}
@@ -669,6 +678,7 @@ export function renderActionBar(entries,actor,{tab="all",filter="",query="",sele
   if(tab==="scroll" && !hasScrolls)tab="all";
   const shown=filterActionBar(entries,tab,filter,query);
   const followups=entries.filter(entry=>entry.contextual);
+  const taken=new Set(entries.map(entry=>keyOf('action:'+entry.id)).filter(Boolean));
   return `<section class="game-hotbar${expanded ? ' expanded' : ''}" aria-label="Character hotbar" data-hotbar-view="${escape([actor.id,tab,filter,query,expanded].join('|'))}">
     <div class="hotbar-toolbar"><nav class="hotbar-tabs" aria-label="Action categories">${hotbarTabs.filter(([id])=>id!=="scroll" || hasScrolls).map(([id,name])=>
       `<button type="button" data-play="hotbar-tab" data-id="${id}" class="hotbar-tab" aria-pressed="${tab===id}">${name}</button>`).join('')}</nav>
@@ -680,7 +690,7 @@ export function renderActionBar(entries,actor,{tab="all",filter="",query="",sele
       <button type="button" class="hotbar-expand hotbar-scroll" data-play="hotbar-scroll" data-id="next" aria-label="Scroll actions right">›</button>
       <button type="button" class="hotbar-expand" data-play="hotbar-expand" aria-label="${expanded ? 'Collapse' : 'Expand'} hotbar" aria-expanded="${expanded}">${icon(expanded ? 'down' : 'plus',15)}</button></div>
     <div class="hotbar-action-row">${followups.length ? '<div class="hotbar-followups"><span>'+ (followups.some(entry=>entry.mode==='feature' && entry.timing==='free') ? 'Follow-up actions' : 'Follow-up strikes')+'</span>'+followups.map(entry=>renderActionTile(entry,actor,selected)).join('')+'</div>' : ''}
-      <div class="hotbar-grid" role="group" aria-label="Available actions">${shown.map((entry,index)=>renderActionTile(entry,actor,selected,index<10 ? (index+1)%10 : undefined)).join('') ||
+      <div class="hotbar-grid" role="group" aria-label="Available actions">${shown.map((entry,index)=>renderActionTile(entry,actor,selected,index<10 && !taken.has(String((index+1)%10)) ? (index+1)%10 : undefined)).join('') ||
       '<p class="hotbar-empty">No actions match. Clear the filter or choose All.</p>'}</div></div>
   </section>`;
 }

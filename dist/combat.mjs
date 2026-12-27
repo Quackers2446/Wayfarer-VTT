@@ -1,8 +1,11 @@
+import {diceTerms} from "./dice-terms.mjs";
+import {illusoryArmor,sizeShift,barredByShell,dispelsEvil} from './utility-spells.mjs';
 import {coverBonus} from './combat-cover.mjs';
 import {spawnPet,rechargePet,restPetsAfterFight} from './pet-combat.mjs';
 import {hasMagicResistance,hasUndeadFortitude,legendaryResistanceMax,regeneratingDown,regeneration} from './monster-traits.mjs';
 import {runLairActions,runLegendaryActions} from './monster-actions.mjs';
 import {beginTurnClock} from './turn-clock.mjs';
+import {catchAlight,oilFlare,slickAt,surfaceStruck,surfaceTriggers,touchElement} from './surfaces.mjs';
 import {athletics,escapeBonus,carryPair,dragGrappled,intercept,isRidingPair,protect,releaseReadied,syncCombatStates,underwaterAttack,grappling} from './maneuvers.mjs';
 import {hasFeat,isLight,isMelee,isPolearm,isRangedWeapon,luckLeft,powerAttack,strikeKey} from './feats.mjs';
 import {finishCombatSurges,finishWildSurgeTurn,returningWildSurgeWeapon,surgingWeapon,wildSurgeArmor,wildSurgeRetaliates,wildSurgeRetaliation,wildSurgeTerrainSources,wildSurgeWeapon} from './wild-magic-barbarian.mjs';
@@ -16,6 +19,9 @@ import {clearLostSpirits,hawkAdvantage,spiritCheck,tryChronalShift,unicornHealin
 import {hasWandOfFear,wandResource} from './wand-of-fear.mjs';
 import {frostCharges,holdsStaffOfFrost} from './staff-of-frost.mjs';
 import {ruleKey} from './spell-rule-schema.mjs';
+import {arcaneWardTakes,blessedHealer,critFrom,darkLuck,droppedFoe,healingBonus,markHit,multiattackGuard,potentCantrip,raiseArcaneWard,sacredWeaponBonus,
+  sculptedFrom,slipsAway,spellDamageBonus,subclassAdvantage,subclassStrikes,survivorHeals,thunderbolt,wardedBy,wardsSpells} from './subclass-passives.mjs';
+import {absorb,absorbs,hasFlyby,hasMagicWeapons,holdsOn,isReckless,isSwarm,monsterFollowUp,monsterStrikes,parry,splits,thinned} from './monster-passives.mjs';
 import {flashOfGenius,infusedHitReaction,mindSharpener,rememberWindingPath,resistKnockdown,strengthArmorBonus} from './artificer-play.mjs';
 import {activeHandLight} from './carried-light.mjs';
 import {darknessTouchesLight,lightingZoneActive,perceivedLight,sceneLighting,settleLightingZone} from './adventure-lighting.mjs';
@@ -30,7 +36,7 @@ import {pullStormCord,silenceBetween,spendStormAttack,stormMoveCost,stormRider,s
 import {martialArtsWeapon} from "./attack-scaling.mjs";
 import {applyStrikeSpell,resolveStrikeTurn} from "./strike-spells.mjs";
 import {carriesSpellItem,weaponDamageRiders} from "./weapon-effects.mjs";
-import {attunedWondrous,bracersAC,disrupts,ringSpent,wondrousBoost,wondrousRiders,wornWondrous} from "./wondrous-items.mjs";
+import {attunedWondrous,bracersAC,disrupts,itemAdvantage,itemFlag,ringSpent,wondrousBoost,wondrousRiders,wornWondrous} from "./wondrous-items.mjs";
 import {inspirationSpendChoice,scopedRollRandom} from "./inspiration-roll.mjs";
 import {attackVisual} from './attack-visuals.mjs';
 import {hasHestiasFury,hestiaName} from './hestias-fury.mjs';
@@ -39,11 +45,12 @@ import {vernalbloomHit,checkVerdant,arrowOfRenewalStart,inMeadow} from './vernal
 import {nativeSpellDefinitions} from './native-spell-definitions.mjs';
 import {weaponProperties} from './weapon-properties.mjs';
 import {customSpellEffect} from './spell-rule-store.mjs';
-import {castCustomSpell,customZoneTriggers,expireCustomZones,refreshFollowZones,flushPendingDamage,triggerSpellMovement,triggerPhantasm} from './custom-spells.mjs';
+import {castCustomSpell,customZoneTriggers,expireCustomZones,refreshFollowZones,flushPendingDamage,triggerSpellMovement,triggerPhantasm,customSpellCells} from './custom-spells.mjs';
 import {defaultSpellAnimation,resolveSpellAnimation,breathAnimation,spellVisualEvent,formRule} from './spell-animation-library.mjs';
 import {needsEndpoint,isCenterlineVisionZone,visionSegmentsForZone,zoneBlocksVision} from './spell-shapes.mjs';
 import {awardDefeatXP} from "./encounter-rewards.mjs";
 import {noteHit} from "./delve-chronicle.mjs";
+import {noteDeath,noteSeen} from "./journal.mjs";
 import {groundBlocksSight,footFt,EYE_FT} from "./sight-height.mjs";
 import {aimAt,areaLift,beamReach,burstReach,lifted,zoneReaches,zoneFills} from "./area-height.mjs";
 import {crossesMapWall, jumpFallHeight, jumpLandAltitude, mapFloor, mapLineClear, mapWalls} from "./map-walls.mjs";
@@ -53,13 +60,13 @@ import {segmentIntersection,segmentEnds} from './wall-geometry.mjs';
 import {tokenSize,sizeRank,actorCells,containsCell,overlaps,spaceDistance,touchesArea,creatureSize} from './actor-space.mjs';
 import {captureImpact, captureMessage, captureRoll, captureSave, recordAction, withActionEvent} from "./action-events.mjs";
 import {advanceMonsterDisease,deathBurst, doughy, followMonsterZones, furious, grabs, heatedBody, holdsAdvantage, letGo, monsterAuras, monsterHit, monsterMiss, monsterScorched, specialRiders, strengthPenalty, stuckFast} from "./monster-specials.mjs";
-import {afflictionKind, modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, endStatuses, syncStatusHp, conditionTable} from "./conditions.mjs";
+import {afflictionKind, modsOf, canReact, autoFailsSave, saveMode, expireTurnStatuses, clearTurnStatuses, endStatuses, syncStatusHp, conditionTable} from "./conditions.mjs";
 import {fireReactions,reactToFalling,rerollSuccessfulD20,silveryBarbsRef} from "./reactions.mjs";
 import {forcedMove} from "./forced-movement.mjs";
 import {RECKLESS, brutalCriticalDice, hasClassTrait, hasLongDeathFeature, isRaging, levelOf, longDeathResource, rageDamageBonus, rageEntry, rageLapses, recklessEntry, usesStrength, weaponDieFaces, maneuverDC, superiorityFaces, weaponManeuvers, astralBodyActive, awakenedAstral, isAstralArm} from "./class-core.mjs";
 import {dismissSummons, pruneDismissed} from "./summons.mjs";
 import {expireWildShapeAid,revertWildShape,wildShapeCastReason} from "./wild-shape.mjs";
-import {actorPartyId,isCombatFoe,isPvpCombat,sameParty} from "./parties.mjs";
+import {isPlayerCharacter,actorPartyId,isCombatFoe,isPvpCombat,sameParty} from "./parties.mjs";
 import {expireShelters,insideShelter,shelterBlocksEntry,shelterBlocksPath,waitingCamp} from './camp-shelter.mjs';
 import {parleyPassage} from './adventure-parley-data.mjs';
 import {channelMagicOrigin,companionInitiativeOwner,deliverChannelMagic,dismissHomunculiOnDeath,evasionApplies,ownInitiativeAlly} from "./class-companions.mjs";
@@ -93,25 +100,10 @@ import {
 export {modsOf, canReact, autoFailsSave, conditionTable};
 export {canFly, clampAltitude, settleAltitude, settleHeights, syncAbsoluteAltitude} from "./elevation.mjs";
 import {CLIMB_NAMES,climbCost,climbHeight,climbLinks,climbsAt,climbsFreely,handsFull} from "./climbing.mjs";
+export {diceTerms};
 
 const storedDamageTypes = (value) => Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 const error = (message) => {throw new Error(message);};
-
-export function diceTerms(expression) {
-  const cleaned = String(expression ?? "").trim().toLowerCase().replace(/[−–]/g, "-").replace(/\s+/g, "");
-  if (!/^[+-]?(?:\d*d\d+|\d+)(?:[+-](?:\d*d\d+|\d+))*$/.test(cleaned)) {
-    return null;
-  }
-  const terms = [...cleaned.matchAll(/([+-]?)(\d*d\d+|\d+)/g)].map(([, sign, term]) => {
-    const [count, faces] = term.split("d");
-    return faces ? {sign:sign === "-" ? -1 : 1, count:Number(count || "1"), faces:Number(faces)} :
-      {sign:sign === "-" ? -1 : 1, flat:Number(count)};
-  });
-  if (terms.length > 24 || terms.some(({count, faces, flat}) => {
-    return faces != null ? count < 1 || count > 100 || faces < 2 || faces > 1000 : flat > 100000;
-  })) return null;
-  return terms;
-}
 
 export function rollDice(expression, {doubleDice = false, random = Math.random, label = expression, capture = true, rerollLow = 0, selectRerolls, diceResult = false} = {}) {
   const terms = diceTerms(expression);
@@ -149,6 +141,7 @@ export function d20(modifier, {advantage = false, disadvantage = false, random =
     const mods=modsOf(actor);
     advantage ||= mods.checkAdv;
     disadvantage ||= mods.checkDis || ability==='str' && mods.strengthCheckDis || (battle && seesMenacingSource(battle,actor,map));
+    advantage ||= ability==='str' && Boolean(mods.strengthCheckAdv);
   }
   if (actor?.conditions?.some(entry=>entry.spell===silveryBarbsRef)) {
     advantage=true;
@@ -301,15 +294,20 @@ export function withinCombatReach(battle,board,actor,foe) {
     distanceFt(actor,foe)<=60 && lineClear(battle,actor,foe,board);
 }
 
+/** Whether this foe is close and aware enough to pull an outsider into the fight. */
+export function drawsIntoFight(battle,board,actor,foe) {
+  const hidden=condition(actor,'Hidden');
+  return !parleyPassage(battle,board,actorPartyId(actor),foe) && withinCombatReach(battle,board,actor,foe) &&
+    (!hidden || canSee(battle,foe,actor,board) || hearsHiddenExplorer(battle,board,foe,actor));
+}
+
 export function joinNearbyCombat(battle,board,actor,random=Math.random) {
   if (!battle.round || battle.movement || battle.classReaction || !actorIsUp(actor) ||
       incapacitated(actor) || !exploringMovement(battle,actor)) return false;
   const hidden=condition(actor,'Hidden');
   const foe=battle.actors.find(other=>battle.order.includes(other.id) && actorIsUp(other) && !other.escaped && !other.surrendered &&
     (other.side==='hostile' || isPvpCombat(battle) && isCombatFoe(actor,other) && !sameParty(actor,other)) &&
-    !parleyPassage(battle,board,actorPartyId(actor),other) &&
-    withinCombatReach(battle,board,actor,other) &&
-    (!hidden || canSee(battle,other,actor,board) || hearsHiddenExplorer(battle,board,other,actor)));
+    drawsIntoFight(battle,board,actor,other));
   if (!foe) return false;
   if (hidden) removeCondition(actor,hidden);
   joinInitiative(battle,actor,random);
@@ -408,6 +406,11 @@ export function addCondition(battle,actor,name,duration,properties = {},message)
   }
   if (storedDamageTypes(actor.conditionImmune).includes(name.toLowerCase()) || modsOf(actor).conditionImmune.includes(name.toLowerCase())) {
     log(battle,actor.name + " is immune to " + name.toLowerCase() + ".");
+    return;
+  }
+  const ward=wardedBy(battle,actor,name);
+  if (ward) {
+    log(battle,actor.name+" can’t be "+name.toLowerCase()+" ("+ward+").");
     return;
   }
   const effects = actor.conditions ??= [];
@@ -553,7 +556,7 @@ export function repeatConditionSaves(battle,actor,when,random = Math.random) {
     });
     if (effect.tally ? tallyConditionSave(battle,actor,effect,passed) : passed) {
       removeCondition(actor,effect);
-      const source = (repeatDamage || effect.tally) && effect.concentration && battle.actors.find(entry=>entry.id===effect.concentration);
+      const source = (repeatDamage || effect.tally || effect.endsSpell) && effect.concentration && battle.actors.find(entry=>entry.id===effect.concentration);
       if (source?.concentration && source.concentration.name === effect.spellName &&
           !battle.actors.some(entry=>entry.conditions?.some(status=>status.concentration===source.id))) {
         endConcentration(battle,source);
@@ -577,6 +580,13 @@ function resetActorTurn(battle,actor,random = Math.random) {
   syncCombatStates(battle);
   actor.dodging=false;actor.disengaged=false;actor.reactionUsed=false;actor.steadyAim=false;
   delete actor.displacementDown;
+  // Where the turn began, for a pounce or a charge.
+  actor.turnStart={x:actor.x,y:actor.y};
+  survivorHeals(battle,actor);
+  if (!actor.hp && !actor.dead && !actor.stable && actor.items?.length && itemFlag(actor,'stabilizes')) {
+    actor.stable=true;
+    log(battle,actor.name+'’s magic stops the bleeding.');
+  }
   // The rage lasts until no foe is left standing within 60 feet.
   if (actor.berserk && !battle.actors.some(other=>other!==actor && actorIsUp(other) && occupies(other) &&
       other.side!==actor.side && other.side!=='neutral' && distanceFt(actor,other)<=60)) {
@@ -620,6 +630,7 @@ function resetTurn(battle,random = Math.random) {
     battle.sharedTurns={};battle.sharedEnded={};
     resetActorTurn(battle,actor,random);
     for(const member of sharedTurnGroup(battle)) if(member.id!==actor.id) {
+      if(battle.boutId && isPlayerCharacter(member) && member.hp===0){battle.sharedEnded[member.id]=true;continue;}
       resetActorTurn(battle,member,random);
       battle.sharedTurns[member.id]=freshTurn(battle.earlyMovement?.[member.id] ?? 0);
     }
@@ -654,7 +665,7 @@ function rollInitiative(battle,actor,random) {
 export function startInitiative(battle, random = Math.random, participantIds = null, map) {
   bindAdventureBoard(battle,map);
   if (battle.round) error("Initiative is already running.");
-  const ready = battle.actors.filter((actor) => occupies(actor) && actor.side !== "neutral" &&
+  const ready = battle.actors.filter((actor) => occupies(actor) && actor.side !== "neutral" && !actor.unrevealed &&
     !actor.surrendered && (!participantIds || participantIds.has(actor.id) ||
       actor.loreholdOwner && participantIds.has(actor.loreholdOwner) || actor.summoner && participantIds.has(actor.summoner)));
   if (ready.length < 2) error("Place at least two tokens on the grid.");
@@ -698,6 +709,7 @@ export function startInitiative(battle, random = Math.random, participantIds = n
   delete battle.earlyMovement;delete battle.truceVotes;
   const pcs=ready.filter(actor=>actor.side==='party' && !companionInitiativeOwner(actor) && !actor.summonOwnTurn);
   const hostiles=ready.filter(actor=>actor.side==='hostile');
+  for(const pc of pcs)for(const foe of hostiles)noteSeen(pc,foe);
   battle.combatKind=pcs.length>=2 && !hostiles.length ? 'pvp' : hostiles.length ? 'encounter' : 'pvp';
   runAdventureHooks('combatStart',battle,map,{random});
   resetTurn(battle,random);
@@ -707,10 +719,17 @@ export function startInitiative(battle, random = Math.random, participantIds = n
 }
 
 export function joinInitiative(battle, actor, random = Math.random) {
-  if (!battle.round || !actorIsUp(actor) || !occupies(actor) || battle.order.includes(actor.id)) return;
+  if (!battle.round || actor.unrevealed || !actorIsUp(actor) || !occupies(actor) || battle.order.includes(actor.id)) return;
   if(actor.side==='party' && !actor.summonOwnTurn && !(battle.encounterParticipants ??= []).includes(actor.id))battle.encounterParticipants.push(actor.id);
-  actor.initiativeRoll = withActionEvent(battle,actor,{action:"Join initiative",kind:"initiative"},
+  for(const other of battle.actors.filter(entry=>battle.order.includes(entry.id))){
+    if(actor.side==='hostile' && other.side==='party')noteSeen(other,actor);
+    else if(actor.side==='party' && other.side==='hostile')noteSeen(actor,other);
+  }
+  const left=actor.leftFight?.combat===battle.combatId ? actor.leftFight : null;
+  delete actor.leftFight;
+  if(!left) actor.initiativeRoll = withActionEvent(battle,actor,{action:"Join initiative",kind:"initiative"},
     () => rollInitiative(battle,actor,random)).total;
+  if(left?.acted && left.round===battle.round) (battle.sharedEnded ??= {})[actor.id]=true;
   const index = battle.order.findIndex((id) => {
     const other = battle.actors.find((entry) => entry.id === id);
     return other && (other.initiativeRoll < actor.initiativeRoll ||
@@ -738,6 +757,63 @@ export function joinInitiative(battle, actor, random = Math.random) {
     if (companionIndex<=battle.turn) battle.turn++;
   }
   log(battle,actor.name+" joins initiative with "+actor.initiativeRoll+".");
+  // Summons that slipped away with their caster come back with them.
+  for(const follower of followersOf(battle,actor)) if(follower.leftFight?.combat===battle.combatId) joinInitiative(battle,follower,random);
+}
+
+export const followersOf=(battle,owner)=>battle.actors.filter(actor=>actor.id!==owner.id &&
+  [actor.summoner,actor.loreholdOwner,actor.homunculusOwner].includes(owner.id));
+
+/** Takes a creature and its followers out of a fight that carries on without them.
+ *  Whether they are allowed to go is leave-combat.mjs's question. */
+export function leaveInitiative(battle,actor,random=Math.random) {
+  battle=viewRoots.get(battle) ?? battle;
+  const leaving=[actor,...followersOf(battle,actor)].filter(member=>battle.order.includes(member.id));
+  const ids=new Set(leaving.map(member=>member.id));
+  const staying=battle.order.map(id=>battle.actors.find(entry=>entry.id===id))
+    .some(entry=>entry && !ids.has(entry.id) && entry.side==='party' && !entry.dead);
+  if(!staying) {
+    log(battle,actor.name+" gets away.");
+    endInitiative(battle,random);
+    return 'ended';
+  }
+  for(const member of leaving) member.leftFight={combat:battle.combatId,round:battle.round,
+    acted:Boolean(canTakeTurn(battle,member) || battle.sharedEnded?.[member.id] || battle.order.indexOf(member.id)<battle.turn)};
+  // Anyone leaving on their own turn finishes it first.
+  for(let pass=battle.order.length;pass>0 && battle.round;pass--) {
+    const due=leaving.find(member=>canTakeTurn(battle,member) && !needsDeathSave(battle,member));
+    if(!due) break;
+    endTurn(battle,random,due);
+  }
+  if(!battle.round) return 'ended';
+  for(const member of leaving) {
+    let index=battle.order.indexOf(member.id);
+    if(index===battle.turn) {
+      // Teammates still sharing this turn keep it: one of them takes over the slot.
+      const heir=sharedTurnGroup(battle).find(other=>!ids.has(other.id) && !battle.sharedEnded?.[other.id]);
+      if(heir) {
+        const view=turnView(battle,heir);
+        const budget=Object.fromEntries(turnFields.map(key=>[key,view[key]]));
+        const from=battle.order.indexOf(heir.id);
+        battle.order.splice(from,1);
+        if(from<index) index--;
+        battle.order[index]=heir.id;
+        battle.turn=index;
+        Object.assign(battle,budget);
+        delete battle.sharedTurns?.[heir.id];
+      } else battle.order.splice(index,1);
+    } else {
+      battle.order.splice(index,1);
+      if(index<battle.turn) battle.turn--;
+    }
+    for(const table of [battle.sharedTurns,battle.sharedEnded,battle.earlyMovement,battle.turnClock?.deadlines]) if(table) delete table[member.id];
+    clearTurnStatuses(battle.actors,member);
+    if(member.prone && member.hp>0 && !member.dead && speedOf(member)>0) member.prone=false;
+  }
+  battle.turn%=battle.order.length || 1;
+  restPetsAfterFight(battle,ids);
+  log(battle,actor.name+" leaves the fight.");
+  return 'left';
 }
 
 /** What the end of one creature's turn does, to it and to those waiting on it. */
@@ -745,6 +821,7 @@ function finishActorTurn(battle,actor,budget,random) {
   finishWildSurgeTurn(battle,actor,adventureBoard(battle),random);
   customZoneTriggers(battle,actor,'end',undefined,random);
   delete actor.smiteWindow;
+  if (battle.combatId) actor.actedCombat=battle.combatId;
   for (const creature of battle.actors) delete creature.halted;
   const rage = rageEntry(actor);
   if (rage) {
@@ -861,8 +938,11 @@ export function endTurn(battle, random = Math.random, selected = currentActor(ba
       for (const entry of battle.actors) {
         if (entry.slowedBy === next.id) entry.slowedBy = null;
       }
+      clearTurnStatuses(battle.actors,next);
     }
-    if (next && !next.dead && !inactive && !battle.sharedEnded?.[next.id]) {
+    // In a bout, a fighter who is out is passed over.
+    const out = Boolean(next && battle.boutId && isPlayerCharacter(next) && next.hp === 0);
+    if (next && !next.dead && !inactive && !out && !battle.sharedEnded?.[next.id]) {
       battle.deathRolled = false;
       resetTurn(battle,random);
       log(battle, "Round " + battle.round + " · " + next.name + "’s turn.");
@@ -870,6 +950,7 @@ export function endTurn(battle, random = Math.random, selected = currentActor(ba
     }
   }
   battle.round = 0;
+  settleAfterFight(battle);
   finishCombatSurges(battle,adventureBoard(battle),random);
   delete battle.turnClock;
   delete battle.equipmentChangeRounds;
@@ -882,12 +963,20 @@ export function endTurn(battle, random = Math.random, selected = currentActor(ba
   return null;
 }
 
+/** With no more turns to come, turn-timed statuses end and whoever is able gets up off the floor:
+ *  outside a fight there is no Stand up button. */
+export function settleAfterFight(battle) {
+  clearTurnStatuses(battle.actors);
+  for (const actor of battle.actors) if (actor.prone && actor.hp>0 && !actor.dead && speedOf(actor)>0) actor.prone=false;
+}
+
 export function endInitiative(battle,random=Math.random) {
   delete battle.enemyInspiration;
   delete battle.playerInspiration;
   if (battle.movement) error("Resolve the opportunity attack first.");
   battle.order = [];
   battle.round = 0;
+  settleAfterFight(battle);
   finishCombatSurges(battle,adventureBoard(battle),random);
   delete battle.turnClock;
   delete battle.equipmentChangeRounds;
@@ -1023,13 +1112,17 @@ export function placeToken(battle, actor, x, y, board) {
 }
 
 // `over` asks about a square only passed above, as in a leap: a chasm stops whoever would stand on it, not them.
-// So do a tree trunk or a house ('solid') and water too deep to wade ('deep') on the open country.
+// So do a tree trunk or a house ('solid') and, for the few things that cannot swim, deep water ('deep').
 const BOTTOMLESS=new Set(['chasm','solid','deep']);
+// Anything alive or once alive can swim; a made thing sinks and an ooze washes apart.
+const SINKS=new Set(['construct','ooze']);
+export const canSwim=actor=>actor.swimSpeed>0 || !SINKS.has(String(actor.creatureType ?? '').toLowerCase());
 function footprintClear(battle,actor,x,y,board,over=false) {
   const cells=actorCells({...actor,x,y});
   return !shelterBlocksEntry(battle,board,actor,x,y) && cells.every(c=>c.x>=0 && c.y>=0 && c.x<board.cols && c.y<board.rows && mapFloor(board,c.x,c.y,battle) && battle.terrain[keyAt(c.x,c.y)]!=='wall' &&
-    (over || !BOTTOMLESS.has(battle.terrain[keyAt(c.x,c.y)]) || canFly(actor)) &&
-    !battle.spellZones?.some(zone=>zone.blocksMovement&&zone.cells?.includes(keyAt(c.x,c.y))&&zoneReaches(battle,board,zone,{...actor,x:c.x,y:c.y})) &&
+    (over || !BOTTOMLESS.has(battle.terrain[keyAt(c.x,c.y)]) || canFly(actor) || battle.terrain[keyAt(c.x,c.y)]==='deep' && canSwim(actor)) &&
+    !battle.spellZones?.some(zone=>(zone.blocksMovement&&zone.cells?.includes(keyAt(c.x,c.y)) ||
+      zone.rule?.barsLiving&&barredByShell(zone,actor,keyAt(c.x,c.y),actorCells(actor).map(at=>keyAt(at.x,at.y))))&&zoneReaches(battle,board,zone,{...actor,x:c.x,y:c.y})) &&
     (c.x===x || !crossesMapWall(board,{x:c.x-1,y:c.y},c,battle)) && (c.y===y || !crossesMapWall(board,{x:c.x,y:c.y-1},c,battle)));
 }
 /** Tokens on another hub floor (different sceneKey) do not block this board. */
@@ -1154,7 +1247,49 @@ export function jumpLandingCells(battle, actor, board) {
   return cells;
 }
 
-function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor), narrow = false, over: level} = {}) {
+/** Boards with more squares than this are too wide to search in every direction at once. */
+const WIDE_BOARD=20000;
+/**
+ * A queue for walking toward a known square: least total distance first, then fewest diagonals, then
+ * whoever has already come farthest. The estimate never overshoots, so the route found is still a shortest one.
+ */
+function aimedQueue(x,y) {
+  const items=[];
+  const before=(a,b)=>a.total-b.total || a.slant-b.slant || b.cell.cost-a.cell.cost || a.cell.bends-b.cell.bends;
+  return {
+    get length() {return items.length;},
+    push(cell) {
+      const dx=Math.abs(x-cell.x), dy=Math.abs(y-cell.y);
+      const item={cell,total:cell.cost+5*Math.max(dx,dy),slant:cell.diagonals+Math.min(dx,dy)};
+      let at=items.push(item)-1;
+      for(;at;) {
+        const up=(at-1)>>1;
+        if(before(items[up],item)<=0) break;
+        items[at]=items[up];
+        at=up;
+      }
+      items[at]=item;
+    },
+    pop() {
+      const top=items[0], last=items.pop();
+      if(items.length) {
+        let at=0;
+        for(;;) {
+          let next=at*2+1;
+          if(next>=items.length) break;
+          if(next+1<items.length && before(items[next+1],items[next])<0) next++;
+          if(before(last,items[next])<=0) break;
+          items[at]=items[next];
+          at=next;
+        }
+        items[at]=last;
+      }
+      return top.cell;
+    },
+  };
+}
+
+function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor), narrow = false, dry = false, over: level} = {}) {
   const origin = keyAt(actor.x, actor.y);
   const destination = keyAt(x, y);
   // Who is on each square, and how high. Two creatures are only in each other's way when neither is
@@ -1212,8 +1347,11 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   const destDeck = x!=null && y!=null ? deckAt(battle,x,y) : null;
   const wantOver = destDeck!=null && (level ?? startAbs>=destDeck-WALK_STEP_FT);
   let otherLevel = null;
-  const pending = [start];
-  let best = pending[0];
+  // Ladders cross ground the estimate cannot see, so a floor with them is still searched outward.
+  const aimed = exploration && x!=null && y!=null && !goal && !score && board.cols*board.rows>WIDE_BOARD && !board.wallData?.climbs?.length;
+  const pending = aimed ? aimedQueue(x,y) : [start];
+  if (aimed) pending.push(start);
+  let best = start;
   let bestScore = score ? score({...actor,...best}) : -Infinity;
   const flyingAbs=(cell)=>Number.isFinite(cell.absolute)?cell.absolute:startAbs;
   const trace = (cell) => {
@@ -1224,9 +1362,9 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
     return {cost:cell.cost,path:path.reverse()};
   };
   let nextUnvisited = 0;
-  while (exploration ? nextUnvisited < pending.length : pending.length) {
+  while (exploration && !aimed ? nextUnvisited < pending.length : pending.length) {
     if (!exploration) pending.sort((a,b) => compare(b,a));
-    const cell = exploration ? pending[nextUnvisited++] : pending.pop();
+    const cell = exploration && !aimed ? pending[nextUnvisited++] : pending.pop();
     const here = keyAt(cell.x, cell.y);
     if (cell !== known.get(levelKey(cell.x,cell.y,cell.onDeck))) continue;
     if (here === destination && !covers(cell.x,cell.y,cell.absolute)) {
@@ -1245,7 +1383,7 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         const col = cell.x + dx;
         const row = cell.y + dy;
         if (menacing.some(source=>distanceFt({...actor,x:col,y:row},source)<distanceFt({...actor,x:cell.x,y:cell.y},source))) continue;
-        if (!clearAt(col,row)) continue;
+        if (!clearAt(col,row) || dry && battle.terrain[keyAt(col,row)]==='deep') continue;
         const target={x:col,y:row};
         const crosses=width===1 ? crossesMapWall(board,cell,target,battle)
           : actorCells({...actor,...cell}).some(c=>crossesMapWall(board,c,{x:c.x+dx,y:c.y+dy},battle));
@@ -1274,7 +1412,8 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         if (covers(col,row,nextAbsolute,true)) continue;
         const difficult = actorCells({...actor,x:col,y:row}).some(c=>{
           const terrain=battle.terrain[keyAt(c.x,c.y)];
-          return terrain==='difficult'||terrain==='water'||doughy(battle,actor,c)||surgeTerrain.some(source=>distanceFt(source,c)<=15)||battle.spellZones?.some(zone=>zone.difficult&&(zone.difficultFor!=='enemies'||actor.side!==zone.side)&&zone.cells.includes(keyAt(c.x,c.y))&&
+          // Wading and swimming are slow going unless the creature is at home in water.
+          return terrain==='difficult'||(terrain==='water'||terrain==='deep'&&!flying)&&!(actor.swimSpeed>0)||doughy(battle,actor,c)||surgeTerrain.some(source=>distanceFt(source,c)<=15)||slickAt(battle,keyAt(c.x,c.y),board?.key)||battle.spellZones?.some(zone=>zone.difficult&&(zone.difficultFor!=='enemies'||actor.side!==zone.side)&&zone.cells.includes(keyAt(c.x,c.y))&&
             zoneReaches(battle,board,zone,{...actor,x:c.x,y:c.y,onDeck:nextOnDeck,altitudeFt:0}));
         }) || covers(col,row,nextAbsolute) || !flying && toSurface>fromAbs && steepAt(battle,col,row);
         const tether=tethered ? stormMoveCost(battle,actor,{...actor,x:cell.x,y:cell.y},{...actor,x:col,y:row},board) : 1;
@@ -1302,6 +1441,14 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
 }
 
 function destinationPath(battle,actor,x,y,board,exploring,options={}) {
+  // Out of a fight every step costs the same, so look for the dry way first: nobody swims a lake to save a few paces.
+  if (exploring && !options.dry && !canFly(actor) && !(actor.swimSpeed>0) && canSwim(actor) && Object.values(battle.terrain).includes('deep')) {
+    const wet=findPath(battle,actor,x,y,board,exploring,options);
+    if (!wet?.path.some(step=>battle.terrain[keyAt(step.x,step.y)]==='deep')) return wet;
+    let dry=null;
+    try {dry=findPath(battle,actor,x,y,board,exploring,{...options,dry:true});} catch {/* only the water leads there */}
+    return dry && dry.cost<=wet.cost*2+20 ? dry : wet;
+  }
   const regular=findPath(battle,actor,x,y,board,exploring,options);
   const minCost=Math.max(Math.abs(x-actor.x),Math.abs(y-actor.y))*5;
   if (regular?.cost<=minCost || !passageOnRoute(board,actor,{x,y})) return regular;
@@ -1503,7 +1650,7 @@ export function threatensOpportunity(battle, mover, foe, from, to, map) {
       !actorIsUp(foe) || !occupies(foe) || incapacitated(foe) || charmedBy(foe, mover) ||
       // Whatever clings to a creature rides along when it walks.
       mover.conditions?.some(effect => effect.attached === foe.id) ||
-      condition(mover, "Invisible") || !canReact(foe) || mover.disengaged && !hasFeat(foe,'Sentinel') || mover.flyby && mover.altitudeFt>0 || modsOf(mover).noOpportunityAttacks) return false;
+      condition(mover, "Invisible") || !canReact(foe) || mover.disengaged && !hasFeat(foe,'Sentinel') || mover.flyby && mover.altitudeFt>0 || hasFlyby(mover) || modsOf(mover).noOpportunityAttacks) return false;
   const origin = {...mover, x:from.x, y:from.y, absoluteAltitudeFt:from.absolute ?? mover.absoluteAltitudeFt};
   const destination = {...mover, x:to.x, y:to.y};
   return reactionWeapons(foe).some(weapon => {
@@ -1676,7 +1823,11 @@ function walkRemaining(battle, actor, board, random = scopedRollRandom()) {
 export function moveToken(battle, actor, x, y, board, {over} = {}) {
   bindAdventureBoard(battle,board);
   battle=turnView(battle,actor);
-  if (!battle.round) return placeToken(battle, actor, x, y, board);
+  if (!battle.round) {
+    const placed = placeToken(battle, actor, x, y, board);
+    refreshFollowZones(battle, actor, board);
+    return placed;
+  }
   if (exploringMovement(battle,actor)) return exploreToken(battle,actor,x,y,board,undefined,{over});
   if (battle.movement) error("Resolve the opportunity attack before continuing.");
   if (battle.classReaction) error("Resolve Deflect Missiles before moving.");
@@ -1745,7 +1896,7 @@ function applyJumpLanding(battle, actor, landAbs) {
 }
 
 function applyJumpFall(battle, actor, board, from, path) {
-  const edge = jumpFallHeight(board, from, path, battle), height = edge || dropFt(battle, actor, board, from);
+  const edge = canFly(actor) ? 0 : jumpFallHeight(board, from, path, battle), height = edge || dropFt(battle, actor, board, from);
   const land = jumpLandAltitude(board, from, path, battle);
   const announceLanding = height > 0 || !exploringMovement(battle,actor);
   let outcome = null;
@@ -1984,6 +2135,7 @@ const immuneTo = (actor,type,properties,mods) => damageTrait(actor.immune,type,p
 function afterResistance(actor,type,amount,properties,mods) {
   if (type && (damageTrait(actor.resist,type,properties) || mods.resist.includes(type) || mods.resistAll ||
       type==='fire' && actor.submerged ||
+      properties.warded ||
       type==='cold' && actor.side==='party' && holdsStaffOfFrost(actor) ||
       condition(actor,'Gaseous Form') && !properties.magical && !properties.spell ||
       equippedInfusion(actor,'Resistant Armor')?.element===type)) amount = Math.floor(amount/2);
@@ -2029,8 +2181,12 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
     if (amount > 0) fireReactions(battle,'damage',{reactor:actor,source,damageType,amount,properties,map:properties.map},random);
   }
   const mods = modsOf(actor);
+  if (properties.spell && wardsSpells(battle,actor)) properties={...properties,warded:true};
   for (const [damageType,amount] of amounts) {
-    if (amount>0 && damageType && immuneTo(actor,damageType,properties,mods)) {
+    if (amount>0 && absorbs(actor,damageType)) {
+      amounts.set(damageType,0);
+      absorb(battle,actor,amount);
+    } else if (amount>0 && damageType && immuneTo(actor,damageType,properties,mods)) {
       amounts.set(damageType,0);
       log(battle,actor.name+" is immune to "+damageType+" damage.");
     }
@@ -2074,10 +2230,14 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
       }
     }
   }
+  oilFlare(battle,actor,amounts);
   damage = 0;
   for (const [damageType,amount] of amounts) damage += afterResistance(actor,damageType,amount,properties,mods);
+  damage -= arcaneWardTakes(battle,actor,damage);
   const absorbed = Math.min(actor.tempHp, damage);
+  const fromDeaths = actor.tempHp === actor.touchOfDeathHp;
   actor.tempHp -= absorbed;
+  if (fromDeaths) actor.touchOfDeathHp = actor.tempHp;
   if (!actor.tempHp) {actor.agathys = null; actor.tempExpires = null;}
   let remaining = damage - absorbed;
   // Harm and the like cannot take a creature below a hit point floor.
@@ -2110,6 +2270,8 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
       log(battle,actor.name+' refuses to fall (Undead Fortitude).');
     }
   }
+  if (!actor.hp && before>0 && remaining>0 && !actor.dead && holdsOn(battle,actor,damage)) actor.hp=1;
+  if (!actor.hp && before>0 && remaining>0 && !wasDead) droppedFoe(battle,source,actor);
   if (!actor.hp && before>0 && remaining>0 && !wasDead) {
     const focus=actor.resources?.[longDeathResource(actor)];
     if (hasLongDeathFeature(actor,"Mastery of Death") && actor.masteryOfDeathArmed!==false && (focus?.unlimited || focus?.current>=1)) {
@@ -2120,12 +2282,14 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
         occupies(source) && occupies(actor) && (!source.sceneKey || !actor.sceneKey || source.sceneKey===actor.sceneKey) &&
         distanceFt(source,actor)<=5) {
       const tempHp=Math.max(1,levelOf(source,"Monk")+(source.ability?.wis ?? 0));
-      if (tempHp>(source.tempHp ?? 0)) {
-        source.tempHp=tempHp;
+      // Table rule: kill after kill adds up. Temp HP from anywhere else still only takes the larger.
+      const banked=source.tempHp>0 && source.tempHp===source.touchOfDeathHp;
+      if (banked || tempHp>(source.tempHp ?? 0)) {
+        source.tempHp=source.touchOfDeathHp=(banked ? source.tempHp : 0)+tempHp;
         source.tempExpires=null;
         source.agathys=null;
         delete source.tempConcentration;
-        log(battle,source.name+" gains "+tempHp+" temporary HP from Touch of Death.");
+        log(battle,source.name+" gains "+tempHp+" temporary HP from Touch of Death"+(banked ? " ("+source.tempHp+" in all)." : "."));
       }
     }
   }
@@ -2208,6 +2372,8 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
     }
   }
   if((actor.dead || actor.hp===0) && actor.carrying){const body=battle.actors.find(body=>body.id===actor.carrying);if(body){body.carriedBy=null;body.x=actor.x;body.y=actor.y;}actor.carrying=null;}
+  // Nobody dies in an arena bout: at 0 hit points a fighter is out, until somebody heals them.
+  if(battle.boutId && isPlayerCharacter(actor) && actor.hp===0)Object.assign(actor,{dead:false,stable:true,prone:true,failures:0,successes:0});
   if((actor.dead || actor.hp===0) && actor.dragging){const body=battle.actors.find(body=>body.id===actor.dragging);if(body){body.draggedBy=null;body.x=actor.x;body.y=actor.y;}actor.dragging=null;}
   if (actor.dead && !wasDead) {
     if (actor.familiar || actor.summonConcentration) dismissSummons(battle,null,{only:actor.id});
@@ -2217,7 +2383,13 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
     runAdventureHooks('defeated',battle,properties.map ?? adventureBoard(battle),{actor:source,target:actor,random});
   }
   if (!actor.hp) syncCombatStates(battle);
+  if (damage>0) {
+    const board=properties.map ?? adventureBoard(battle);
+    if (amounts.get('lightning')>0) thunderbolt(battle,source,actor,board,random);
+    splits(battle,actor,amounts,board);
+  }
   const outcome={damage,absorbed,defeated:actor.dead,unconscious:!actor.dead && actor.hp===0 && before>0};
+  if(actor.dead && !wasDead)noteDeath(actor);
   noteHit(battle,actor,damage,source,before>0);
   captureImpact(battle,actor,{amount:damage,type,critical,defeated:outcome.defeated,absorbed});
   if (damage > 0 && actor.reactions?.length && source && !properties.noReaction) fireReactions(battle,'damaged',{reactor:actor,source,damageType:type,amount:damage,properties,map:properties.map},random);
@@ -2228,12 +2400,13 @@ export function applyDamage(battle, actor, rawDamage, type, critical = false, ra
       {magical:true,map:properties.map});
   }
   if (retaliates) wildSurgeRetaliation(battle,actor,source,properties.map,random);
+  surfaceStruck(battle,actor,parts.filter(entry=>entry.amount>0).map(entry=>entry.type ?? type),{source,random,map:properties.map});
   return outcome;
 }
 
 export function heal(actor, amount) {
   if (actor.dead) error("This token is defeated.");
-  if (actor.conditions?.some(effect => effect.noHealing)) return 0;
+  if (actor.conditions?.some(effect => effect.noHealing) || isSwarm(actor)) return 0;
   const restored = Math.min(actor.maxHp - actor.hp, Math.max(0, amount));
   actor.hp += restored;
   if (actor.hp > 0) {
@@ -2412,6 +2585,7 @@ function resolveDeathSave(battle, actor, random, outsideCombat = false) {
   else actor.failures += 1;
   if (actor.failures >= 3) {
     actor.dead = true;
+    noteDeath(actor);
     if (efaLevel(actor)) updateEfaItems(battle,actor,random);
     actor.defeatedAt = Math.max(Date.now(),(actor.resurrectedAt ?? 0) + 1);
     actor.defeatedElapsed=battle.elapsed ?? 0;
@@ -2482,13 +2656,13 @@ export function savingThrowProfile(actor, ability, {battle,extra=0,advantage=fal
   bonus += (mods.saveBonus[ability] ?? 0)+gearBonus(actor,"saves");
   const aura = protectionBonus(battle,actor);
   // Brave: advantage against being frightened (Meadowgard mousefolk, halflings).
-  return {bonus:bonus+extra+aura,aura,advantage:advantage || frighten && Boolean(actor.speciesTraits?.includes('Brave')) || Boolean(mode.advantage) || ability==='str' && spiritCheck(battle,actor,'Bear'),
+  return {bonus:bonus+extra+aura,aura,advantage:advantage || frighten && Boolean(actor.speciesTraits?.includes('Brave') || hasClassTrait(actor,'Steel Will') || actor.traits?.some?.(trait=>trait.name==='Brave')) || Boolean(mode.advantage) || ability==='str' && spiritCheck(battle,actor,'Bear'),
     disadvantage:disadvantage || Boolean(mode.disadvantage) || equipmentDisadvantage(actor,ability)};
 }
 
 export function savingThrow(actor,ability,{random=Math.random,dc,map,damaging=false,...options}={}) {
   if (options.concentration && hasFeat(actor,'War Caster')) options={...options,advantage:true};
-  if (magicDepth && ability && (hasMagicResistance(actor) || wornWondrous(actor,'mantle-of-spell-resistance'))) options={...options,advantage:true};
+  if (magicDepth && ability && (hasMagicResistance(actor) || itemAdvantage(actor,'spell-saves'))) options={...options,advantage:true};
   const profile=savingThrowProfile(actor,ability,options);
   const {aura}=profile;
   const result = d20(profile.bonus,{...profile,actor,random,label:actor.name+" · "+(ability ? ability.toUpperCase()+" save" : "Death save")});
@@ -2513,6 +2687,7 @@ export function savingThrow(actor,ability,{random=Math.random,dc,map,damaging=fa
     if (battle && passesD20(result.kept,result.total,dc)) {
       rerollSuccessfulD20(battle,actor,result,'save',map ?? adventureBoard(battle),random);
     }
+    if (ability) darkLuck(battle,actor,result,dc,random);
     const sharpened=options.concentration && battle && !passesD20(result.kept,result.total,dc) && mindSharpener(battle,actor);
     if (!sharpened && ability && result.kept!==1 && result.kept!==20) flashOfGenius(battle,actor,result,dc,map ?? (battle && adventureBoard(battle)));
     result.saved=Boolean(sharpened || passesD20(result.kept,result.total,dc));
@@ -2622,7 +2797,7 @@ export function attackMode(battle, attacker, target, options, ranged, distance) 
     disadvantage: Boolean(options.mode === "disadvantage" || coerced || nearby || attacker.mocked || meadowShielded || attackerCannotSee ||
       (target.dodging && actorIsUp(target) && speedOf(target) > 0) ||
       ((target.prone || target.hp === 0 || condition(target,"Asleep")) && distance > 5) || attacker.prone ||
-      own.attackDis || theirs.attackedDis || distance <= 5 && theirs.attackedNearDis || distance > 5 && theirs.attackedFarDis),
+      own.attackDis || theirs.attackedDis || dispelsEvil(attacker,target) || distance <= 5 && theirs.attackedNearDis || distance > 5 && theirs.attackedFarDis),
   };
 }
 
@@ -2850,7 +3025,16 @@ function rollStrikeNow(battle,attacker,target,weapon,options,random) {
   const loreholdStrike=Boolean(options.loreholdStrike);
   if (loreholdStrike && !hasLoreholdStrike(battle,attacker)) error("Cast a cantrip with your action before making a Lorehold weapon strike.");
   let stormExtra = 0;
-  if (bonusStrike) {
+  if (bonusStrike && options.classStrike) {
+    if (battle.bonusUsed) error("This token has used its bonus action.");
+    if (options.classStrike==='frenzy') {
+      if (!hasClassTrait(attacker,'Frenzy') || !isRaging(attacker)) error("Frenzy needs a rage.");
+      if (weapon.normalRange) error("Choose a melee weapon.");
+    } else {
+      if (!hasClassTrait(attacker,'War Priest') || !(attacker.resources?.warPriest?.current>0)) error("No War Priest attacks remain.");
+      if (!battle.attacksMade) error("Take the Attack action first.");
+    }
+  } else if (bonusStrike) {
     if (options.kiFueled) {
       if(!hasFeature(attacker,"Ki-Fueled Attack") || !battle.kiAction) error("Spend ki as part of your action before using Ki-Fueled Attack.");
       if(!weapon.unarmed && !weapon.monkWeapon) error("Choose an unarmed strike or monk weapon.");
@@ -2884,7 +3068,11 @@ function rollStrikeNow(battle,attacker,target,weapon,options,random) {
   if (options.cover === "full" || !lineClear(battle,attacker,aim,options.map) ||
       zoneAlongLine(battle,attacker,aim,(zone)=>zone.blocksMovement)) error("Full cover blocks the attack.");
   if (bonusStrike) {
-    if (battle.flurry && !options.kiFueled) battle.flurry -= 1;
+    if (options.classStrike) {
+      battle.bonusUsed = true;
+      if (options.classStrike==='war-priest') attacker.resources.warPriest.current -= 1;
+    }
+    else if (battle.flurry && !options.kiFueled) battle.flurry -= 1;
     else battle.bonusUsed = true;
   } else if (loreholdStrike) {
     delete attacker.loreholdCantrip;
@@ -2988,26 +3176,40 @@ export function weaponAttackProfile(battle,attacker,target,weapon,options={}) {
   mode.disadvantage ||= ranged && distance > weapon.normalRange && !(hasFeat(attacker,'Sharpshooter') && isRangedWeapon(weapon)) ||
     !weapon.spellAttack && weapon.attackAbility!=='spell' && equipmentDisadvantage(attacker,usesStrength(attacker,weapon) ? 'str' : 'dex');
   if (ranged && !weapon.spellAttack && weapon.attackAbility!=='spell' && condition(attacker,'Lost Aim')) mode.disadvantage=true;
+  mode.advantage ||= subclassAdvantage(battle,attacker,target,ranged) || !ranged && isReckless(attacker) ||
+    isReckless(target) && Boolean(battle.combatId) && target.actedCombat===battle.combatId;
   // Archery applies to ranged weapons, not to thrown melee weapons used at range.
   const attackBonus = weapon.bonus + (weapon.rangedWeapon && !weapon.archeryIncluded && hasFeature(attacker,"Archery") ? 2 : 0) +
-    (usesStrength(attacker,weapon) ? wondrousBoost(attacker,'str') : 0);
+    (usesStrength(attacker,weapon) ? wondrousBoost(attacker,'str') : 0) + sacredWeaponBonus(attacker,weapon);
   // The berserker axe sulks at every other weapon.
   if (weapon.wondrous!=='berserker-axe' && !weapon.spellAttack && !weapon.unarmed && attunedWondrous(attacker,'berserker-axe')) mode.disadvantage=true;
   return {mode,bonus:attackBonus - (powerAttack(attacker,weapon) ? 5 : 0)};
 }
 
-// Adamantine armor turns critical hits into normal hits while it is worn.
-export const criticalLands=(target,critical)=>critical && !(target.adamantineArmor && !target.wildShape);
+// Adamantine armor and the like turn critical hits into normal hits while worn.
+export const criticalLands=(target,critical)=>critical && !((target.adamantineArmor || itemFlag(target,'critImmune')) && !target.wildShape);
 
 export function resolveAttackHit(battle,attacker,target,roll,{cover=0,map,weapon,spell}={},random=Math.random) {
+  cover+=multiattackGuard(battle,attacker,target);
+  const veil=illusoryArmor(target);
+  if (veil && attacker!==target && veil.fooled?.[attacker.id]===undefined) {
+    const save=savingThrow(attacker,'int',{battle,dc:target.spellDC ?? 10,map,random});
+    (veil.fooled ??= {})[attacker.id]=!save.saved;
+    log(battle,attacker.name+(save.saved ? ' sees through ' : ' is taken in by ')+target.name+'’s illusory armor ('+save.total+' Intelligence).');
+  }
+  const fooled=Boolean(veil?.fooled?.[attacker.id]);
+  if (fooled) cover+=2;
   const hits=()=>passesD20(roll.kept,roll.total,armorClass(target,battle)+cover);
   tryChronalShift(battle,attacker,roll,hits(),map,random);
   if (hits()) rerollSuccessfulD20(battle,attacker,roll,'attackSuccess',map,random);
   if (hits() && roll.kept!==20 && target.reactions?.length) {
     fireReactions(battle,'hit',{reactor:target,source:attacker,attackTotal:roll.total,cover,map,weapon,spell},random);
   }
+  if (hits() && roll.kept!==20 && weapon && !weapon.normalRange && !spell) cover+=parry(battle,attacker,target,roll.total,armorClass(target,battle)+cover);
   if (roll.kept===1) applyCombatFumble(battle,attacker,
     spell || weapon?.spellAttack || weapon?.attackAbility==='spell' ? 'spell' : weapon?.normalRange ? 'ranged' : 'melee');
+  // A blow that lands shows the attacker there was nothing there.
+  if (fooled && hits()) veil.fooled[attacker.id]=false;
   return hits();
 }
 
@@ -3025,6 +3227,9 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       weapon.spellAttack || weapon.attackAbility==='spell' ? 'spell' : weapon.normalRange ? 'ranged' : 'melee');
     log(battle,attacker.name + " · " + weapon.name + " vs guessed square — " + roll.breakdown + " = " + roll.total + ", miss.");
     recordAction(battle,attacker,{action:weapon.name,target:"guessed square",roll:roll.breakdown,total:roll.total,outcome:"Miss"});
+    const carried=[...weaponDamageRiders(attacker,weapon),...wondrousRiders(attacker,weapon,{})].map(rider=>rider.type);
+    for (const type of new Set([weapon.type,...carried])) touchElement(turnRoot(battle),[keyAt(target.x,target.y)],type,
+      {sceneKey:options.map?.key,by:attacker.name,random,map:options.map});
     return {hit:false,critical:false,roll,damage:null};
   }
   const targetLabel = options.guessedSquare ? "guessed square" : target.name;
@@ -3066,7 +3271,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   }
   if (ranged && !weapon.spellAttack && weapon.attackAbility!=='spell') removeCondition(attacker,condition(attacker,'Lost Aim'));
   mode.advantage ||= holdsAdvantage(attacker,target) || furious(attacker,weapon);
-  if (options.opportunity && target.bootsOfSpeed && wornWondrous(target,'boots-of-speed')) mode.disadvantage=true;
+  if (options.opportunity && (target.bootsOfSpeed && wornWondrous(target,'boots-of-speed') || slipsAway(target))) mode.disadvantage=true;
   const sapped = usesStrength(attacker,weapon) && !weapon.normalRange ? strengthPenalty(attacker) : 0;
   const roll = d20(attackBonus - sapped, {...mode, actor:attacker,random,label:"Attack roll"});
   // Rage upkeep: attacking a hostile creature counts whether or not the attack lands.
@@ -3104,6 +3309,15 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     bard.reactionUsed = true;
     log(battle,bard.name+" uses Cutting Words, reducing the attack by "+reduction.total+".");
   }
+  // Guided Strike is spent only on a miss that +10 turns into a hit.
+  const short=armorClass(target,battle)+(Number(options.cover)||0)-roll.total;
+  if (attacker.guidedStrikeArmed && roll.kept!==1 && roll.kept!==20 && short>0 && short<=10 && attacker.resources?.channelDivinity?.current>0) {
+    attacker.resources.channelDivinity.current-=1;
+    attacker.guidedStrikeArmed=false;
+    roll.total+=10;
+    roll.breakdown+=" + Guided Strike 10";
+    log(battle,attacker.name+" calls on Guided Strike.");
+  }
   if (target.helped?.side === attacker.side) delete target.helped;
   attacker.steadyAim = false;
   breakInvisibility(battle,attacker);
@@ -3112,7 +3326,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
   const diverted = hit && roll.kept !== 20 && deflectMirrorImage(battle,target,random);
   if (diverted) hit = false;
   endStatuses(target,'onAttacked');endStatuses(attacker,'onAttack');
-  const critical = hit && criticalLands(target,roll.kept === 20 || Boolean(mode.autoCrit));
+  const critical = hit && criticalLands(target,roll.kept >= (weapon.spellAttack ? 20 : critFrom(attacker)) || Boolean(mode.autoCrit));
   let damage;
   let prone;
   log(battle, attacker.name + " · " + weapon.name + " vs " + targetLabel + " — " + roll.breakdown + " = " + roll.total +
@@ -3164,6 +3378,12 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       totalDamage = Math.max(0,totalDamage-sapped);
       breakdown += " − Strength Drain "+sapped;
     }
+    const shift = weapon.spellAttack ? 0 : sizeShift(attacker);
+    if (shift) {
+      const die=rollDice("1d4",{doubleDice:critical && shift>0,random,label:shift>0 ? "Enlarged" : "Reduced"});
+      totalDamage = shift>0 ? totalDamage+die.total : Math.max(1,totalDamage-die.total);
+      breakdown += (shift>0 ? " + Enlarged " : " − Reduced ")+die.total;
+    }
     const giantStrength = usesStrength(attacker,weapon) ? wondrousBoost(attacker,'str') : 0;
     if (giantStrength) {
       totalDamage += giantStrength;
@@ -3175,6 +3395,11 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       if (rider.type && rider.type !== weapon.type) extraTypes.push({type:rider.type,amount:extra.total});
       else totalDamage += extra.total;
       breakdown += " + "+extra.breakdown+(rider.type ? " "+rider.type : "");
+      if (rider.tempHp) attacker.tempHp = Math.max(attacker.tempHp ?? 0, rider.tempHp);
+      if (rider.knockdown && !target.prone && !savingThrow(target,'str',{battle,random,dc:rider.knockdown,map:options.map}).saved) {
+        target.prone = true;
+        log(battle,target.name+' is knocked down by '+weapon.name+'.');
+      }
     }
     const rider = options.maneuver !== "precision" && weaponManeuvers(attacker).find(({id})=>id===options.maneuver);
     if (options.reactionManeuver) {
@@ -3211,6 +3436,12 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
       totalDamage+=extra.total;
       breakdown+=" + Colossus Slayer "+extra.breakdown;
     }
+    for (const extraRider of [...subclassStrikes(battle,attacker,weapon),...monsterStrikes(battle,attacker,target,weapon,mode)]) {
+      const extra=rollDice(extraRider.formula,{doubleDice:critical,random,label:extraRider.label});
+      if (extraRider.type && extraRider.type!==weapon.type) extraTypes.push({type:extraRider.type,amount:extra.total});
+      else totalDamage+=extra.total;
+      breakdown+=" + "+extraRider.label+" "+extra.breakdown;
+    }
     if (sneakStatus.eligible) {
       const sneak = rollDice(sneakStatus.dice+"d6",{doubleDice:critical,random,label:"Sneak Attack"});
       totalDamage += sneak.total;
@@ -3244,6 +3475,16 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
         breakdown += " + Rage "+rageBonus;
       }
     }
+    if (thinned(attacker)) {
+      totalDamage=Math.floor(totalDamage/2);
+      breakdown+=" · thinned swarm, halved";
+    }
+    // Ray of Enfeeblement: blows that rely on Strength land at half.
+    if (condition(attacker,'Enfeebled') && usesStrength(attacker,weapon) && !weapon.normalRange) {
+      totalDamage=Math.floor(totalDamage/2);
+      for (const part of extraTypes) part.amount=Math.floor(part.amount/2);
+      breakdown+=" · enfeebled, halved";
+    }
     const damageParts = extraTypes.length ? [{type:weapon.type,amount:totalDamage},...extraTypes] : null;
     if (damageParts) totalDamage = damageParts.reduce((sum,part)=>sum+part.amount,0);
     if (ranged && !weapon.spellAttack && hasFeature(target,"Deflect Missiles") && canReact(target)) {
@@ -3275,7 +3516,7 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
     const seized = grabs(battle,attacker,target,weapon);
     if (seized) totalDamage = 0;
     damage = recordDamage(battle,target,totalDamage,damageParts && !seized ? null : weapon.type,breakdown,critical,random,attacker,
-      {damageParts:seized ? null : damageParts,attack:true,meleeAttack:!ranged,nonlethal:attacker.nonlethal && !ranged,magical:weapon.magical || weapon.spellAttack || weapon.unarmed && hasFeature(attacker,"Ki-Empowered Strikes"),silvered:weapon.silvered,adamantine:weapon.adamantine,map:options.map});
+      {damageParts:seized ? null : damageParts,attack:true,meleeAttack:!ranged,nonlethal:attacker.nonlethal && !ranged,magical:weapon.magical || weapon.spellAttack || weapon.unarmed && hasFeature(attacker,"Ki-Empowered Strikes") || hasMagicWeapons(attacker),silvered:weapon.silvered,adamantine:weapon.adamantine,map:options.map});
     if (isMelee(weapon) && !options.reaction && hasFeat(attacker,'Great Weapon Master') && (critical || target.hp===0)) battle.bonusAttack='gwm';
     if (weapon.poisonSave && actorIsUp(target)) {
       const {dc,damage:expression} = weapon.poisonSave;
@@ -3306,6 +3547,8 @@ function weaponRoll(battle, attacker, target, weapon, options, random) {
         applyDamage(battle,target,target.hp+(target.tempHp ?? 0),null,false,random,attacker,{noReaction:true,map:options.map});
       }
     }
+    markHit(battle,attacker,target);
+    monsterFollowUp(battle,attacker,target,weapon,{map:options.map,random});
     applyAttackRiders(battle,attacker,target,{weapon,ranged,map:options.map},critical,random);
     monsterHit(battle,attacker,target,weapon,{critical,dealt:damage?.damage ?? 0,advantage:mode.advantage && !mode.disadvantage,map:options.map,random});
     heatedBody(battle,attacker,target,weapon,{map:options.map,random});
@@ -3525,10 +3768,12 @@ export function spellSaveOptions(battle,caster,target,effect,options={},cover=0)
 
 export function spellcastingScores(caster,spell) {
   const ability = caster.ability?.[spell?.castingAbility];
-  const staff = attunedWondrous(caster,'staff-of-the-woodlands') ? 2 : 0;
+  // Copies of the Staff of the Woodlands from before items carried bonuses still give their +2.
+  const attack = Math.max(gearBonus(caster,'spellAttack'),attunedWondrous(caster,'staff-of-the-woodlands') ? 2 : 0);
+  const dc = gearBonus(caster,'spellDC');
   return Number.isFinite(ability)
-    ? {spellAbility:ability,spellDC:8+caster.proficiency+ability,spellAttack:caster.proficiency+ability+staff}
-    : {spellAbility:caster.spellAbility,spellDC:caster.spellDC,spellAttack:caster.spellAttack+staff || caster.spellAttack};
+    ? {spellAbility:ability,spellDC:8+caster.proficiency+ability+dc,spellAttack:caster.proficiency+ability+attack}
+    : {spellAbility:caster.spellAbility,spellDC:caster.spellDC+dc || caster.spellDC,spellAttack:caster.spellAttack+attack || caster.spellAttack};
 }
 
 function spellSave(battle, caster, target, effect, options, random) {
@@ -3583,7 +3828,7 @@ function rangedSpellAttack(battle,caster,target,effect,expression,options,random
   const cover=coverBonus(battle,options.map,caster,target,options.cover,options);
   const distance = distanceFt(options.delivery ?? caster,target);
   const mode = attackMode(battle,caster,target,options,!options.delivery,distance);
-  mode.advantage ||= hawkAdvantage(battle,caster,target,mode.advantage);
+  mode.advantage ||= hawkAdvantage(battle,caster,target,mode.advantage) || subclassAdvantage(battle,caster,target,true);
   const result = d20(caster.spellAttack,{...mode,actor:caster,random,label:"Spell attack"});
   addInspiration(caster,result,random);
   addSpellRollModifiers(caster,result,'attack',random);
@@ -3604,6 +3849,11 @@ function rangedSpellAttack(battle,caster,target,effect,expression,options,random
     // Agonizing Blast adds the warlock's spellcasting ability modifier to every beam.
     if (effect.beams && hasFeature(caster,"Agonizing Blast") && Number.isFinite(caster.spellAbility)) {
       damageExpression += (caster.spellAbility >= 0 ? "+" : "") + caster.spellAbility;
+    }
+    // A subclass bonus joins one damage roll of the spell.
+    if (options.spellBonus?.left) {
+      damageExpression+='+'+options.spellBonus.left;
+      options.spellBonus.left=0;
     }
     damageLog(battle,target,damageExpression,effect.type,critical,random,caster,options.empoweredRerolls,{attack:true,map:options.map});
     if (effect.slow && actorIsUp(target)) target.slowedBy = caster.id;
@@ -3741,14 +3991,22 @@ function areaDamage(battle,caster,source,square,effect,map,dice,random,options={
   const area = spellCells(battle,caster,square,effect,map,options.spellRank);
   const coverSource=effect.cone ? caster : square;
   const roll = rollDice(dice+"d"+effect.faces,{random,selectRerolls:options.empoweredRerolls});
-  log(battle,effect.name+" damage roll — "+roll.breakdown+" = "+roll.total+".");
-  for (const creature of battle.actors.filter((actor) => occupies(actor) && touchesArea(actor,area) &&
-      !shelterBlocksPath(battle,map,effect.cone?caster:square,actor,options))) {
+  const bonus=options.spellBonus?.left ?? 0;
+  log(battle,effect.name+" damage roll — "+roll.breakdown+(bonus ? " + "+bonus : "")+" = "+(roll.total+bonus)+".");
+  const caught=battle.actors.filter((actor) => occupies(actor) && touchesArea(actor,area) &&
+      !shelterBlocksPath(battle,map,effect.cone?caster:square,actor,options));
+  const spared=options.sculpting ? sculptedFrom(caster,options.sculpting.spell,options.sculpting.rank,caught) : new Set();
+  for (const creature of caught) {
+    if (spared.has(creature.id)) {
+      log(battle,creature.name+" stands untouched, sculpted out of "+effect.name+".");
+      continue;
+    }
     const save = spellSave(battle,source,creature,effect,{map,coverSource,heightenedTarget:options.heightenedTarget},random);
     const {scale,note} = saveDamageOutcome(creature,effect.save,save,true);
-    recordDamage(battle,creature,Math.floor(roll.total*scale),effect.type,note || "failed save",false,random,caster,{magical:true,spell:true,spellLevel:effect.level,map});
+    recordDamage(battle,creature,Math.floor((roll.total+bonus)*scale),effect.type,note || "failed save",false,random,caster,{magical:true,spell:true,spellLevel:effect.level,map});
     if (creature.side === "hostile" && creature.side !== caster.side) joinInitiative(battle,creature,random);
   }
+  touchElement(turnRoot(battle),area,effect.type,{sceneKey:map?.key,by:caster.name,random,map});
 }
 
 function exhaleBreath(battle,caster,options,random) {
@@ -3780,13 +4038,14 @@ export function castSpell(battle,caster,target,spell,slotLevel,options = {},rand
   return withMagic(()=>duringTimeStop(turnRoot(battle),caster,()=>{
     const strained=caster.wishStrain;
     const result=castSpellNow(battle,caster,target,spell,slotLevel,options,random);
+    spellOnSurfaces(battle,caster,spell,slotLevel,options,random);
     // The last charge can take the wand with it.
-    if (spell.castUsage?.itemId==='wondrous:wand-of-fireballs' && caster.resources?.[spell.castUsage.resource]?.current===0 &&
-        Math.floor(random()*20)===0) {
-      caster.items=caster.items.filter(item=>item.wondrous!=='wand-of-fireballs');
-      caster.spells=caster.spells.filter(entry=>entry.castUsage?.itemId!=='wondrous:wand-of-fireballs');
+    if (spell.castUsage?.crumbles && caster.resources?.[spell.castUsage.resource]?.current===0 && Math.floor(random()*20)===0) {
+      const {itemId}=spell.castUsage;
+      caster.items=caster.items.filter(item=>'wondrous:'+item.wondrous!==itemId);
+      caster.spells=caster.spells.filter(entry=>entry.castUsage?.itemId!==itemId);
       caster.rewardsRevision=(caster.rewardsRevision ?? 0)+1;
-      log(turnRoot(battle),caster.name+'’s Wand of Fireballs crumbles to ash.');
+      log(turnRoot(battle),caster.name+'’s '+spell.grantedBy+' crumbles to ash.');
     }
     if (spell.castUsage?.wish) caster.spells=caster.spells.filter(entry=>entry!==spell && entry.key!==spell.key);
     // The Wish that strains its caster doesn't itself burn; every levelled spell after it does.
@@ -3796,6 +4055,29 @@ export function castSpell(battle,caster,target,spell,slotLevel,options = {},rand
   }));
 }
 const turnRoot=battle=>viewRoots.get(battle) ?? battle;
+/** Fire, lightning and cold reach the floor too, whether or not anybody is standing there. */
+function spellOnSurfaces(battle,caster,spell,slotLevel,options,random) {
+  const root=turnRoot(battle);
+  if(!root.surfaces?.length && !root.spellZones?.length) return;
+  strikeFloor(root,caster,spell,slotLevel,options,random);
+  // Grease or web laid onto a fire that was already there.
+  catchAlight(root,{random,map:options.map});
+}
+function strikeFloor(root,caster,spell,slotLevel,options,random) {
+  const effect=supportedSpell(spell.reference || spell.key,root.spellRules) ?? supportedSpell(spell.name,root.spellRules);
+  if(!effect) return;
+  const blocks=effect.custom ? effect.definition.effects ?? [] : [];
+  const types=new Set([...blocks.flatMap(block=>(block.damage ?? []).map(part=>part.type)),effect.damage?.type,effect.type]
+    .filter(type=>['fire','lightning','cold'].includes(type)));
+  if(!types.size) return;
+  const square=options.square ?? options.guessedSquare ?? options.points?.[0];
+  if(!square) return;
+  const area=effect.custom ? !['creature','self','target',undefined].includes(effect.definition.shape) : effect.area || effect.cone;
+  const cells=!area ? [keyAt(square.x,square.y)] : [...(effect.custom ?
+    customSpellCells(effect.definition,caster,square,options.map,{end:options.end,points:options.points}) :
+    spellCells(root,caster,square,effect,options.map,slotLevel))];
+  for(const type of types) touchElement(root,cells,type,{sceneKey:options.map?.key,by:caster.name,random,map:options.map});
+}
 function castSpellNow(battle,caster,target,spell,slotLevel,options,random) {
   if (spell.castUsage?.replica) {
     spell={...spell,castUsage:replicaSpellUse(caster,spell,slotLevel)};
@@ -3862,13 +4144,13 @@ function castSpellNow(battle,caster,target,spell,slotLevel,options,random) {
     const custom=customSpellEffect(spell.reference ?? spell.key,battle.spellRules);
     const definition=custom?.definition;
     const runtime=custom?.custom?custom:custom?.importedNative?nativeSpellDefinitions[custom.nativeKey]:spellEffects[spell.key];
-    const delivery = !options.square && !options.targets?.some(Boolean) && (definition?.shape === "creature" || !custom?.custom && runtime && !runtime.self && !runtime.area && !runtime.cone && !runtime.teleport)
+    const delivery = !options.square && !options.guessedSquare && !options.targets?.some(Boolean) && (definition?.shape === "creature" || !custom?.custom && runtime && !runtime.self && !runtime.area && !runtime.cone && !runtime.teleport)
       ? channelMagicOrigin(battle,caster,target,spell,options.map) : null;
     options = {...options,delivery,...(delivery ? {cover:0} : {})};
     const origin = delivery ?? caster;
     const rank=usage ? usage.rank ?? spell.level : slotLevel;
     const shaped=formRule(definition,options.form);
-    const aim=options.square??target;
+    const aim=options.square??options.guessedSquare??target;
     const shotFeet=aim&&Number.isFinite(caster.x)&&Number.isFinite(aim.x)?distanceFt(origin,aim):undefined;
     const visual=runtime?.exhale?breathAnimation(condition(caster,"Dragon’s Breath")?.type):
       resolveSpellAnimation(spell.name,shaped,{distanceFt:shotFeet});
@@ -3885,7 +4167,7 @@ function castSpellNow(battle,caster,target,spell,slotLevel,options,random) {
     return withActionEvent(battle,caster,{action:runtime?.exhale?condition(caster,"Dragon’s Breath")?.label ?? "Exhale Dragon’s Breath":spell.name,kind:"spell",target:target?.name,targetActor:target?.id,
       spellLevel:usage || options.ritual ? spell.level : slotLevel,spellReference:spell.reference || spell.key,school:spell.school,
       areaEffect:Boolean(runtime?.area||runtime?.cone||shaped?.shape==='radius'||shaped?.shape==='sphere'),
-      ...spellVisualEvent(visual,origin,target,{square:runtime?.self?null:options.square,end:wallEnd,length,diameter,targets}),
+      ...spellVisualEvent(visual,origin,target,{square:runtime?.self?null:options.square??options.guessedSquare,end:wallEnd,length,diameter,targets}),
       ...(Number.isFinite(shotFeet)?{attackDistance:shotFeet}:{}),
       ...(runtime?.teleport&&visual?.url?{visualDeparture:{x:caster.x,y:caster.y,creatureSize:creatureSize(caster)}}:{})},
       () => {
@@ -3988,6 +4270,10 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
   spendCast(battle,caster,level,slotLevel,timing,usage,options.slotPool);
   deliverChannelMagic(battle,options.delivery,spell);
   spendMetamagic(battle,caster,options.metamagic,log,slotLevel);
+  const rank=usage?.rank ?? slotLevel;
+  raiseArcaneWard(battle,caster,spell,rank);
+  const added=spellDamageBonus(caster,spell,effect.type);
+  options={...options,spellBonus:{left:added},potent:potentCantrip(caster,spell),sculpting:{spell,rank}};
   if (!effect.attack) breakInvisibility(battle,caster);
   if (effect.concentration) startConcentration(battle,caster,spell.name,effect.concentration);
   const destination = aimed ? " at square "+(square.x+1)+", "+(square.y+1) :
@@ -4061,10 +4347,11 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
     const modifier = caster.spellAbility + savantRollBonus(options.alchemicalSavant,null,true);
     const amount = rollDice(slotLevel+"d"+effect.faces+(modifier>=0 ? "+" : "")+modifier,{random,label:"Healing"});
     for (const creature of targets) {
-      const restored = heal(creature,loreholdHealing(creature,amount.total,random));
+      const restored = heal(creature,loreholdHealing(creature,amount.total,random)+healingBonus(caster,rank));
       captureImpact(battle,creature,{amount:restored,healing:true});
       log(battle,creature.name+" regains "+restored+" HP ("+amount.breakdown+").");
     }
+    blessedHealer(battle,caster,targets,rank);
     if (slotLevel>0 && !usage) unicornHealing(battle,caster);
   } else if (effect.condition) {
     for (const creature of targets) {
@@ -4081,20 +4368,29 @@ function resolveSpell(battle,caster,target,spell,slotLevel,options,random,usage)
     // Darts strike together, so group the damage by target.
     for (const creature of new Set(targets)) {
       const darts = targets.filter((entry) => entry === creature).length;
-      recordDamage(battle,creature,darts*roll.total,effect.type,darts+" darts × "+roll.total,false,random,caster);
+      const bonus=options.spellBonus.left;
+      options.spellBonus.left=0;
+      recordDamage(battle,creature,darts*roll.total+bonus,effect.type,darts+" darts × "+roll.total+(bonus ? " + "+bonus : ""),false,random,caster);
     }
   } else if (effect.half) {
     const save = condition(target,"Deafened") ? {saved:true} : spellSave(battle,caster,target,effect,options,random);
     const roll = rollDice((effect.dice+slotLevel-level)+"d"+effect.faces,{random,selectRerolls:options.empoweredRerolls});
     const {scale,note} = saveDamageOutcome(target,effect.save,save,true);
-    recordDamage(battle,target,Math.floor(roll.total*scale),effect.type,[roll.breakdown,note].filter(Boolean).join(" · "),false,random,caster,
+    const bonus=options.spellBonus.left;
+    recordDamage(battle,target,Math.floor((roll.total+bonus)*scale),effect.type,[roll.breakdown,bonus && "+ "+bonus,note].filter(Boolean).join(" · "),false,random,caster,
       {magical:true,spell:true,spellLevel:level,map:options.map});
     if (effect.flee && !save?.saved) fleeFrom(battle,caster,target,options.map);
   } else if (effect.save) {
     for (const creature of targets) {
       if (effect.mock && condition(creature,"Deafened")) continue;
-      if (!spellSave(battle,caster,creature,effect,options,random)?.saved) {
-        damageLog(battle,creature,tier+"d"+effect.faces,effect.type,false,random,caster,options.empoweredRerolls);
+      const resisted=Boolean(spellSave(battle,caster,creature,effect,options,random)?.saved);
+      const expression=tier+"d"+effect.faces+(options.spellBonus.left ? "+"+options.spellBonus.left : "");
+      if (resisted && options.potent) {
+        const roll=rollDice(expression,{random,selectRerolls:options.empoweredRerolls});
+        recordDamage(battle,creature,Math.floor(roll.total/2),effect.type,roll.breakdown+" · Potent Cantrip, half",false,random,caster,{magical:true,spell:true});
+      }
+      if (!resisted) {
+        damageLog(battle,creature,expression,effect.type,false,random,caster,options.empoweredRerolls);
         if (effect.mock && actorIsUp(creature)) creature.mocked = true;
         if (effect.sliver && actorIsUp(creature)) creature.sliver = {caster:caster.id,round:battle.round+1};
       }
@@ -4129,13 +4425,34 @@ function resolvePotion(battle, actor, item, random) {
   if (actor.wildShape) error("Your potions are merged into your Wild Shape.");
   if (actor.antimagic) error("A potion is only water inside an Antimagic Field.");
   if (handsOccupied(actor)) error("Dragging occupies your hands. Drop the creature before using items.");
-  if (!item || item.quantity <= 0 || !item.formula) error("Choose an available healing potion.");
-  const amount = rollDice(item.formula, {random});
+  const drink = item?.drink;
+  if (!item || item.quantity <= 0 || !item.formula && !drink) error("Choose an available potion.");
+  const amount = item.formula ? rollDice(item.formula, {random}) : null;
   if (battle.round) battle.action = "potion";
   item.quantity -= 1;consumePotionInventory(actor,item);
-  const restored = heal(actor, amount.total);
-  captureImpact(battle,actor,{amount:restored,healing:true});
-  log(battle, actor.name + " uses " + item.name + " and regains " + restored + " HP (" + amount.breakdown + ").");
+  if (amount) {
+    const restored = heal(actor, amount.total);
+    captureImpact(battle,actor,{amount:restored,healing:true});
+    log(battle, actor.name + " uses " + item.name + " and regains " + restored + " HP (" + amount.breakdown + ").");
+  } else log(battle, actor.name + " drinks " + item.name + ".");
+  if (drink) applyDrink(battle, actor, item.name, drink);
+}
+
+/** What a potion does besides healing: cures, temporary hit points, and a status that lasts a while. */
+function applyDrink(battle, actor, title, drink) {
+  for (const name of drink.cure ?? []) {
+    const found = condition(actor,name);
+    if (found) removeCondition(actor,found);
+  }
+  if (drink.tempHp) actor.tempHp = Math.max(actor.tempHp ?? 0, drink.tempHp);
+  if (drink.seconds) {
+    const name = drink.condition ?? title.replace(/^(?:potion|elixir) of /i,'');
+    const before = condition(actor,name);
+    if (before) removeCondition(actor,before);
+    addCondition(battle,actor,name,drink.seconds,{...(drink.mods ? {mods:structuredClone(drink.mods)} : {}),
+      ...(drink.scores ? {scores:{...drink.scores}} : {}),potion:true});
+  }
+  syncStatusHp(actor);
 }
 
 

@@ -64,12 +64,14 @@ export function updateShopQuantity(row, value, quantities) {
   return quantity;
 }
 
-/** Buy/sell ledger for the Yawning Portal quartermaster. */
-export function shopLedger(actor, {mode = 'buy', quantities = new Map(), busy = false, status = ''} = {}) {
+/** Buy/sell ledger: the quartermaster's, or a narrower counter when `shop` says what it deals in. */
+export function shopLedger(actor, {mode = 'buy', quantities = new Map(), busy = false, status = '', shop = null} = {}) {
+  const title = shop?.name ?? 'Quartermaster', trader = shop?.trader ?? 'the quartermaster';
+  if (shop && !shop.buys) mode = 'buy';
   const groups = new Map();
   if (mode === 'buy') {
     for (const offer of shopOffers) {
-      if (!offer.buy) continue;
+      if (!offer.buy || shop && !shop.sells(offer)) continue;
       const group = groups.get(offer.category) ?? [];
       group.push(offer);
       groups.set(offer.category,group);
@@ -78,7 +80,7 @@ export function shopLedger(actor, {mode = 'buy', quantities = new Map(), busy = 
     for (const item of actor?.items ?? []) {
       const offer = resaleOffer(item);
       const owned = inventoryQuantity(item);
-      if (!offer || !owned) continue;
+      if (!offer || !owned || shop && !shop.buys(offer)) continue;
       const key = String(item.instanceId ?? item.reference ?? item.name ?? '').toLowerCase();
       const group = groups.get(offer.category) ?? [];
       group.push({...offer,key,owned,available:Math.min(99,owned),item});
@@ -92,20 +94,20 @@ export function shopLedger(actor, {mode = 'buy', quantities = new Map(), busy = 
   return `<div class="shop-ledger">
     <header class="shop-header">
       <div class="shop-heading">
-        <h2>Quartermaster</h2>
-        <button type="button" class="game-button" data-play="shop-close" aria-label="Close the quartermaster">Close</button>
+        <h2>${escape(title)}</h2>
+        <button type="button" class="game-button" data-play="shop-close" aria-label="Close ${escape(shop?title:trader)}">Close</button>
       </div>
       <div class="shop-toolbar">
         <div class="shop-modes" role="group" aria-label="Trade">
           <button type="button" data-play="shop-mode" data-id="buy" aria-pressed="${mode==='buy'}">Buy</button>
-          <button type="button" data-play="shop-mode" data-id="sell" aria-pressed="${mode==='sell'}">Sell</button>
+          ${!shop || shop.buys ? `<button type="button" data-play="shop-mode" data-id="sell" aria-pressed="${mode==='sell'}">Sell</button>` : ''}
         </div>
         <div class="shop-balance"><span>Balance</span><strong>${escape(formatPrice(copperBalance(actor?.currency)))}</strong></div>
       </div>
       <p class="shop-status" role="status">${escape(busy?'Saving trade…':status)}</p>
     </header>
     <div class="shop-catalog">
-      ${sections || '<p class="shop-empty">You’re carrying no gear the quartermaster can buy.</p>'}
+      ${sections || `<p class="shop-empty">You’re carrying nothing ${escape(trader)} will buy.</p>`}
     </div>
   </div>`;
 }

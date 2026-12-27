@@ -49,6 +49,7 @@ svg{vertical-align:middle;flex:none}
 .nav-label{margin:0 12px 10px;font-size:.71rem;letter-spacing:.15em;font-weight:700;color:var(--theme-muted,#a8b3a4)}
 .sidebar nav{display:grid;gap:5px}
 .nav-link{display:flex;align-items:center;gap:11px;min-height:45px;border-radius:8px;text-decoration:none;color:color-mix(in srgb,var(--theme-text,#c8d2c3) 75%,var(--theme-muted,#a8b3a4));font-size:.9rem;font-weight:600;padding:8px 12px;border:1px solid transparent}
+button.nav-link{width:100%;border:1px solid transparent;background:none;font:inherit;text-align:left;cursor:pointer}
 .nav-link:not(.nav-current):hover{background:color-mix(in srgb,var(--green,#27372d) 70%,#000 30%);color:var(--theme-text,#faf5e2)}
 .nav-link.nav-current{background:var(--green,#324237);border-color:var(--theme-line,#4b5945);color:var(--gold,#f3dfae)}
 .sidebar-bottom{margin-top:auto;border-top:1px solid color-mix(in srgb,var(--theme-line,#38473b) 65%,#000);padding-top:16px}
@@ -347,3 +348,107 @@ html{min-height:100%;background:var(--deep);overscroll-behavior:none}body{min-he
 .update-banner[hidden]{display:none}
 .update-banner button{min-height:34px;padding:4px 12px;border:1px solid var(--gold,#e8ce91);border-radius:7px;background:transparent;color:inherit;font:inherit;cursor:pointer}
 .update-banner button[data-update=reload]{background:var(--gold,#e8ce91);color:#1b2a20}
+
+/* Shown for the moment a screen takes to arrive the first time it is opened. */
+.screen-loading{display:grid;place-items:center;gap:12px;min-height:40vh;padding:24px;text-align:center;font-size:1.05rem}
+.screen-loading p{margin:0;max-width:44ch}
+
+.dungeon-builder { display: grid; gap: 10px; }
+.dungeon-builder .builder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dungeon-builder label { display: flex; align-items: center; gap: 6px; }
+.dungeon-builder input[type="number"] { width: 72px; }
+.dungeon-builder [aria-pressed="true"] { background: #e8ce91; }
+.dungeon-builder [data-builder-status] { min-height: 1.4em; margin: 0; font-weight: 600; }
+.builder-canvas { overflow: auto; max-width: 100%; }
+.builder-canvas canvas { display: block; touch-action: none; cursor: crosshair; border: 1px solid #6d7a68; }
+
+/* Magic items: a framed picture in the colour of its rarity. */
+.item-badge {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 2px solid var(--rarity);
+  background: radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--rarity) 45%, #241d33), #17131f 72%);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--rarity) 55%, transparent);
+  vertical-align: middle;
+}
+.item-badge .item-art { width: 78%; height: 78%; }
+.item-badge.is-small { width: 26px; height: 26px; border-width: 1px; border-radius: 6px; }
+.item-badge.is-large { width: 72px; height: 72px; border-radius: 14px; }
+.item-badge[data-rarity="rare"], .item-badge[data-rarity="veryrare"], .item-badge[data-rarity="legendary"] { animation: item-glow 2.6s ease-in-out infinite; }
+.item-badge[data-rarity="legendary"]::after, .item-badge[data-rarity="veryrare"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(115deg, transparent 35%, #ffffff66 50%, transparent 65%) 200% 0 / 300% 100%;
+  animation: item-shine 3.4s linear infinite;
+  pointer-events: none;
+}
+@keyframes item-glow { 50% { box-shadow: 0 0 16px color-mix(in srgb, var(--rarity) 85%, transparent); } }
+@keyframes item-shine { 0%, 55% { background-position: 200% 0; } 100% { background-position: -100% 0; } }
+
+.item-flourish[popover] {
+  position: fixed;
+  inset: calc(16px + env(safe-area-inset-top, 0px)) auto auto 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: max-content;
+  max-width: min(94vw, 460px);
+  margin: 0;
+  padding: 14px 18px 14px 14px;
+  border: 2px solid var(--rarity);
+  border-radius: 16px;
+  background: #1b1626f5;
+  color: #f6f1e6;
+  box-shadow: 0 10px 34px #000a, 0 0 28px color-mix(in srgb, var(--rarity) 55%, transparent);
+  cursor: pointer;
+  animation: item-arrive .45s cubic-bezier(.2, 1.5, .4, 1) both;
+}
+.item-flourish-text { display: grid; gap: 2px; min-width: 0; }
+.item-flourish-text small { color: var(--rarity); font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; }
+.item-flourish-text strong { font-size: 1.15rem; line-height: 1.2; }
+.item-flourish-text > span { font-size: .84rem; line-height: 1.35; color: #d8d2c4; }
+@keyframes item-arrive { from { opacity: 0; transform: translateY(-16px) scale(.86); } }
+
+/* Worn magic lights up its slot, and its row in the backpack. */
+.equipment-slot[data-rarity], .equipment-overview .equipment-slot.occupied[data-rarity] {
+  border-color: color-mix(in srgb, var(--rarity) 80%, #333);
+  box-shadow: inset 0 0 18px color-mix(in srgb, var(--rarity) 22%, transparent);
+}
+.inventory-item { display: flex; align-items: flex-start; gap: 10px; }
+.inventory-item > div { min-width: 0; }
+.item-rarity {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 0 6px;
+  border-radius: 99px;
+  border: 1px solid var(--rarity);
+  background: #1b1626;
+  color: var(--rarity);
+  font-size: .72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.item-about { display: block; max-width: 46ch; color: var(--muted); font-size: .8rem; line-height: 1.35; }
+.inventory-item details.item-manual { max-width: 46ch; margin: 2px 0; padding: 0; border: 0; background: none; font-size: .8rem; line-height: 1.35; }
+.inventory-item details.item-manual > summary { cursor: pointer; font-weight: 600; padding: 3px 0; min-height: 0; }
+.item-manual ul, .item-manual p { margin: 4px 0 0; }
+.item-manual ul { padding-inline-start: 1.1em; }
+
+@media (prefers-reduced-motion: reduce) {
+  .item-badge, .item-badge::after, .item-flourish[popover] { animation: none !important; }
+}
+
+/* A phone's item column is too narrow for a paragraph: keep the picture, name and rarity. */
+@media (max-width: 530px) {
+  .inventory-item { flex-direction: column; gap: 5px; }
+  .item-about { display: none; }
+  .item-rarity { margin-inline-start: 0; display: block; width: fit-content; }
+}

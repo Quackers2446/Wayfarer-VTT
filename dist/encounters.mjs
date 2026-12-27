@@ -1,4 +1,4 @@
-import {monsterTraitFields,lairOptions} from './monster-traits.mjs';
+import {attackEffect,monsterTraitFields,lairOptions} from './monster-traits.mjs';
 import {withSpecials} from './monster-specials.mjs';
 import {driftwoodMap} from "./driftwood-tavern.mjs";
 import {valeMap} from "./wilds-map.mjs";
@@ -17,6 +17,7 @@ import {diceTerms, makeActor, modifier} from "./combat.mjs";
 import {enrichCharacter} from "./character-rules.mjs";
 import {legacyEquipment} from "./equipment.mjs";
 import {economyOf, healingItems} from "./character-sync.mjs";
+import {xpAtLevel} from "./campaign-progression.mjs";
 import {monsterLegendaryGroup,bestiaryTokenPath, matchSpell, matchWeapon, monsterRecord, readArchive, ruleKey, spellByKey, spellKey} from "./rules-library.mjs";
 import {undermountainMap,WDMM_REFERENCE_MAP} from "./adventure-library/wdmm/dungeon-level.mjs";
 
@@ -328,11 +329,12 @@ export function partyActor(record) {
       name:"Unarmed Strike",bonus:ability+character.proficiency,damage,type:"bludgeoning",reach:5,unarmed:true,monkWeapon:true,generatedUnarmed:true,
     });
   }
+  const xp=xpAtLevel(character.xp,character.level);
   // `economyBase` is the last items/gold/XP this room and the account record agreed on (see character-sync.mjs).
   return applyThundersmith(applyVernalbloom(applyHestiasFury(makeActor({
-    economyBase:economyOf(character),sheetUpdatedAt:record.sheetUpdatedAt ?? 0,thundersmith:character.thundersmith,stormforgeStocked:character.stormforgeStocked,
+    economyBase:economyOf({...character,xp}),sheetUpdatedAt:record.sheetUpdatedAt ?? 0,thundersmith:character.thundersmith,stormforgeStocked:character.stormforgeStocked,
     ...([...(character.items ?? []).map(item=>item.name),...(character.importedFeatures ?? [])].some(text=>/adamantine (armor|chain|plate|splint|scale|breastplate|half)/i.test(text)) ? {adamantineArmor:true} : {}),
-    strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp:character.xp ?? 0,
+    strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp,...(character.journal && {journal:structuredClone(character.journal)}),...(character.stash && {stash:structuredClone(character.stash)}),
     id:"party:" + character.id, side:"party", resolveDeath:true, name:character.name,
     creatureSize:customSpecies || character.sheetEdits?.size || character.creation?.size || sizeCode==='S' ? sizeCode : undefined,
     ...(customSpecies && {customSpecies:true}),
@@ -386,7 +388,9 @@ export function monsterAttack(action) {
     .filter(match => match[1] !== first[1] || match[2] !== first[2]).map(match => ({formula:match[1], type:match[2].toLowerCase()}));
   const venom = body.match(/\{@dc (\d+)\} Constitution saving throw, taking \d+ \(\{@damage ([^}]+)\}\) poison damage on a failed save, or half/i);
   const numbing = body.match(/\{@dc (\d+)\} Constitution saving throw or be \{@condition poisoned\} for 1 minute\.[^.]{0,40}(?:target|creature) is (?:also )?\{@condition paralyzed\}/i);
-  const base = {name:action.name, bonus:Number(bonus), damage:first[1], type:first[2], reach, proneDC,spellAttack:actionType.includes("s"),
+  const effect = attackEffect(action, reach);
+  const base = {name:action.name, bonus:Number(bonus), damage:first[1], type:first[2], reach, proneDC:proneDC ?? effect.proneDC,spellAttack:actionType.includes("s"),
+    ...(effect.onHit ? {onHit:effect.onHit} : {}),
     ...(damageRiders.length ? {damageRiders} : {}),
     ...(venom ? {poisonSave:{dc:Number(venom[1]), damage:venom[2]}} : {}),
     ...(numbing ? {poisonParalysisDC:Number(numbing[1])} : {})};
@@ -412,16 +416,20 @@ export function monsterRechargeActions(actions = []) {
     const damages = [...body.matchAll(new RegExp("\\{@damage ([^}]+)\\}\\)?\\s+(" + damageTypes + ") damage", "gi"))];
     const area = body.match(/(\d+)[- ]foot(?:[- ]long)?(?:\s*,\s*(\d+)[- ]foot[- ]wide)?\s*(?:[- ](cone|line|radius|sphere|cylinder)|\{@variantrule (Cone|Line|Sphere|Cylinder))/i);
     const areaWord = String(area?.[3] ?? area?.[4] ?? "").toLowerCase();
-    const shape = areaWord === "cone" || areaWord === "line" ? areaWord : areaWord ? "radius" : null;
+    // Spat or hurled at one creature: no area, only a reach.
+    const single = areaWord ? null : body.match(/\b(?:one|a) (?:creature|target)\b[^.]{0,60}?within (\d+) feet/i)?.[1];
+    const shape = areaWord === "cone" || areaWord === "line" ? areaWord : areaWord ? "radius" : single ? "point" : null;
     const radius = Number(area?.[1]) || 15;
     const width = Number(area?.[2] ?? body.match(/line (?:that is )?(\d+) feet wide/i)?.[1] ??
       body.match(/(\d+)-foot-wide line/i)?.[1]) || null;
     const within = body.match(/within (\d+) feet/i)?.[1];
     // "within 10 feet of the dragon" / "around itself" bursts are self-centred;
     // ranged bursts are placed at a point the monster can see within their range.
-    const selfCentred = /\b(?:within|around)\s+(?:\d+[- ]feet?\s+)?of\s+(?:the|this|itself|it)\b/i.test(body) ||
+    const selfCentred = /\b(?:within|around)\s+(?:\d+[- ]feet?\s+)?of\s+(?:the|this|itself|it)\b|\bextends out from (?:the|it)\b/i.test(body) ||
       /\bcentred on (?:the|itself|it)\b/i.test(body);
-    const range = shape === "radius" ? (selfCentred ? 0 : Number(within ?? radius)) : null;
+    const range = shape === "radius" ? (selfCentred ? 0 : Number(within ?? radius)) : single ? Number(single) : null;
+    // Vrock spores hurt for as long as they cling, not on arrival.
+    const linger = /poisoned\}[^.]*?, a target takes \d+ \(\{@damage ([^}]+)\}\) (\w+) damage at the start/i.exec(body);
     const dc = Number(body.match(/\{@dc (\d+)\}/)?.[1] ?? body.match(/\bDC (\d+)/i)?.[1]) || null;
     const saveWord = body.match(/\{@actSave (str|dex|con|int|wis|cha)\b/i)?.[1] ??
       body.match(/\bDC \d+\}?\s+(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma)\b/i)?.[1];
@@ -431,9 +439,10 @@ export function monsterRechargeActions(actions = []) {
     const blindsUntilNextTurn=name==='Cinder Breath' && /\{@condition blinded\} until the end of the mephit's next turn/i.test(body);
     return [{
       name, recharge: `${min}-${max}`, ready: true, radius,
-      ...(shape ? {shape, ...(shape === "radius" ? {range} : {length: radius})} : {}),
+      ...(shape ? {shape, ...(shape === "radius" || shape === "point" ? {range} : {length: radius})} : {}),
       ...(width && shape === "line" ? {width} : {}),
-      ...(damages[0] ? {damage: damages[0][1], type: damages[0][2].toLowerCase()} : {}),
+      ...(linger ? {condition:'Poisoned', linger:{formula: linger[1], type: linger[2].toLowerCase()}} :
+        damages[0] ? {damage: damages[0][1], type: damages[0][2].toLowerCase()} : {}),
       ...(save && dc ? {save, dc} : {}),
       ...(blindsUntilNextTurn ? {condition:'Blinded'} : {}),
       ...(half ? {half: true} : {}),
@@ -559,7 +568,11 @@ export async function creatureActor({name, source, nickname, hp, side, currentHp
     side:side ?? (named && data.isNpc ? "neutral" : "hostile"),
     cr:data.cr,rewardXp:Math.floor(xpForCR(data.cr)*(data.restXpMultiplier??1)),loot:disarmed ? [] : (data.attachedItems ?? []).filter(item=>typeof item==='string').map(itemFromReference),lootInitialized:true,rewardsPrepared:true,
     statName:data.name, source:data.source, tokenArt,creatureSize:data.size?.[0],
-    ...creatureSenses(data.senses),passivePerception:Number.isFinite(data.passive) ? data.passive : undefined,
+    // Keen senses are advantage on Perception, which a passive score counts as +5.
+    ...creatureSenses(data.senses),passivePerception:Number.isFinite(data.passive) ? data.passive +
+      (data.trait?.some(trait=>/^Keen (Smell|Hearing|Sight|Hearing and Smell|Hearing and Sight)$/.test(trait.name)) ? 5 : 0) : undefined,
+    ...(data.trait?.some(trait=>trait.name==='Fey Ancestry') ? {sleepImmune:true} : {}),
+    ...(data.reaction ? {reactionList:data.reaction} : {}),
     ...(data.trait?.some(trait=>trait.name==='Echolocation') ? {echolocation:true} : {}),
     ...(data.trait?.some(trait=>trait.name==='Incorporeal Movement') ? {incorporeal:true} : {}),
     speed:typeof speed === "number" ? speed : speed?.number ?? 0,
@@ -596,7 +609,7 @@ export const trainingMap = {
 
 /** Built-in modules that do not require a 5etools adventure ZIP. */
 export function isBuiltinModule(id) {
-  return id === "training" || id === "YPHub" || id === "Delve";
+  return id === "training" || id === "YPHub" || id === "Delve" || id === "custom" || id === "Bout";
 }
 
 const YP_W = 4480, YP_H = 3584, YP_SIZE = 128;
@@ -829,10 +842,15 @@ export async function resolveExpeditionMap(destination) {
   return structuredClone(stub);
 }
 
+// Painted dungeons live in this browser; the builder's module hands them over once it loads.
+let customMaps = () => [];
+export function registerCustomMaps(maps) { customMaps = maps; }
+
 export function moduleMapsOrBuiltin(id) {
+  if (id === "custom") return customMaps();
   if (id === "training") return [trainingMap];
   if (id === "YPHub") return ypHubMaps.map((entry) => structuredClone(entry));
-  if (id === "Delve") return [];
+  if (id === "Delve" || id === "Bout") return [];
   return null;
 }
 

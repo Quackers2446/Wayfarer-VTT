@@ -1,10 +1,13 @@
 import {loadBuilderData,newBuilderDraft,buildCharacter,builderProblems,availableBuilderClasses,availableOrigins,builderId,abilities,title,plain,describeEquipment,abilityIncreaseStep,speciesAbilityBonuses} from './character-builder-rules.mjs';
+import {ABILITY_GUIDE,BACKGROUND_GUIDE,CLASS_GUIDE,KEY_ABILITIES,SPECIES_GUIDE,classGuideHTML,featureListHTML,originGuideHTML,subclassGuideHTML,subclassLine,termsHTML} from './builder-guide.mjs';
 import {abilityNames,sizeNames} from './character-rules.mjs';
 import {escape,signed} from './format.mjs';
 import {formatEntries,hasArchive,primeSpell,restoreArchive} from './rules-library.mjs';
 import {spellHasAutomation} from './combat.mjs';
 import {loadSpellRules} from './spell-rule-store.mjs';
 import {choiceFeedback,choiceOption,choiceSelect,choiceToolbar,longChoiceList,rememberChoicePickers,restoreChoicePickers} from './choice-picker.mjs';
+import {keepPlace} from './keep-place.mjs';
+import {backgroundDetailHTML,classDetailHTML,loadLore,openReader,speciesDetailHTML,subclassDetailHTML,withReprintedText} from './origin-reader.mjs';
 const draftKey='wayfarer-character-builder-v1',steps=['Identity','Origins & class','Ability scores','Training & features','Equipment','Spells','Review'];
 function normalizeDraft(saved){
  if(!saved?.baseScores)return newBuilderDraft();
@@ -19,6 +22,7 @@ function markStepVisited(step){
 }
 let draft;try{draft=normalizeDraft(JSON.parse(localStorage.getItem(draftKey)));}catch{draft=newBuilderDraft();}
 let db,root,onCreate,onClose,maxLevel=1,uncapped=false,returnToParty=false,error='',saving=false;
+let paintedStep=null,clicked=null;
 const scrolls=new Map(),activeSpellTabs=new Map(),activeSpellFilters=new Map();
 const schoolNames={A:'Abjuration',C:'Conjuration',D:'Divination',E:'Enchantment',V:'Evocation',I:'Illusion',N:'Necromancy',T:'Transmutation'};
 const schoolOf=s=>schoolNames[s]??(typeof s==='string'&&s.length>1?s:'Magic');
@@ -195,7 +199,7 @@ function choicesHTML(choices,abilityInfo=[]){const rules=choices.some(isSpellCho
 function originFacts(facts){
  const visible=facts.filter(([,value])=>value);
  return visible.length?`<dl class="builder-origin-facts">${visible.map(([label,value])=>
-   `<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>`:'';
+   `<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join('')}</dl>${termsHTML(visible.map(([label])=>label))}`:'';
 }
 
 function originBonuses(records,empty){
@@ -205,6 +209,8 @@ function originBonuses(records,empty){
    `<p>${escape(labels[0]??empty)}</p>`}
  </div>`;
 }
+
+const readButton=(kind,label)=>`<button type="button" class="button outline builder-read" data-read="${kind}">${escape(label)}</button>`;
 
 function originRules(label,entries){
  return entries?.length ? `<details class="builder-origin-rules"><summary>${escape(label)}</summary>${formatEntries(entries)}</details>` : '';
@@ -226,7 +232,8 @@ function originsHTML(context){
   speciesAbilityBonuses(baseSpecies,sub,draft.edition)));
  const backgrounds=availableOrigins(db,'backgrounds',draft.edition).map(record=>
   originOption(builderId(record),`${record.name} · ${record.source}`,draft.backgroundId===builderId(record),record.ability));
- const proficiencyNames=values=>[...new Set((values??[]).map(value=>title(value.split('|')[0])))].join(', ');
+ // Some class entries carry a note, {proficiency, optional}, instead of a bare name.
+ const proficiencyNames=values=>[...new Set((values??[]).map(value=>title((value.proficiency??value).split('|')[0])+(value.optional?' (optional)':'')))].join(', ');
  const classStats=(primaryAbility??[]).map(group=>abilities.filter(key=>group[key]).map(key=>abilityNames[key]).join(' and ')).join(' or ');
  const spellAbility=abilityNames[cls.spellcastingAbility];
  const sharedAbility=classStats===spellAbility;
@@ -236,32 +243,45 @@ function originsHTML(context){
  const speed=typeof species.speed==='number'?species.speed:species.speed?.walk;
  const size=(species.size??[]).includes(draft.size)?sizeNames[draft.size]:species.size?.map(code=>sizeNames[code]).filter(Boolean).join(' or ');
  const movement=[Number.isFinite(speed)?`${speed} ft walk`:'',...(character.rulesDetails.extraSpeeds??[])].filter(Boolean);
- return `<h2>Choose your origins and class</h2><div class="builder-origins">
+ // The full records carry the feature text the summary above leaves out.
+ const record=db.features.classes.find(entry=>entry.name===cls.name&&entry.source===cls.source);
+ const subclassRecords=classDetails.subclasses.map(sub=>({id:sub.id,record:record?.subclasses?.find(entry=>entry.name===sub.name&&entry.source===sub.source)??sub}));
+ const found=subclassRecords.find(sub=>sub.id===draft.subclass)?.record;
+ const chosenSubclass=found&&{...found,featureDetails:withReprintedText(db,cls.name,found)};
+ const featureText=feature=>({...feature,entries:record?.featureDetails?.find(detail=>detail.name===feature.name&&detail.level===feature.level)?.entries});
+ const unlocked=draft.level>=classDetails.subclassLevel;
+ return `<h2>Choose your origins and class</h2><p class="builder-hint">New to this? Your <b>class</b> is your job and how you fight, your <b>species</b> is what you are, and your <b>background</b> is what you did before adventuring. Use the “Read about” buttons to see everything on each choice before you pick.</p><div class="builder-origins">
   <section class="builder-origin" aria-label="Class">
    <div class="builder-origin-picks">
     ${select('Class','classId',availableBuilderClasses(db,draft.edition).map(record=>option(builderId(record),classLabel(record),draft.classId===builderId(record))))}
+    ${readButton('class','Read about every class')}
     ${draft.level>=classDetails.subclassLevel ? select(classDetails.subclassTitle,'subclass',[
       option('','Choose a subclass',!draft.subclass),...classDetails.subclasses.map(sub=>option(sub.id,`${sub.name} · ${sub.source}`,draft.subclass===sub.id))]) :
-      Number.isFinite(classDetails.subclassLevel)?`<p>${escape(classDetails.subclassTitle)} unlocks at level ${classDetails.subclassLevel}.</p>`:''}
+      Number.isFinite(classDetails.subclassLevel)?`<p>${escape(classDetails.subclassTitle)} unlocks at level ${classDetails.subclassLevel}. It is a specialty within your class.</p>`:''}
+    ${readButton('subclass','Read about every '+classDetails.subclassTitle.toLowerCase())}
    </div>
    <div class="builder-origin-preview" data-origin-preview="class">
+    ${classGuideHTML(cls.name)}
+    ${unlocked?subclassGuideHTML(cls.name,chosenSubclass,draft.level):''}
     ${originFacts([
       [sharedAbility?'Primary & spellcasting':'Primary abilities',classStats],['Spellcasting ability',sharedAbility?'':spellAbility],['Hit die',cls.hitDie?`d${cls.hitDie}`:''],
       ['Saving throws',(cls.proficiency??[]).map(key=>abilityNames[key]).filter(Boolean).join(', ')],
       ['Armor training',proficiencyNames(cls.armor)],['Weapon training',proficiencyNames(cls.weapons)],
     ])}
     ${features.length?`<details class="builder-origin-rules"><summary>Class features through level ${draft.level}</summary>
-      <ul>${features.map(feature=>`<li>Level ${feature.level} · ${escape(feature.name)}</li>`).join('')}</ul></details>`:''}
+      ${featureListHTML(features.map(featureText),draft.level)}</details>`:''}
    </div>
   </section>
   <section class="builder-origin" aria-label="Species and lineage">
    <div class="builder-origin-picks">
     ${select('Species / lineage','speciesId',speciesOptions)}
+    ${readButton('species','Read about every species')}
     ${variants.length?select('Subrace / variant','subraceId',variants):''}
     ${species.size?.length>1?select('Character size','size',[option('','Choose size',!draft.size),
       ...species.size.map(code=>option(code,sizeNames[code]??code,draft.size===code))]):''}
    </div>
    <div class="builder-origin-preview" data-origin-preview="species">
+    ${originGuideHTML(SPECIES_GUIDE,baseSpecies?.name??species.name)}
     ${originBonuses(abilityOptions.species,draft.edition==='2024'?'Your background sets these in the 2024 rules.':'This lineage grants no ability score increases.')}
     ${originFacts([
       ['Size',size],['Movement',movement.join(' · ')],['Darkvision',species.darkvision?`${species.darkvision} ft`:''],
@@ -272,8 +292,9 @@ function originsHTML(context){
    </div>
   </section>
   <section class="builder-origin" aria-label="Background">
-   <div class="builder-origin-picks">${select('Background','backgroundId',backgrounds)}</div>
+   <div class="builder-origin-picks">${select('Background','backgroundId',backgrounds)}${readButton('background','Read about every background')}</div>
    <div class="builder-origin-preview" data-origin-preview="background">
+    ${originGuideHTML(BACKGROUND_GUIDE,background.name)}
     ${originBonuses(abilityOptions.background,draft.edition==='2014'?'Ability score increases come from your species or lineage.':'This background has no listed ability score increases.')}
     ${originFacts([
       ['Skills',proficiencyNames(originTraining.background.skills)],['Tools',proficiencyNames(originTraining.background.tools)],
@@ -290,7 +311,7 @@ function content(context,problems){const {character,cls,species,background,equip
  switch(draft.step){
  case 0:return `<h2>Who will you play?</h2><p>Create a character from the local 5etools rules, then use the sheet in any adventure room.</p><div class="builder-fields"><label class="builder-field">Character name<input data-build="name" maxlength="80" value="${escape(draft.name)}" placeholder="Your character’s name" autocomplete="off"></label><label class="builder-field">Player name (optional)<input data-build="player" maxlength="60" value="${escape(draft.player)}"></label>${select('Rules edition','edition',[['2014','2014 · classic 5e'],['2024','2024 · revised 5e']].map(([id,label])=>option(id,label,draft.edition===id)).join(''))}${select('Starting level','level',Array.from({length:maxLevel},(_,i)=>option(i+1,'Level '+(i+1),draft.level===i+1)).join(''))}</div><p class="builder-hint">${uncapped?`Admin access: starting level is uncapped (levels 1–${maxLevel}).`:`Your current creation cap is level ${maxLevel}. It is half your highest level earned in play, rounded up.`}</p>`;
  case 1:return originsHTML(context);
- case 2:{const cost={8:0,9:1,10:2,11:3,12:4,13:5,14:7,15:9},spent=Object.values(draft.baseScores).reduce((n,s)=>n+(cost[s]??0),0),originIncreases=abilityInfo.filter(info=>abilityIncreaseStep(info,draft)===2);return `<h2>Assign ability scores</h2><p class="builder-hint">Set your base scores and origin increases here. Ability Score Improvements and feat bonuses are chosen on the next step, right where you pick them.</p>${select('Ability score method','method',[['standard','Standard array · 15, 14, 13, 12, 10, 8'],['point','27-point buy'],['manual','Rolled / manual scores']].map(([id,label])=>option(id,label,draft.method===id)).join(''))}${draft.method==='point'?`<p class="builder-points">${27-spent} / 27 points left · increases are added below</p>`:''}<div class="builder-abilities">${abilities.map(a=>`<label class="builder-ability"><strong>${a.toUpperCase()}</strong>${draft.method==='standard'?`<select aria-label="${a.toUpperCase()} base score" data-score="${a}">${[15,14,13,12,10,8].map(n=>option(n,n,draft.baseScores[a]===n)).join('')}</select>`:`<input type="number" aria-label="${a.toUpperCase()} base score" data-score="${a}" min="${draft.method==='point'?8:3}" max="${draft.method==='point'?15:18}" value="${draft.baseScores[a]}">`}<span>${draft.baseScores[a]} + ${context.scoreBonuses[a]} = <b>${character.abilities.find(x=>x.abbr===a.toUpperCase()).score}</b></span><small>Modifier ${signed(context.mod[a])}</small></label>`).join('')}</div>
+ case 2:{const cost={8:0,9:1,10:2,11:3,12:4,13:5,14:7,15:9},spent=Object.values(draft.baseScores).reduce((n,s)=>n+(cost[s]??0),0),originIncreases=abilityInfo.filter(info=>abilityIncreaseStep(info,draft)===2);return `<h2>Assign ability scores</h2><p class="builder-hint">Set your base scores and origin increases here. Ability Score Improvements and feat bonuses are chosen on the next step, right where you pick them.</p>${select('Ability score method','method',[['standard','Standard array · 15, 14, 13, 12, 10, 8'],['point','27-point buy'],['manual','Rolled / manual scores']].map(([id,label])=>option(id,label,draft.method===id)).join(''))}${draft.method==='point'?`<p class="builder-points">${27-spent} / 27 points left · increases are added below</p>`:''}<div class="builder-abilities">${abilities.map(a=>`<label class="builder-ability"><strong>${a.toUpperCase()}</strong>${draft.method==='standard'?`<select aria-label="${a.toUpperCase()} base score" data-score="${a}">${[15,14,13,12,10,8].map(n=>option(n,n,draft.baseScores[a]===n)).join('')}</select>`:`<input type="number" aria-label="${a.toUpperCase()} base score" data-score="${a}" min="${draft.method==='point'?8:3}" max="${draft.method==='point'?15:18}" value="${draft.baseScores[a]}">`}<span>${draft.baseScores[a]} + ${context.scoreBonuses[a]} = <b>${character.abilities.find(x=>x.abbr===a.toUpperCase()).score}</b></span><small>Modifier ${signed(context.mod[a])}</small><small class="builder-ability-about">${ABILITY_GUIDE[a]}</small>${KEY_ABILITIES[context.cls.name]?.includes(a)?'<small class="builder-ability-key">Key for your class</small>':''}</label>`).join('')}</div>
  ${originIncreases.map(abilityIncreaseHTML).join('')}`;}
  case 3:{const fixed=character.rulesDetails,trainingChoices=context.choices.filter(c=>!['spells','spellbook','prepared','granted-spells','spell-branch','casting-ability'].includes(c.kind)),trainingIncreases=abilityInfo.filter(info=>abilityIncreaseStep(info,draft)===3),attached=new Set(trainingChoices.flatMap(c=>abilityInfoForChoice(c,trainingIncreases).map(i=>i.id))),orphanIncreases=trainingIncreases.filter(info=>!attached.has(info.id));return `<h2>Training and class choices</h2><p>Your fixed proficiencies are already included. Choose the remaining skills, tools, languages, feats, and class options. When a choice grants ability increases, assign them here.</p><div class="builder-grants"><p><strong>Languages:</strong> ${escape(fixed.languages.join(', ')||'None yet')}</p><p><strong>Skills:</strong> ${escape(fixed.skillTraining.join(', ')||'Choose below')}</p><p><strong>Armor:</strong> ${escape(fixed.armor.join(', ')||'None')}</p><p><strong>Weapons:</strong> ${escape(fixed.weapons.join(', ')||'None')}</p></div>${trainingIncreases.length?scoreSummaryHTML(context):''}${choicesHTML(trainingChoices,trainingIncreases)}${orphanIncreases.map(abilityIncreaseHTML).join('')}`;}
  case 4:return `<h2>Starting equipment</h2><p>Choose the packages offered by your class and background. Starting gold is included when the source grants it.</p>${equipment.groups.map(g=>`<section class="builder-choice"><h3>${escape(g.label)}</h3><div class="builder-packages">${g.options.map(o=>`<label><input type="radio" name="gear-${escape(g.id)}" data-package="${escape(g.id)}" value="${escape(o.id)}" ${g.selected===o.id?'checked':''}><span>${escape(o.entries.map(describeEquipment).join(' + '))}</span></label>`).join('')}</div></section>`).join('')}${equipment.selectors.map(s=>select(s.label,'gearChoices.'+s.id,[option('','Choose an item',!draft.gearChoices[s.id]),...s.options.map(i=>option(builderId(i),i.name,draft.gearChoices[s.id]===builderId(i)))])).join('')}
@@ -298,16 +319,17 @@ function content(context,problems){const {character,cls,species,background,equip
  case 5:{const choices=context.choices.filter(c=>['spells','spellbook','prepared','granted-spells','spell-branch','casting-ability'].includes(c.kind));return `<h2>Spells and preparation</h2><p>Spell choices are filtered by your class, subclass, edition, and available spell levels. A wizard chooses a spellbook first, then prepares spells from that book.</p>${choices.length?choicesHTML(choices):'<p class="builder-grants">Your current class and origin do not require spell selections at this level.</p>'}${character.spells.length?`<h3>Current spell list</h3><p>${character.spells.map(s=>escape(s.name)+(s.prepared?' ✓':'')).join(' · ')}</p>`:''}`;}
  case 6:return `<h2>Ready for adventure?</h2><p>${escape(draft.name||'Your character')} · level ${draft.level} ${escape(cls.name)} · ${escape(species.name)} · ${escape(background.name)}</p><div class="builder-review-stats"><span><b>${character.hp??character.maxHp}</b> HP</span><span><b>${character.ac??character.rulesDetails.baseAC}</b> AC</span><span><b>${escape(character.speed??'30')}</b> ft</span><span><b>+${character.proficiency}</b> proficiency</span></div><p>HP uses maximum at level 1 and the fixed average for later levels, with Constitution and selected toughness bonuses.</p>${problems.length?`<section class="builder-issues" role="status"><h3>${problems.length} choices to finish</h3>${problems.map(p=>`<button type="button" data-builder-step="${p.step}">${escape(p.message)}</button>`).join('')}</section>`:'<p class="builder-ready">All required choices are complete. Create the sheet to continue.</p>'}<h3>Equipment · ${equipment.copper/100} gp</h3><p>${equipment.items.map(i=>(i.quantity>1?i.quantity+' × ':'')+escape(i.name)).join(' · ')||'Starting gold package'}</p><h3>Features</h3><p>${[...new Set(character.rulesDetails.classDetails.features.map(f=>f.name))].map(escape).join(' · ')}</p><h3>Spells</h3><p>${character.spells.map(s=>escape(s.name)).join(' · ')||'None'}</p><h3>Languages</h3><p>${character.rulesDetails.languages.map(escape).join(', ')}</p>`;
  }}
-function paint(){if(!root?.isConnected||!db)return;let context;try{context=buildCharacter(draft,db);}catch(failure){root.innerHTML=`<h1>Character builder</h1><p class="builder-error" role="alert">${escape(failure.message)} Your saved draft has been kept.</p><button type="button" class="button outline" data-builder-action="close">Back to character sheets</button><button type="button" class="button outline" data-builder-action="reset">Start a new draft</button>`;return;}
+function paint(used=null){if(!root?.isConnected||!db)return;let context;try{context=buildCharacter(draft,db);}catch(failure){root.innerHTML=`<h1>Character builder</h1><p class="builder-error" role="alert">${escape(failure.message)} Your saved draft has been kept.</p><button type="button" class="button outline" data-builder-action="close">Back to character sheets</button><button type="button" class="button outline" data-builder-action="reset">Start a new draft</button>`;return;}
  markStepVisited(draft.step);
  const problems=builderProblems(draft,context),active=document.activeElement,focusChoice=active?.dataset?.buildChoice,focusValue=active?.value,key=active?.getAttribute('data-build')??active?.getAttribute('data-score'),scroll=root.querySelector('.builder-body')?.scrollTop??0;
- const savedChoices=rememberChoicePickers(root);
+ const savedChoices=rememberChoicePickers(root),restorePlace=paintedStep===draft.step?keepPlace(root,used,'.character-builder-layout'):()=>{};paintedStep=draft.step;clicked=null;
  for(const c of root.querySelectorAll('[data-choice-id]'))scrolls.set(c.dataset.choiceId,c.querySelector('.builder-options')?.scrollTop??0);
  root.innerHTML=`<header class="page-heading"><div><h1>Character builder</h1><p>Draft saved in this browser · ${escape(db.version)}</p></div><button type="button" class="button outline" data-builder-action="close">${returnToParty ? "Return to party" : "Back to character sheets"}</button></header><div class="character-builder-layout"><nav class="builder-steps" aria-label="Character creation steps">${steps.map((name,i)=>{const seen=(draft.visitedSteps??[]).includes(i),done=seen&&!problems.some(p=>p.step===i);return `<button type="button" data-builder-step="${i}" aria-current="${i===draft.step?'step':'false'}"><small>${i+1}</small>${name}${done?'<span aria-label="Complete">✓</span>':'<span aria-label="Incomplete">○</span>'}</button>`;}).join('')}<button type="button" class="builder-reset" data-builder-action="reset">Start a new draft</button></nav><section class="builder-body panel" aria-label="${steps[draft.step]}">${content(context,problems)}${error?`<p class="builder-error" role="alert">${escape(error)}</p>`:''}<footer class="builder-footer"><button type="button" class="button outline" data-builder-action="back" ${draft.step===0?'disabled':''}>Back</button><span>Step ${draft.step+1} of ${steps.length}</span>${draft.step===6?`<button type="button" class="button primary" data-builder-action="create" ${problems.length||saving?'disabled':''}>${saving?'Saving…':'Create character'}</button>`:'<button type="button" class="button primary" data-builder-action="next">Next</button>'}</footer></section></div>`;
  for(const c of root.querySelectorAll('[data-choice-id]')){const options=c.querySelector('.builder-options');if(options)options.scrollTop=scrolls.get(c.dataset.choiceId)??0;}
  restoreChoicePickers(root,savedChoices);
  if(focusChoice){[...root.querySelectorAll('[data-build-choice]')].find(e=>e.dataset.buildChoice===focusChoice&&e.value===focusValue)?.focus({preventScroll:true});}
  if(key){const target=[...root.querySelectorAll('[data-build],[data-score]')].find(e=>(e.getAttribute('data-build')??e.getAttribute('data-score'))===key);target?.focus({preventScroll:true});}if(root.querySelector('.builder-body'))root.querySelector('.builder-body').scrollTop=scroll;
+ restorePlace();
 }
 function update(event){const input=event.target;if(!root?.contains(input)||input.matches('[data-choice-search],[data-choice-sort]'))return;
  error='';const key=input.dataset.build;
@@ -337,10 +359,45 @@ function update(event){const input=event.target;if(!root?.contains(input)||input
  if(key.startsWith('abilityOptions.')){const optId=key.split('.')[1];draft.allocations=Object.fromEntries(Object.entries(draft.allocations).filter(([k])=>!k.startsWith(optId+':')));}}else if(input.dataset.score)draft.baseScores[input.dataset.score]=Number(input.value);
  else if(input.dataset.package){draft.equipment[input.dataset.package]=input.value;draft.gearChoices={};draft.armor='';draft.shield=false;}
  else if(input.dataset.buildChoice){const id=input.dataset.buildChoice,ctx=buildCharacter(draft,db),choice=ctx.choices.find(c=>c.id===id);let values=(draft.featureChoices[id]??[]).filter(value=>choice.options.some(option=>option.id===value));if(input.checked){if(choice.count===1)values=[input.value];else if(values.length>=choice.count){error='Choose at most '+choice.count+' options for '+choice.label+'.';input.checked=false;}else values=[...values,input.value];}else values=values.filter(v=>v!==input.value);draft.featureChoices[id]=values;const live=buildCharacter(draft,db),liveIds=new Set(live.abilityInfo.map(info=>info.id)),liveGroups=new Set(live.abilityInfo.flatMap(info=>info.groups.map(g=>g.id)));draft.allocations=Object.fromEntries(Object.entries(draft.allocations).filter(([key])=>!(key.startsWith('asi:')||key.startsWith('feat:'))||liveGroups.has(key)));draft.abilityOptions=Object.fromEntries(Object.entries(draft.abilityOptions).filter(([key])=>!(key.startsWith('asi:')||key.startsWith('feat:'))||liveIds.has(key)));}
- else if(input.dataset.note){draft.notes[input.dataset.note]=input.value;store();return;}else return;store();paint();
+ else if(input.dataset.note){draft.notes[input.dataset.note]=input.value;store();return;}else return;store();paint(clicked??input);
 }
-async function action(event){const tabBtn=event.target.closest('[data-spell-tab]');if(tabBtn){activeSpellTabs.set(tabBtn.dataset.spellChoiceId,Number(tabBtn.dataset.spellTab));paint();return;}const tagBtn=event.target.closest('[data-spell-tag]');if(tagBtn){const id=tagBtn.dataset.spellChoiceId,t=tagBtn.dataset.spellTag;if(!activeSpellFilters.has(id))activeSpellFilters.set(id,new Set());const f=activeSpellFilters.get(id);if(f.has(t))f.delete(t);else f.add(t);paint();return;}const clearBtn=event.target.closest('[data-spell-clear-filters]');if(clearBtn){const id=clearBtn.dataset.spellChoiceId||clearBtn.dataset.spellClearFilters;activeSpellFilters.delete(id);clearBtn.closest('[data-choice-picker]').querySelector('[data-choice-search]').value='';paint();return;}const button=event.target.closest('[data-builder-action],[data-builder-step]');if(!button||!root?.contains(button))return;event.preventDefault();error='';if(button.dataset.builderStep!=null){draft.step=Number(button.dataset.builderStep);markStepVisited(draft.step);store();paint();return;}switch(button.dataset.builderAction){case'close':store();onClose();return;case'reset':if(confirm('Discard this draft and start a new character?')){draft=newBuilderDraft();activeSpellTabs.clear();activeSpellFilters.clear();store();}break;case'back':draft.step=Math.max(0,draft.step-1);markStepVisited(draft.step);break;case'next':{const issues=builderProblems(draft,buildCharacter(draft,db)).filter(p=>p.step===draft.step);if(issues.length)error=issues.map(p=>p.message).join(' ');else{markStepVisited(draft.step);draft.step=Math.min(6,draft.step+1);markStepVisited(draft.step);}break;}case'create':{const ctx=buildCharacter(draft,db),problems=builderProblems(draft,ctx);if(draft.level>maxLevel){draft.step=0;error='Choose level '+maxLevel+' or lower.';break;}if(problems.length){draft.step=problems[0].step;markStepVisited(draft.step);error=problems[0].message;break;}saving=true;paint();try{if(await onCreate(ctx.raw)===false)throw Error('The character could not be saved. Your draft is still available.');draft=newBuilderDraft();store();}catch(failure){error=failure.message;}finally{saving=false;}break;}}
- store();paint();}
+function setChoice(key,value){const field=root?.querySelector('[data-build="'+key+'"]');if(field){field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));}}
+// Opens the reader on whichever kind of choice was asked about.
+async function readAbout(kind){
+ const lore=await loadLore();
+ if(!root?.isConnected||draft.step!==1)return;
+ const {character,cls,species}=buildCharacter(draft,db),details=character.rulesDetails.classDetails.classes[0];
+ const record=db.features.classes.find(entry=>entry.name===cls.name&&entry.source===cls.source);
+ const fill=(key,id)=>{if(draft[key]!==id)setChoice(key,id);};
+ if(kind==='class'){
+  const records=availableBuilderClasses(db,draft.edition);
+  openReader({title:'Classes',selected:draft.classId,
+   items:records.map(entry=>({id:builderId(entry),name:entry.name,note:classLabel(entry).split(' · ')[1],line:CLASS_GUIDE[entry.name]?.[0]})),
+   render:id=>classDetailHTML(db,db.features.classes.find(entry=>builderId(entry)===id),lore),
+   choose:id=>fill('classId',id)});
+ }else if(kind==='subclass'){
+  const list=details.subclasses.map(sub=>({id:sub.id,record:record.subclasses.find(entry=>entry.name===sub.name&&entry.source===sub.source)??sub}));
+  const unlocked=draft.level>=details.subclassLevel;
+  openReader({title:cls.name+': '+details.subclassTitle,selected:draft.subclass,
+   items:list.map(sub=>({id:sub.id,name:sub.record.name,note:sub.record.source,line:subclassLine(cls.name,sub.record)})),
+   render:id=>subclassDetailHTML(db,record,list.find(sub=>sub.id===id).record,lore),
+   choose:unlocked?id=>fill('subclass',id):null,blocked:unlocked?'':'You choose this at level '+details.subclassLevel+'.'});
+ }else if(kind==='species'){
+  const records=availableOrigins(db,'species',draft.edition),find=id=>records.find(entry=>builderId(entry)===id);
+  openReader({title:'Species',selected:draft.speciesId,
+   items:records.map(entry=>({id:builderId(entry),name:entry.name,note:entry.source,line:SPECIES_GUIDE[entry.name]})),
+   render:id=>speciesDetailHTML(find(id),lore,{choose:true,bonuses:sub=>bonusLabels(speciesAbilityBonuses(find(id),sub,draft.edition)).join(' or ')}),
+   choose:(id,variant)=>{fill('speciesId',id);if(variant)fill('subraceId',variant);}});
+ }else{
+  const records=availableOrigins(db,'backgrounds',draft.edition);
+  openReader({title:'Backgrounds',selected:draft.backgroundId,
+   items:records.map(entry=>({id:builderId(entry),name:entry.name,note:entry.source,line:BACKGROUND_GUIDE[entry.name]})),
+   render:id=>backgroundDetailHTML(db,records.find(entry=>builderId(entry)===id),lore),
+   choose:id=>fill('backgroundId',id)});
+ }
+}
+async function action(event){const tabBtn=event.target.closest('[data-spell-tab]');if(tabBtn){activeSpellTabs.set(tabBtn.dataset.spellChoiceId,Number(tabBtn.dataset.spellTab));paint(tabBtn);return;}const tagBtn=event.target.closest('[data-spell-tag]');if(tagBtn){const id=tagBtn.dataset.spellChoiceId,t=tagBtn.dataset.spellTag;if(!activeSpellFilters.has(id))activeSpellFilters.set(id,new Set());const f=activeSpellFilters.get(id);if(f.has(t))f.delete(t);else f.add(t);paint(tagBtn);return;}const clearBtn=event.target.closest('[data-spell-clear-filters]');if(clearBtn){const id=clearBtn.dataset.spellChoiceId||clearBtn.dataset.spellClearFilters;activeSpellFilters.delete(id);clearBtn.closest('[data-choice-picker]').querySelector('[data-choice-search]').value='';paint(clearBtn);return;}const read=event.target.closest('[data-read]');if(read){await readAbout(read.dataset.read);return;}const button=event.target.closest('[data-builder-action],[data-builder-step]');if(!button||!root?.contains(button))return;event.preventDefault();error='';if(button.dataset.builderStep!=null){draft.step=Number(button.dataset.builderStep);markStepVisited(draft.step);store();paint();return;}switch(button.dataset.builderAction){case'close':store();onClose();return;case'reset':if(confirm('Discard this draft and start a new character?')){draft=newBuilderDraft();activeSpellTabs.clear();activeSpellFilters.clear();store();}break;case'back':draft.step=Math.max(0,draft.step-1);markStepVisited(draft.step);break;case'next':{const issues=builderProblems(draft,buildCharacter(draft,db)).filter(p=>p.step===draft.step);if(issues.length)error=issues.map(p=>p.message).join(' ');else{markStepVisited(draft.step);draft.step=Math.min(6,draft.step+1);markStepVisited(draft.step);}break;}case'create':{const ctx=buildCharacter(draft,db),problems=builderProblems(draft,ctx);if(draft.level>maxLevel){draft.step=0;error='Choose level '+maxLevel+' or lower.';break;}if(problems.length){draft.step=problems[0].step;markStepVisited(draft.step);error=problems[0].message;break;}saving=true;paint(button);try{if(await onCreate(ctx.raw)===false)throw Error('The character could not be saved. Your draft is still available.');draft=newBuilderDraft();store();}catch(failure){error=failure.message;}finally{saving=false;}break;}}
+ store();paint(button);}
 async function loadChoiceDetails(details) {
  if(!details.open || details.dataset.loaded || details.dataset.loading)return;
  if(!details.matches('.builder-spell-details')){
@@ -385,14 +442,14 @@ if(typeof document!=='undefined'){
  });
 }
 
-export async function mountCharacterBuilder(container,{create,close,levelLimit=()=>1,replacement=false}){try{draft=normalizeDraft(JSON.parse(localStorage.getItem(draftKey)));}catch{draft=newBuilderDraft();}root=container;onCreate=create;onClose=close;returnToParty=replacement;error='';if(!root.dataset.builderBound){root.dataset.builderBound='true';root.addEventListener('click',action);root.addEventListener('toggle',event=>{
+export async function mountCharacterBuilder(container,{create,close,levelLimit=()=>1,replacement=false}){try{draft=normalizeDraft(JSON.parse(localStorage.getItem(draftKey)));}catch{draft=newBuilderDraft();}root=container;onCreate=create;onClose=close;returnToParty=replacement;error='';if(!root.dataset.builderBound){root.dataset.builderBound='true';root.addEventListener('click',e=>{clicked=e.target;},true);root.addEventListener('click',action);root.addEventListener('toggle',event=>{
  const details=event.target;
  if(details.matches?.('[data-choice-rules]'))void loadChoiceDetails(details);
 },true);root.addEventListener('change',update);root.addEventListener('input',e=>{if(e.target.matches('[data-note],[data-build=name],[data-build=player]'))update(e);});}root.innerHTML='<p role="status">Loading character creation rules…</p>';try{
  const [rules,limit]=await Promise.all([loadBuilderData(),levelLimit()]);
  if(root!==container || !container.isConnected)return;
  const resolved=typeof limit==='object'&&limit!==null?{maxLevel:Number(limit.maxLevel)||1,uncapped:Boolean(limit.uncapped)}:{maxLevel:Number(limit)||1,uncapped:false};
- db=rules;uncapped=resolved.uncapped;maxLevel = uncapped ? 20 : Math.max(1, Math.min(10, resolved.maxLevel));
+ db=rules;paintedStep=null;uncapped=resolved.uncapped;maxLevel = uncapped ? 20 : Math.max(1, Math.min(10, resolved.maxLevel));
  if(draft.level>maxLevel){draft.level=maxLevel;draft.step=0;draft.featureChoices={};draft.notes={};draft.subclass='';store();}
  paint();
 }catch(failure){root.innerHTML=`<p role="alert">${escape(failure.message)}</p><button type="button" class="button outline" data-builder-action="close">Back to sheets</button>`;}}

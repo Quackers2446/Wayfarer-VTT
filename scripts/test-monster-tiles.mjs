@@ -68,4 +68,20 @@ for (const [statName,sprite] of [
 assert.ok(HOVERING.has('fantasy_bat'));
 assert.ok(HOVERING.has('delve_flameskull'));
 assert.ok(HOVERING.has('delve_grell'));
-assert.equal(monsterTile({name:'Gelatinous Cube',side:'hostile'}),null,'The ooze art has its own silhouette');
+assert.equal(monsterTile({name:'Gelatinous Cube',side:'hostile'}),'crawl_gelatinous_cube','A cube has its own silhouette, not a pool of ooze');
+
+// Every kind of dragon has a sprite, at every age.
+const dragons = ['red','black','blue','green','white','gold','silver','bronze','copper','brass',
+  'amethyst','crystal','emerald','sapphire','topaz','deep','moonstone'];
+for (const colour of dragons) for (const name of [`${colour} dragon wyrmling`, `young ${colour} dragon`, `Adult ${colour} Dragon`, `ancient ${colour} dragon`]) {
+  const tile = monsterTile({name, side:'hostile'});
+  assert.ok(tile && SHEET.includes(tile.replace('crawl_','')), name);
+}
+for (const [name, tile] of [['Young Red Shadow Dragon','gloom_dragon'], ['Adult Blue Dracolich','bone_dragon'],
+  ['Ancient Dragon Turtle','dragon_turtle'], ['Dragon Turtle','dragon_turtle'], ['Pseudodragon','pseudodragon'],
+  ['Faerie Dragon (Violet)','faerie_dragon'], ['Guard Drake','drake'], ['Ambush Drake','drake'], ['Red Greatwyrm','red_dragon'],
+  ['Wyvern','wyvern'], ['Black Dragon Wyrmling','shadow_dragon']]) {
+  assert.equal(monsterTile({name, side:'hostile'}), 'crawl_'+tile, name);
+}
+for (const name of ['Dragonclaw', 'Red Dragonborn Sorcerer', 'Drake'])
+  assert.equal(monsterTile({name, side:'hostile'}), null, name);

@@ -73,9 +73,9 @@ export function noiseOf(actor,random=Math.random){
 }
 
 /** What is said as the creature runs. Returns a line for the log. */
-export function fleeingCry(actor,random=Math.random){
+export function fleeingCry(actor,random=Math.random,understood=false){
   const speech=speechOf(actor);
-  if(speech.kind==='common')return actor.name+' cries out “Run! Run!” and bolts.';
+  if(speech.kind==='common'||understood&&speech.kind==='tongue')return actor.name+' cries out “Run! Run!” and bolts.';
   if(speech.kind==='tongue')return actor.name+' yammers '+gibberish(speech.tongue,random)+' in '+speech.tongue+' — none of it is a word you know — and bolts for another room.';
   return actor.name+' '+noiseOf(actor,random)+' and bolts for another room.';
 }

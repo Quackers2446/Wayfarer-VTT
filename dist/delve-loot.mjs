@@ -1,6 +1,9 @@
 import {scrollCastingStats} from './magic-inventory.mjs';
 import {rewardCoins} from './coin-purse.mjs';
 import {EGG_CHANCE,eggItem} from './pets.mjs';
+import {foundCatalog} from './wondrous-items.mjs';
+import {findableItems} from './magic-findable.mjs';
+import {itemFromRecord} from './magic-item-records.mjs';
 
 // What is in a delve's chests: a few rolls on a rarity table that grows richer with the dungeon's level
 // and with the chest's own grade.
@@ -50,6 +53,8 @@ export const chestGrade=random=>{const roll=random();return roll<.08?'gilded':ro
 export const chestRolls=({grade='wooden',step=0}={})=>GRADES[grade].rolls+(grade==='lord'&&step>0?1:0);
 
 const gp=amount=>amount*100;
+// Something to throw. Not magic, but worth finding.
+const flask=(name,weight=1)=>({weight,item:{name,reference:name.toLowerCase().replaceAll("'",'’')+'|phb',weight:1}});
 const potion=(name,formula,weight=1)=>({weight,item:{name,reference:'dmg|'+name.toLowerCase(),magic:true,formula}});
 // Spells the game can resolve by itself; a name ending in * is cast as a bonus action.
 export const SCROLL_SPELLS=[
@@ -83,6 +88,22 @@ const gear=(bonus,kind,weight)=>({weight,pick:(pick,random,party)=>{
 }});
 const fixed=(name,weight,extra)=>({weight,item:{name,reference:'dmg|'+name.toLowerCase(),magic:true,...extra}});
 
+// The named things, one of each rarity's worth in that tier's keepers.
+const found=rarity=>Object.entries(foundCatalog).filter(([,item])=>item.rarity===rarity).map(([id,item])=>
+  ({weight:1,item:{...item,wondrous:id,reference:'wayfarer|'+item.name.toLowerCase(),unidentified:false}}));
+
+// The library finds (magic-findable.mjs) share one place in each tier's table, so they do not crowd out plain +N gear.
+const library=(rarity,potions,weight)=>{
+  const list=findableItems.filter(record=>record.rarity===rarity && (record.category==='potion')===potions);
+  return !list.length ? [] : [{weight,pick:(pick,random,party)=>{
+    const record=pick(list);
+    if(!record.bases) return itemFromRecord(record);
+    const kind=record.category==='weapon' ? 'weapon' : 'armor';
+    const theirs=used(record.bases,party[kind]);
+    return itemFromRecord(record,pick(theirs.length&&random()<.7 ? theirs : record.bases));
+  }}];
+};
+
 const jewel=(name,value)=>({weight:2,item:{name,valueCp:gp(value)}});
 const supplies=level=>[
   level<5?jewel('Moss Agate',10):level<11?jewel('Bloodstone',50):jewel('Amethyst',100),
@@ -92,14 +113,14 @@ const supplies=level=>[
   ...(level<5?[]:[{weight:2,item:{name:'Diamond Dust',valueCp:gp(100)}},{weight:2,item:{name:'Diamond',valueCp:gp(300)}}]),
 ];
 const TABLE={
-  common:{once:[potion('Potion of Healing','2d4+2',5),scrolls(0,1),scrolls(1,4)]},
-  uncommon:{once:[potion('Potion of Greater Healing','4d4+4',5),scrolls(2,3),scrolls(3,2)],
-    keep:[gear(1,'weapon',5),fixed('+1 Shield',2),fixed('Cloak of Protection',2,{attunement:true,bonuses:{ac:1,saves:1}})]},
-  rare:{once:[potion('Potion of Superior Healing','8d4+8',4),scrolls(4,3),scrolls(5,2)],
-    keep:[gear(2,'weapon',3),gear(1,'armor',3),fixed('+2 Shield',1),fixed('Ring of Protection',2,{attunement:true,bonuses:{ac:1,saves:1}})]},
-  veryRare:{once:[potion('Potion of Supreme Healing','10d4+20',3),scrolls(6,3),scrolls(7,2),scrolls(8,1)],
-    keep:[gear(3,'weapon',2),gear(2,'armor',2),fixed('+3 Shield',1)]},
-  legendary:{once:[scrolls(9,1)],keep:[gear(3,'armor',1)]},
+  common:{once:[potion('Potion of Healing','2d4+2',5),scrolls(0,1),scrolls(1,4),flask("Alchemist's Fire (flask)",2),flask('Acid (vial)',2),flask('Holy Water (flask)',1)]},
+  uncommon:{once:[potion('Potion of Greater Healing','4d4+4',5),scrolls(2,3),scrolls(3,2),...library('uncommon',true,3)],
+    keep:[gear(1,'weapon',5),fixed('+1 Shield',2),fixed('Cloak of Protection',2,{attunement:true,bonuses:{ac:1,saves:1}}),...found('uncommon'),...library('uncommon',false,6)]},
+  rare:{once:[potion('Potion of Superior Healing','8d4+8',4),scrolls(4,3),scrolls(5,2),...library('rare',true,3)],
+    keep:[gear(2,'weapon',3),gear(1,'armor',3),fixed('+2 Shield',1),fixed('Ring of Protection',2,{attunement:true,bonuses:{ac:1,saves:1}}),...found('rare'),...library('rare',false,5)]},
+  veryRare:{once:[potion('Potion of Supreme Healing','10d4+20',3),scrolls(6,3),scrolls(7,2),scrolls(8,1),...library('veryRare',true,2)],
+    keep:[gear(3,'weapon',2),gear(2,'armor',2),fixed('+3 Shield',1),...found('veryRare'),...library('veryRare',false,4)]},
+  legendary:{once:[scrolls(9,1)],keep:[gear(3,'armor',1),...found('legendary'),...library('legendary',false,3)]},
 };
 
 /** A small seeded stream, so a floor's chests are the same however often they are asked for. */

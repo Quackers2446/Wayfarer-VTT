@@ -482,6 +482,8 @@ async function create(request, env) {
   input.state.battle.sheetOwners=Object.fromEntries(input.state.battle.actors.filter(isPlayerCharacter)
     .map(actor=>[actor.id,creator]).filter(([,owner])=>owner));
   delete input.state.battle.sheetEditors;
+  // Only whoever opens a room can start it as its DM, and taverns have none.
+  if (input.state.battle.dm!==undefined && (room?.kind==="hub" || !creator || input.state.battle.dm!==creator)) delete input.state.battle.dm;
   let id = crypto.randomUUID(), departure;
   if (room?.kind==="hub" && (input.freshHub || input.testHub) && (!account || !accounts.isAdminEmail(env,account.email))) {
     return fail(403, input.testHub ? "Only an admin can create a test tavern." : "Only an admin can create an extra tavern.");
@@ -703,7 +705,7 @@ async function update(request, env, id) {
   }
   if (typeof input.controller==='string' && await wasRemoved(env,id,input.controller)) return removedReply();
   if (input.command?.intent?.action === 'undo-move') return fail(400,"Undo Move is no longer available.");
-  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.sheetOwners') AS sheetOwners,json_extract(state,'$.battle.story.delveRun.removedCharacters') AS removedDelvers,json_extract(state,'$.battle.sheetEditors') AS sheetEditors,json_extract(state,'$.battle.sheets') AS sheets,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.pausedAt') AS pausedAt,json_extract(state,'$.battle.pausedMs') AS pausedMs,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley,json_extract(state,'$.battle.story.delve') AS delve,json_extract(state,'$.battle.story.hubExpeditions') AS expeditions FROM game_sessions WHERE id=?").bind(id).first();
+  const metadata=await env.DB.prepare("SELECT revision,artwork_type,json_extract(state,'$.room') AS room,json_extract(map,'$.module') AS adventure,json_extract(state,'$.world.version') AS worldVersion,json_extract(state,'$.currentMap.key') AS currentMapKey,json_extract(state,'$.battle.controllers') AS controllers,json_extract(state,'$.battle.dm') AS dm,json_extract(state,'$.battle.sheetOwners') AS sheetOwners,json_extract(state,'$.battle.story.delveRun.removedCharacters') AS removedDelvers,json_extract(state,'$.battle.sheetEditors') AS sheetEditors,json_extract(state,'$.battle.sheets') AS sheets,json_extract(state,'$.battle.round') AS round,json_extract(state,'$.battle.pausedAt') AS pausedAt,json_extract(state,'$.battle.pausedMs') AS pausedMs,json_extract(state,'$.battle.playerInspiration') AS playerInspiration,json_extract(state,'$.battle.parley') AS parley,json_extract(state,'$.battle.story.delve') AS delve,json_extract(state,'$.battle.story.hubExpeditions') AS expeditions FROM game_sessions WHERE id=?").bind(id).first();
   // Reconcile a stale snapshot before semantic/auth checks: those checks compare
   // against current controllers and would otherwise report a misleading 403.
   // Command retries may keep an older observed revision; honor a matching receipt first.
@@ -718,6 +720,15 @@ async function update(request, env, id) {
   }
   const incoming = input.state.battle;
   if (metadata?.pausedAt) return fail(423,"The room is paused.");
+  if (metadata && (metadata.dm ?? null) !== (incoming.dm ?? null)) {
+    // The DM can step down; only the room's creator can take an empty DM's seat.
+    const seat = await authorizePlayerSeat(request,env,id,input.controller);
+    if (seat.error) return seat.error;
+    const owner = await env.DB.prepare("SELECT user_id FROM account_rooms WHERE room_id=? AND role='owner'").bind(id).first();
+    const mayTake = !metadata.dm && incoming.dm === seat.controller && input.state.room?.kind !== "hub" && (!owner || owner.user_id === seat.account?.id);
+    const mayLeave = metadata.dm === seat.controller && incoming.dm === undefined;
+    if (!mayTake && !mayLeave) return fail(403,"Only the room’s creator can be its DM.");
+  }
   if (incoming.pausedAt || (incoming.pausedMs ?? 0) !== (metadata?.pausedMs ?? 0)) {
     return fail(400,"Use the room pause control to pause or resume.");
   }
@@ -755,6 +766,8 @@ async function update(request, env, id) {
     }
     for (const next of candidateReplacements) {
       if (previous.actors.some(actor=>actor.id===next.id && actor.replacementFor===next.replacementFor)) continue;
+      // Coming back from an arena bout, a replacement who sat it out is no newcomer.
+      if (original.bout?.battle.actors.some(actor=>actor.id===next.id && actor.replacementFor===next.replacementFor)) continue;
       const seat = await authorizePlayerSeat(request,env,id,input.controller);
       if (seat.error) return seat.error;
       const old = previous.actors.find(actor=>actor.id===next.replacementFor);
@@ -815,12 +828,8 @@ async function update(request, env, id) {
     if (record(before) && JSON.stringify({...before,...roomSheetEconomy(actor)})===next) continue;
     sheetSeat ??= await authorizePlayerSeat(request,env,id,input.controller);
     if (sheetSeat.error) return sheetSeat.error;
-    const owner=sheetOwners[actor.id] ?? afterControllers[actor.id];
-    if (owner!==sheetSeat.controller && !characterSheetEditors({sheetEditors:previousEditors},actor.id).includes(sheetSeat.controller) &&
-        (owner || previousSheets[actor.id])) {
-      return fail(403,"Only the character’s owner or an invited editor can edit this sheet.");
-    }
-    sheetOwners[actor.id]=owner ?? sheetSeat.controller;
+    // Anyone seated in the room may edit; the owner is still remembered for removals and delves.
+    sheetOwners[actor.id]??=afterControllers[actor.id] ?? sheetSeat.controller;
   }
   incoming.sheetOwners=sheetOwners;
   if (incoming.sheetEditors || Object.keys(previousEditors).length) {

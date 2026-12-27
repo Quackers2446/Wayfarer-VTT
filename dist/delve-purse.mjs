@@ -1,4 +1,5 @@
 import {copperBalance,creditCoins,spendCopper} from './coin-purse.mjs';
+import {xpAtLevel} from './campaign-progression.mjs';
 
 export const activeDelveId = battle => battle.story?.delveRun?.result ? null : battle.story?.delveRun?.id;
 
@@ -13,7 +14,7 @@ export function addDelveXp(battle,actor,amount){
     purse(actor).xp+=amount;
     return;
   }
-  actor.xp=(Number(actor.xp)||0)+amount;
+  actor.xp=xpAtLevel(actor.xp,actor.level)+amount;
   actor.earnedXp=(actor.earnedXp??0)+amount;
   actor.rewardsRevision=(actor.rewardsRevision??0)+1;
 }

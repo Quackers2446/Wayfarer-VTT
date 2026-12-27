@@ -1,12 +1,15 @@
 import { log } from "./combat.mjs";
+import {recordTale} from './action-events.mjs';
 import { payTavern, tavernWallet } from "./tavern-life.mjs";
 import {coinValueText,creditCoins,receiptCoins} from "./coin-purse.mjs";
 import { syncRewardSheets } from "./world-interactions.mjs";
+import { noteWager } from "./journal.mjs";
 
 export const ROULETTE_WHEEL = [0,32,15,19,4,21,2,25,17,34,6,27,13,36,11,30,8,23,10,5,24,16,33,1,20,14,31,9,22,18,29,7,28,12,35,3,26];
 const red = new Set([1,3,5,7,9,12,14,16,18,19,21,23,25,27,30,32,34,36]);
 export const rouletteColor = number => number === 0 ? "green" : red.has(number) ? "red" : "black";
 // Wagers in silver pieces: silver, then gold (10 sp), then platinum (100 sp) in steps.
+export const ROULETTE_DURATION = 4300;
 export const TAVERN_STAKES = [1,2,5,10,50,100,250,500];
 /** A wager as its biggest whole coin: 1 sp, 5 gp, 1 pp. */
 export function stakeLabel(silver) {
@@ -339,6 +342,11 @@ export function runTavernGame(battle,actor,move,{stake,bet} = {},random = random
       message = `loses blackjack (${label}) — lost ${stakeText}.`;
     }
   }
-  if (message) log(battle, actor.name + " " + message);
+  if (message) {
+    noteWager(actor, move === "spin" ? "roulette" : "blackjack", result.totalStake ?? result.stake, result.payout ?? 0);
+    log(battle, actor.name + " " + message);
+    recordTale(battle, actor, move === "spin" ? "Roulette" : "Blackjack", actor.name + " " + message,
+      move === "spin" ? ROULETTE_DURATION : 1200);
+  }
   return result;
 }

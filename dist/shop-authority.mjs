@@ -47,7 +47,8 @@ export function tradeEconomy(economy, {kind,offerId,key,quantity}, receiptId) {
     if (offer.item.pet) {
       // The first pet walks home with them; later ones wait to be called.
       economy.items.push({...structuredClone(offer.item),...(!economy.items.some(item => item.petOut) && {petOut:true})});
-    } else if (offer.item.attunement) {
+    } else if (offer.item.attunement || offer.item.wondrous) {
+      // Each is its own thing: a wand keeps its own charges.
       for (let index = 0; index < quantity; index++) economy.items.push({...structuredClone(offer.item),quantity:1,instanceId:receiptId+':'+index});
     } else {
       const existing = economy.items.find(item => itemKey(item) === offer.id && !item.unidentified);

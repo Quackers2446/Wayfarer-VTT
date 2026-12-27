@@ -1,3 +1,5 @@
+import {spellDarkvision} from './utility-spells.mjs';
+import {itemDarkvision} from './wondrous-items.mjs';
 import {scaleAttack,abilityModifiers} from './attack-scaling.mjs';
 import {catalogWeapon,monkWeapon,weaponProperties} from './weapon-properties.mjs';
 import {ruleKey} from './rules-library.mjs';
@@ -54,6 +56,7 @@ export function equipmentItem(item) {
       light:item.light===true || Boolean(weapon?.property?.includes('L'))});
     return {kind:'weapon',slots:props.twoHanded ? ['mainHand'] : ['mainHand','offHand'],weapon,props,enhancement};
   }
+  if (item.wondrous && item.slot) return {kind:'accessory',slots:item.slot==='ring' ? ['ring1','ring2'] : [item.slot]};
   if (infusion?.name==='Weapon of Warning' && !weapon) return {kind:'accessory',slots:['mainHand','offHand']};
   if (infusion?.name==='+1 Wraps of Unarmed Power') return {kind:'accessory',slots:['gloves']};
   if ((item.bonuses || infusion) && (type==='RG' || /\bring\b/i.test(name))) return {kind:'accessory',slots:['ring1','ring2']};
@@ -82,8 +85,8 @@ export function equippedInfusion(actor,name) {
 
 // Table ruling: Pebbly sees 60 ft in the dark, whatever species their imported sheet names.
 export const grantedDarkvision = name => /\bpebbly\b/i.test(name ?? '') ? 60 : 0;
-export const darkvisionRange = actor => Math.max(actor.darkvision ?? 0,
-    actor.side === 'party' && !actor.wildShape ? grantedDarkvision(actor.name) : 0) +
+export const darkvisionRange = actor => itemDarkvision(actor, Math.max(actor.darkvision ?? 0, spellDarkvision(actor),
+    actor.side === 'party' && !actor.wildShape ? grantedDarkvision(actor.name) : 0)) +
   (equippedInfusion(actor,'Replicate Magic Item · Goggles of Night') ? 60 : 0);
 
 export function legacyEquipment(actor) {
@@ -224,35 +227,44 @@ export function usesEquippedGear(actor,item) {
 }
 
 /**
- * Weapons written on the sheet that the hands-and-pack rules leave out because nothing in the pack matches them,
- * so the hotbar can say so instead of silently dropping them.
+ * Sheets note things beside the dice. "d8 + (d6) + 3" brackets a die that only sometimes applies, which the
+ * item's own rule adds. "(2)d6 + 3" is a pair of weapons, one die for each swing.
  */
-export function unbackedSheetWeapons(actor) {
-  if (actor.wildShape || !managesWeapons(actor)) return [];
-  const ident=attack=>attack.homebrewId ?? ruleKey(attack.name);
-  return (actor.attacks ?? []).filter(attack=>!attack.generatedUnarmed && !attack.unarmed && !attack.stormWeapon && !attack.stormHarpoon &&
-    !/^unarmed strike\b/i.test(attack.name) && (attack.baseWeapon || attack.baseName || attack.homebrewId || catalogWeapon(attack)) &&
-    !(actor.items ?? []).some(item=>quantity(item)>0 && ident(item)===ident(attack)));
+function swing(attack) {
+  const written=String(attack.damage ?? '');
+  if (!written.includes('(')) return attack;
+  const pair=/\(\s*2\s*\)\s*d\d/i.test(written);
+  const damage=written.replace(/\s*\+\s*\(\s*\d*d\d+\s*\)/gi,'').replace(/\(\s*\d+\s*\)\s*(?=d\d)/gi,'');
+  return damage===written ? attack : {...attack,damage,...(pair ? {pair} : {})};
 }
+export const equippedAttacks=(actor,attacks=actor.attacks ?? [])=>weaponsToHand(actor,attacks).map(swing);
 
-export function equippedAttacks(actor,attacks=actor.attacks ?? []) {
+function weaponsToHand(actor,attacks) {
   if (actor.wildShape) return attacks;
+  // A weapon left in the tavern chest is not to hand, whatever the sheet lists.
+  const named=(items,attack)=>(items ?? []).some(item=>quantity(item)>0 && (item.homebrewId ?? ruleKey(item.name))===(attack.homebrewId ?? ruleKey(attack.name)));
+  if (actor.stash) attacks=attacks.filter(attack=>attack.unarmed || attack.generatedUnarmed || !named(actor.stash.items,attack) || named(actor.items,attack));
   const managesHands=managesWeapons(actor);
   if (!managesHands && !ownsSlot(actor,'armor') && !ownsSlot(actor,'offHand')) return attacks;
-  const ident=attack=>attack.homebrewId ?? ruleKey(attack.name);
+  // A sheet may say "Shortswords" for the one Shortsword in the pack.
+  const ident=attack=>attack.homebrewId ?? ruleKey(attack.name).replace(/s$/,'');
   const slots=['mainHand','offHand'];
   const training=legacyEquipment(actor).weaponTraining;
   const modifiers=actor.ability ?? abilityModifiers(actor);
   const monk=equipmentMonk(actor);
   const context={modifiers,proficiency:actor.proficiency,training,monk,dedicatedWeapon:actor.classRules?.dedicatedWeapon,
     martialDie:actor.classRules?.martialDie,archery:actor.classRules?.traits?.includes('Archery')};
-  const result=attacks.filter(attack=>!attack.generatedUnarmed && (!managesHands || attack.unarmed ||
-    attack.stormWeapon || attack.stormHarpoon || /^unarmed strike\b/i.test(attack.name) ||
-    !attack.baseWeapon && !attack.baseName && !attack.homebrewId && !catalogWeapon(attack)));
-  if (!managesHands && result.length===attacks.length && !monk) return result;
-  for (const slot of slots) {
-    const item=slotItem(actor,slot), info=equipmentItem(item);
-    if (info?.kind!=='weapon') continue;
+  const listed=attacks.filter(attack=>!attack.generatedUnarmed);
+  if (!managesHands && listed.length===attacks.length && !monk) return attacks.slice();
+  // Every weapon on the sheet is to hand without swapping slots. What is slotted, or lies in the pack under
+  // the same name, is read from the item so that its magic comes with it.
+  const held=slots.map(slot=>[slot,slotItem(actor,slot)]);
+  const stowed=(actor.items ?? []).filter(item=>quantity(item)>0 && !held.some(([,used])=>used===item) &&
+    listed.some(attack=>ident(attack)===ident(item))).map(item=>[null,item]);
+  const built=[];
+  for (const [slot,item] of [...held,...stowed]) {
+    const info=equipmentItem(item);
+    if (info?.kind!=='weapon' || !slot && built.some(attack=>ident(attack)===ident(item))) continue;
     const existing=attacks.find(attack=>ident(attack)===ident(item));
     const {weapon,props,enhancement}=info;
     const base=existing ?? item;
@@ -265,14 +277,16 @@ export function equippedAttacks(actor,attacks=actor.attacks ?? []) {
     let damage=suffix ? scaled.damage.slice(0,suffix.index) : scaled.damage;
     if (existing && bonus && damage) damage+=flat(bonus);
     if (twoHands && weapon?.dmg2 && !existing?.damageOverride) damage=damage?.replace(/^\d*d\d+/i,weapon.dmg2);
-    result.push({...props,...scaled,name:item.name,damage,type:scaled.type ?? suffix?.[1] ?? damageType(weapon?.dmgType),
+    built.push({...props,...scaled,name:item.name,damage,type:scaled.type ?? suffix?.[1] ?? damageType(weapon?.dmgType),
       reach:scaled.reach ?? (weapon?.property?.includes('R') ? 10 : 5),magical:Boolean(scaled.magical || item.magic || enhancement),
-      equipmentId:item.instanceId,equipmentSlot:slot,infusion:item.artificerInfusion?.name,
+      ...(slot ? {equipmentId:item.instanceId,equipmentSlot:slot} : {}),infusion:item.artificerInfusion?.name,
       ...(item.wondrous ? {wondrous:item.wondrous} : {}),
+      ...(item.effects?.riders ? {itemRiders:item.effects.riders} : {}),
       monkWeapon:monkWeapon(scaled,weapon,context.dedicatedWeapon),twoHanded:Boolean(props.twoHanded || twoHands),
       ...(weapon?.type==='R' && range[0] && !scaled.normalRange ? {normalRange:range[0],longRange:range[1] ?? range[0]} : {}),
       ...(weapon?.property?.includes('T') && range[0] ? {thrown:{normalRange:range[0],longRange:range[1]}} : {})});
   }
+  const result=[...built,...listed.filter(attack=>!built.some(used=>ident(used)===ident(attack)))];
   if (!result.some(attack=>attack.unarmed || /^unarmed strike\b/i.test(attack.name))) {
     const str=modifiers.str ?? 0, ability=monk ? Math.max(str,modifiers.dex ?? 0) : str;
     result.push({name:'Unarmed Strike',bonus:ability+(actor.proficiency ?? 0),damage:monk && context.martialDie ?

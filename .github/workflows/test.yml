@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Install the bundler
+        run: npm ci --prefix scripts
       - name: Stand in for the clips that are not in git
         run: node scripts/ci-stub-clips.mjs
       - name: Tests

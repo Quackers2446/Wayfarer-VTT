@@ -3,8 +3,8 @@ import {choosableDiceStyles,readDiceStyle} from './dice-styles.mjs';
 import {diceInWorld} from './dice-stage.mjs';
 import { tavernGamesPanel } from "./tavern-games-view.mjs";
 import {canEndTurn, canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft, needsDeathSave, isSpectralSummon} from "./combat.mjs";
-import {canFly} from "./elevation.mjs";
 import {escape} from "./format.mjs";
+import {xpProgress} from './campaign-progression.mjs';
 import {icon} from "./icons.mjs";
 import {mapControls, mapHint, mapViewport} from "./map-camera.mjs";
 import {actorPartyId, ensureParties, isPlayerCharacter, partyLabel} from "./parties.mjs";
@@ -33,7 +33,7 @@ function diceStyleControls() {
   </details>`;
 }
 
-function portraits(party, selected, inCombat, controllers, controller, players, movers, parties, levelReady = new Set(), travel = null) {
+function portraits(party, selected, inCombat, controllers, controller, players, movers, parties, levelReady = new Set(), travel = null, bout = false) {
   const names = new Map(players.map(({id,username}) => [id,username]));
   const multi = (parties?.length || 0) > 1;
   if (!party.length) return '<a class="game-link" href="#play">Add a party member</a>';
@@ -53,18 +53,22 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
     const mine = owner === controller;
     const selectable=!allyNpc&&!character.pocketed&&(!owner||mine)&&actorIsUp(character)&&(!inCombat||movers.includes(character));
     const selectedHere=character.id===selected?.id;
+    // Heroes only: allies, companions and conjured weapons earn nothing.
+    const xp=allyNpc||summon||!character.level ? null : xpProgress(character.level,character.xp);
+    const xpText=xp ? xp.have.toLocaleString("en-US")+(xp.next==null ? "" : " / "+xp.next.toLocaleString("en-US"))+" XP" : "";
     const hint=allyNpc?'Pack ally — acts automatically.':selectable?'Click to select. Double-click to open sheet.':'Double-click to open sheet.';
     const claimable = !allyNpc && !summon && controllers && (!owner || mine);
     const claimState = allyNpc ? "" : owner ? (mine ? "game-character-mine" : "game-character-claimed") : (controllers ? "game-character-unclaimed" : "");
     return `<div class="game-character ${character.id === selected?.id ? "game-character-current" : ""} ${claimState}">
       <button type="button" class="game-portrait" id="game-portrait-${id}" data-play="party-portrait" data-id="${id}"
         aria-label="${selectable?'Select':'Inspect'} ${name}" aria-pressed="${selectedHere}" aria-keyshortcuts="Shift+Enter"
-        title="${escape(character.name+' · '+hint+(conjured ? '' : ' · '+character.hp+'/'+character.maxHp+' HP')+(allyNpc ? ' · Ally (AI)' : conjured ? ' · Conjured weapon' : summon ? ' · Summoned companion' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
+        title="${escape(character.name+' · '+hint+(conjured ? '' : ' · '+character.hp+'/'+character.maxHp+' HP')+(xp ? ' · '+xpText : '')+(allyNpc ? ' · Ally (AI)' : conjured ? ' · Conjured weapon' : summon ? ' · Summoned companion' : owner ? ' · '+(mine ? 'Your character' : names.get(owner) ?? 'Claimed') : controllers ? ' · Unclaimed — tap Claim to play' : ''))}">
         <span class="game-avatar palette-${index%4}" aria-hidden="true">
           ${conjured ? icon('sword',22) : `<span data-token-initial>${escape(initials)}</span><canvas data-creature-portrait="${id}" hidden></canvas>`}
         </span>
         <span class="game-character-info"><strong>${name}</strong>${conjured ? '' : `<small>${character.hp} / ${character.maxHp} HP${character.tempHp ? " · +" + character.tempHp : ""}</small>
           <progress max="${character.maxHp}" value="${hp}" aria-label="${name} hit points"></progress>`}
+          ${xp ? `<progress class="game-xp" max="1" value="${xp.part.toFixed(4)}" aria-label="${name} experience, ${xpText}"></progress>` : ""}
           ${allyNpc
             ? `<small>Ally (AI)</small>`
             : summon
@@ -72,7 +76,7 @@ function portraits(party, selected, inCombat, controllers, controller, players, 
             : owner
             ? `<small>${mine ? "Your character" : escape(names.get(owner) ?? "Claimed")}</small>`
             : (controllers ? `<small>Unclaimed</small>` : "")}
-          ${multi ? `<small class="game-party-tag">${escape(partyLabel(actorPartyId(character)))}</small>` : ""}
+          ${multi && !bout ? `<small class="game-party-tag">${escape(partyLabel(actorPartyId(character)))}</small>` : ""}
         </span>
       </button>
       ${levelReady.has(character.id) ? `<button type="button" class="level-up-badge" data-play="level-up" data-id="${id}">Level up</button>` : ""}
@@ -262,13 +266,51 @@ export function renderLootNotice(roll,busy=false) {
   </div>`;
 }
 
+/** Up, down and land, on the board beside whoever is flying. */
+function flightControl({id, name, height, ceiling, up}, off) {
+  const press = (play, label, title, face, disabled) => `<button type="button" class="game-button" data-play="altitude-${play}" data-id="${escape(id)}" aria-label="${label}" title="${title}"${disabled ? " disabled" : ""}>${face}</button>`;
+  return `<div class="game-flight" role="group" aria-label="${escape(name)}'s flying height">
+    ${press("up", "Fly up 5 feet", "Fly up 5 ft (R)", "<span aria-hidden=\"true\">▲</span> Up", off || !up)}
+    <p role="status"><strong>${height ? height + " ft up" : "On ground"}</strong><small>${ceiling == null ? "open sky" : height && height + 5 > ceiling ? "at the ceiling" : "ceiling " + ceiling + " ft"}</small></p>
+    ${press("down", "Fly down 5 feet", "Fly down 5 ft (F)", "<span aria-hidden=\"true\">▼</span> Down", off || !height)}
+    ${height ? press("land", "Land", "Land", "Land", off) : ""}
+  </div>`;
+}
+
+/** The PvP card: a challenge to answer, a bout under way, or its result. */
+function renderBout(bout, busy) {
+  const off = busy ? " disabled" : "";
+  const press = (play, label, extra = "") => `<button type="button" class="game-button${extra}" data-play="${play}"${off}>${label}</button>`;
+  if (bout.inBout && bout.over) return `<div class="game-delve-call game-bout-result" role="alertdialog" aria-label="Bout result">
+    <p><strong>${bout.winner ? (bout.winner === 1 ? "Blue side" : "Red side") + " wins!" : "The bout is a draw"}</strong>
+      <small>${bout.winner && bout.stakes?.[3 - bout.winner] ? (bout.winner === 1 ? "Blue" : "Red") + " takes " + (bout.winner === 1 ? "Red" : "Blue") + "’s " + bout.stakes[3 - bout.winner] + " gp on the way out. " : ""}Everyone goes back as they came in.</small></p>
+    <div class="game-delve-call-actions">${bout.canLeave ? press("bout-return", "Return to " + escape(bout.back ?? "the room"), " game-truce-accept") : "<small>Waiting for the fighters to head back.</small>"}</div>
+  </div>`;
+  if (bout.inBout) return `<div class="game-bout" role="group" aria-label="PvP bout">
+    <p><strong>${escape(bout.arena)}</strong><small>Blue ${bout.counts[1].up} of ${bout.counts[1].of} · Red ${bout.counts[2].up} of ${bout.counts[2].of} standing${bout.stakes?.[1] || bout.stakes?.[2] ? " · Bets: Blue " + bout.stakes[1] + " gp, Red " + bout.stakes[2] + " gp" : ""}</small></p>
+    ${bout.canYield ? press("bout-yield", bout.armed ? "Really yield?" + (bout.forfeit ? " (lose " + bout.forfeit + " gp)" : "") : "Yield") : ""}
+  </div>`;
+  if (bout.mine) return `<div class="game-delve-call" role="region" aria-label="Your challenge">
+    <p role="status"><strong>Challenge sent</strong><small>${escape(bout.bet)}</small><small>${bout.waiting ? "Waiting for " + escape(bout.waiting) + "." : "Starting…"}</small></p>
+    <div class="game-delve-call-actions">${press("bout-decline", "Call it off")}</div>
+  </div>`;
+  return `<div class="game-delve-call" role="alertdialog" aria-label="PvP challenge">
+    <p><strong>${escape(bout.challenger)} calls a PvP bout</strong>
+      <small>${escape(bout.arena)} · Blue: ${escape(bout.blue)} · Red: ${escape(bout.red)}</small><small>${escape(bout.bet)}</small></p>
+    ${bout.rows}
+    <div class="game-delve-call-actions">${bout.accepted ? "<small>Waiting for the others.</small>" : bout.changed ? press("bout-counter", "Send back with this bet", " game-truce-accept") : press("bout-accept", "Accept", ` game-truce-accept" data-id="${escape(bout.id)}`)}
+      ${press("bout-decline", bout.accepted ? "Back out" : "Decline")}</div>
+  </div>`;
+}
+
 export function gameScreen({
   map, battle, roomName, saveStatus, selected, party, category, actions, tacticalTools, status,
   logOpen, logHistory=battle.log, eventLogMode="compact", eventLogPlacement="separate", toolsOpen, showTools=true, storyOpen, storyContent, rescueAvailable, hubActions=[], canAct, controllers, controller,hotbar,resourceControls,
   destination, adventureName, hasToken, canEmote=false, tableOpen, tableContent, shared, partyOpen=false,partyContent='',restOpen=false,restContent='',resumeCamp=null,chatOpen=false, visibleInitiative, players = [],busy=false,actionPanelOpen=false,nearbyActions=0,hubActionsOpen=false,
-  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, quest=null, delveCall=null, delveExit=null, boons=null, boss=null, monsterSprites=null, dungeonView=null, firstPerson=null, uiSkin=null,
+  defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, flee=null, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, quest=null, delveCall=null, delveExit=null, boons=null, boss=null, monsterSprites=null, dungeonView=null, firstPerson=null, uiSkin=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
-  yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", chronicle="", levelReady=[], travel=null, canPause=false, vale=false,
+  bout=null, boutContent="",
+  flight=null, dmPanel="", dmTurns="", yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", lockerContent="", chronicle="", levelReady=[], travel=null, canPause=false, vale=false,
 }) {
   const paused = Boolean(battle.pausedAt);
   const active = battle.round > 0;
@@ -288,14 +330,15 @@ export function gameScreen({
   const selectedCanTakeTurn = canTakeTurn(battle,selectedActor);
   const endingSelectedTurn = Boolean(selectedActor && endingTurn === selectedActor.id);
   const movingEarly = active && selected && !selectedCanTakeTurn && !reacting && !yourTurn && selectedPhase !== "acting";
-  const enemyTurn = active && selected?.side === "hostile";
+  // A monster the viewer is running themselves gets the same controls as a character.
+  const enemyTurn = active && selected?.side === "hostile" && dmTurns !== "mine";
   const phaseLabel = paused ? "Paused" : !active ? "Exploring"
     : yourTurn ? `Your turn · Round ${battle.round}`
     : (battle.combatKind === "pvp" ? "PvP · Round " : "Combat · Round ") + battle.round;
   const turnLabel = reacting ? `Acting · ${actingActor?.name ?? "Reaction"}`
     : selectedPhase === "acting" ? `Acting · ${selected?.name ?? "Move"}`
     : selectedPhase === "done" ? "Done"
-    : enemyTurn ? "Enemy turn · game controlled"
+    : enemyTurn ? dmTurns ? "The DM’s turn" : "Enemy turn · game controlled"
     : selectedPhase === "ready" || yourTurn ? (sharedTurnGroup(battle).length > 1 ? "Ready · shared" : "Ready")
     : movingEarly ? "Waiting for next turn"
     : active ? (sharedTurnGroup(battle).length > 1 ? "Shared turn" : "Current turn")
@@ -312,16 +355,20 @@ export function gameScreen({
   const menuActions = [
     button(shared ? "Session" : "Multiplayer","users","game-table",`aria-pressed="${tableOpen}"${shared ?
       ` data-online="${online}" aria-label="Session" aria-description="${online} ${online === 1 ? "player" : "players"} online"` : ""}`),
-    button("Party","users","game-party",`aria-pressed="${partyOpen}"`),
-    button("Rest","heart","game-rest",`aria-expanded="${restOpen}"`),
+    // Sides and rests are fixed while a bout is on.
+    battle.boutId ? "" : button("Party","users","game-party",`aria-pressed="${partyOpen}"`),
+    battle.boutId ? "" : button("Rest","heart","game-rest",`aria-expanded="${restOpen}"`),
     button("Story","book","game-story",`aria-pressed="${storyOpen}"`),
+    button("Field Journal","book","field-journal",'title="Creatures met, fish caught, pets and records"'),
     delveExit ? button(delveExit.label,"home","delve-exit",busy ? "disabled" : "") : "",
-    delveExit?.deeper ? button("Go deeper","move","delve-deeper",busy ? "disabled" : "") : "",
+    delveExit?.deeper ? button("Go deeper","move","delve-deeper",(busy ? "disabled " : "") + `title="${escape(delveExit.deeper.rest)}"`) : "",
     eventLogPlacement === "chat" ? "" : button("Activity log","book","game-log",`aria-pressed="${logOpen}"`),
     showTools ? button("Tools","map","game-tools",`aria-pressed="${toolsOpen}"`) : "",
     dungeonView === null ? "" : button(dungeonView ? "Switch to 2D" : "Switch to 2.5D","map","dungeon-view"),
     firstPerson === null ? "" : button(firstPerson ? "Switch to map view" : "Switch to first person","eye","first-person",'title="Shortcut: V"'),
     uiSkin === null ? "" : button(uiSkin === "carved" ? "Switch to plain look" : "Switch to carved look","sparkles","ui-skin",'title="A trial skin for the hotbar, buttons and cards, on your screen only"'),
+    button("Keyboard shortcuts","hand","keybinds",'title="Set your own keys for moves and attacks"'),
+    button("Hide UI for a picture","eye","hide-ui",'title="Just the board. Escape or H brings it back"'),
     // Only the tile board stands monsters up, so only there is there a choice to make.
     monsterSprites === null ? "" : button(monsterSprites ? "Monsters: sprites" : "Monsters: tokens","eye","monster-style",`aria-pressed="${monsterSprites}" title="How monsters look on your screen"`),
     shared ? button(turnAlerts ? "Turn alerts on" : "Turn alerts off","flag","turn-alerts",`aria-pressed="${turnAlerts}" title="Get a silent notification when it is your turn and this tab is in the background"`) : "",
@@ -357,13 +404,14 @@ export function gameScreen({
     <div class="game-middle">
       <aside class="game-party" aria-label="Party">
         <h2>${multiParty ? "Parties" : "Party"}</h2>
-        <div class="game-roster">${portraits(party,selected,active,controllers,controller,players,movers,parties,new Set(levelReady),travel)}</div><button type="button" class="game-party-add game-button" data-play="game-party" aria-label="Add characters to party">+ Add</button>
+        <div class="game-roster">${portraits(party,selected,active,controllers,controller,players,movers,parties,new Set(levelReady),travel,Boolean(battle.boutId))}</div>${battle.boutId ? "" : '<button type="button" class="game-party-add game-button" data-play="game-party" aria-label="Add characters to party">+ Add</button>'}
       </aside>
       <div class="game-stage">
         ${shared ? `<div class="game-voice-channel-slot"></div>` : ""}
         ${active ? `<div class="game-initiative" aria-label="Initiative order">${battle.order.filter((id) => !visibleInitiative || visibleInitiative.has(id)).map((id) => {
           const actor = battle.actors.find((entry) => entry.id === id);
-          if (!actor) return "";
+          // A coffin or an anvil holds a place in the order but never takes a turn, so it is not listed.
+          if (!actor || actor.delveAnchor) return "";
           const yours = readyMine.has(actor.id);
           const phase = sharedTurnPhase(battle, actor);
           const phaseMark = phase === "ready" ? " · Ready" : phase === "acting" ? " · Acting" : phase === "done" ? " · Done" : "";
@@ -376,30 +424,33 @@ export function gameScreen({
         }).join("")}</div>` : ""}
         ${mapViewport(map,true)}
         <div class="combat-cues" aria-live="polite" aria-atomic="true"></div>
+        ${flight ? flightControl(flight, busy || paused) : ""}
         <div class="game-board-meta">
           <div><div class="tactical-readout" hidden></div>
             <div class="tactical-controls">
               <button type="button" class="button outline small" data-play="tactical-inspect" hidden>Inspect</button>
               <button type="button" class="button primary small" data-play="tactical-confirm" hidden>Confirm</button>
             </div>
-            ${canEmote ? '<button type="button" class="game-button emote-button" data-play="emote-toggle" aria-haspopup="true" aria-expanded="false" title="Show an emote over your character">Emote</button>' : ''}
             <div class="tactical-ping-menu" role="group" aria-label="Tactical ping" hidden>
               <button type="button" class="button outline small" data-play="tactical-ping" data-kind="move">Move here</button>
               <button type="button" class="button outline small" data-play="tactical-ping" data-kind="target">Focus target</button>
               <button type="button" class="button outline small" data-play="tactical-ping" data-kind="alert">Danger / Wait</button>
               <button type="button" class="button outline small" data-play="tactical-ping-cancel">Cancel</button>
             </div>
-            <p id="game-move-preview" class="game-move-preview">${escape(canAct && destination || '')}</p><p id="game-map-status" role="status">${escape(status)}</p>${mapHint()}</div>
-          ${mapControls(hasToken)}
+            <p id="game-move-preview" class="game-move-preview">${escape(canAct && destination || '')}</p><p id="game-map-status" role="status">${escape(status)}</p>${mapHint()}
+            ${canEmote ? '<button type="button" class="game-button emote-button" data-play="emote-toggle" aria-haspopup="true" aria-expanded="false" title="Show an emote over your character">Emote</button>' : ''}</div>
+          ${mapControls(hasToken, `<button type="button" class="map-button" data-play="hide-ui" title="Hide the UI for a picture (H)" aria-label="Hide the UI for a picture" aria-keyshortcuts="H">${icon("eye",16)}</button>`)}
         </div>
         ${storyOpen ? `<aside class="game-flyout story-flyout" aria-label="Story journal">${storyContent}</aside>` : ""}
-        ${shopOpen ? `<aside class="game-flyout shop-flyout" aria-label="Quartermaster">${shopContent}</aside>` : ""}
+        ${shopOpen ? `<aside class="game-flyout shop-flyout" aria-label="Shop">${shopContent}</aside>` : ""}
+        ${lockerContent ? `<aside class="game-flyout shop-flyout locker-flyout" aria-label="Your chest">${lockerContent}</aside>` : ""}
         ${chronicle || ""}
         ${tavernConversation && !shopOpen ? tavernConversationPanel(tavernConversation,busy) : ""}
         ${parleyContent}
         ${restOpen ? `<aside class="game-flyout rest-flyout" aria-label="Party rest">${restContent}</aside>` : ""}
         ${toolsVisible ? `<aside class="game-flyout tools-flyout" aria-label="Table tools">${tacticalTools}</aside>` : ""}
         ${partyOpen ? `<aside class="game-flyout tools-flyout party-flyout" aria-label="Party management">${partyContent}</aside>` : ""}
+        ${boutContent ? `<aside class="game-flyout tools-flyout party-flyout bout-flyout" aria-label="PvP bout">${boutContent}</aside>` : ""}
         ${tableOpen ? `<aside class="game-flyout tools-flyout session-panel" aria-label="Multiplayer">${tableContent}</aside>` : ""}
       </div>
       <div class="game-social-dock" aria-label="Messages and activity">
@@ -414,7 +465,9 @@ export function gameScreen({
         <button type="button" class="game-button" data-play="hotbar-cancel" aria-label="Cancel action">${icon("close",15)}<span>Cancel</span></button>
       </div>
     </div>` : ""}
-    ${truce || lootRolls.length || darkness || stuck || fixture || quest || delveCall || boons || boss || delveExit?.notice || delveExit?.deeper?.called ? `<div class="game-notices">
+    ${dmPanel}
+    ${truce || lootRolls.length || darkness || stuck || fixture || quest || delveCall || boons || boss || bout || delveExit?.notice || delveExit?.deeper?.called ? `<div class="game-notices">
+    ${bout ? renderBout(bout, busy) : ""}
     ${boss ? `<div class="game-boss${boss.finale ? " is-finale" : ""}" role="group" aria-label="${escape(boss.title)}">
       <p><strong>${escape(boss.name)}</strong><small>${escape(boss.title)}${boss.rallied ? " · rallied" : ""}</small></p>
       <div class="game-boss-track" role="progressbar" aria-label="${escape(boss.name)} hit points" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.ceil(boss.fraction*100)}"><i style="width:${(boss.fraction*100).toFixed(1)}%"></i></div>
@@ -430,7 +483,7 @@ export function gameScreen({
       ${quest.fighting ? "" : `<div class="game-quest-leads">${quest.leads.map(lead=>`<button type="button" class="game-button" data-play="quest-look" data-id="${escape(lead.id)}" title="Look ${escape(lead.dir)}, about ${lead.ft} ft"><span>${escape(lead.name)}</span><small>${lead.ft} ft</small></button>`).join('')}<button type="button" class="game-button" data-play="quest-look" data-id="back" title="Look back at your character"><span>Back to me</span></button></div>`}
     </div>` : ""}
     ${delveExit?.deeper?.called ? `<div class="game-delve-call" role="region" aria-label="Delve floor vote">
-      <p role="status"><strong>Go deeper?</strong>${delveExit.deeper.waiting ? `<small>Waiting for ${escape(delveExit.deeper.waiting)}.</small>` : ""}</p>
+      <p role="status"><strong>Go deeper?</strong><small>${escape(delveExit.deeper.rest)}</small>${delveExit.deeper.waiting ? `<small>Waiting for ${escape(delveExit.deeper.waiting)}.</small>` : ""}</p>
       ${!delveExit.deeper.voted || !delveExit.deeper.waiting ? button("Agree to go deeper","move","delve-deeper",busy ? "disabled" : "") : ""}
     </div>` : ""}
     ${delveExit?.notice ? `<div class="game-delve-call" role="region" aria-label="Delve return">
@@ -453,7 +506,8 @@ export function gameScreen({
     </div>` : ""}
     ${fixture ? `<div class="game-darkness game-fixture" role="status">
       <p><strong>${escape(fixture.title)}</strong>
-        <small>${escape(fixture.text)}</small></p>
+        <small>${escape(fixture.text)}</small>
+        ${fixture.view ? '<small class="game-fixture-view"><span class="map-hint-mouse">Press <kbd>V</kbd> to see the view</span><span class="map-hint-touch">Tap the eye button to see the view</span></small>' : ''}</p>
       ${fixture.actions.map(action => `<button type="button" class="game-button game-darkness-light" data-play="fixture-use" data-id="${escape(action.id)}"${busy || action.disabled ? " disabled" : ""}><span>${escape(action.label)}</span></button>`).join("")}
       ${fixture.fixed ? "" : `<button type="button" class="game-button game-darkness-close" data-play="dismiss-fixture" data-id="${escape(fixture.seat)}" aria-label="Close">${icon("close",14)}</button>`}
     </div>` : ""}
@@ -492,22 +546,17 @@ export function gameScreen({
           })()}
         </div>
         ${selectedClaimable ? `<button type="button" class="game-button game-claim-cta${selectedMine ? "" : " game-claim-cta-ready"}" data-play="claim-party" data-id="${escape(selected.id)}" aria-label="${selectedMine ? "Release" : "Claim"} ${escape(selected.name)}">${icon("users",16)}<span>${selectedMine ? "Release" : "Claim"}</span></button>` : ""}
-        ${compact && selected && canAct && canFly(selected) ? `<div class="game-altitude-quick" role="group" aria-label="Altitude">
-          <button type="button" class="game-button" data-play="altitude-up" aria-label="Ascend 5 feet">+5 ft</button>
-          <button type="button" class="game-button" data-play="altitude-down" aria-label="Descend 5 feet">−5 ft</button>
-          <button type="button" class="game-button" data-play="altitude-land" aria-label="Land">Land</button>
-        </div>` : ""}
         ${enemyTurn ? "" : `<div class="game-move" ${active ? 'aria-label="Movement budget"' : ""}>
           ${active ? `<span><strong>${remaining} ft</strong> left / ${total} ft</span>
           <progress value="${Math.min(Math.max(1,total), remaining)}" max="${Math.max(1,total)}" aria-label="Movement remaining"></progress>` :
             '<strong>Free movement</strong>'}
         </div>`}
         ${nearbyActions && !hubActionsOpen ? `<button type="button" class="game-button game-nearby" data-play="hub-actions-open" aria-label="Show nearby actions">${icon("flag",16)}<span>Nearby${nearbyActions > 1 ? " · " + nearbyActions : ""}</span></button>` : ""}
-        ${resumeCamp && !restOpen && !shopOpen ? button(resumeCamp.atCamp ? `${resumeCamp.remaining?'Resume':'Finish'} ${resumeCamp.long?'long':'short'} rest` : 'Interrupted rest','heart','game-rest', 'data-resume-rest') : ''}
+        ${resumeCamp && !restOpen && !shopOpen && !lockerContent ? button(resumeCamp.atCamp ? `${resumeCamp.remaining?'Resume':'Finish'} ${resumeCamp.long?'long':'short'} rest` : 'Interrupted rest','heart','game-rest', 'data-resume-rest') : ''}
         ${!enemyTurn && !movingEarly && (!compact || actionsSheetOpen) ? resourceControls : ''}
-        ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen && !shopOpen && !restOpen
+        ${compact && canAct && !battle.movement && !movingEarly && !reacting && selected?.hp>0 && !actionsSheetOpen && !shopOpen && !lockerContent && !restOpen
           ? `<button type="button" class="game-button game-actions-toggle" data-play="actions-open" aria-expanded="false">${icon("plus",16)}<span>Actions</span></button>` : ""}
-        ${pvpLeave ? `<button class="game-button game-leave-combat" type="button" data-play="leave-combat" aria-label="${truceVoted ? 'Truce offered' : 'Leave combat'}" title="PvP ends when every player in the scrap agrees" ${busy || battle.movement || reacting ? "disabled" : ""}>${icon("users",17)}<span>${truceVoted ? "Truce offered…" : "Leave combat"}</span></button>` : ""}
+        ${pvpLeave ? `<button class="game-button game-leave-combat" type="button" data-play="leave-combat" aria-label="${truceVoted ? 'Truce offered' : battle.boutId ? 'Offer a draw' : 'Leave combat'}" title="${battle.boutId ? 'The bout is drawn when every fighter agrees' : 'PvP ends when every player in the scrap agrees'}" ${busy || battle.movement || reacting ? "disabled" : ""}>${icon("users",17)}<span>${truceVoted ? "Truce offered…" : battle.boutId ? "Offer a draw" : "Leave combat"}</span></button>` : flee ? `<button class="game-button game-leave-combat${flee.blocked ? " game-leave-blocked" : ""}" type="button" data-play="leave-combat" aria-label="Leave combat" title="${escape(flee.blocked ?? 'Nothing can follow you: slip out of the fight')}" ${busy || battle.movement || reacting ? "disabled" : ""}>${icon("footprints",17)}<span>Leave combat</span></button>` : ""}
         ${selectedCanTakeTurn && !enemyTurn && !reacting ? `${canAct ? `<div class="game-turn-timer" data-turn-timer="${escape(selectedActor.id)}" role="timer" aria-label="Turn time remaining" title="Action or movement adds ${TURN_ACTION_MS/1000} seconds, up to ${TURN_START_MS/1000} seconds remaining" hidden>${icon('clock',15)}<span></span></div>` : ''}
           <button class="game-button game-end-turn" type="button" data-play="end" data-id="${escape(selectedActor.id)}" aria-label="${endingSelectedTurn ? 'Ending turn' : 'End turn for ' + escape(selectedActor.name)}" aria-keyshortcuts="Space" title="${needsDeathSave(battle,selectedActor) ? 'Roll the death save first' : 'End turn for ' + escape(selectedActor.name) + ' (Space)'}" ${battle.movement || !canAct || endingSelectedTurn || !canEndTurn(battle,selectedActor) ? "disabled" : ""}>${icon("check",17)}<span>${endingSelectedTurn ? 'Ending turn…' : 'End turn'}</span><kbd aria-hidden="true">Space</kbd></button>` : ""}
       </div>
@@ -631,6 +680,11 @@ function patchBoardMeta(liveMeta, nextMeta) {
   const liveHint = liveMeta.querySelector(".map-hint");
   const nextHint = nextMeta.querySelector(".map-hint");
   if (liveHint && nextHint && liveHint.outerHTML !== nextHint.outerHTML) liveHint.replaceWith(nextHint);
+  // Claiming or releasing a character happens without a full redraw.
+  const liveEmote = liveMeta.querySelector(".emote-button");
+  const nextEmote = nextMeta.querySelector(".emote-button");
+  if (!nextEmote) liveEmote?.remove();
+  else if (!liveEmote) liveStatus?.parentElement.append(nextEmote);
 
   const liveControls = liveMeta.querySelector(".map-controls");
   const nextControls = nextMeta.querySelector(".map-controls");
@@ -683,6 +737,15 @@ function patchStage(liveStage, nextStage) {
     placeAfter(liveCues || board, nextMeta);
   }
 
+  const liveFlight=liveStage.querySelector(':scope > .game-flight'), nextFlight=nextStage.querySelector(':scope > .game-flight');
+  if (liveFlight && nextFlight) {
+    // Keep the keyboard on the button it was on while the height changes under it.
+    const focused=liveFlight.contains(document.activeElement) && document.activeElement.dataset.play;
+    liveFlight.replaceWith(nextFlight);
+    if (focused) nextFlight.querySelector(`[data-play="${focused}"]`)?.focus({preventScroll:true});
+  } else if (nextFlight) placeAfter(liveStage.querySelector(':scope > .game-board-meta') || board, nextFlight);
+  else liveFlight?.remove();
+
   const liveParley=liveStage.querySelector(':scope > .game-parley details');
   const nextParley=nextStage.querySelector(':scope > .game-parley details');
   if (liveParley && nextParley) nextParley.open=liveParley.open;
@@ -703,6 +766,8 @@ function patchStage(liveStage, nextStage) {
   };
   const keepRest=liveRest && nextRest && restComparable(liveRest).isEqualNode(restComparable(nextRest));
   if (keepRest) nextRest.remove();
+  // Storing one thing redraws the chest; the list stays where it was being read.
+  const lockerScroll=liveStage.querySelector(':scope > .locker-flyout')?.scrollTop;
   for (const flyout of liveStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley, :scope > .session-chronicle")) {
     if (keepRest && flyout===liveRest) continue;
     flyout.remove();
@@ -710,6 +775,8 @@ function patchStage(liveStage, nextStage) {
   for (const flyout of [...nextStage.querySelectorAll(":scope > .game-flyout, :scope > .tavern-conversation, :scope > .game-parley, :scope > .session-chronicle")]) {
     liveStage.append(flyout);
   }
+  const lockerFlyout=liveStage.querySelector(':scope > .locker-flyout');
+  if (lockerFlyout && lockerScroll) lockerFlyout.scrollTop=lockerScroll;
   return true;
 }
 

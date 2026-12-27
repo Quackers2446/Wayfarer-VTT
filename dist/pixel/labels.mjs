@@ -88,7 +88,8 @@ export function createLabels(surface,stage){
         const creature=chip.actorId&&creatures.find(entry=>entry.id===chip.actorId);
         const point=creature?stage.screen(creature.x,creature.top,creature.z)
           :stage.screen(chip.x/CELL,(chip.up??0)+(stage.ground?.(chip.x/CELL,chip.y/CELL)??0),chip.y/CELL);
-        if(stage.hides?.(creature?.x??chip.x/CELL,creature?.z??chip.y/CELL)){move(chip.element,-9999,-9999);continue;}
+        // A chest's name goes with its chest; other notes wait at the edge, pointing the way.
+        if(stage.hides?.(creature?.x??chip.x/CELL,creature?.z??chip.y/CELL)||chip.onlyInView&&(point.x<0||point.x>stage.width())){move(chip.element,-9999,-9999);continue;}
         const x=Math.max(4,Math.min(stage.width()-chip.width-4,point.x-chip.width/2));
         // Over a head, or just below the square it is about.
         let y=creature||chip.up?point.y-chip.height-4:point.y+.3*cell;

@@ -6,6 +6,18 @@ export function levelFromEarnedXp(xp) {
   return xpThresholds.findLastIndex(required => required <= Math.max(0, Number(xp) || 0)) + 1;
 }
 
+/** XP after being raised to a level by hand or by the wizard: never short of that level's minimum. */
+export const xpAtLevel = (xp, level) =>
+  Math.max(Number(xp) || 0, xpThresholds[Math.min(xpThresholds.length, Math.max(1, Number(level) || 1)) - 1]);
+
+/** How far a hero has come from their level's minimum toward the next one, for the XP bars. */
+export function xpProgress(level, xp) {
+  const at = Math.min(xpThresholds.length, Math.max(1, Number(level) || 1)), have = xpAtLevel(xp, at);
+  if (at === xpThresholds.length) return {level: at, have, next: null, part: 1, ready: false};
+  const floor = xpThresholds[at - 1], next = xpThresholds[at];
+  return {level: at, have, next, part: Math.min(1, (have - floor) / (next - floor)), ready: have >= next};
+}
+
 export function creationLevelCap(highestLevel = 1) {
   return Math.max(1, Math.min(10, Math.ceil(highestLevel / 2)));
 }
@@ -16,6 +28,16 @@ export function characterXp(character) {
 }
 
 export const characterLevel = character => Number(character?.sheetEdits?.level ?? character?.level) || 1;
+
+/** Heroes levelled by hand before XP came with the level are still short of it: make up the difference. */
+export function settleLevelXp(character) {
+  const had = characterXp(character), xp = xpAtLevel(had, characterLevel(character));
+  if (xp > had) {
+    character.xp = xp;
+    if (character.sheetEdits && Object.hasOwn(character.sheetEdits, 'xp')) character.sheetEdits.xp = xp;
+  }
+  return character;
+}
 
 /** True when account XP has crossed the next 2014 level threshold and the character is below 20. */
 export function canLevelFromXp(character) {

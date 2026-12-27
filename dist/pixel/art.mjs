@@ -1,4 +1,6 @@
 // The pixel art: 0x72's tileset (CC0), plus the few crypt fittings it lacks, painted here to match.
+import {SUMMON_ART} from './summon-art.mjs';
+import {disguiseSprite} from '../utility-spells.mjs';
 import {classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {TOKEN_POSES,composePixelArt,pixelArtKey} from '../pixel-art.mjs';
@@ -254,6 +256,19 @@ const PEOPLE={
   perrin:{base:'dwarf_m',swap:{da4e38:'c9ced8',e46e33:'eef1f6','7b8994':'3f6b5a','775c55':'2f4a40'}},
   sorrel:{base:'elf_f',swap:{ee8e2e:'b9bfcc',facb3e:'eceff6','3d734f':'3d2f52','4ba747':'6e5390'}},
   'wilds-hob':{base:'npc_peddler',swap:{}},
+  // Bellwater: the baker, the ferryman, the lamplighter and the crier.
+  'bw-maud':{base:'elf_f',human:true,swap:{ee8e2e:'a4562a',facb3e:'d07c3c','3d734f':'d9d2c0','4ba747':'f2ecdd'}},
+  'bw-tobin':{base:'dwarf_m',swap:{da4e38:'4a3526',e46e33:'6d5038','7b8994':'2f5478','775c55':'24405c'}},
+  'bw-ilse':{base:'elf_f',swap:{ee8e2e:'2a2430',facb3e:'4a4458','3d734f':'8a6a1f','4ba747':'d9a441'}},
+  'bw-fenn':{base:'elf_m',human:true,swap:{ee8e2e:'c9ced8',facb3e:'eef1f6','314152':'3a1a22','4ba747':'a8323b','3d734f':'e0b552'}},
+  // High Street's smith, storekeeper, apothecary and curio seller, and the chapel's healer.
+  'bw-brannoc':{base:'dwarf_m',swap:{da4e38:'2a211c',e46e33:'473529','7b8994':'7a4a2c','775c55':'51301c'}},
+  'bw-pim':{base:'elf_m',human:true,swap:{ee8e2e:'7a5a30',facb3e:'a8834a','314152':'2c3a2c','4ba747':'c9a23a','3d734f':'8a6a24'}},
+  'bw-nettle':{base:'elf_f',swap:{ee8e2e:'3f6a3a',facb3e:'6a9a55','3d734f':'2a4f44','4ba747':'3f8a70'}},
+  'bw-ysolde':{base:'elf_f',swap:{ee8e2e:'6a4aa8',facb3e:'a886e0','3d734f':'24204a','4ba747':'3d3580'}},
+  // The Colosseum's Master of Games: a grey beard, a red sash and a blue coat.
+  'bw-varro':{base:'dwarf_m',swap:{da4e38:'c9ced8',e46e33:'eef1f6','7b8994':'8a2f2a','775c55':'26406e'}},
+  'bw-aldous':{base:'elf_m',human:true,swap:{ee8e2e:'8a6a50',facb3e:'b8987a','314152':'9a9488','4ba747':'f2ecdd','3d734f':'d9a441'}},
 };
 const prisonerLook={base:'elf_m',human:true,swap:{
   ee8e2e:'644839',facb3e:'9b7654','314152':'504248','3d734f':'775f52','4ba747':'b99a75',
@@ -333,6 +348,9 @@ export function dress(c,look,w,h){
 export function spriteFor(actor){
   if(person(actor))return person(actor).base;
   if(actor.delveAnchor)return registerDrawing(ANCHORS[actor.delveAnchor].art,'anchor-'+actor.delveAnchor);
+  if(actor.summoner&&SUMMON_ART[actor.name])return registerDrawing(SUMMON_ART[actor.name],'summon-'+actor.name);
+  const disguise=disguiseSprite(actor);
+  if(disguise&&availableSprite(disguise))return disguise;
   if(actor.side==='party'){
     const custom=partyPixelSprite(actor);
     if(custom==='custom')return registerDrawing(actor.pixelArt);

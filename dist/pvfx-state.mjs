@@ -54,7 +54,7 @@ export function auraCues(battle,options={}){
       const above=info.h<=info.w*.8&&info.py<=info.h*.6&&info.h<=48;
       // The art surrounds the creature; it never swallows it.
       const fit=1.25*({L:2,H:3,G:4}[actor.size]??1);
-      wanted.push({rank:rank+used*40,cue:on(aura,spot(actor),{key:'aura:'+actor.id+':'+key,anchor:above?'head':undefined,fit,
+      wanted.push({rank:rank+used*40,cue:on(aura,spot(actor),{key:'aura:'+actor.id+':'+key,actor:actor.id,anchor:above?'head':undefined,fit,
         alpha:.85,phase:(used*370+actor.id.length*97)%1000,...(key==='aura of protection'&&{alpha:.55})})});
       if(++used===M.MAX_AURAS_PER_TOKEN)break;
     }
@@ -100,8 +100,9 @@ export function zoneCues(battle,{sceneKey,shows=()=>true,seen,eyes=false}={}){
       const id=ids[i%ids.length];
       cues.push(on(id,count===1?centre(sorted):cell,{key:'zone:'+zone.id+':'+i,ground:true,anchor:'ground',phase:i*230,...look}));
     }
-    // The rim of an area that stays.
-    if(cells.length>=12){
+    // The rim of an area that stays. It is drawn flat on the floor, so through a character's eyes, where art
+    // stands upright, it would be an arch across the room: the washed squares show the area there.
+    if(!eyes&&cells.length>=12){
       const middle=centre(cells),info=effectInfo(M.ZONE_EDGE);
       const wide=Math.max(...cells.map(cell=>cell.x))-Math.min(...cells.map(cell=>cell.x))+1;
       if(info&&open({x:Math.round(middle.x),y:Math.round(middle.y)}))
@@ -126,14 +127,15 @@ const telegraphsOf=(battle,sceneKey)=>(battle?.hazardTelegraphs??[]).filter(entr
 // Warning pictures that read the same from any side. Line and cone art points one way on screen, which says
 // nothing about the squares, so every other area only gets cracks.
 const SHAPED=new Set(['circle','ring','cross']);
-export function warningCues(battle,{sceneKey}={}){
+export function warningCues(battle,{sceneKey,eyes=false}={}){
   const cues=[];
   for(const entry of telegraphsOf(battle,sceneKey)){
     const cells=cellsOf(entry.cells);
     if(!cells.length)continue;
     // A restless floor takes a ragged third of a room, already lit square by square: no one shape covers it.
     const shape=String(entry.id).startsWith('surge:')?'patch':shapeOfCells(cells),tint=M.WARN_TINT[entry.type];
-    if(SHAPED.has(shape)){
+    // (Not through a character's eyes, for the same reason as an area's rim above.)
+    if(SHAPED.has(shape)&&!eyes){
       const id=M.WARN[shape]+(tint&&shape==='circle'?'@'+tint:'');
       const span=Math.max(1.5,Math.min(8,Math.sqrt(cells.length)*1.2));
       cues.push(on(id,centre(cells),{key:'warn:'+entry.id,ground:true,span,every:1500,anchor:'ground'}));

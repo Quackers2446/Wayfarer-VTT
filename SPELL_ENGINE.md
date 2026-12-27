@@ -211,11 +211,29 @@ Warlocks of 11th level and higher cast one 6th–9th level spell of each rank pe
 
 Not automated:
 
-- **Left to the table:** Shapechange and True Polymorph, Gate and other planar travel, Simulacrum, Prismatic Wall, Earthquake, Eyebite, and the higher-level summons.
+- **Left to the table:** Shapechange and True Polymorph, Gate and other planar travel, Simulacrum, Prismatic Wall, Earthquake, and the higher-level summons.
 - **Polymorph** offers the Monster Manual beasts Wild Shape uses. **Wish** duplicates a built-in spell of 8th level or lower (cast it next, at no cost), restores the party, grants a resistance, or creates 25,000 gp; anything else is the table’s call, and the Strength drop from Wish stress is not applied. **Time Stop** ends once the caster changes another creature. **Antimagic Field** blocks spells and potions, suppresses spell conditions and magic weapon bonuses, but does not dismiss summons or suppress Polymorph.
 - **Delayed Blast Fireball** detonates at once, **Incendiary Cloud** does not drift, and **Finger of Death** raises no zombie.
 - **Forcecage** has no teleport save, **Divine Word** banishes nothing, **Holy Aura** has no blinding flash, and **Tenser’s Transformation** gives no save proficiencies.
 - Costly material components for these spells are not charged.
+
+## Utility spells and simplified combat spells
+
+`utility-spells.mjs` holds what these change outside their effect blocks: Mage Hand’s 30 ft reach (doors, chests, levers and loot, not bodies), Comprehend Languages (foes with their own tongue can plead and surrender), Disguise Self, Enlarge/Reduce, the Floating Disk that follows its caster, and Illusory Armor. A choice made while casting uses a `special` block (`disguise`, `resize`, `stabilize` in `greater-spells.mjs`). `batch-combat.mjs` adds further combat spells; a rule’s `notes` says where it is simpler than the book.
+
+Illusions (Minor Illusion, Major Image) block sight for everyone; no Investigation check sees through them. Minor Illusion’s sounds are left to the table.
+
+## Spells worked turn after turn
+
+`held-spells.mjs` holds the casting and later uses of Levitate, Telekinesis, Eyebite, Grasping Vine, Compulsion, Aura of Vitality and Dispel Evil and Good. A held spell names a `sustain` mode; `spell-sustain.mjs` says whether it takes an action or a bonus action, what it aims at (`creature`, `point` or `any`) and the prompt. `heldActions` checks the aim before anything is spent.
+
+New rule fields: status `repeatSave` (a save at the end of each turn) with `endsSpell`, zone `charges`/`chargesPerSlot` (Cordon of Arrows), and `barsLiving` (Antilife Shell). `actor.lifted` remembers where a levitated creature came from; `syncStatusHp` puts it back when the condition goes.
+
+Where these are simpler than the book: Levitate cannot raise or lower after casting; Telekinesis moves creatures only; Compulsion marches everyone at once on the caster’s bonus action; Antilife Shell stops movement but not attacks across it.
+
+## Guessing a square
+
+Any rule with `attack` and `shape:'creature'` (and Flame Blade’s later swings) can be loosed at a square: `options.guessedSquare`. Whoever stands there is the target, at disadvantage if unseen and unnamed in the log. An empty square is a miss that still costs the action and slot, though a shard that bursts either way (Ice Knife) bursts there.
 
 ## Still deferred
 
@@ -229,7 +247,7 @@ Find Familiar covers animal forms, independent turns, Help, dismissal and recall
 | Heat Metal | Creatures picking up and reheating a previously dropped item |
 | Call Lightning | Full cloud clearance and separate cloud height above complex terrain |
 | True Strike and Compelled Duel | Next-turn attack advantage; the duel’s 30-foot leash and early-end triggers |
-| Enlarge/Reduce | General footprint changes |
+| Enlarge/Reduce | Footprint changes (the token is drawn larger or smaller; its space is not) |
 | Wall of Stone and Bigby’s Hand | Destructible wall panels and hand-specific actions |
 | Guardian of Faith | Stationary creature with a shared damage limit |
 | Disintegrate | Targeting objects and creations of magical force |

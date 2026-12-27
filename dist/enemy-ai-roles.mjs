@@ -1,3 +1,4 @@
+import {surfacesAt,touchElement} from './surfaces.mjs';
 import {sceneLighting,sceneLightReader} from './adventure-lighting.mjs';
 import {hasHighGround,sharesSpace} from './elevation.mjs';
 import {actorCells, creatureSize, tokenSize} from './actor-space.mjs';
@@ -21,6 +22,7 @@ import {cellCenter} from './map-grid.mjs';
 import {mapFloor} from './map-walls.mjs';
 import {scopedRollRandom} from './inspiration-roll.mjs';
 import {fleeingCry,pleaOf,purseOf,speechOf} from './monster-speech.mjs';
+import {comprehends} from './utility-spells.mjs';
 import {tell} from './delve-scenes.mjs';
 import {wake} from './sleepers.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
@@ -32,6 +34,8 @@ export const AI_ROLES = Object.freeze({
   support: 'support',
 });
 
+// Words the party can follow: Common, or any tongue while someone has Comprehend Languages.
+const talks=(battle,actor)=>{const {kind}=speechOf(actor);return kind==='common'||kind==='tongue'&&comprehends(battle);};
 const ROLE_PRIORITY = [AI_ROLES.support, AI_ROLES.artillery, AI_ROLES.skirmisher, AI_ROLES.brute];
 const MINDLESS = new Set(['construct', 'ooze']);
 const isAnimal = actor => /\bbeast\b/i.test(actor.creatureType ?? '');
@@ -188,7 +192,7 @@ export function checkMorale(battle, map, actor, random = Math.random) {
       (passed ? ', holds.' : ', breaks.'));
     if (passed) return {outcome: 'hold', reason};
     // Only something that can beg in a language you know throws down its weapon; the rest bolt, squealing.
-    const outcome = !isAnimal(actor) && speechOf(actor).kind === 'common' && (actor.aiSurrender || roll.kept <= 5) ? 'surrender' : 'flee';
+    const outcome = !isAnimal(actor) && talks(battle,actor) && (actor.aiSurrender || roll.kept <= 5) ? 'surrender' : 'flee';
     applyMoraleOutcome(battle, map, actor, outcome, random);
     return {outcome, reason};
   });
@@ -216,7 +220,7 @@ export function applyMoraleOutcome(battle, map, actor, outcome, random = scopedR
     actor.side = 'neutral';
     actor.surrendered = true;
     actor.hostility = 'surrendered';
-    if (plea && speechOf(actor).kind === 'common') plead(battle, map, actor, random);
+    if (plea && talks(battle,actor)) plead(battle, map, actor, random);
     else log(battle, actor.name + ' surrenders.');
     return outcome;
   }
@@ -224,7 +228,7 @@ export function applyMoraleOutcome(battle, map, actor, outcome, random = scopedR
     actor.fleeing = true;
     actor.fleeFromRegion = fleeRegion(map,actor) ?? actor.origin ?? null;
     actor.alarmOnExit = !isAnimal(actor) && actor.alarmOnExit !== false;
-    log(battle, fleeingCry(actor, random));
+    log(battle, fleeingCry(actor, random, comprehends(battle)));
     if (map) fleeTowardExit(battle, map, actor, random);
     return outcome;
   }
@@ -354,6 +358,9 @@ function hazardPenalty(battle, cell) {
     const damaging = zone.rule?.effects?.some((block) => block.damage?.length) ||
       /fire|spike|moonbeam|cloudkill|spirit guardians|wall of fire|sickening/i.test(zone.name || '');
     if (damaging || zone.difficult || zone.environment) penalty += damaging ? 12 : 4;
+  }
+  for (const surface of surfacesAt(battle)) {
+    if (surface.kind !== 'water' && surface.cells.some(key => keys.includes(key))) penalty += surface.kind === 'fire' ? 12 : 3;
   }
   // A square that is about to erupt: anyone with sense is somewhere else when it does.
   for (const telegraph of battle.hazardTelegraphs ?? []) {
@@ -574,11 +581,13 @@ export function ensureRechargeActions(actor) {
   return actor.rechargeActions;
 }
 
+export const rechargeStamp = (battle, actor) => (battle.combatId ?? '') + ':' + (battle.round ?? 0) + ':' + actor.id;
+
 export function rollEnemyRecharges(battle, actor, random = Math.random) {
   // A turn can be entered more than once: opportunity attacks pause combat and
   // resume the same initiative slot. Roll each creature's recharge only once
   // per round. Reinforcements may shift its initiative index mid-turn.
-  const stamp = (battle.combatId ?? '') + ':' + (battle.round ?? 0) + ':' + actor.id;
+  const stamp = rechargeStamp(battle,actor);
   if (actor.rechargeRolledAt === stamp) return [];
   actor.rechargeRolledAt = stamp;
   const actions = ensureRechargeActions(actor);
@@ -605,12 +614,12 @@ export function syncRechargeCue(actor) {
   else delete actor.rechargeReady;
 }
 
-export function readyRechargeAbility(actor) {
+export function readyRechargeAbility(actor, name) {
   // Only auto-resolve abilities this pass can execute. A parsed passive recharge
   // (Frightful Presence, Leadership, etc.) keeps its passive cue but must not
   // burn the creature's action with no effect.
   return ensureRechargeActions(actor).find((action) =>
-    action.ready && (action.condition && action.save && action.dc ||
+    (!name || action.name === name) && action.ready && (action.condition && action.save && action.dc ||
       Number.isFinite(action.damage) || typeof action.damage==='string' && diceTerms(action.damage))) ?? null;
 }
 
@@ -725,8 +734,8 @@ export function chooseRechargeAim(battle,map,actor,targets,ability) {
   return best;
 }
 
-export function useRechargeAbility(battle,map,actor,targets,random=Math.random) {
-  const ability=readyRechargeAbility(actor);
+export function useRechargeAbility(battle,map,actor,targets,random=Math.random,name) {
+  const ability=readyRechargeAbility(actor,name);
   if (!ability || battle.action) return null;
   const aim=ability.aim ? scoreRechargeAim(battle,map,actor,new Set(targets),ability.aim,ability) :
     chooseRechargeAim(battle,map,actor,targets,ability);
@@ -754,9 +763,13 @@ export function useRechargeAbility(battle,map,actor,targets,random=Math.random) 
       const {scale,note}=saveDamageOutcome(target,ability.save,save,ability.dc && ability.half);
       if (rolled!=null) recordDamage(battle,target,Math.floor(rolled*scale),ability.type || 'force',note || ability.name,false,random,actor,{map});
       if (ability.condition && !save?.saved && actorIsUp(target)) {
-        addCondition(battle,target,ability.condition,12,{source:actor.id,until:{when:'end',actor:actor.id,round:battle.round+1}});
+        addCondition(battle,target,ability.condition,ability.linger ? 60 : 12,ability.linger
+          ? {source:actor.id,repeatSave:ability.save,dc:ability.dc,repeatDamage:ability.linger,spellName:ability.name}
+          : {source:actor.id,until:{when:'end',actor:actor.id,round:battle.round+1}});
       }
     }
+    // Their breath reaches the floor the same as anyone's.
+    if (rolled!=null) touchElement(battle,cells,ability.type,{sceneKey:map.key,by:actor.name,random,map});
     return {ability,aim,victims,cells};
   });
 }

@@ -15,6 +15,8 @@ export const frostMonsters=[
   {name:'Mammoth',cr:6,size:'H',boss:'The Elder Tusk'},
   {name:'Frost Giant',cr:8,size:'H',boss:'Thrym’s Last Heir',lordOnly:true},
   {name:'Abominable Yeti',cr:9,size:'H',boss:'The White Hunger',lordOnly:true},
+  {name:'Ogre',cr:2,size:'L',boss:'The Toll Taker'},{name:'Troll',cr:5,size:'L',boss:'The Ice Bridge Troll'},
+  {name:'Young White Dragon',cr:6,size:'L',boss:'The Rime Wyrm',lordOnly:true},
 ];
 /** What sleeps on the drift hoard: the first whose floor is at most `upTo` levels deep. */
 export const frostSleepers=[
@@ -23,8 +25,8 @@ export const frostSleepers=[
   {name:'Young Remorhaz',cr:5,size:'L',nickname:'The Coiled Heat'},
 ];
 
-const beasts=['Wolf','Dire Wolf','Polar Bear','Saber-Toothed Tiger','Yeti','Winter Wolf','Werewolf','Mammoth'];
-const raiders=['Tribal Warrior','Kobold','Winged Kobold','Berserker','Wolf'];
+const beasts=['Wolf','Dire Wolf','Polar Bear','Saber-Toothed Tiger','Yeti','Winter Wolf','Werewolf','Mammoth','Troll'];
+const raiders=['Tribal Warrior','Kobold','Winged Kobold','Berserker','Wolf','Ogre'];
 const dead=['Skeleton','Zombie','Specter','Wight'];
 const cold=['Ice Mephit','Kobold','Winged Kobold','Winter Wolf'];
 

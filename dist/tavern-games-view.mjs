@@ -1,9 +1,8 @@
 import { escape } from "./format.mjs";
 import { CARD_SHEET_URL, cardBackCell, cardCell, cardName, cardStyle } from "./card-faces.mjs";
 import {coinText,coinValueText as money} from "./coin-purse.mjs";
-import { blackjackActive, blackjackCanSplit, blackjackHands, blackjackPair, blackjackValue, rouletteColor, ROULETTE_OUTSIDE, ROULETTE_WHEEL, stakeLabel, TAVERN_STAKES } from "./tavern-games.mjs";
+import { blackjackActive, blackjackCanSplit, blackjackHands, blackjackPair, blackjackValue, rouletteColor, ROULETTE_OUTSIDE, ROULETTE_WHEEL, stakeLabel, TAVERN_STAKES, ROULETTE_DURATION } from "./tavern-games.mjs";
 
-export const ROULETTE_DURATION = 4300;
 const step = 360 / ROULETTE_WHEEL.length;
 const wheelGradient = "conic-gradient(from " + (-step/2) + "deg," +
   ROULETTE_WHEEL.map((number,index) => "var(--wheel-"+rouletteColor(number)+") "+index*step+"deg "+(index+1)*step+"deg").join(",") + ")";

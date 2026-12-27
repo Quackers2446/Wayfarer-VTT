@@ -17,6 +17,9 @@ export function altitudeOf(actor) {
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
+/** Headroom indoors, unless a room or the DM says otherwise. Tall enough to get well clear of a foe. */
+export const INDOOR_CEILING_FT = 30;
+
 /** True when the actor is standing on a pass-under deck. */
 export function actorOnDeck(actor) {
   return Boolean(actor?.onDeck);
@@ -203,7 +206,8 @@ export function ceilingAt(battle, map, x, y) {
     if (value == null || value === 0) return Infinity;
   }
   if (battle && Object.prototype.hasOwnProperty.call(battle, "ceilingFt")) {
-    const value = battle.ceilingFt;
+    // Boards saved while the default was 10 ft still carry it; a 10 ft ceiling someone chose is marked as theirs.
+    const value = battle.ceilingFt === 10 && !battle.ceilingChosen ? INDOOR_CEILING_FT : battle.ceilingFt;
     if (value == null) return Infinity;
     const n = Number(value);
     if (Number.isFinite(n) && n > 0) return n;
@@ -401,7 +405,8 @@ export function setAltitude(battle, map, actor, nextAltitudeFt, {
 
   let fell = 0;
   const landGround = groundUnder(battle, actor);
-  if (dropping && targetAbs <= landGround && fromAbs - landGround >= 10 && typeof fall === "function") {
+  // A creature that can fly comes down under control; only one without flight falls.
+  if (dropping && !canFly(actor) && targetAbs <= landGround && fromAbs - landGround >= 10 && typeof fall === "function") {
     fell = fromAbs - landGround;
     fall(battle, actor, fell, { slowFall: true });
   }
@@ -411,8 +416,7 @@ export function setAltitude(battle, map, actor, nextAltitudeFt, {
 /** Default map ceiling for a module (10 indoor / dungeon, unlimited otherwise). */
 export function defaultCeilingForMap(map) {
   if (!map || map.module === "YPHub" || map.module === "training") return null;
-  if (map.module === "LMoP") return 10;
-  return 10;
+  return INDOOR_CEILING_FT;
 }
 
 /** Ensure battle has elevation fields when first loading a scene. */
@@ -445,7 +449,7 @@ export function normalizeElevation(raw) {
     if (!Number.isFinite(n) || n < 0 || n > 10000) return null;
     ceilingFt = n === 0 ? null : n;
   }
-  return { ceilingFt, regions };
+  return { ceilingFt, regions, ...(raw.chosen === true && { chosen: true }) };
 }
 
 export function elevationLabel(battle, actor) {

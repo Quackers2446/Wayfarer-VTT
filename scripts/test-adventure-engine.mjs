@@ -93,7 +93,10 @@ hero.y=5;
 useAdventureProp(battle,map,hero,'adventure:spikes',()=>.95);
 hero.y=6;
 assert.deepEqual(fireAdventureTraps(battle,map,hero,{x:6,y:5},()=>0),[]);
+// The trap met on the way rolls its own save; pin it to a failure so the result is the same every run.
+const realRandom=Math.random;Math.random=()=>0;
 exploreToken(battle,hero,6,9,map,()=>false);
+Math.random=realRandom;
 assert.equal(hero.y,7,'A polygon trap interrupts the remaining route');
 assert.equal(hero.prone,true);
 assert.ok(battle.actionEvents.some(event=>event.action==='Drop spikes' && event.rolls.length>=2));

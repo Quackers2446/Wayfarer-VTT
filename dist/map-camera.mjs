@@ -22,12 +22,12 @@ export function mapViewport(map, game = false) {
   </div>`;
 }
 
-export function mapControls(hasToken) {
+export function mapControls(hasToken, extra = "") {
   const button = (action, label, symbol, disabled = false) => `<button type="button" class="map-button"
     data-camera="${action}" title="${label}" aria-label="${label}"${disabled ? " disabled" : ""}>${symbol}</button>`;
   return `<div class="map-controls" role="group" aria-label="Map view">
     ${button("out","Zoom out","−")}<span class="map-zoom">100%</span>${button("in","Zoom in","+")}
-    ${button("fit","Fit map",icon("fit",16))}${button("token","Center on token",icon("target",16),!hasToken)}
+    ${button("fit","Fit map",icon("fit",16))}${button("token","Center on token",icon("target",16),!hasToken)}${extra}
   </div>`;
 }
 

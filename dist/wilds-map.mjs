@@ -1,14 +1,20 @@
 // Glasswater Vale: the open country outside the Driftwood. One hand-laid map, the same at every table, in the
 // same shape as any pixel floor. North is up the screen's far side: the Greyback stands in the north-west,
-// the lake lies in the middle and the party comes in at the south-east. Nothing here rolls during play.
+// the old vale round its lake fills that corner, and the city of Bellwater, where the Driftwood stands, lies
+// to the south-east of it (see wilds-country.mjs). Nothing here rolls during play.
 import {floorMap} from './floor-map.mjs';
 import {floorWalls} from './dungeon-generator.mjs';
 import {seeded} from './delve-loot.mjs';
+import {CITY_ARRIVAL,CITY_DOOR,HILL,COUNTRY_BOATS,COUNTRY_CAMPS,COUNTRY_CHESTS,COUNTRY_FIRES,COUNTRY_PLACES,COUNTRY_WILDLIFE,MERE_ISLE,OLD_COLS,OLD_ROWS,
+  TOWNSFOLK,WAYPOSTS,WORLD_COLS,WORLD_ROWS,inCity,inOldVale,layCountry,onRiver} from './wilds-country.mjs';
+export {CITY_DOOR,HILL,MERE_ISLE,TOWNSFOLK,WAYPOSTS,onRiver};
 
 export const VALE='glasswater-vale';
 export const VALE_ID='glasswater';
 export const isVale=map=>map?.key===VALE;
-export const VALE_COLS=80,VALE_ROWS=64;
+export const VALE_COLS=WORLD_COLS,VALE_ROWS=WORLD_ROWS;
+/** The side of one piece of the country: the board builds only the pieces near the eye. */
+export const CHUNK=16;
 const COLS=VALE_COLS,ROWS=VALE_ROWS;
 export const cellKey=(x,z)=>x+':'+z;
 
@@ -56,7 +62,7 @@ const stairAt=(x,z)=>{
     return {ft:flight.ft+(z===flight.z?7.5:2.5),way:'n',kind:'stairs'};
   return null;
 };
-each(0,0,COLS-1,ROWS-1,(x,z)=>{
+each(0,0,OLD_COLS-1,OLD_ROWS-1,(x,z)=>{
   const stair=stairAt(x,z),ledge=ledgeAt(x,z);
   if(!mountain(x,z)&&!stair&&!ledge)return;
   if(stair){cells.push({x,z,...stair});stone.add(cellKey(x,z));return;}
@@ -78,7 +84,7 @@ const blob=(x,z,cx,cz,rx,rz)=>Math.hypot((x-cx)/rx,(z-cz)/rz)+(ragged(x,z)-.5)*.
 const lake=(x,z)=>Math.min(blob(x,z,42,33,14,9.5),blob(x,z,50,28,9,7),blob(x,z,33,37,7,5.5));
 export const ISLE={x:45,z:30,r:3.2};
 const isle=(x,z)=>Math.hypot(x-ISLE.x,(z-ISLE.z)*1.15)+(fine(x,z)-.5)<ISLE.r;
-each(0,0,COLS-1,ROWS-1,(x,z)=>{
+each(0,0,OLD_COLS-1,OLD_ROWS-1,(x,z)=>{
   if(grid[z][x]==='#')return;
   const far=lake(x,z);
   if(far<1&&!isle(x,z))(far<.84?water:shallow).add(cellKey(x,z));
@@ -103,7 +109,7 @@ each(25,6,32,10,(x,z)=>{if(Math.hypot((x-28.5)/3,(z-7.5)/2.2)<1&&grid[z][x]!=='#
 // Rock the water comes off.
 each(26,2,30,5,(x,z)=>{grid[z][x]='#';water.delete(cellKey(x,z));shallow.delete(cellKey(x,z));});
 // Sand along the shore.
-each(0,0,COLS-1,ROWS-1,(x,z)=>{
+each(0,0,OLD_COLS-1,OLD_ROWS-1,(x,z)=>{
   const id=cellKey(x,z);
   if(grid[z][x]==='#'||water.has(id)||shallow.has(id))return;
   for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])if(shallow.has(cellKey(x+dx,z+dz))&&lake(x,z)<1.3)sand.add(id);
@@ -141,7 +147,9 @@ trail([24,25],[13,26],[6,26]);                       // the owlbear's side of th
 // ---------- places ----------
 // Each is a region of the map with a name and a few words, said when a hero first walks into it.
 const PLACES=[
-  ['trailhead','The Trailhead',71,56,6,'The lane from the Driftwood ends at a leaning signpost. Beyond it the whole vale opens: water, pines, and the long grey shoulder of the mountain.'],
+  // The first is where a party comes in.
+  COUNTRY_PLACES[0],
+  ['trailhead','The Trailhead',71,56,6,'The North Road comes into the vale by a leaning signpost. Beyond it: water, pines, and the long grey shoulder of the mountain.'],
   ['landing',"Perrin's Landing",42,46,6,'Nets steam in the sun. An old dwarf mends a line beside boats that knock softly against the dock.'],
   ['isle','Heron Isle',ISLE.x,ISLE.z,4,'A willow leans over a ring of white stones. A heron regards you, then goes back to its fishing.'],
   ['falls','Greyback Falls',28,9,6,'Cold spray and a steady roar. The pool under the falls is clear to the bottom.'],
@@ -157,7 +165,8 @@ const PLACES=[
   ['stones','The Standing Stones',69,35,4,'Seven stones lean together as if sharing a secret. The air between them is very still.'],
   ['shore','Glasswater Lake',42,33,15,'The water is so still that the mountain hangs upside down in it.'],
   ['pines','Pinewood',20,42,13,'Old pines, soft needles underfoot, and birdsong somewhere high up.'],
-  ['road','The North Road',48,21,9,'A cart track under the hill, with the lake shining off to the south.'],
+  ['road','The Hill Road',48,21,9,'A cart track under the hill, with the lake shining off to the south.'],
+  ...COUNTRY_PLACES.slice(1),
 ];
 export const placeSpot=id=>{const [,,x,z]=PLACES.find(([place])=>place===id);return {x,z};};
 
@@ -191,6 +200,7 @@ each(44,47,46,48,(x,z)=>{solid.add(cellKey(x,z));taken.add(cellKey(x,z));});
 stand('netrack',37,45,{block:true});stand('net',38,46,{rough:true});stand('crate',43,44,{block:true,shield:true});stand('barrel',46,45,{block:true,shield:true});
 stand('campfire',39,48,{block:true});stand('log',38,48,{rough:true});stand('log',39,50,{rough:true});
 export const BOATS=[{id:'dock-a',x:39,z:41},{id:'dock-b',x:42,z:41}];
+for(const boat of COUNTRY_BOATS)BOATS.push(boat);
 for(const boat of BOATS)scenery.push({kind:'boat',x:boat.x,z:boat.z,id:boat.id});
 /** Where a rowed boat puts ashore on Heron Isle. */
 export const ISLE_LANDING={x:45,z:32};
@@ -233,15 +243,22 @@ for(const [x,z] of [[23,30],[34,13],[35,14],[62,44],[71,42],[14,18],[8,9]])forag
 // Moonberries grow only high on the Greyback.
 forage('moonberries',17,8);forage('moonberries',10,5);
 
+// ---------- the city and the country round the old vale ----------
+export const HOUSES=[];
+// The country draws its own numbers, so that the old vale's trees stand where they always have.
+const country=layCountry({grid,water,shallow,planks,path,sand,solid,slow,cover,taken,keep,scenery,platforms,random:seeded(20261225),ragged,grove,
+  cellKey,each,stand,clearing,dry});
+HOUSES.push(...country.buildings);
+for(const [kind,x,z] of country.forage)forage(kind,x,z);
+
 // ---------- trees, bushes and flowers ----------
 const near=(x,z,cx,cz,r)=>Math.hypot(x-cx,z-cz)<r;
-each(0,0,COLS-1,ROWS-1,(x,z)=>{
+each(0,0,OLD_COLS-1,OLD_ROWS-1,(x,z)=>{
   const id=cellKey(x,z);
   if(!dry(x,z)||keep.has(id)||taken.has(id)||sand.has(id))return;
   const rim=Math.min(x,COLS-1-x,ROWS-1-z),n=grove(x,z),roll=random();
   // A thick wall of wood closes the sides of the vale.
-  // The south and east sides are nearest the eye: their wood is kept low.
-  const low=x>COLS-7||z>ROWS-7;
+  const low=false;
   if(rim<2||rim<4&&roll<.6){stand(roll<.5?'pine':'oak',x,z,{block:true,big:!low&&roll<.3,low});return;}
   const pinewood=near(x,z,17,42,17)||near(x,z,6,33,9)||near(x,z,22,57,9)||near(x,z,38,57,8);
   const meadow=near(x,z,66,40,12)||near(x,z,58,48,7);
@@ -278,21 +295,26 @@ for(const id of water){
 }
 
 // ---------- every walkable square must be reachable ----------
-export const ARRIVAL={x:71,z:57};
+export const ARRIVAL=CITY_ARRIVAL;
 /** Squares a walker can reach from the arrival, up and down stairs only. */
 function reached(){
-  const heights=new Map(cells.map(cell=>[cellKey(cell.x,cell.z),cell.ft]));
-  const open=(x,z)=>inside(x,z)&&grid[z][x]!=='#'&&!water.has(cellKey(x,z))&&!solid.has(cellKey(x,z));
-  const seen=new Set([cellKey(ARRIVAL.x,ARRIVAL.z)]),queue=[[ARRIVAL.x,ARRIVAL.z]];
-  while(queue.length){
-    const [x,z]=queue.shift(),from=heights.get(cellKey(x,z))??0;
+  const heights=new Int16Array(COLS*ROWS),shut=new Uint8Array(COLS*ROWS);
+  for(const platform of platforms)for(const cell of platform.cells)heights[cell.z*COLS+cell.x]=cell.ft*2;
+  for(let z=0;z<ROWS;z++)for(let x=0;x<COLS;x++)if(grid[z][x]==='#')shut[z*COLS+x]=1;
+  for(const set of [water,solid])for(const id of set){const [x,z]=id.split(':').map(Number);shut[z*COLS+x]=1;}
+  const first=ARRIVAL.z*COLS+ARRIVAL.x,seen=new Uint8Array(COLS*ROWS),queue=[first],found=new Set();
+  seen[first]=1;
+  for(let next=0;next<queue.length;next++){
+    const at=queue[next],x=at%COLS,z=(at-x)/COLS;
+    found.add(cellKey(x,z));
     for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
-      const nx=x+dx,nz=z+dz,id=cellKey(nx,nz);
-      if(seen.has(id)||!open(nx,nz)||Math.abs((heights.get(id)??0)-from)>5)continue;
-      seen.add(id);queue.push([nx,nz]);
+      const nx=x+dx,nz=z+dz,to=nz*COLS+nx;
+      // Heights are kept doubled, so half feet stay whole: a step of five feet is ten.
+      if(!inside(nx,nz)||seen[to]||shut[to]||Math.abs(heights[to]-heights[at])>10)continue;
+      seen[to]=1;queue.push(to);
     }
   }
-  return seen;
+  return found;
 }
 // A pocket the trees have closed off is opened up again, or filled in where nothing was meant to be there.
 {
@@ -300,9 +322,10 @@ function reached(){
   const can=reached();
   each(0,0,COLS-1,ROWS-1,(x,z)=>{
     const id=cellKey(x,z);
-    if(!open(x,z)||can.has(id)||Math.hypot(x-ISLE.x,z-ISLE.z)<7)return;
+    if(!open(x,z)||can.has(id)||Math.hypot(x-ISLE.x,z-ISLE.z)<7||Math.hypot(x-MERE_ISLE.x,z-MERE_ISLE.z)<8)return;
     solid.add(id);
-    if(!taken.has(id)&&dry(x,z)){taken.add(id);scenery.push({kind:'pine',x,z});}
+    // A back yard shut in by houses stays a yard.
+    if(!taken.has(id)&&dry(x,z)&&!inCity(x,z)){taken.add(id);scenery.push({kind:'pine',x,z});}
   });
 }
 
@@ -311,9 +334,10 @@ const PATCH=10;
 const rooms=PLACES.map(([id,name,x,z,r,text],index)=>({index,id,type:index?'wild':'entrance',name,text,cx:x,cz:z,r,
   x:Math.max(0,x-r),z:Math.max(0,z-r),w:Math.min(COLS,x+r+1)-Math.max(0,x-r),d:Math.min(ROWS,z+r+1)-Math.max(0,z-r),safe:true}));
 const patches=new Map();
+const smallest=[...rooms].sort((a,b)=>a.r-b.r);
 const area=Array.from({length:ROWS},(_,z)=>Array.from({length:COLS},(_,x)=>{
   // The smallest named place a square lies well inside, else the patch of country it is part of.
-  const named=rooms.filter(room=>Math.hypot(x-room.cx,z-room.cz)<=room.r).sort((a,b)=>a.r-b.r)[0];
+  const named=smallest.find(room=>(x-room.cx)**2+(z-room.cz)**2<=room.r*room.r);
   if(named)return named.index;
   const patch=Math.floor(x/PATCH)+':'+Math.floor(z/PATCH);
   if(!patches.has(patch))patches.set(patch,rooms.length+patches.size);
@@ -329,6 +353,8 @@ export const PEOPLE=[
   {hubId:'wilds-hob',name:'Hob the Peddler',x:66,z:48,sprite:'npc_peddler',face:[-1,0],
     lines:['Bait, biscuits and news, friend. The news is free.','Goblins up the north road. You never heard it from me.']},
 ];
+/** Everyone who stands about: the three of the old vale, and the townsfolk. */
+export const FOLK=[...PEOPLE,...TOWNSFOLK];
 /** Where creatures wait. `camp` groups them: a camp is cleared when all of its own are beaten. */
 export const CAMPS=[
   {id:'rattletooth',name:'Rattletooth Camp',place:'camp',chest:{x:71,z:8,grade:'iron',gp:6},
@@ -337,9 +363,11 @@ export const CAMPS=[
     foes:[['Goblin','Tower Scout 1',10,57],['Goblin','Tower Scout 2',9,55],['Bandit','Deserter',12,54]]},
   {id:'owlbear',name:'Claw Hollow',place:'owlbear',chest:{x:4,z:27,grade:'iron',gp:5},minLevel:3,
     foes:[['Owlbear','Old Scratch',6,27]]},
+  ...COUNTRY_CAMPS,
 ];
 export const CHESTS=[
   {id:'chest-isle',x:46,z:28,grade:'wooden',gp:4},
+  ...COUNTRY_CHESTS,
   ...CAMPS.map(camp=>({id:'chest-'+camp.id,...camp.chest,camp:camp.id})),
 ];
 for(const chest of CHESTS){
@@ -347,9 +375,9 @@ for(const chest of CHESTS){
   // A chest stands on open ground.
   for(let i=scenery.length-1;i>=0;i--)if(scenery[i].x===chest.x&&scenery[i].z===chest.z){scenery.splice(i,1);solid.delete(id);slow.delete(id);cover.delete(id);}
 }
-export const FIRES=[{id:'landing',x:39,z:48},{id:'camp',x:65,z:11},{id:'tower',x:11,z:55}];
+export const FIRES=[{id:'landing',x:39,z:48},{id:'camp',x:65,z:11},{id:'tower',x:11,z:55},...COUNTRY_FIRES];
 /** Places a long look is worth taking. */
-export const VIEWS=[{id:'summit',name:'The Summit',x:7,z:4},{id:'dock',name:'The end of the dock',x:40,z:38},{id:'isle',name:'Heron Isle',x:45,z:31}];
+export const VIEWS=[{id:'overlook',name:'Lantern Hill',x:168,z:127},{id:'summit',name:'The Summit',x:7,z:4},{id:'dock',name:'The end of the dock',x:40,z:38},{id:'isle',name:'Heron Isle',x:45,z:31}];
 /** Where wildlife lives: the board draws them, and coming close is noted in the field journal. */
 export const WILDLIFE=[
   {kind:'deer',x:10,z:35,n:3,range:4},{kind:'deer',x:60,z:46,n:2,range:4},
@@ -363,25 +391,55 @@ export const WILDLIFE=[
   {kind:'cat',x:19,z:48,n:1,range:2},
   {kind:'dog',x:41,z:47,n:1,range:3},
   {kind:'chicken',x:13,z:47,n:3,range:2},
+  ...COUNTRY_WILDLIFE,
 ];
 
 const rows=grid.map(line=>line.join(''));
 export const valeFloor={
-  version:1,revision:1,id:VALE,style:'wilds',theme:'wilds',seed:20261224,title:'Glasswater Vale',cols:COLS,rows:ROWS,
+  version:1,revision:2,id:VALE,style:'wilds',theme:'wilds',seed:20261224,title:'Glasswater Vale',cols:COLS,rows:ROWS,
   grid:rows,area,rooms:rooms.map(({index,type,name,text,x,z,w,d,safe})=>({index,type,name,text,x,z,w,d,safe})),
   halls:[],doors:[],props:[],chests:CHESTS.map(({id,x,z,grade,gp})=>({id,x,z,grade,gp})),foes:[],fights:[],litter:[],rugs:[],sconces:[],decor:[],
-  start:[[71,57],[72,57],[70,57],[71,58],[72,58],[70,58],[73,57],[69,57]],
+  start:[0,1,-1,2,-2,3].flatMap(dx=>[[ARRIVAL.x+dx,ARRIVAL.z],[ARRIVAL.x+dx,ARRIVAL.z+1]]),
   platforms,outdoors:true,shelters:[],
   wilds:{
     water:[...water],shallow:[...shallow],planks:[...planks],path:[...path],sand:[...sand],stone:[...stone],
-    scenery,falls:FALLS,wildlife:WILDLIFE,fires:FIRES,
+    cobble:[...country.cobble],field:[...country.field],built:[...country.built],bridges:[...country.bridges],buildings:HOUSES,
+    scenery,falls:FALLS,wildlife:WILDLIFE,fires:FIRES,chunk:CHUNK,
   },
 };
+/** What the board draws from: the same floor, its squares gathered into the pieces it builds one at a time. */
+export const boardFloor={...valeFloor,area:Array.from({length:ROWS},(_,z)=>Array.from({length:COLS},(_,x)=>
+  Math.floor(z/CHUNK)*Math.ceil(COLS/CHUNK)+Math.floor(x/CHUNK)))};
 // Cover is kept with the walls, as the delve's furniture keeps it.
 const marked=rows.map((line,z)=>[...line].map((mark,x)=>cover.has(cellKey(x,z))&&mark==='.'?'c':mark).join(''));
 
-export const valeMap=floorMap({...valeFloor},{module:'YPHub',key:VALE,id:VALE_ID,sceneId:'hub:'+VALE,title:'Glasswater Vale',caption:'Glasswater Vale'});
+// The map that travels with the room is kept small: the scenery is the same in every browser, so it is not sent.
+const {area:_area,wilds:_wilds,...light}=valeFloor;
+export const valeMap=floorMap({...light,world:VALE_ID},{module:'YPHub',key:VALE,id:VALE_ID,sceneId:'hub:'+VALE,title:'Glasswater Vale',caption:'Glasswater Vale'});
+/**
+ * Straight runs of wall joined into pieces up to four squares long. A country this size has more one-square
+ * edges than a room may hold, and nothing here needs them apart: the squares behind them are solid anyway.
+ */
+function joinWalls(walls){
+  const lines=new Map();
+  for(const wall of walls){
+    const upright=wall.x1===wall.x2,key=[upright,upright?wall.x1:wall.y1,wall.blocksVision===false].join();
+    if(!lines.has(key))lines.set(key,[]);
+    lines.get(key).push({at:upright?wall.y1:wall.x1,wall});
+  }
+  const joined=[];
+  for(const line of lines.values()){
+    let run=null;
+    for(const {at,wall} of line.sort((a,b)=>a.at-b.at)){
+      const upright=wall.x1===wall.x2,end=upright?'y2':'x2',start=upright?'y1':'x1';
+      if(run&&run[end]===at&&run[end]-run[start]<4)run[end]=at+1;
+      else joined.push(run={...wall});
+    }
+  }
+  return joined;
+}
 valeMap.wallData=floorWalls({...valeFloor,grid:marked});
+valeMap.wallData.walls=joinWalls(valeMap.wallData.walls);
 
 /** Why a chest in the vale will not open yet, or '' when it will: its keepers have to be dealt with. */
 export function valeLootBlock(battle,source){

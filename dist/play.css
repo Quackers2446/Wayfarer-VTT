@@ -134,6 +134,18 @@
 .speech-bubble.is-talking .speech-bubble-card {
   animation: speech-bubble-talk .55s ease-in-out infinite;
 }
+.emote-bubble .speech-bubble-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 7px;
+  font: 700 .9rem/1.2 var(--display, "DM Sans", system-ui, sans-serif);
+}
+.emote-bubble canvas {
+  width: 40px;
+  height: 40px;
+  image-rendering: pixelated;
+}
 .speech-bubble-name {
   display: block;
   margin: 0 0 3px;
@@ -572,6 +584,24 @@ body:has(.session-entry-dark) {
   border-block: 5px solid transparent;
   border-left: 8px solid #ffcc3d;
   transform: translate(-50%, -50%) rotate(var(--bearing, 0rad)) translateX(calc(var(--size) / 2 + 6px));
+}
+/* Something to hand out in the country: small, still, and out of the way until asked. */
+.talk-marker.is-quiet .talk-marker-label {
+  opacity: .86;
+  border-color: #0000;
+  background: #16211bcc;
+  color: #f4efdf;
+  font-weight: 600;
+}
+.talk-marker.is-quiet:hover .talk-marker-label,
+.talk-marker.is-quiet:focus-visible .talk-marker-label {
+  opacity: 1;
+  border-color: var(--theme-accent, #edcf90);
+}
+.talk-marker.is-quiet .talk-marker-bang {
+  background: #e9dcb8;
+  animation: none;
+  box-shadow: 0 1px 4px #0007;
 }
 @keyframes talk-marker-call {
   0%, 100% { translate: 0 0; }

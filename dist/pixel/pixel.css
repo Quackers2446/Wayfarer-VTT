@@ -65,3 +65,10 @@ dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background
 .sky-window::after{content:attr(data-phase);position:absolute;left:6px;bottom:3px;font-size:11px;font-weight:700;color:#f4ecd8;text-shadow:0 1px 3px #000,0 0 2px #000}
 .board-frame.eyes .sky-window{display:none}
 @media (max-width:700px){.sky-window{width:104px;height:44px}}
+
+/* Mouse look: the crosshair sits where a click lands, the line under it says what the mouse does. */
+.eyes-aim{position:absolute;inset:0;z-index:3;pointer-events:none}
+.eyes-aim[hidden]{display:none}
+.eyes-aim i{display:none;position:absolute;left:50%;top:50%;width:6px;height:6px;transform:translate(-50%,-50%);border-radius:50%;background:#fff7dc;box-shadow:0 0 0 1.5px #000c}
+.eyes-aim.captured i{display:block}
+.eyes-aim span{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:4px 12px;border:1px solid #d9b56a88;border-radius:999px;background:#0d0b10dd;color:#e8ddc3;font-size:12px;white-space:nowrap}

@@ -15,6 +15,11 @@ import {MAX_LOOPS,MAX_SHOTS} from './pvfx-map.mjs';
 
 /** The board draws 24 dots to a square. */
 const DOTS=24;
+// Shots drawn smaller than their art: a full-size arrow is longer than two creatures are wide.
+const TRIM={'projectiles/arrow-flight':.65};
+// Through a character's eyes a square is measured MEASURED squares off, and what is farther is drawn smaller.
+// A shot is held to EYES of that, and not drawn closer than NEAR squares, where it would fill the screen.
+const MEASURED=3,EYES=.6,NEAR=1.3;
 const PATH='/assets/pvfx/';
 /** The widest a one-shot on a creature may be, in squares, so a swing never covers the whole fight. */
 const FIT=2.6;
@@ -175,22 +180,24 @@ export function createPvfxStage(getView,{className='pvfx-stage',onSettled}={}){
     context.imageSmoothingEnabled=false;
     const projection=boardProjection(grid,map,bounds),square=map.size*projection.scaleX*ratio;
     const seen=cell=>!view.fogEnabled||!view.sight||view.sight.has(Math.round(cell.x)+':'+Math.round(cell.y));
-    const spot=(cell,anchor)=>{
+    // How large something at this square is drawn beside a square near the eyes; a flat or tilted board has one size.
+    const shrink=cell=>projection.firstPerson?MEASURED/Math.max(MEASURED,projection.depth(...cellCenter(map,cell))):1;
+    const spot=(cell,anchor,who)=>{
       const [mx,my]=cellCenter(map,cell);
-      const ground=projection.floor?.(mx,my),body=projection.point(mx,my);
+      const ground=projection.floor?.(mx,my,who),body=projection.point(mx,my,undefined,who);
       let at=anchor==='ground'?ground??body:body;
       const size={S:1,M:1,L:2,H:3,G:4}[cell.creatureSize]??1;
       const x=(at.x-origin.left)*ratio,y=(at.y-origin.top)*ratio;
       // Just over the top of the token.
-      if(anchor==='head')return {x,y:y-square*(.1+.45*size)};
+      if(anchor==='head')return {x,y:y-square*shrink(cell)*(.1+.45*size)};
       // A flat board has no floor under the body, so art that stands on its feet starts below the middle.
       if(anchor==='ground'&&!ground)return {x,y:y+square*.32*size};
       return {x,y};
     };
-    const dotFor=(info,cue)=>{
-      const wanted=cue.span?cue.span*square/info.w:square/DOTS*(cue.scale??1);
+    const dotFor=(info,cue,unit=square)=>{
+      const wanted=(cue.span?cue.span*unit/info.w:unit/DOTS*(cue.scale??1))*(TRIM[cue.id]??1);
       const dot=Math.max(1,Math.round(wanted));
-      return cue.fit?Math.max(1,Math.min(dot,Math.floor(cue.fit*square/info.w+.25))):dot;
+      return cue.fit?Math.max(1,Math.min(dot,Math.floor(cue.fit*unit/info.w+.25))):dot;
     };
 
     const draw=(cue,info,frame,progress)=>{
@@ -200,25 +207,32 @@ export function createPvfxStage(getView,{className='pvfx-stage',onSettled}={}){
       if(cue.kind==='flight'||cue.kind==='beam'||cue.kind==='aim'){
         const from=spot(cue.from,cue.kind==='flight'?'body':anchor),to=spot(cue.at,cue.kind==='flight'?'body':anchor);
         const angle=Math.atan2(to.y-from.y,to.x-from.x),upend=Math.abs(angle)>Math.PI/2;
-        const dot=dotFor(info,cue);
         if(cue.kind==='flight'){
-          const lift=cue.arc?Math.sin(Math.PI*progress)*square*cue.arc:0;
-          const at={x:from.x+(to.x-from.x)*progress,y:from.y+(to.y-from.y)*progress-lift};
           const cell={x:cue.from.x+(cue.at.x-cue.from.x)*progress,y:cue.from.y+(cue.at.y-cue.from.y)*progress};
-          if(seen(cell))drawFrame(context,info,image,frame,at.x,at.y,dot,{angle,upend});
+          let at={x:from.x+(to.x-from.x)*progress,y:from.y+(to.y-from.y)*progress},size=dotFor(info,cue),near=1;
+          if(projection.firstPerson){
+            if(projection.depth(...cellCenter(map,cell))<NEAR)return;
+            near=shrink(cell);
+            size=Math.max(1,Math.round(size*EYES*near));
+            // Placed where it is in the room, so it shrinks and travels together.
+            at=spot(cell,'body');
+          }
+          const lift=cue.arc?Math.sin(Math.PI*progress)*square*near*cue.arc:0;
+          if(seen(cell))drawFrame(context,info,image,frame,at.x,at.y-lift,size,{angle,upend});
           return;
         }
         if(!seen(cue.at)||!seen(cue.from))return;
+        const dot=dotFor(info,cue,square*shrink(cue.at));
         const length=Math.hypot(to.x-from.x,to.y-from.y);
         const stretch=cue.kind==='beam'?Math.max(.3,length/Math.max(1,(info.w-info.px)*dot)):1;
         drawFrame(context,info,image,frame,from.x,from.y,dot,{angle,upend,stretch});
         return;
       }
       if(!seen(cue.at))return;
-      const at=spot(cue.at,anchor);
+      const at=spot(cue.at,anchor,cue.actor),unit=square*shrink(cue.at);
       let flip=cue.flip;
       if(flip==null&&cue.face&&cue.from)flip=spot(cue.from,'body').x>at.x+1;
-      drawFrame(context,info,image,frame,at.x+(cue.dx??0)*square,at.y+(cue.dy??0)*square,dotFor(info,cue),{flip,alpha:cue.alpha});
+      drawFrame(context,info,image,frame,at.x+(cue.dx??0)*unit,at.y+(cue.dy??0)*unit,dotFor(info,cue,unit),{flip,alpha:cue.alpha});
     };
 
     for(const loop of loops.values()){

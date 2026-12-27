@@ -3,6 +3,7 @@ import {cellCenter} from './map-grid.mjs';
 import {boardProjection} from './board-views.mjs';
 import {tokenRadius} from './actor-space.mjs';
 import {barredAgainst, doorInteractPrompt, doorWithinReach, interactableDoorAt} from './map-walls.mjs';
+import {interactReach} from './utility-spells.mjs';
 import {escape} from './format.mjs';
 import {conditionIcon,icon} from './icons.mjs';
 
@@ -137,7 +138,7 @@ export function createTokenHover(onHover) {
       surface.dataset.doorCursor = door.state === 'open' ? 'doorExit' : 'doorEnter';
       setHovered('door:'+door.id);
       const reachActor = listener || null;
-      const inReach = !reachActor || doorWithinReach(reachActor, door, 5);
+      const inReach = !reachActor || doorWithinReach(reachActor, door, interactReach(reachActor));
       plainTooltip('door',door.id,doorInteractPrompt(door,{combat:Boolean(combat), inReach, barred:Boolean(reachActor) && barredAgainst(door,reachActor)}) || 'Door');
       const vertical=Math.abs(door.y2-door.y1)*ch>Math.abs(door.x2-door.x1)*cw;
       const side=vertical ? (gx<(door.x1+door.x2)/2 ? 'left' : 'right') : undefined;

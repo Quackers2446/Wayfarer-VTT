@@ -1,13 +1,14 @@
 import {knownRooms} from './adventure-rooms.mjs';
-import {readSession,writeSession} from './multiplayer.mjs';
 import {uploadSessionToken} from './character-token.mjs';
 
 // Update only rooms whose invitation is already stored in this browser. Never
 // enumerate arbitrary rooms or replace a room snapshot after a revision conflict.
 export async function syncCharacterTokenRooms(characterId,image,{exclude}={}){
   const actorId=characterId.startsWith('party:') ? characterId : 'party:'+characterId;
-  const failed=[];
-  for(const room of knownRooms()) {
+  const failed=[],rooms=knownRooms();
+  if(!rooms.length) return failed;
+  const {readSession,writeSession}=await import('./multiplayer.mjs');
+  for(const room of rooms) {
     if(room.id===exclude) continue;
     try {
       let snapshot=await readSession(room.id),uploaded=false;

@@ -29,13 +29,14 @@ import {mimicAdhesion} from './monster-specials.mjs';
 import {tell} from './delve-scenes.mjs';
 import {roomSheetEconomy} from './shared-character-sheet.mjs';
 import {copperBalance,receiptCoins} from './coin-purse.mjs';
+import {interactReach} from './utility-spells.mjs';
 const areaKey = (region) => region?.key ?? region?.id;
 const fail=message=>{throw Error(message);};
 const potionFormula=name=>({'potion of healing':'2d4+2','healing potion':'2d4+2','potion of greater healing':'4d4+4','potion of superior healing':'8d4+8','potion of supreme healing':'10d4+20'})[name.toLowerCase()];
 function awake(battle,actor){if(!actorIsUp(actor)||incapacitated(actor))fail('Choose a conscious character.');if(battle.movement||battle.classReaction)fail('Resolve the pending reaction first.');if(battle.round&&!canTakeTurn(battle,actor))fail('Wait for this character’s turn.');}
-export function withinReach(battle,actor,object,map){
+export function withinReach(battle,actor,object,map,{hand=true}={}){
   return Boolean(object && object.x!=null && object.y!=null && actor?.x!=null &&
-    distanceFt(atHeight(battle,actor),atHeight(battle,object))<=5 && lineClear(battle,actor,object,map));
+    distanceFt(atHeight(battle,actor),atHeight(battle,object))<=(hand ? interactReach(actor) : 5) && lineClear(battle,actor,object,map));
 }
 /**
  * A chest opens from any square beside it: no more than a step away on the map, however the raised ground
@@ -61,6 +62,8 @@ function springMimic(battle,actor,chest,map){
   else engageEnemy(battle,map,actor,mimic,true,Math.random,{surprise:false});
 }
 export function syncRewardSheets(battle) {
+ // Nothing spent or picked up in an arena bout reaches a character sheet.
+ if(battle.boutId)return;
  for (const actor of battle.actors.filter(actor=>actor.side==='party')) {
   const sheet=battle.sheets?.[actor.id];
   if (sheet) Object.assign(sheet,structuredClone(roomSheetEconomy(actor)));
@@ -73,11 +76,12 @@ export function grantInventoryItem(actor,item) {
  if(existing)existing.quantity=(existing.quantity??1)+quantity;
  else actor.items.push({...item,quantity});
  const formula=item.formula ?? potionFormula(item.name);
- if(!formula||item.unidentified)return;
+ const drink=item.effects?.drink;
+ if(!formula&&!drink||item.unidentified)return;
  actor.potions ??= [];
  const potion=actor.potions.find(entry=>entry.name.toLowerCase()===item.name.toLowerCase());
  if(potion)potion.quantity+=quantity;
- else actor.potions.push({name:item.name,formula,quantity});
+ else actor.potions.push({name:item.name,...(formula&&{formula}),...(drink&&{drink}),quantity});
 }
 export function lootContents(source){return {items:(source?.loot ?? source?.items ?? []).filter(item=>item.quantity>0),currency:Object.fromEntries(Object.entries(source?.lootCurrency ?? {}).filter(([,amount])=>amount>0))};}
 // Coins are shared out as they are found. Items others could also want wait a few seconds, then are rolled for.
@@ -246,7 +250,8 @@ export function resolveLootRolls(battle,ids,random=Math.random){
   const claimants=roll.claimants.map(id=>battle.actors.find(actor=>actor.id===id)).filter(actor=>actor && !actor.dead);
   if(!claimants.length){
    const item=source && (source.loot ?? source.items)?.[roll.index];
-   if(item){item.quantity=roll.item.quantity;source.looted=false;}
+   // Put back, and remembered, so that walking past does not pick it straight up again.
+   if(item){item.quantity=roll.item.quantity;source.looted=false;(source.passed??=[]).push(roll.index);}
    continue;
   }
   const taken=new Set();
@@ -276,7 +281,7 @@ export function carryingCapacity(actor){return Math.max(1,actor.strength ?? 10+2
 export function carryBody(battle,actor,body,map){
  awake(battle,actor);if(!body || body.id===actor.id || !(body.dead||body.hp===0))fail('Choose a dead or unconscious creature.');
  if(body.carriedBy||body.draggedBy||actor.carrying||actor.dragging)fail('Only one character can carry or drag a body, and only one body at a time.');
- if(!withinReach(battle,actor,body,map))fail('Move within 5 feet of the body with a clear path.');
+ if(!withinReach(battle,actor,body,map,{hand:false}))fail('Move within 5 feet of the body with a clear path.');
  const load=bodyWeight(body)+(actor.items??[]).reduce((n,item)=>n+(Number(item.weight)||0)*(Number(item.quantity)||0),0);
  if(load>carryingCapacity(actor))fail('This body is too heavy for your carrying capacity. Use Drag instead.');
  return withActionEvent(battle,actor,{action:'Pick up '+body.name,kind:'ability',target:body.name},()=>{spendObjectAction(battle,actor,'carry-body');actor.carrying=body.id;body.carriedBy=actor.id;body.x=actor.x;body.y=actor.y;log(battle,actor.name+' picks up '+body.name+'. Carrying a body halves movement speed.');});
@@ -285,7 +290,7 @@ export function carryBody(battle,actor,body,map){
 export function dragBody(battle,actor,body,map){
  awake(battle,actor);if(!body || body.id===actor.id || !(body.dead||body.hp===0))fail('Choose a dead or unconscious creature.');
  if(body.carriedBy||body.draggedBy||actor.carrying||actor.dragging)fail('Only one character can carry or drag a body, and only one body at a time.');
- if(!withinReach(battle,actor,body,map))fail('Move within 5 feet of the body with a clear path.');
+ if(!withinReach(battle,actor,body,map,{hand:false}))fail('Move within 5 feet of the body with a clear path.');
  return withActionEvent(battle,actor,{action:'Drag '+body.name,kind:'ability',target:body.name},()=>{
   // Leave the body on its square — it trails one step behind as you move.
   spendObjectAction(battle,actor,'drag-body');actor.dragging=body.id;body.draggedBy=actor.id;

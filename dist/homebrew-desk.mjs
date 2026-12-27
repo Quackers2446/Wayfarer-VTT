@@ -6,7 +6,7 @@ import {damageTypes} from './spell-rule-schema.mjs';
 import {
   homebrewSizes, homebrewCreatureTypes, homebrewItemKinds, homebrewRests,
   blankMonster, blankItem, blankFeature, blankSpecies, homebrewId,
-  monsterProblems, itemProblems, featureProblems, speciesProblems,
+  monsterProblems, itemProblems, featureProblems, speciesProblems, magicRarities, magicSlots, magicNumbers, magicFlags,
   monsterStatBlock, itemToSheetEntry, itemToAttack, featureToSheetEntry,
 } from './homebrew-schema.mjs?v=species-library';
 import {
@@ -135,7 +135,25 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         reference:String(data.get('spell-'+i) ?? '').trim().toLowerCase(),
         uses:Number(data.get('uses-'+i)),rest:String(data.get('rest-'+i) ?? 'long'),
         ability:String(data.get('ability-'+i) ?? 'int'),
+        cost:Number(data.get('cost-'+i)) || undefined,
       })).filter(grant=>grant.reference);
+      // A charge spell keeps its name and level, so the sheet can list it without looking it up.
+      for (const grant of item.spellGrants) if (grant.cost) {
+        const spell = catalog?.spells.find(entry=>spellKey(entry)===grant.reference) ??
+          loadSpellRules()[grant.reference] ?? draft?.spellGrants?.find(entry=>entry.reference===grant.reference);
+        if (spell?.name) Object.assign(grant,{name:spell.name,level:spell.level});
+      }
+      const rarity = String(data.get('m-rarity') ?? '');
+      if (rarity) {
+        item.magic = {rarity, attunement: data.get('m-attune') === 'on', slot: String(data.get('m-slot') ?? '')};
+        for (const [key] of magicNumbers) if (data.get('m-'+key)) item.magic[key] = Number(data.get('m-'+key));
+        for (const [key] of magicFlags) if (data.get('m-'+key) === 'on') item.magic[key] = true;
+        const resist = damageTypes.filter(type=>data.get('m-resist-'+type) === 'on');
+        if (resist.length) item.magic.resist = resist;
+        if (data.get('m-charges')) item.magic.charges = Number(data.get('m-charges'));
+        const recharge = String(data.get('m-recharge') ?? '').trim();
+        if (recharge) item.magic.recharge = recharge;
+      }
       if (kind === 'weapon') {
         if (data.get('bonus')) item.bonus = Number(data.get('bonus'));
         item.baseWeapon = String(data.get('baseWeapon') ?? '');
@@ -243,8 +261,24 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
           ${select('Damage type','type-'+i,item.damageRiders?.[i]?.type ?? '',[['','Weapon damage type'],...damageTypes.map(type=>[type,type])])}
           ${select('Natural roll','natural-'+i,item.damageRiders?.[i]?.natural ?? '',[['','Any hit'],...Array.from({length:19},(_,n)=>[n+2,n===18?'20 only':(n+2)+' or higher'])])}`).join('')}</div>
       </details>` : ''}
+      <details${item.magic ? ' open' : ''}><summary>Magic item</summary>
+        <p class="homebrew-hint">Choose a rarity to make this a magic item. What you fill in here works in play while it is worn or held; anything else, write in Notes.</p>
+        <div class="homebrew-fields">
+          ${select('Rarity','m-rarity',item.magic?.rarity ?? '',[['','Not magic'],...magicRarities])}
+          ${select('Worn on','m-slot',item.magic?.slot ?? '',[['','Held or carried'],...magicSlots])}
+          <label class="homebrew-check"><input type="checkbox" name="m-attune"${item.magic?.attunement ? ' checked' : ''}> Needs attunement</label>
+          ${magicNumbers.map(([key,label,least,most])=>field(label,'m-'+key,item.magic?.[key],'type="number" min="'+least+'" max="'+most+'"')).join('')}
+          ${magicFlags.map(([key,label])=>`<label class="homebrew-check"><input type="checkbox" name="m-${key}"${item.magic?.[key] ? ' checked' : ''}> ${escape(label)}</label>`).join('')}
+        </div>
+        <p class="homebrew-hint">Resistances</p>
+        <div class="homebrew-fields">${damageTypes.map(type=>`<label class="homebrew-check"><input type="checkbox" name="m-resist-${type}"${item.magic?.resist?.includes(type) ? ' checked' : ''}> ${escape(type)}</label>`).join('')}</div>
+        <div class="homebrew-fields">
+          ${field('Charges','m-charges',item.magic?.charges,'type="number" min="1" max="50" placeholder="None"')}
+          ${field('Charges back at dawn','m-recharge',item.magic?.recharge,'placeholder="All, or e.g. 1d6+1"')}
+        </div>
+      </details>
       <details${item.spellGrants?.length ? ' open' : ''}><summary>Granted spells</summary>
-        <p class="homebrew-hint">Choose a spell and its casting ability. Enter 0 uses for at-will casting.</p>
+        <p class="homebrew-hint">Choose a spell and its casting ability. Enter 0 uses for at-will casting, or a charge cost to cast it from the item’s charges.</p>
         <datalist id="item-spell-catalog">${[
           ...(catalog?.spells ?? []).filter(spell=>spell.edition==='2014').map(spell=>[spellKey(spell),spell.name]),
           ...Object.values(loadSpellRules()).filter(rule=>rule.reference.startsWith('hb|')).map(rule=>[rule.reference,rule.name]),
@@ -252,6 +286,7 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         <div class="homebrew-fields">${Array.from({length:4},(_,i)=>`
           ${field('Spell '+(i+1),'spell-'+i,item.spellGrants?.[i]?.reference,'list="item-spell-catalog" placeholder="Search spells"')}
           ${field('Uses','uses-'+i,item.spellGrants?.[i]?.uses ?? 0,'type="number" min="0" max="20"')}
+          ${field('Charge cost','cost-'+i,item.spellGrants?.[i]?.cost,'type="number" min="1" max="50" placeholder="None"')}
           ${select('Recharge','rest-'+i,item.spellGrants?.[i]?.rest ?? 'long',[['short','Short rest'],['long','Long rest']])}
           ${select('Casting ability','ability-'+i,item.spellGrants?.[i]?.ability ?? 'int',
           [['str','Strength'],['dex','Dexterity'],['con','Constitution'],['int','Intelligence'],['wis','Wisdom'],['cha','Charisma']])}`).join('')}</div>

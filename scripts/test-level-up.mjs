@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {canLevelFromXp,canLevelUp,levelUpOffered} from '../dist/campaign-progression.mjs';
+import {canLevelFromXp,canLevelUp,levelUpOffered,settleLevelXp,xpAtLevel,xpProgress} from '../dist/campaign-progression.mjs';
+import {recordEconomy,syncActorEconomy} from '../dist/character-sync.mjs';
+import {mergeWorkspaces} from '../dist/account-merge.mjs';
+import {addDelveXp} from '../dist/delve-purse.mjs';
 import {planLevelUp,projectLevelOntoActor} from '../dist/character-level-up.mjs';
 import {loadCharacterRules} from '../dist/character-rules.mjs';
 import {loadRules} from '../dist/rules-library.mjs';
@@ -15,6 +18,37 @@ const fighter = {
   items:[],spells:[],skills:[],passivePerception:13,
 };
 
+// A level given by hand brings that level's minimum XP with it, and never takes any away.
+assert.equal(xpAtLevel(0,3), 900);
+assert.equal(xpAtLevel(1200,3), 1200);
+assert.equal(xpAtLevel(undefined,1), 0);
+assert.equal(xpAtLevel(0,20), 355000);
+assert.equal(canLevelFromXp({level:6,xp:xpAtLevel(0,6)}), false, 'the minimum does not offer another level');
+// The XP bar runs from the level's minimum to the next one.
+assert.equal(xpProgress(6,14000).part, 0);
+assert.equal(xpProgress(6,18500).part, .5);
+assert.deepEqual([xpProgress(3,0).part, xpProgress(3,1350).part], [0, .25]);
+assert.equal(xpProgress(6,30000).ready, true);
+assert.deepEqual([xpProgress(20,400000).next, xpProgress(20,400000).part], [null, 1]);
+// A hero levelled before XP came with the level is made whole, once, wherever the old number is held.
+const stale = () => ({id:'old', level:6, xp:600, sheetEdits:{xp:600}, items:[], currency:{}});
+const made = settleLevelXp(stale());
+assert.deepEqual([made.xp, made.sheetEdits.xp, settleLevelXp(made).xp, recordEconomy(stale()).xp], [14000, 14000, 14000, 14000]);
+assert.equal(settleLevelXp({level:1}).xp, undefined);
+for (const [roomXp, baseXp, recordXp] of [[600,600,600],[600,600,14000],[14000,14000,600],[14000,600,600],[600,undefined,600]]) {
+  const actor = {level:6, xp:roomXp, items:[], currency:{}, ...(baseXp && {economyBase:{items:[],currency:{},xp:baseXp}})};
+  const record = {...stale(), xp:recordXp, sheetEdits:{xp:recordXp}};
+  syncActorEconomy(actor, record);
+  assert.deepEqual([actor.xp, actor.economyBase.xp, record.xp, record.sheetEdits.xp], [14000,14000,14000,14000], 'never counted twice');
+}
+// XP earned by a stale room hero goes on top of the level minimum, and stays there through a sync.
+const earner = {level:6, xp:600, items:[], currency:{}, economyBase:{items:[],currency:{},xp:600}}, book = stale();
+addDelveXp({}, earner, 450);
+syncActorEconomy(earner, book);
+assert.deepEqual([earner.xp, book.xp, book.sheetEdits.xp], [14450, 14450, 14450]);
+// Making up XP on one device is not an edit that collides with a change made on another.
+const merged = mergeWorkspaces({characters:[stale()]}, {characters:[settleLevelXp(stale())]}, {characters:[{...stale(), name:'Renamed'}]});
+assert.deepEqual([merged.conflicts.length, merged.workspace.characters[0].name, merged.workspace.characters[0].xp], [0, 'Renamed', 14000]);
 assert.equal(canLevelFromXp({level:1,xp:299}), false);
 assert.equal(canLevelFromXp({level:1,xp:300}), true);
 assert.equal(canLevelFromXp({level:1,xp:300,sheetEdits:{level:2}}), false);

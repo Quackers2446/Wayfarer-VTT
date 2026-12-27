@@ -10,7 +10,8 @@ import {sceneFields} from "./room-state.mjs";
 import { actorIsUp, canStand, distanceFt, lineClear, log, makeActor, occupies, placeToken } from "./combat.mjs";
 import { regionCells, YP_ROOF_KEY, ypHubMaps } from "./encounters.mjs";
 import { BAR_LEDGER, DELVE_BOARD, DRIFTWOOD, DRIFTWOOD_DOOR, VALE_DOOR, driftwoodMap, isDriftwood } from "./driftwood-tavern.mjs";
-import { VALE, isVale, valeMap, ARRIVAL } from "./wilds-map.mjs";
+import { footlockerReach, settleFootlockers } from "./footlockers.mjs";
+import { VALE, isVale, valeMap, ARRIVAL, CITY_DOOR } from "./wilds-map.mjs";
 import { seedVale, seedValeGround } from "./wilds.mjs";
 import { delveState, isDelve } from "./delve.mjs";
 import { delvePaid, delveReceipt, delveResult, extractionStatus, voteToExtract } from "./delve-result.mjs";
@@ -252,7 +253,7 @@ export async function ensureYpFloorScenery(state,map) {
     // kept only when the geometry it was recorded against still matches.
     const before = JSON.stringify(ypFloorGeometry(map,draft).printedGrid);
     for (const key of ["wallData","wallRevision","fogEnabled","fogSettings","fogCleared","alignedGrid",
-      "gridManual","artworkFit","gridOverlay","gridSquareFt","ceilingFt","regionCeilings","templateArtworkId"]) delete draft[key];
+      "gridManual","artworkFit","gridOverlay","gridSquareFt","ceilingFt","ceilingChosen","regionCeilings","templateArtworkId"]) delete draft[key];
     draft.markers = (draft.markers ?? []).filter(marker=>marker.type!=="spawn");
     const geometry = ypFloorGeometry(map,entry.template.grid ? {
       ...entry.template.grid,alignedGrid:entry.template.grid.alignment,
@@ -686,6 +687,14 @@ function seedDriftwood(map, battle) {
   battle.features ??= [];
   battle.markers ??= [];
   battle.fogEnabled ??= true;
+  // Whoever is where a newcomer's chest now stands steps off it.
+  const chests = settleFootlockers(battle, map);
+  for (const actor of battle.actors) {
+    if ((actor.sceneKey ?? map.key) !== map.key || !chests.has(actor.x + ":" + actor.y)) continue;
+    const spot = cellsNearSpawn({x:actor.x,y:actor.y}, map, ({x,y}) => ".c".includes(map.pixel.grid[y]?.[x] ?? "#") &&
+      !chests.has(x + ":" + y) && !battle.actors.some(other => other !== actor && other.x === x && other.y === y));
+    if (spot) Object.assign(actor, {x:spot.x, y:spot.y});
+  }
   ensureHubFeature(battle, {
     id: "YPHub|driftwood|board|delve", regionId: "room-0", kind: "object", name: "Delve board", state: "hinted",
     // The board is part of the room's own furniture.
@@ -1017,8 +1026,9 @@ export function hubActions(battle, map, actor, { hubSessionId, parties, roster =
     if (actorFloor === DRIFTWOOD) {
       if (nearHubFeature(battle, actor, "delve-board", DELVE_BOARD.x, DELVE_BOARD.y)) actions.push({id: "delve-board", label: "Look at the delve board"});
       if (nearHubFeature(battle, actor, "bar-ledger", BAR_LEDGER.x, BAR_LEDGER.y)) actions.push({id: "bar-ledger", label: "Sign the Ledger"});
+      if (!battle.round && footlockerReach(battle, map, actor)) actions.push({id: "footlocker", label: "Open your chest"});
       if (nearCell(actor, DRIFTWOOD_DOOR.x, DRIFTWOOD_DOOR.y)) actions.push({id: "walk-portal", label: "Walk to the Yawning Portal"});
-      if (nearCell(actor, VALE_DOOR.x, VALE_DOOR.y)) actions.push({id: "walk-wilds", label: "Walk out to Glasswater Vale"});
+      if (nearCell(actor, VALE_DOOR.x, VALE_DOOR.y)) actions.push({id: "walk-wilds", label: "Walk out into Bellwater"});
     }
     if (actorFloor === YP_FIRST && (nearCell(actor, PORTAL_DOOR.x, PORTAL_DOOR.y, 15) ||
         nearCell(actor, PORTAL_STREET.x, PORTAL_STREET.y, 15))) {
@@ -1096,7 +1106,7 @@ function addDiscovery(battle, map, key, name, entries) {
 export function tavernDoor(map) {
   if (!isYpHub(map)) return null;
   if (isDriftwood(map)) return {action:"walk-portal", name:"the door", square:{...DRIFTWOOD_DOOR}, label:"To the Yawning Portal", door:true};
-  if (isVale(map)) return {action:"walk-home", name:"the lane home", square:{x:73,y:54}, label:"To the Driftwood Tavern", door:true};
+  if (isVale(map)) return {action:"walk-home", name:"the tavern door", square:{...CITY_DOOR}, label:"Into the Driftwood Tavern", door:true};
   if (map.key === YP_FIRST) return {action:"walk-driftwood", name:"the front door", square:{...PORTAL_DOOR}, label:"To the Driftwood Tavern", door:true};
   return null;
 }
@@ -1106,7 +1116,7 @@ export function tavernDoors(map) {
   const first = tavernDoor(map);
   if (!first) return [];
   return isDriftwood(map)
-    ? [first, {action:"walk-wilds", name:"the back door", square:{...VALE_DOOR}, label:"Out to Glasswater Vale", door:true}] : [first];
+    ? [first, {action:"walk-wilds", name:"the back door", square:{...VALE_DOOR}, label:"Out into Bellwater", door:true}] : [first];
 }
 
 /**
@@ -1152,10 +1162,10 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
     return {travelActor: ypDefaultMap(), landing: {...PORTAL_DOOR}, together: true, status: "You walk across the city to the Yawning Portal."};
   }
   if (actionId === "walk-wilds") {
-    return {travelActor: structuredClone(valeMap), landing: {x:ARRIVAL.x,y:ARRIVAL.z}, together: true, status: "You take the back path down to Glasswater Vale."};
+    return {travelActor: structuredClone(valeMap), landing: {x:ARRIVAL.x,y:ARRIVAL.z}, together: true, status: "You step out into the streets of Bellwater."};
   }
   if (actionId === "walk-home") {
-    return {travelActor: structuredClone(driftwoodMap), landing: {...VALE_DOOR}, together: true, status: "You walk back up the lane to the Driftwood."};
+    return {travelActor: structuredClone(driftwoodMap), landing: {...VALE_DOOR}, together: true, status: "You push open the Driftwood’s door."};
   }
   if (actionId === "walk-driftwood") {
     return {travelActor: structuredClone(driftwoodMap), landing: {...DRIFTWOOD_DOOR}, together: true, status: "You walk back to the Driftwood Tavern."};
@@ -1164,6 +1174,7 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
   if (actionId === "delve-board") return {status: "You look over the delve board."};
   // The calendar belongs to the player's account, so the play layer opens it.
   if (actionId === "bar-ledger") return {status: "You turn to today’s page."};
+  if (actionId === "footlocker") return {status: "You open your chest."};
 
   const quest = hubQuest(battle, map, actor);
 

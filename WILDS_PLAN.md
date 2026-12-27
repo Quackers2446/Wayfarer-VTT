@@ -9,18 +9,19 @@ well as fights; fully built and tested; free pixel art.
 - **A floor of the tavern hub**, not an expedition: module `YPHub`, key `glasswater-vale`. You walk out of the
   Driftwood's lake door and walk back. It saves with the room, needs no server change and works with several
   players. Cost: initiative is room-wide, so a fight out here pauses walking between floors for everyone.
-- **One hand-laid map**, the same for every table (scatter is seeded), 80 × 64 squares. Camera looks
-  north-west by default, so the Greyback stands in the north-west and never hides what is walked on.
+- **One hand-laid map**, the same for every table (scatter is seeded), 208 × 160 squares. Camera looks
+  north-west by default, so the Greyback stands in the north-west and never hides what is walked on. The first
+  vale (80 × 64) is its north-west corner, unchanged; Bellwater and the rest of the country are round it.
 - **Art:** Ninja Adventure by Pixel-boy and AAA, CC0 (trees, plants, animated water, waterfall, boat,
   animals, tents, music). Fetched from a copy that carries the pack's licence and README. Animals the pack
   lacks (deer, rabbit, fox, duck, heron) are drawn here, dot by dot.
-- **Gold stays scarce.** Fish and forage are worth copper. Camp chests hold what a level 1 chest does.
+- **Gold stays scarce, but fishing pays.** Forage is worth copper. A creel of 12 fish from the bank is worth about 4 to 8 gp, and 11 to 16 gp from deep water. Camp chests hold what a level 1 chest does.
 
 ## The country
 
 | Where | What is there |
 | --- | --- |
-| South-east | Trailhead: the path back to the Driftwood, signpost, lantern |
+| South-east | Trailhead: the North Road from Bellwater, signpost, lantern |
 | South | Perrin's Landing: dock, boats, shack, nets, campfire; Old Perrin (rod, bait, buys fish, errands) |
 | Middle | Glasswater Lake: reeds, lilies, shallows to wade, Heron Isle reached only by boat |
 | North-west | The Greyback: switchback to the summit, cairn and view; waterfall; owlbear cave |
@@ -28,6 +29,65 @@ well as fights; fully built and tested; free pixel art.
 | North-east | Rattletooth goblin camp: tents, palisade, cookfire, chest |
 | East | Meadow: flowers, rabbits, standing stones |
 | South-west | Fallen watchtower, second camp |
+
+## Bellwater and the wider country (asked 25 December)
+
+"Driftwood Tavern as just one of the buildings in a beautiful city that overlooks the plains and mountains and
+also forests and a lake that borders it and a river that runs through it", open world, much larger, drawn in
+chunks. The picture sent for mood was a film still; the city, its buildings and names are our own.
+
+| Where | What is there |
+| --- | --- |
+| Bellwater | Red-roofed streets, the Driftwood among them, Market Square, the Bell Tower, Millbridge, Lake Quay |
+| Lantern Hill | South-east of the city: two flights up, and the view over roofs, Mere and mountains (V) |
+| South of High Street | The Colosseum (`dist/colosseum.mjs`, art in `dist/pixel/colosseum-art.mjs`): walled oval; Varro, Master of Games, takes PvP challenges. Laid after everything else so the rest of the country does not shift |
+| West | Bellwater Mere with boats and Chapel Isle (a chest, herbs; boat only) |
+| North | The Silverrun from Silverrun Head, Gannet's Mill, Longmeadow, Orchard Farms |
+| South-west | The Elderwood, the Mossy Shrine, Woodcutters' Rest, Thornwood Hideout (bandits, a chest) |
+| East | Eastwood |
+
+- The Driftwood's back door opens onto Driftwood Lane. Its front door still leads to the Yawning Portal.
+- **Signposts** walk a hero (and followers) to another. Only the Driftwood is listed from the start; the
+  others are painted on once somebody has walked there.
+- **Cards wait to be asked for.** Standing beside something raises a small marker on the board; the card opens
+  when the marker (or the thing) is clicked, and a step away puts it away again. Chests, climbs, ledges and
+  eggs still show by themselves.
+- **Chunks:** the board builds the country in 16 × 16 pieces near the eye and lets go of far ones
+  (`dist/pixel/wilds.mjs`). The scenery is not sent with the room: each browser lays it from `wilds-map.mjs`.
+- **Room limits:** walls are joined into runs (the server takes 2,000 segments), and a vale nobody is looking
+  at is saved without its ground and walls.
+- **Long walks:** on boards over 20,000 squares the path search aims at the target (`findPath`, `combat.mjs`).
+
+## Seasons (asked 26 December)
+The country wears the season the calendar says: winter December to February, spring to May, summer (the art as
+drawn) to August, autumn to November. It is paint only; no rule or route changes with it.
+- **Winter:** snowy ground with trodden ways, snow on roofs, walls and lamps, snow-laden trees, frozen
+  fountain, ice on the shallows and margins (the deeps stay open for boats), falling snow. No flowers, wheat,
+  lilies, frogs, butterflies or fireflies.
+- **Autumn:** turned leaves (pines stay green), fallen leaves on the ground and on the air.
+- **Spring:** fresher green, small flowers in the grass, petals on the air.
+- To look at another season on one screen: `localStorage['wayfarer-season']='autumn'` and reload
+  (`dist/pixel/seasons.mjs`).
+
+## Shops (asked 26 December)
+
+"More buildings with meaning (weapon/armor store, magic item shop, bakery, or actually useful things)." Five
+shops stand along High Street between the Driftwood and the church, each with a hanging sign, a keeper at the
+door and something out front. Walk up to the keeper and click the marker.
+
+| Building | What it does |
+| --- | --- |
+| Maud's Bakery | A hot pie (5 sp, 3 + level temporary HP, once a day); rations |
+| The Ember Anvil | Weapons, armour, ammunition. Buys armour and ammunition |
+| Rope & Lantern | Torches, oil, rope, tools. Buys supplies and monster parts |
+| The Green Phial | Healing potions, thrown flasks. Buys potions and monster parts |
+| The Curiosity Shelf | Scrolls (up to Revivify), magic items, gems and components |
+| The Lantern Chapel | Heals heroes at the door, the fallen (not the dead) too: 1 gp per level a head |
+
+- They are counters over the quartermaster's ledger (`dist/town-shops.mjs`), so the server checks every trade.
+- **New goods are buy-only** (weapons, the added scrolls and magic items): a resale price would turn gear
+  already found in delves into coin.
+- No shop has an inside; raising the dead is not offered.
 
 ## Things to do
 
@@ -39,9 +99,10 @@ well as fights; fully built and tested; free pixel art.
 
 ## Files
 
-`dist/wilds-map.mjs` layout · `dist/wilds.mjs` rules and prompt cards · `dist/wilds-fishing.mjs` fishing ·
+`dist/wilds-map.mjs` layout · `dist/wilds-country.mjs` Bellwater and the wider country · `dist/pixel/city.mjs` buildings · `dist/wilds.mjs` rules and prompt cards · `dist/wilds-fishing.mjs` fishing ·
 `dist/wilds-boats.mjs` boats and rowing ·
-`dist/wilds-angling.mjs` the rod on the board · `dist/wilds-views.mjs` field journal · `dist/pixel/wilds.mjs` scenery, water, animals ·
+`dist/wilds-angling.mjs` the rod on the board · `dist/wilds-angling-panel.mjs` its panel ·
+`dist/wilds-fish-art.mjs` the catch pictures · `dist/pixel/rod-hand.mjs` the rod in first person · `dist/wilds-views.mjs` field journal · `dist/pixel/wilds.mjs` scenery, water, animals ·
 `dist/pixel/wilds-art.mjs` sprites · `dist/assets/pixel/wilds*.png` art · `dist/assets/audio/wilds-*.mp3`
 music · `scripts/test-wilds.mjs`.
 
@@ -71,6 +132,9 @@ music · `scripts/test-wilds.mjs`.
 The first version showed the boat, fishing and summit as painted full-screen scenes. They read as cutscenes, so
 all of it now happens in the world: no separate screen for anything but the journal.
 
+- Fish show as shadows (bigger shadow, bigger fish). Click water within 30 ft to cast there; a float
+  dropped by a shadow draws that fish. Striking during a nibble scares it off. The float others see is where
+  you threw it; the shadows are on your screen only.
 - A boat left empty drifts back to its mooring once nobody is within 30 ft of it.
 - Nothing ambushes a boat. A fight ashore leaves rowers aboard; **Step ashore** still works.
 - The vale has no fog of war: it is open country, seen as far as the eye goes.
@@ -78,4 +142,6 @@ all of it now happens in the world: no separate screen for anything but the jour
 ## Not done
 
 - Not tried with two real players at once (only the shared-room rules and one browser).
+- The far country (mill, farms, woods, hideout, shrine) has been seen in a test renderer and the map tests, not
+  walked end to end in the app. The shrine is scenery and a place name; nothing happens there.
 - Fighting out here still pauses walking between floors for the whole table.

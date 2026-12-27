@@ -21,6 +21,54 @@ const optionalText = (value, max) => value == null || value === '' || (typeof va
 
 export const homebrewId = (name) => 'hb|' + ruleKey(name);
 
+export const magicRarities = [['common','Common'],['uncommon','Uncommon'],['rare','Rare'],['veryRare','Very rare'],['legendary','Legendary']];
+export const magicSlots = [['ring','Ring'],['head','Head'],['cloak','Cloak'],['gloves','Hands'],['boots','Feet']];
+// [field, label, least, most] for the numbers a magic item can set.
+export const magicNumbers = [['ac','Armor Class bonus',1,3],['saves','Saving throw bonus',1,3],['spellAttack','Spell attack bonus',1,3],
+  ['spellDC','Spell save DC bonus',1,3],['str','Sets Strength to',3,30],['con','Sets Constitution to',3,30],
+  ['darkvision','Darkvision (ft)',5,120],['speed','Walking speed bonus (ft)',5,60],['fly','Flying speed (ft)',5,120]];
+export const magicFlags = [['stealth','Advantage on Stealth'],['perception','Advantage on Perception'],
+  ['spellSaves','Advantage on saves against spells'],['critImmune','Critical hits become normal hits']];
+
+function magicProblems(item) {
+  const magic = item.magic, problems = [];
+  if (!object(magic)) return ['Magic item details are invalid.'];
+  if (!magicRarities.some(([id]) => id === magic.rarity)) problems.push('Choose a rarity for the magic item.');
+  if (magic.slot && !magicSlots.some(([id]) => id === magic.slot)) problems.push('Choose a valid place to wear it.');
+  for (const [key, label, least, most] of magicNumbers) {
+    if (magic[key] != null && !int(magic[key], least, most)) problems.push(label + ' must be ' + least + '–' + most + '.');
+  }
+  if (magic.resist != null && (!Array.isArray(magic.resist) || magic.resist.some(type => !damageTypes.includes(type)))) {
+    problems.push('Choose valid damage resistances.');
+  }
+  if (magic.charges != null && !int(magic.charges, 1, 50)) problems.push('Charges must be 1–50.');
+  if (magic.recharge && !/^([1-9]\d?|\d{0,2}d(3|4|6|8|10|12|20)(\+\d{1,2})?)$/.test(magic.recharge)) problems.push('Charges return as a number or dice such as 1d6+1.');
+  return problems;
+}
+
+/** The fields a magic item carries onto a sheet, in the shape wondrous-items.mjs reads. */
+function magicSheetFields(item) {
+  const magic = item.magic, effects = {}, bonuses = {}, score = {};
+  for (const key of ['ac','saves','spellAttack','spellDC']) if (magic[key]) bonuses[key] = magic[key];
+  for (const key of ['str','con']) if (magic[key]) score[key] = magic[key];
+  if (Object.keys(score).length) effects.score = score;
+  if (magic.darkvision) effects.darkvision = magic.darkvision;
+  if (magic.speed) effects.speedBonus = magic.speed;
+  if (magic.fly) effects.fly = magic.fly;
+  if (magic.critImmune) effects.critImmune = true;
+  if (magic.resist?.length) effects.resist = [...magic.resist];
+  const advantage = [magic.stealth && 'stealth', magic.perception && 'perception', magic.spellSaves && 'spell-saves'].filter(Boolean);
+  if (advantage.length) effects.advantage = advantage;
+  const charged = (item.spellGrants ?? []).filter(grant => grant.cost);
+  if (magic.charges && charged.length) {
+    effects.charges = {max: magic.charges, recharge: magic.recharge || String(magic.charges)};
+    effects.spells = charged.map(grant => ({key: ruleKey(grant.name), name: grant.name, level: grant.level, cost: grant.cost,
+      reference: grant.reference, castingAbility: grant.ability}));
+  }
+  return {magic: true, wondrous: item.id, rarity: magic.rarity, attunement: Boolean(magic.attunement),
+    ...(magic.slot ? {slot: magic.slot} : {}), ...(Object.keys(bonuses).length ? {bonuses} : {}), effects};
+}
+
 function attackProblems(attack, label) {
   const problems = [];
   if (!object(attack)) return [label + ' is invalid.'];
@@ -81,11 +129,15 @@ export function itemProblems(item) {
           !['short','long'].includes(grant.rest) || !['str','dex','con','int','wis','cha'].includes(grant.ability)) {
         problems.push('Each granted spell needs a spell reference, a casting ability, and uses from 0 to 20.');
       }
+      if (grant?.cost && (!int(grant.cost,1,50) || !(item.magic?.charges >= grant.cost) || !text(grant.name,100) || !int(grant.level,0,9))) {
+        problems.push('A spell that costs charges needs a magic item with at least that many charges, and a spell from the list.');
+      }
     }
     if (Array.isArray(item.spellGrants) && new Set(item.spellGrants.map(grant=>grant?.reference)).size !== item.spellGrants.length) {
       problems.push('Choose each granted spell once.');
     }
   }
+  if (item.magic != null) problems.push(...magicProblems(item));
   if (item.kind === 'weapon') {
     if (item.enhancement != null && !int(item.enhancement,0,3)) problems.push('Enhancement must be +0 through +3.');
     if (!optionalText(item.baseWeapon,80) || !optionalText(item.animation,100)) problems.push('Choose a valid base weapon and animation.');
@@ -249,8 +301,9 @@ export function itemToSheetEntry(item, quantity = 1) {
     note: item.note ?? '',
     homebrewId: item.id,
     kind: item.kind,
-    ...(item.spellGrants?.length ? {spellGrants:structuredClone(item.spellGrants)} : {}),
+    ...(item.spellGrants?.some(grant=>!grant.cost) ? {spellGrants:structuredClone(item.spellGrants.filter(grant=>!grant.cost))} : {}),
     ...(item.light ? {light:{...item.light}} : {}),
+    ...(item.magic ? magicSheetFields(item) : {}),
   };
   if (item.kind === 'potion' || item.formula) entry.formula = item.formula;
   if (item.kind === 'weapon') Object.assign(entry,itemToAttack(item),{weapon:true});
@@ -272,7 +325,7 @@ export function itemToAttack(item) {
     rangedWeapon:item.normalRange ? true : undefined,reach:item.reach,
     ...(item.normalRange ? {normalRange:item.normalRange,longRange:item.longRange ?? item.normalRange} : {}),
     enhancement:item.enhancement,damageRiders:structuredClone(item.damageRiders ?? []),animation:item.animation,
-    magical:Boolean(item.enhancement || item.damageRiders?.length || item.spellGrants?.length),
+    magical:Boolean(item.enhancement || item.damageRiders?.length || item.spellGrants?.length || item.magic),
   };
 }
 

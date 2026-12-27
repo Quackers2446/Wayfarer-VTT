@@ -21,7 +21,7 @@
 .world-loot li .button{margin-left:6px}
 
 /* Opening a chest. */
-.chest-reveal{position:fixed;inset:0;z-index:1000;display:grid;place-items:center;overflow:auto;background:radial-gradient(circle at 50% 35%,#1d1724f2,#07050af7 70%);color:#f5ead2;animation:chest-in .25s ease-out}
+.chest-reveal{--tier:#cbbfa8;position:fixed;inset:0;z-index:1000;display:grid;place-items:center;overflow:auto;background:radial-gradient(circle at 50% 35%,#1d1724f2,#07050af7 70%);color:#f5ead2;animation:chest-in .25s ease-out}
 .chest-reveal[data-best=mundane],.chest-reveal [data-rarity=mundane],.chest-reel[data-landed=mundane]{--tier:#a9a49a}
 .chest-reveal[data-best=common],.chest-reveal [data-rarity=common],.chest-reel[data-landed=common]{--tier:#e8e4d8}
 .chest-reveal[data-best=uncommon],.chest-reveal [data-rarity=uncommon],.chest-reel[data-landed=uncommon]{--tier:#5fd06a}
@@ -40,6 +40,7 @@
 .chest-beam{left:54px;bottom:62px;width:72px;height:240px;background:linear-gradient(to top,#fff,var(--tier) 25%,transparent);filter:blur(7px)}
 .chest-reveal.open .chest-rays{opacity:.4;animation:chest-turn 14s linear infinite}
 .chest-reveal.open .chest-beam{opacity:.85;animation:chest-beam .5s ease-out}
+.chest-reveal.done .chest-beam{animation:chest-flare .5s ease-out}
 .chest-reels{display:flex;flex-direction:column;gap:8px;width:100%}
 .chest-reel{position:relative;height:104px;overflow:hidden;border:2px solid #4b4058;border-radius:8px;background:#120e18;opacity:0;transform:translateY(10px);transition:opacity .3s,transform .3s,border-color .2s,box-shadow .3s}
 .chest-reveal.spinning .chest-reel[data-live]{opacity:1;transform:none}
@@ -62,5 +63,6 @@
 @keyframes chest-shake{0%,100%{transform:none}20%{transform:rotate(-4deg)}45%{transform:rotate(4deg) translateY(-3px)}70%{transform:rotate(-2deg)}}
 @keyframes chest-turn{to{transform:rotate(1turn)}}
 @keyframes chest-beam{0%{transform:scaleY(.1) scaleX(.3);opacity:0}40%{transform:scaleY(1.25) scaleX(1.6);opacity:1}100%{transform:none}}
+@keyframes chest-flare{40%{transform:scaleY(1.25) scaleX(1.6);opacity:1}}
 @keyframes chest-won{40%{transform:scale(1.14)}}
 @media(prefers-reduced-motion:reduce){.chest-reveal,.chest-reveal *{animation:none!important;transition:none!important}}

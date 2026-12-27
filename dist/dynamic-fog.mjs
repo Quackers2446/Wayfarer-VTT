@@ -25,13 +25,25 @@ export function visionSettings(actor) {
     Math.max(DEFAULT_VISION_FT,Math.min(120,darkvisionRange(actor)),magicalSight ? 120 : 0,blindRange,creatureSense(actor,'truesight'));
   return { enabled: true, range, angle: 360, facing: 0, ...actor.vision };
 }
-function viewerPartyId(battle,controller) {
+export function viewerPartyId(battle,controller) {
+  // In a bout the view follows whoever's turn it is among your fighters, so one screen never shows both sides.
+  if(battle.boutId) {
+    const turn=battle.actors.find(actor=>actor.id===battle.order?.[battle.turn]);
+    if(turn?.side==='party') {
+      // Yours, or an unclaimed fighter on a side no other player holds: one person working both.
+      const party=actorPartyId(turn),holder=battle.controllers?.[turn.id];
+      if(controller==null || holder===controller || !holder && !battle.actors.some(actor=>actor.side==='party' &&
+        actorPartyId(actor)===party && battle.controllers?.[actor.id] && battle.controllers[actor.id]!==controller)) return party;
+    }
+  }
   if(controller==null) return null;
   const mine=battle.actors.find(actor=>actor.side==='party' && battle.controllers?.[actor.id]===controller);
   return mine ? actorPartyId(mine) : null;
 }
 export function visionActors(battle,controller,map,partyId=viewerPartyId(battle,controller)) {
   const floor=map?.key;
+  // Someone watching a bout, with nobody of their own in it, sees the whole arena.
+  if(battle.boutId && controller!=null && partyId==null) controller=null;
   return battle.actors.filter(actor=>actor.side==='party' && actorIsUp(actor) && occupies(actor) && !condition(actor,'Asleep') && visionSettings(actor).enabled &&
     (!floor || (actor.sceneKey ?? floor)===floor) &&
     (partyId==null || actorPartyId(actor)===partyId) &&
@@ -241,7 +253,8 @@ function actorVision(battle,map,actor,segments,position) {
   return {...view,visible,dim};
 }
 export function visionData(battle,map) {
-  const actors=visionActors(battle,null,map),positions=actors.map(viewerPosition);
+  // Every party's sight is worked out here; each viewer's share is picked from it.
+  const actors=visionActors(battle,null,map,null),positions=actors.map(viewerPosition);
   const geometry=visibilityGeometry(battle,map),lighting=lightSignature(battle,map);
   const environment=JSON.stringify([lighting,lighting && map.regions?.map(({id,key,points})=>[id,key,points]),
     (battle.spellZones??[]).filter(zone=>lightingZoneActive(battle,map,zone))]);
@@ -333,7 +346,7 @@ export function rememberDynamicVision(battle,map,moves=[]) {
   if(!fogSettings(battle).remember)return;
   const data=visionData(battle,map),shared=exploredCells(battle,map);
   rememberCells(shared,data.all);
-  for(const actor of visionActors(battle,null,map)) {
+  for(const actor of visionActors(battle,null,map,null)) {
     const holder=memoryHolder(battle,actor.id),memory=exploredCells(holder,map);
     rememberCells(memory,data.perActor.get(actor.id).visible);
     for(const move of moves) {
@@ -361,7 +374,7 @@ export function viewerMemory(battle,map,controller) {
     const bytes=new Uint8Array(Math.ceil(map.cols*map.rows/8));
     for(const actor of actors){const m=exploredCells(memoryHolder(battle,actor.id),map);for(let i=0;i<bytes.length;i++)bytes[i]|=m.bytes[i];}
     // Also fold legacy shared exploration for the first party so older rooms keep fog.
-    if(partyId==='party-1'){const shared=exploredCells(battle,map);for(let i=0;i<bytes.length;i++)bytes[i]|=shared.bytes[i];}
+    if(partyId==='party-1' && !battle.boutId){const shared=exploredCells(battle,map);for(let i=0;i<bytes.length;i++)bytes[i]|=shared.bytes[i];}
     const memory={cols:map.cols,rows:map.rows,bytes,revision:0};combined.set(battle,{signature,memory});return memory;
   }
   const keys=actors.map(a=>battle.fogMemoryByActor?.[a.id]?.data || ''),signature=[fogSettings(battle).remember,map.cols,map.rows,...actors.map(a=>a.id),...keys].join('|');

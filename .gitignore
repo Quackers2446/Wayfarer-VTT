@@ -1,4 +1,5 @@
 __pycache__/
+scripts/node_modules/
 .DS_Store
 dist/client/
 dist/server/

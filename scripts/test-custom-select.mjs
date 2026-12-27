@@ -67,4 +67,14 @@ assert.equal(data.options[3].disabled, true);
 assert.equal(data.items[2].type, 'group');
 assert.equal(data.items[2].label, 'Terrain Tools');
 
+// 5. Options a search box has hidden stay out of the menu, with the rows still numbered in order
+mockSelect.children[0].hidden = true;
+let filtered = buildSelectData(mockSelect);
+assert.deepEqual(filtered.options.map(o => o.value), ['token', 'difficult', 'clear']);
+assert.deepEqual(filtered.options.map(o => o.index), [0, 1, 2]);
+mockSelect.children[2].children[0].hidden = true;
+mockSelect.children[2].children[1].hidden = true;
+filtered = buildSelectData(mockSelect);
+assert.deepEqual(filtered.items.map(i => i.value), ['token'], 'A group with nothing left shows no heading');
+
 console.log('Custom select positioning, keyboard cycling, type-ahead, and option parsing verified successfully.');

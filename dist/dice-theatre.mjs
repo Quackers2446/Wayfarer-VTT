@@ -1,10 +1,14 @@
-import {playDiceClatter} from './audio-engine.mjs';
 import {diceTable,diceCamera} from './dice-layout.mjs';
 import {escape} from './format.mjs';
 import {diceModel,restingOrientation,rotateVector,faceFrame,dot} from './dice-geometry.mjs';
 import {diceMaterial,readDiceStyle,resolveDiceStyle} from './dice-styles.mjs';
 import {prepareDicePhysics,warmDicePhysics} from './dice-physics-client.mjs';
 import {diceStageFor} from './dice-stage.mjs';
+
+// The sound engine loads with the first dice table, so opening the desk doesn't wait for it.
+let audio;
+const loadAudio=()=>audio??=import('./audio-engine.mjs');
+const playDiceClatter=hit=>void loadAudio().then(engine=>engine.playDiceClatter(hit)).catch(()=>{});
 
 let rendererModule;
 const loadRenderer=()=>rendererModule ??= import('./dice-scene.mjs');
@@ -78,6 +82,7 @@ function fallbackDie(ctx,die,x,y,radius) {
 }
 
 export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
+  void loadAudio().catch(()=>{});
   const panel=document.createElement('section');panel.className='dice-theatre';panel.setAttribute('aria-label','Dice roll');
   panel.innerHTML='<div class="dice-heading"><div><small></small><strong></strong></div><div class="dice-heading-actions"><button type="button" class="dice-skip" aria-label="Skip animation" title="Skip animation">Skip</button><button type="button" class="dice-reaction" aria-label="Use a reaction" title="Pause after this roll to use a reaction" disabled>Reaction</button></div></div><div class="dice-reaction-panel" hidden></div><canvas aria-hidden="true"></canvas><div class="dice-badges" aria-hidden="true"></div><div class="dice-tallies" aria-live="polite"></div>';
   const badges=panel.querySelector('.dice-badges');

@@ -9,7 +9,7 @@ import {forgetWalls,growth,roughWalls,terrainMaterials} from './terrain.mjs';
 import {layWinter,winterMaterials} from './winter.mjs';
 import {layWilds} from './wilds.mjs';
 import {loadWildsArt} from './wilds-art.mjs';
-import {lightFrom,skyAt} from './sky-cycle.mjs';
+import {boardLight,lightFrom,skyAt} from './sky-cycle.mjs';
 import {NOISE,setSky,skyAcross,skyMaterial,skyThroughEyes} from './sky.mjs';
 import {OUT} from '../dungeon-shelters.mjs';
 import {christmasTree,garland,stockings,wreath} from './festive.mjs';
@@ -40,6 +40,8 @@ const between=(a,b)=>a+(b-a)*rand();
 // ---------- renderer: render small, then edge and band the colours ----------
 export const renderer=new THREE.WebGLRenderer({antialias:false,powerPreference:'high-performance'});
 renderer.shadowMap.enabled=true;
+// Lets a swimmer be cut off at the water's surface.
+renderer.localClippingEnabled=true;
 renderer.shadowMap.type=THREE.PCFShadowMap;
 renderer.shadowMap.autoUpdate=false;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -135,7 +137,7 @@ const finish=new THREE.ShaderMaterial({
       }
       gl_FragColor=vec4(texture2D(image,at).rgb*(edge?mix(.42,.46,natural):1.),1.);
       // Where nothing stands, the sky shows: it is painted in its final colours already.
-      bool void_=open>.5&&here>.99999;
+      bool void_=open>.5&&here>.999999;
       // Outdoor ground, by where each dot of it is in the world.
       vec4 spot=unproject*vec4(at*2.-1.,here*2.-1.,1.);
       vec3 world_=spot.xyz/spot.w;
@@ -156,7 +158,12 @@ const finish=new THREE.ShaderMaterial({
         #include <tonemapping_fragment>
       }
       // Seen through a character's eyes, far ground fades into the horizon.
-      if(open>.5&&persp>.5&&!void_)gl_FragColor.rgb=mix(gl_FragColor.rgb,haze,smoothstep(fade.x,fade.y,distance(world_,eye)));
+      if(open>.5&&persp>.5&&!void_){
+        float gone=smoothstep(fade.x,fade.y,distance(world_,eye));
+        // Across a whole country the mountains still stand on the horizon, faint.
+        if(fade.y>50.)gone*=1.-.3*smoothstep(5.,12.,world_.y);
+        gl_FragColor.rgb=mix(gl_FragColor.rgb,haze,gone);
+      }
       #include <colorspace_fragment>
       if(natural>.5)return;
       vec2 cell=mod(floor(gl_FragCoord.xy),2.);
@@ -251,6 +258,7 @@ function tendSky(t,still){
   heavens=skyAt(skyClock?skyClock():Date.now());
   // The vale is in high summer: no northern lights, and fewer clouds.
   if(floor?.wilds){heavens.aurora=0;heavens.cover=Math.max(.18,heavens.cover-.22);}
+  if(!lens.first)Object.assign(heavens,boardLight(heavens));
   const drift=still?0:t%3600;
   setSky(heavens,drift);
   sky.color.setHex(heavens.above);sky.groundColor.setHex(heavens.below);sky.intensity=heavens.fill;
@@ -488,6 +496,9 @@ const pool=Array.from({length:POOL},(_,i)=>{
   scene.add(light);
   return {light,source:null,fade:0,phase:i*1.7};
 });
+// Every drawing pass sees the same lights, even the unlit ones for faces and loot. Otherwise three.js
+// takes each pass for a change of lighting and re-prepares every lit material on every frame.
+for(const light of [sky,moon,...pool.map(slot=>slot.light)])light.layers.enableAll();
 function assignLamps(){
   const near=sources.filter(source=>shown[source.area]&&!source.hidden&&!(source.wall&&cut.has(source.wall)))
     .sort((a,b)=>a.position.distanceToSquared(view.target)-b.position.distanceToSquared(view.target));
@@ -583,6 +594,7 @@ export function setFishingLines(list){fishing=list;wild?.setLines(list);}
 /** The boats of the vale, where this player's rod is, and where in a boat somebody sits. */
 export function setBoats(list,find){wild?.setBoats(list,find);}
 export function setRod(rod){wild?.setRod(rod);}
+export const rodFloat=()=>wild?.rodFloat()??null;
 export const seatOf=id=>wild?.seat(id)??null;
 /** Look at the sky by another clock than the wall's: this player's own, for watching a sunset. */
 let skyClock=null;
@@ -1193,7 +1205,7 @@ function landmark({x,z,kind}){
 const beacons=new Map();
 // The tavern's back wall, one place to each trophy: the column, how far out from the wall and how high.
 // Each takes down what hung there (the net, the painting, the shield, the herbs); the crown goes over the fire.
-const TROPHY_SPOTS={keep:[2,0,.86],underdark:[4,0,.86],forge:[13,0,.86],frost:[6,0,.86],crown:[8,.32,1.68]};
+const TROPHY_SPOTS={keep:[2,0,.86],underdark:[4,0,.86],forge:[13,0,.86],frost:[6,0,.86],hold:[10,0,.86],crown:[8,.32,1.68]};
 // What the floor hung on that wall, by column.
 const backWall=new Map();
 const trophyWall=new Map();
@@ -2112,8 +2124,10 @@ const FURNITURE={
   },
 };
 const chestLids=new Map();
+// Each character's own chest in the tavern, kept apart from the floor's treasure.
+const lockerLids=new Map();
 // Body, lid, bands and clasp of each grade of chest, so its worth shows from across the room.
-const CHESTS={wooden:['wood','darkWood','iron','iron'],iron:['iron','iron','carved','carved'],gilded:['gold','gold','red','red'],lord:['wood','darkWood','gold','gold']};
+const CHESTS={wooden:['wood','darkWood','iron','iron'],iron:['iron','iron','carved','carved'],gilded:['gold','gold','red','red'],lord:['wood','darkWood','gold','gold'],locker:['darkWood','wood','iron','gold']};
 function chest({id,x,z,boss,grade=boss?'lord':'wooden'}){
   const g=new THREE.Group();g.position.set(x+.5,rise(x+.5,z+.5),z+.5);g.userData.chest=id;g.scale.setScalar(boss?1.25:1);
   groupAt(x,z).add(g);
@@ -2374,6 +2388,22 @@ export function setDoors(states=[]){
     if(isOpen!==door.open){door.open=isOpen;door.lintel.visible=(lens.first||!isOpen)&&!door.cut;shadowsDirty=true;}
   }
 }
+/** Stand a chest for each entry, and lift the lid of the one being looked into. */
+export function setFootlockers(list=[],openId=null){
+  if(!floor)return;
+  for(const [id,entry] of lockerLids)if(!list.some(chest=>chest.id===id)){entry.group.removeFromParent();lockerLids.delete(id);shadowsDirty=true;}
+  for(const {id,x,y} of list){
+    let entry=lockerLids.get(id);
+    if(entry&&(entry.x!==x||entry.z!==y)){entry.group.removeFromParent();lockerLids.delete(id);entry=null;}
+    if(!entry){
+      chest({id,x,z:y,grade:'locker'});
+      entry={...chestLids.get(id),x,z:y};
+      chestLids.delete(id);lockerLids.set(id,entry);shadowsDirty=true;
+    }
+    const open=id===openId;
+    if(open!==entry.open){entry.open=open;entry.lid.rotation.x=open?-1.9:0;shadowsDirty=true;}
+  }
+}
 /** Raise the lids of emptied chests. */
 export const hasChestModel=id=>chestLids.has(id);
 export function setChests(markers=[]){
@@ -2518,7 +2548,7 @@ export function setTrapTiles(markers=[]){
 }
 /** The chest under a ray, if any. */
 export function chestUnder(raycaster){
-  for(const [id,{group}] of chestLids)if(shown[areaAt(Math.floor(group.position.x),Math.floor(group.position.z))]&&raycaster.intersectObject(group,true).length)return id;
+  for(const [id,{group}] of [...chestLids,...lockerLids])if(shown[areaAt(Math.floor(group.position.x),Math.floor(group.position.z))]&&raycaster.intersectObject(group,true).length)return id;
   return null;
 }
 
@@ -2568,22 +2598,25 @@ function placeDecal(x,z,w,h){
   const center=[x+w/2,.03,z+h/2];
   for(const item of [decalSheet,decalDepth]){item.position.set(...center);item.scale.set(w,1,h);}
 }
+/** A floor too wide to mark all at once: its overlay is a window that keeps to the camera. */
+const windowed=()=>Boolean(floor.authored||floor.wilds);
 function layDecal(){
-  decal.width=floor.authored?1:floor.cols*DOTS;decal.height=floor.authored?1:floor.rows*DOTS;
-  decalSheet=new THREE.Mesh(heights.size?drapedSheet():new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
+  decal.width=windowed()?1:floor.cols*DOTS;decal.height=windowed()?1:floor.rows*DOTS;
+  decalSheet=new THREE.Mesh(heights.size&&!floor.wilds?drapedSheet():new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2),
     new THREE.MeshBasicMaterial({map:decalTexture,transparent:true,depthWrite:false}));
   world.add(decalSheet);
   // A faint second pass where furniture or a wall is in the way, so a marked square is never swallowed.
   decalDepth=new THREE.Mesh(decalSheet.geometry,new THREE.MeshBasicMaterial({map:decalTexture,transparent:true,opacity:.4,depthFunc:THREE.GreaterDepth,depthWrite:false}));
   decalDepth.renderOrder=4;world.add(decalDepth);
-  placeDecal(0,0,floor.authored?1:floor.cols,floor.authored?1:floor.rows);
+  placeDecal(0,0,windowed()?1:floor.cols,windowed()?1:floor.rows);
 }
 /** The overlay laid over raised ground: a unit sheet like the flat one, lifted square by square. */
-function drapedSheet(){
-  const position=[],uv=[],index=[],{cols,rows}=floor;
+function drapedSheet(left=0,top=0,cols=floor.cols,rows=floor.rows){
+  const position=[],uv=[],index=[];
   for(let z=0;z<rows;z++)for(let x=0;x<cols;x++){
-    if((floor.grid[z][x]??'#')==='#')continue;
-    for(const {x0,z0,x1,z1,ft} of tops(heights.get(x+':'+z))){
+    const sx=left+x,sz=top+z;
+    if((floor.grid[sz]?.[sx]??'#')==='#')continue;
+    for(const {x0,z0,x1,z1,ft} of tops(heights.get(sx+':'+sz))){
       const first=position.length/3;
       [[x0,z0],[x1,z0],[x1,z1],[x0,z1]].forEach(([fx,fz],i)=>{
         position.push((x+fx)/cols-.5,ft[i]*FOOT,(z+fz)/rows-.5);uv.push((x+fx)/cols,1-(z+fz)/rows);
@@ -2591,7 +2624,7 @@ function drapedSheet(){
       index.push(first,first+3,first+2,first,first+2,first+1);
     }
     // The same again on the planks of a bridge, so what is marked on the square shows up there too.
-    const deck=decks.get(x+':'+z);
+    const deck=decks.get(sx+':'+sz);
     if(deck===undefined)continue;
     const first=position.length/3;
     [[0,0],[1,0],[1,1],[0,1]].forEach(([fx,fz])=>{
@@ -2625,7 +2658,7 @@ export function pickSurface(raycaster){
 }
 /** Keep the floor overlay around the camera, with a buffer so panning can reuse it. */
 export function syncDecalWindow(){
-  if(!floor.authored)return false;
+  if(!windowed())return false;
   const half=view.span/(2*view.zoom)*(view.width/view.height+1/Math.sin(ELEVATION));
   const extent=Math.ceil((half+2)/8)*8;
   const [x,z]=[Math.floor(view.target.x/8)*8,Math.floor(view.target.z/8)*8];
@@ -2633,6 +2666,10 @@ export function syncDecalWindow(){
   const width=Math.min(floor.cols,x+extent+8)-left,height=Math.min(floor.rows,z+extent+8)-top;
   if(decalWindow.x===left&&decalWindow.z===top&&decalWindow.w===width&&decalWindow.h===height)return false;
   placeDecal(left,top,width,height);
+  if(floor.wilds&&heights.size){
+    decalSheet.geometry.dispose();
+    decalSheet.geometry=decalDepth.geometry=drapedSheet(left,top,width,height);
+  }
   return true;
 }
 // Flat marks must not hang in the dark beyond what is on show.
@@ -2682,7 +2719,9 @@ function frame(now){
   for(const {item,speed} of spinners)item.rotation.y=t*speed;
   painting?.tick(t);
   winter?.tick(dt,t,view.target,still,at=>lens.first?Math.atan2(lens.x-at.x,lens.z-at.z):view.azimuth,heavens?.daylight);
-  wild?.tick(dt,t,{azimuth:view.azimuth,first:lens.first,eye:lens,still,sky:heavens,occupied});
+  // How far from the middle of the view the ground can be seen, so no more of the country is built than that.
+  const reach=lens.first?52:Math.hypot(view.span*view.width/view.height,view.span/Math.sin(ELEVATION))/(2*view.zoom)+7;
+  if(wild?.tick(dt,t,{azimuth:view.azimuth,first:lens.first,eye:lens,still,sky:heavens,occupied,target:view.target,reach}))shadowsDirty=true;
   mat?.lava?.map.offset.set(t*.025%1,Math.sin(t*.4)*.04);
   slideWalls(dt);
   for(const {room,x,z,ripple,drops} of springs)if(room.visible){
@@ -2744,7 +2783,7 @@ function clear(){
   for(const list of [flames,sources,standees,sconceGroups,springs,idlers,spinners,raised])list.length=0;
   trophyWall.clear();backWall.clear();
   climbNodes.clear();spans.length=0;aloft.clear();strewn.clear();
-  chestLids.clear();cut.clear();carried.clear();
+  chestLids.clear();lockerLids.clear();cut.clear();carried.clear();
   beacons.clear();breakables.clear();braziers.clear();captives.clear();glints.clear();host=null;
   doors=[];
   for(const slot of pool){slot.source=null;slot.fade=0;slot.light.intensity=0;}
@@ -2789,6 +2828,8 @@ export function furnitureUnder(raycaster){
   return hit?{x:hit.point.x,z:hit.point.z}:null;
 }
 export const isPainted=()=>Boolean(floor?.painted);
+/** Whether this floor has no roof at all. */
+export const underSky=()=>Boolean(floor?.outdoors);
 /** How far off the ground someone stands on a painted walkway or stage. */
 export function footing(x,z){
   if(!painting)return floor?aloft.has(Math.floor(x)+':'+Math.floor(z))?deckHeight(x,z):rise(x,z):0;
@@ -2813,7 +2854,7 @@ export async function build(next,{delveExit=false}={}){
   if(next.wilds)await loadWildsArt();
   // Indoors and under snow the distance closes in; out in the vale you can see the mountain across the lake.
   finish.uniforms.fade.value.set(...next.wilds?[24,110]:[8,34]);
-  eyesCamera.far=next.wilds?140:60;
+  eyesCamera.far=next.wilds?420:60;
   if(floor)clear();
   floor=next;seed=(floor.seed%2147483000)+11;
   festiveFloor=isChristmas()&&!floor.authored&&!floor.painted&&!floor.wilds&&(floor.style==='tavern'||Boolean(floor.outdoors&&floor.shelters));

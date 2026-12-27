@@ -85,7 +85,7 @@ await loadRules();
     let gear=0,all=0;const random=seeded(level);
     for(let i=0;i<2000;i++)for(const item of rollChest({level,random}).items){
       all+=item.quantity;
-      if(item.magic&&!item.formula&&!item.scroll)gear+=item.quantity;
+      if(item.magic&&!item.formula&&!item.scroll&&!item.effects?.drink)gear+=item.quantity;
     }
     return gear/all;
   };

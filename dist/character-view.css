@@ -1065,6 +1065,13 @@ dialog:not([open]).sheet-subeditor-dialog { display: none; }
 @media(forced-colors:active){.subeditor-form .sheet-editor-check input[type=checkbox]{appearance:auto}}
 
 .sheet-level-control { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.sheet-xp { display:grid; gap:4px; margin-block:10px }
+.sheet-xp p { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; margin:0 }
+.sheet-xp progress { appearance:none; width:100%; height:12px; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--soft, #eceee5) }
+.sheet-xp progress::-webkit-progress-bar { background:var(--soft, #eceee5) }
+.sheet-xp progress::-webkit-progress-value { background:#c08a1e }
+.sheet-xp progress::-moz-progress-bar { background:#c08a1e }
+.sheet-xp.is-ready small { font-weight:700 }
 .sheet-share-players { min-width:0; margin:0; padding:8px 12px; border:1px solid var(--line); border-radius:8px }
 .sheet-share-players legend { font-weight:700; padding:0 5px }
 .sheet-hero .sheet-level-control .button.outline { color:inherit; background:transparent; border-color:currentColor }

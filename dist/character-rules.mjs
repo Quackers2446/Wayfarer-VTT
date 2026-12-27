@@ -352,10 +352,12 @@ export function enrichCharacter(record) {
     if (imported.maximum == null && (raw.sheetEdits?.slots?.[rank]?.current != null || !Number.isFinite(imported.current) || imported.current <= maximum)) {
       spellSlots[rank] = {current:imported.current ?? maximum,maximum};
       derived.add("Spell slot capacity");
-    } else if(imported.current==null && Number.isFinite(imported.maximum)) {
-      spellSlots[rank]={...imported,current:imported.maximum};
-      derived.add("Starting spell slots");
     }
+  }
+  // A blank "slots" box means none are spent, also for levels the class table doesn't give.
+  for (const [rank,slot] of Object.entries(spellSlots)) if(slot.current==null && Number.isFinite(slot.maximum)) {
+    spellSlots[rank]={...slot,current:slot.maximum};
+    derived.add("Starting spell slots");
   }
   character.spellSlots = spellSlots;
   const casterAbilities = unique(qualified.filter(({rules,subclass,level}) => level &&

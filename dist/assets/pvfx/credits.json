@@ -5,7 +5,7 @@
  "toolkit": "pixelfx (MIT)",
  "effects": 453,
  "copied": 439,
- "variants": 87,
+ "variants": 88,
  "files": [
   {
    "file": "assets/pvfx/ambient/broken-wire-sparks.png",
@@ -1678,6 +1678,10 @@
   {
    "file": "assets/pvfx/status/shielded-orbit.png",
    "sha256": "16938959d69055db5c36381bfd81b44b41d6558d46b66c07b2301a856caa6ea0"
+  },
+  {
+   "file": "assets/pvfx/status/shielded-orbit@holy.png",
+   "sha256": "c3ff960a29c6ba71790060694641e1713d1c1bc19f42e886176f63c7261c5ec1"
   },
   {
    "file": "assets/pvfx/status/silenced.png",

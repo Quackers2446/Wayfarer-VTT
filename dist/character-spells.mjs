@@ -15,6 +15,11 @@ const playtestSpells={
 export function workbookSpell(spell,edition) {
   if (!spell.workbook && !/\shttps?:\/\/\S+$/i.test(spell.name)) return spell;
   const [label,url]=spell.name.split(/\s+(?=https?:\/\/)/i);
+  // Pebbly's homebrew is written out in full in the name cell; it is cast at will.
+  if (/^illus[aio]ry armou?r\b/i.test(label)) {
+    const {workbook,linkedSpell,recordedCharges,...kept}=spell;
+    return {...kept,name:'Illusory Armor',level:0,source:'HB',importedWorkbook:true};
+  }
   const slug=spell.linkedSpell ?? url?.match(/^https?:\/\/dnd5e\.wikidot\.com\/spell:([a-z0-9-]+)$/i)?.[1].replaceAll('-',' ');
   const found=(slug && matchSpell(slug)) || matchSpell(label);
   const rule=found && (edition==='2024' ? spellByKey('xphb|'+ruleKey(found.name)) ?? found : found);

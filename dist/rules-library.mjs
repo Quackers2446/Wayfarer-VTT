@@ -1,4 +1,5 @@
 import {escape} from "./format.mjs";
+import {vendorScript} from "./vendor-scripts.mjs";
 
 const archiveKey = "wayfarer-data-v1";
 let archive = null;
@@ -88,7 +89,8 @@ async function savedArchive(value) {
 }
 
 async function parseArchive(blob) {
-  const zip = await window.JSZip.loadAsync(await blob.arrayBuffer());
+  const reader = await vendorScript("jszip.min.js", "JSZip");
+  const zip = await reader.loadAsync(await blob.arrayBuffer());
   const name = Object.keys(zip.files).find((path) => /(^|\/)data\/adventures\.json$/i.test(path));
   if (!name) throw new Error("Choose a 5etools ZIP that contains data/adventures.json.");
   return {zip, prefix:name.slice(0, -"adventures.json".length)};
@@ -262,19 +264,34 @@ export function markedText(value) {
   return escape(current).replace(/\s+([.,;])/g, "$1");
 }
 
+const abilityWords = {str:"Strength", dex:"Dexterity", con:"Constitution", int:"Intelligence", wis:"Wisdom", cha:"Charisma"};
+function tableCell(cell) {
+  if (typeof cell !== "object" || !cell) return markedText(cell);
+  if (cell.roll) return markedText(cell.roll.exact ?? cell.roll.min + "\u2013" + cell.roll.max);
+  return formatEntries(cell.entry ?? cell.entries);
+}
+
 export function formatEntries(entries) {
   if (typeof entries === "string" || typeof entries === "number") return "<p>" + markedText(entries) + "</p>";
   if (Array.isArray(entries)) return entries.map(formatEntries).join("");
   if (!entries || typeof entries !== "object") return "";
+  if (entries.type === "abilityDc" || entries.type === "abilityAttackMod") {
+    const ability = (entries.attributes ?? []).map((key) => abilityWords[key] ?? key).join(" or ");
+    return "<p><strong>" + markedText(entries.name) + (entries.type === "abilityDc" ? " save DC</strong> = 8 + " : " attack modifier</strong> = ") +
+      "your proficiency bonus + your " + escape(ability) + " modifier</p>";
+  }
+  if (entries.type === "quote") return "<blockquote>" + formatEntries(entries.entries) +
+    (entries.by ? "<p>\u2014 " + markedText(entries.by) + "</p>" : "") + "</blockquote>";
+  if (entries.type === "refFeat") return "<p>Feat: " + markedText(String(entries.feat).split("|")[0]) + "</p>";
+  if (entries.type === "statblock") return "<p><em>Stat block: " + markedText(entries.name) + "</em></p>";
   const title = entries.name ? "<h3>" + markedText(entries.name) + "</h3>" : "";
   if (entries.type === "list") return title + "<ul>" + (entries.items ?? []).map((item) =>
     "<li>" + formatEntries(item) + "</li>").join("") + "</ul>";
   if (entries.type === "table" && entries.rows) {
-    return title + '<div class="table-frame"><table><thead><tr>' +
+    return title + '<div class="table-frame"><table>' + (entries.caption ? "<caption>" + markedText(entries.caption) + "</caption>" : "") + '<thead><tr>' +
       (entries.colLabels ?? []).map((cell) => "<th>" + markedText(cell) + "</th>").join("") +
       "</tr></thead><tbody>" + entries.rows.map((row) => "<tr>" +
-      (Array.isArray(row) ? row : row.row ?? []).map((cell) => "<td>" +
-        (typeof cell === "object" ? formatEntries(cell.entry ?? cell.entries) : markedText(cell)) + "</td>").join("") +
+      (Array.isArray(row) ? row : row.row ?? []).map((cell) => "<td>" + tableCell(cell) + "</td>").join("") +
       "</tr>").join("") + "</tbody></table></div>";
   }
   return title + formatEntries(entries.entry ?? entries.entries ?? entries.items);

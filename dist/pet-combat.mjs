@@ -76,8 +76,8 @@ export function rechargePet(battle, pet, random) {
 }
 
 /** The fight is over: remember how each pet came out of it, and take them off the board. */
-export function restPetsAfterFight(battle) {
-  const pets = battle.actors.filter(actor => actor.petKind);
+export function restPetsAfterFight(battle, only = null) {
+  const pets = battle.actors.filter(actor => actor.petKind && (!only || only.has(actor.id)));
   if (!pets.length) return;
   for (const pet of pets) {
     const owner = battle.actors.find(actor => actor.id === pet.summoner);
@@ -87,5 +87,7 @@ export function restPetsAfterFight(battle) {
       log(battle, pet.name + ' is too hurt to fight again until you rest.');
     } else owner.petHurt = Math.max(0, pet.maxHp - pet.hp);
   }
-  battle.actors = battle.actors.filter(actor => !actor.petKind);
+  // Mid-fight, edit the list in place: the board is remembered against this very array.
+  if (only) for (const pet of pets) battle.actors.splice(battle.actors.indexOf(pet), 1);
+  else battle.actors = battle.actors.filter(actor => !actor.petKind);
 }

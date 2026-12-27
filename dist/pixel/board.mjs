@@ -1,14 +1,17 @@
 // Stands in for the game's flat board: same controls in, same pointer answers out, drawn as pixel isometric.
-import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrophies,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,setOccupants,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson,hasChestModel,aimOnBridge,bridgeClickedThrough,setSkyWindow,setForage,setFishingLines,setBoats,setRod,setSkyClock} from './scene.mjs';
+import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrophies,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,setOccupants,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson,hasChestModel,aimOnBridge,bridgeClickedThrough,setSkyWindow,setForage,setFishingLines,setBoats,setRod,rodFloat,setSkyClock,setFootlockers} from './scene.mjs';
 import {fishingLines,picked} from '../wilds.mjs';
 import {boatList} from '../wilds-boats.mjs';
 import {createEyes} from './first-person.mjs';
+import {offerMouseLook} from './mouse-look.mjs';
+import {createRodHand} from './rod-hand.mjs';
 import {provideDiceStage} from '../dice-stage.mjs';
 import {CLIMB_NAMES,climbLinks} from '../climbing.mjs';
-import {syncFigures,moveFigures,figureUnder,clearFigures,figures} from './figures.mjs';
+import {syncFigures,moveFigures,figureUnder,clearFigures,figures,riseAt} from './figures.mjs';
 import {notePick} from '../pick.mjs';
 import {createLabels} from './labels.mjs';
 import {chestChances} from '../delve-loot.mjs';
+import {footlockers} from '../footlockers.mjs';
 import {hasExplored} from '../fog-memory.mjs';
 import {looseLights,sceneLighting} from '../adventure-lighting.mjs';
 import {delveLootBlock,delveWon} from '../delve-result.mjs';
@@ -94,6 +97,8 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       }}):null;
     if(!eyes)setFirstPerson(false);
     const through=()=>Boolean(eyes?.on);
+    // From the map, a viewpoint may have a view of its own to show: the play screen claims the key by cancelling.
+    const switchEyes=()=>{if(through()||frame.dispatchEvent(new CustomEvent('view-wanted',{bubbles:true,cancelable:true})))eyes.toggle();};
     // Dice are thrown from whoever rolled, onto the floor round them, wherever that roller can be seen.
     if(!floor.authored&&!floor.painted)signal.addEventListener('abort',provideDiceStage(actorId=>{
       if(!frame.isConnected)return null;
@@ -163,8 +168,8 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       const figure=figureUnder(raycaster);
       if(figure)return met(figure.x/CELL,figure.y/CELL,{actor:figure.actor});
       notePick(null);
-      const chest=chestUnder(raycaster),marker=chest&&floor.chests.find(entry=>entry.id===chest);
-      if(marker)return mapPoint(marker.x+.5,marker.z+.5);
+      const chest=chestUnder(raycaster),marker=chest&&(floor.chests.find(entry=>entry.id===chest)??lockers.find(entry=>entry.id===chest));
+      if(marker)return mapPoint(marker.x+.5,(marker.z??marker.y)+.5);
       let pickedDoor=null,nearestDoor=Infinity;
       for(const door of doors){
         if(!door.group.visible||door.open||door.window)continue;
@@ -181,8 +186,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       return met(point.x,point.z);
     }
     // Labels hang from the middle of a standing figure, not from its feet.
-    function point(x,y,up=.5){
-      const bounds=surface.getBoundingClientRect(),wx=space.column(x),wz=space.row(y),at=new THREE.Vector3(wx,up+(isPainted()?0:footing(wx,wz)),wz);
+    // `who` names a creature the thing belongs to, so it flies where they do.
+    function point(x,y,up=.5,who){
+      const bounds=surface.getBoundingClientRect(),wx=space.column(x),wz=space.row(y),at=new THREE.Vector3(wx,up+(isPainted()?0:footing(wx,wz))+(who?figures.get(who)?.rise??0:up>0?riseAt(wx,wz):0),wz);
       // Behind the eyes, a projection comes out mirrored: keep it well off the screen instead.
       if(through()){
         at.applyMatrix4(activeCamera().matrixWorldInverse);
@@ -197,22 +203,42 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       const wx=space.column(x),wz=space.row(y),back=footing(wx,wz)/Math.tan(ELEVATION);
       return [space.x(wx-Math.sin(view.azimuth)*back)-x,space.y(wz-Math.cos(view.azimuth)*back)-y];
     }
+    // How many squares ahead of the eyes a place on the map is.
+    function depth(x,y){
+      const wx=space.column(x),wz=space.row(y),at=new THREE.Vector3(wx,.5+(isPainted()?0:footing(wx,wz)),wz);
+      return -at.applyMatrix4(activeCamera().matrixWorldInverse).z;
+    }
     surface.boardProjection=()=>{
       const unit=through()?eyes.scale():pixelsPerUnit();
-      return {scaleX:unit/space.width,scaleY:unit/space.height,point,unproject,floor:(x,y)=>point(x,y,0),lift,firstPerson:through()};
+      return {scaleX:unit/space.width,scaleY:unit/space.height,point,unproject,floor:(x,y,who)=>point(x,y,0,who),lift,firstPerson:through(),depth};
     };
     // For the menu: switch between the map and the character's eyes, where this floor has both.
-    surface.switchView=eyes?()=>eyes.toggle():undefined;
+    surface.switchView=eyes?switchEyes:undefined;
     // Out in the vale: this player's rod, a view taken from where they are, and the hour it is seen at.
-    let angler=null;
+    let angler=null,fishing=null,watched='';
+    const rodHand=floor.wilds&&eyes?createRodHand(frame):null,floatAt=new THREE.Vector3();
+    /** Through the angler's eyes: turn to each new cast, and draw the rod in their hand. */
+    function holdRod(){
+      if(!fishing||!through()){rodHand?.hide();watched='';return;}
+      const cast=fishing.actorId+':'+fishing.casts;
+      if(cast!==watched){watched=cast;eyes.attend(fishing.spot.x+.5,fishing.spot.y+.5);}
+      const at=rodFloat();
+      let float=null;
+      if(at){
+        floatAt.copy(at).project(activeCamera());
+        if(floatAt.z<1)float={x:(floatAt.x+1)/2*view.width,y:(1-floatAt.y)/2*view.height};
+      }
+      rodHand.draw(fishing,float);
+    }
     if(floor.wilds){
-      surface.angle=rod=>{angler=rod?.actorId??null;setRod(rod);};
+      surface.angle=rod=>{angler=rod?.actorId??null;fishing=rod;setRod(rod);};
       surface.lookOut=eyes?(...where)=>{eyes.lookOut(...where);}:undefined;
       surface.lookBack=eyes?()=>eyes.lookBack():undefined;
       surface.skyClock=setSkyClock;
     }
     // The walking keys mean ahead, back and aside while looking through a character's eyes.
     surface.walkHeading=step=>through()?eyes.step(step):step;
+    surface.walkVector=step=>through()?eyes.heading(step):step;
 
     const at3=new THREE.Vector3();
     const labels=createLabels(surface,{
@@ -222,7 +248,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       screen(x,up,z){at3.set(x,up,z).project(activeCamera());return {x:(at3.x+1)/2*view.width,y:(1-at3.y)/2*view.height};},
       ground:(x,z)=>isPainted()?0:footing(x,z),
       creatures:()=>[...figures.values()].filter(figure=>!figure.actor.decor).map(({id,actor,body,defeated,group,token,flat,foot,headHeight})=>
-        ({id,actor,defeated,shown:body.visible&&group.visible,x:group.position.x,z:group.position.z,foot,
+        ({id,actor,defeated,shown:body.visible&&group.visible,x:group.position.x,z:group.position.z,
+          // A flyer's name goes up with them.
+          foot:foot==null?foot:foot+(figures.get(id)?.rise??0),
           // Small folk wear their names lower.
           // (Seen level, heads are where they look to be: no need to clear a figure drawn tall.)
           // A pet's name clears its own picture, hover and all.
@@ -256,16 +284,26 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     // A floor is bigger than the screen: keep whoever is walking in the middle of it.
     let selected=null;
     const petMemory=new Map();
+    // A sprung chase: it picks up speed, coasts and settles, rather than jerking off and stopping dead with each step.
+    const chase={id:null,x:0,z:0},STIFF=14,DAMP=2*Math.sqrt(STIFF);
     function follow(dt){
-      if(through())return;
+      if(through()){chase.id=null;return;}
       const id=current?.round?current.actingActorId??current.order?.[current.turn]:selected,figure=id&&figures.get(id);
-      if(!figure?.walk&&!figure?.sailing)return;
-      const {x,y,z}=figure.group.position;
-      at3.set(x,y+.5,z).project(camera);
-      if(Math.abs(at3.x)<.4&&Math.abs(at3.y)<.35)return;
+      if(chase.id!==null&&chase.id!==id)chase.id=null;
+      if(!figure)return;
+      const {x,y,z}=figure.group.position,walking=figure.walk||figure.sailing||figure.rising;
+      if(chase.id===null){
+        if(!walking)return;
+        at3.set(x,y+.5,z).project(camera);
+        if(Math.abs(at3.x)<.3&&Math.abs(at3.y)<.26)return;
+        chase.id=id;chase.x=chase.z=0;
+      }
       // Someone high up is drawn where the floor behind them would be, so aim the camera there.
-      const back=y/Math.tan(ELEVATION),ease=Math.min(1,dt*3);
-      view.target.x+=(x-Math.sin(view.azimuth)*back-view.target.x)*ease;view.target.z+=(z-Math.cos(view.azimuth)*back-view.target.z)*ease;
+      const back=y/Math.tan(ELEVATION),step=Math.min(.05,dt);
+      const gapX=x-Math.sin(view.azimuth)*back-view.target.x,gapZ=z-Math.cos(view.azimuth)*back-view.target.z;
+      chase.x+=(gapX*STIFF-chase.x*DAMP)*step;chase.z+=(gapZ*STIFF-chase.z*DAMP)*step;
+      view.target.x+=chase.x*step;view.target.z+=chase.z*step;
+      if(!walking&&Math.hypot(gapX,gapZ)<.05&&Math.hypot(chase.x,chase.z)<.1)chase.id=null;
     }
 
     // Held keys glide the camera; by physical key, so it works on any keyboard layout.
@@ -279,7 +317,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       const pan=panCode(event),swing={KeyQ:-1,KeyE:1}[event.code]??{q:-1,e:1}[event.key.toLowerCase()];
       if(eyes&&(event.code==='KeyV'||event.key.toLowerCase()==='v')&&!event.shiftKey){
         event.preventDefault();event.stopImmediatePropagation();
-        if(!event.repeat){held.clear();eyes.toggle();}
+        if(!event.repeat){held.clear();switchEyes();}
         return;
       }
       if(through()&&!event.shiftKey&&(event.code==='KeyM'||event.key.toLowerCase()==='m'||event.key==='Escape'&&eyes.expanded)){
@@ -349,17 +387,25 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(right||up){const step=view.height*.8*dt/Math.hypot(right,up);panBy(right*step,up*step);}
       moveFigures(dt,t);
       eyes?.tick(dt);
+      if(rodHand)holdRod();
       tickSceneEffects();
-      if(!drag&&!held.size)follow(dt);
+      // Panning by hand takes the camera back.
+      if(drag||held.size)chase.id=null;else follow(dt);
       settle();
       const clear=!through()&&bridgeClickedThrough();
       if(planksButton.hidden===clear)planksButton.hidden=!clear;
       if(!clear&&planks)aimPlanks(false);
-      if(floor.authored&&syncDecalWindow())draw();
+      if((floor.authored||floor.wilds)&&syncDecalWindow())draw();
       labels.place();
     });
 
     let painter=null,current=null,sight=null,sceneryMarkers=null;
+    // Through the eyes and out of a fight, the mouse turns the head.
+    const endMouseLook=eyes?offerMouseLook({frame,surface,
+      allowed:()=>through()&&!eyes.expanded&&!current?.round,
+      look:(dx,dy)=>{eyes.look(dx,dy);frame.dispatchEvent(new CustomEvent('board-pan',{bubbles:true}));},
+      zoom:factor=>eyes.zoom(factor)}):null;
+    let lockers=[],ownLocker=null;
     const murk=document.createElement('canvas');
     // In the dark, floor nobody can see goes black and floor seen only by darkvision stays murky.
     const shade=()=>{
@@ -386,7 +432,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(!painter||!frame.isConnected)return;
       const words=[];
       // The marks are painted at the scene's own grain, with lines to match.
-      if(floor.authored)syncDecalWindow();
+      if(floor.authored||floor.wilds)syncDecalWindow();
       const {x,z,w,h}=decalWindow,scaleX=DOTS/space.width,scaleY=DOTS/space.height;
       painter(decal,{x:space.x(x)*scaleX,y:space.y(z)*scaleY,width:w*DOTS,height:h*DOTS,mapWidth:map.width*scaleX,mapHeight:map.height*scaleY,
         ratio:1,backgroundColor:'#000',decal:true,eyes:through(),terrain:Boolean(floor.authored),sceneryMarkers,liftLabel:word=>words.push({...word,x:space.column(word.x)*CELL,y:space.row(word.y)*CELL})});
@@ -397,8 +443,11 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         const near=current.actors.some(actor=>actor.side==='party'&&actor.hp>0&&Math.max(Math.abs(actor.x-marker.x),Math.abs(actor.y-marker.y))<=1);
         const hint=near&&(delveLootBlock(current,map,marker)||'Click it to open.');
         const card=near&&marker.sealed?{title:marker.rolls+' rolls, each:',rows:chestChances(marker)}:null;
-        words.push({text:hint?marker.name+' · '+hint:marker.name,color:'#ffd75e',up:card?0:.7,card,x:(marker.x+.5)*CELL,y:(marker.y+.5)*CELL});
+        words.push({text:hint?marker.name+' · '+hint:marker.name,color:'#ffd75e',up:card?0:.7,card,onlyInView:true,x:(marker.x+.5)*CELL,y:(marker.y+.5)*CELL});
       }
+      // Point out the chosen character's chest; a tag on every one would bury them.
+      const own=lockers.find(chest=>chest.id===ownLocker);
+      if(own&&areaShown(own.x,own.y))words.push({text:'Your chest',color:'#ffd75e',up:.7,x:(own.x+.5)*CELL,y:(own.y+.5)*CELL});
       // Name the ways up, at their feet.
       for(const link of current?climbLinks(current):[]){
         if(!areaShown(link.x,link.y))continue;
@@ -439,6 +488,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         if(floor.authored)setTracedGeometry(getWallData(drawingMap,battle),battle.wallRevision);
         else setDoors(battle.wallData?.doors);
         setChests(battle.markers);
+        lockers=footlockers(battle,drawingMap);
+        setFootlockers(lockers,options.openFootlocker);
+        ownLocker=options.ownFootlocker;
         setBroken(battle.broken);
         setClimbs(battle);
         setBraziers(battle.lit,battle.kicked);
@@ -490,7 +542,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         if(action==='out')view.zoom=clampZoom(view.zoom/1.25);
         if(action==='fit'){
           view.zoom=MIN_ZOOM;
-          if(!floor.authored)view.target.set(floor.cols/2,0,floor.rows/2);
+          if(!floor.authored&&!floor.wilds)view.target.set(floor.cols/2,0,floor.rows/2);
         }
         if(action==='token'&&token)centerOn(token);
       },
@@ -508,8 +560,10 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       destroy(){
         listeners.abort();observer.disconnect();stop();labels.destroy();panel.remove();
         stopSettings();clearSceneEffects();delete surface.pixelEffects;
-        delete surface.boardProjection;delete surface.walkHeading;delete surface.switchView;
+        delete surface.boardProjection;delete surface.walkHeading;delete surface.walkVector;delete surface.switchView;
         delete surface.angle;delete surface.lookOut;delete surface.lookBack;delete surface.skyClock;
+        rodHand?.destroy();
+        endMouseLook?.();
         eyes?.destroy();
         skyWindow?.remove();setSkyWindow(null);
         aimPlanks(false);planksButton.remove();

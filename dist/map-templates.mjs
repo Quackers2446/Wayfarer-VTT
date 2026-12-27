@@ -245,6 +245,7 @@ export function captureTemplateFromBattle(battle, { notes = "", artworkId = null
     ? {
         ceilingFt: battle.ceilingFt ?? null,
         regions: { ...(battle.regionCeilings ?? {}) },
+        ...(battle.ceilingChosen && { chosen: true }),
       }
     : null;
   return normalizeTemplate({
@@ -449,6 +450,7 @@ export async function applyMapTemplate(map, battle, template, { loadActors = tru
 
   if (normalized.elevation) {
     battle.ceilingFt = normalized.elevation.ceilingFt;
+    battle.ceilingChosen = Boolean(normalized.elevation.chosen);
     battle.regionCeilings = { ...(normalized.elevation.regions ?? {}) };
     flags.elevation = true;
   }

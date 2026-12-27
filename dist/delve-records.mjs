@@ -7,7 +7,7 @@ import {grantInventoryItem} from './world-interactions.mjs';
 import {attunedGear,ATTUNEMENT_LIMIT} from './magic-inventory.mjs';
 import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 
-export const PLACE_IDS=['keep','underdark','forge','frost','crown'];
+export const PLACE_IDS=['keep','underdark','forge','frost','hold','crown'];
 export const delveRecords=(battle,partyId)=>battle.story?.delveRecords?.[partyId]??null;
 export const clearsOf=(battle,partyId,place)=>delveRecords(battle,partyId)?.places?.[place]?.clears??0;
 
@@ -69,6 +69,8 @@ const HOARDS={
     wonder:['boots-of-speed','Cinderstep Boots']},
   frost:{weapon:'Rimebite',guard:['The Winter Coat','A white cloak that the wind cannot find.'],
     wonder:['mantle-of-spell-resistance','Rimeheart Mantle']},
+  hold:{weapon:'Holdbreaker',guard:['The Warlord’s Signet','A heavy iron ring with a red hand on it, taken off whoever was in charge.'],
+    wonder:['belt-of-hill-giant-strength','Gorrak’s War Belt']},
   crown:{weapon:'Last Light',guard:['Ring of the Broken Crown','One third of the Hollow Crown, bent to fit a finger.'],wonder:null},
 };
 const CASTERS=['Wizard','Sorcerer','Warlock','Druid'];

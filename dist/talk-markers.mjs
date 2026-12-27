@@ -49,8 +49,10 @@ export function createTalkMarkers(onPick) {
     const position = options.filter(point => point.x >= left && point.x <= right && point.y >= top && point.y <= bottom &&
       !prompts.some(prompt => overlaps(footprint(point),prompt)))
       .sort((a,b) => Math.hypot(a.x-held.x,a.y-held.y)-Math.hypot(b.x-held.x,b.y-held.y))[0];
-    el.hidden = !position;
-    if (!position) return;
+    // A marker for what is to hand, or a door out in the country, has no business at the edge of the board.
+    const gone = !position || (mark.quiet || mark.stays) && (x < left - half || x > right + half || y < top - height || y > bottom + height);
+    el.hidden = gone;
+    if (gone) return;
     const {x:heldX,y:heldY} = position;
     el.style.left = `${heldX}px`;
     el.style.top = `${heldY}px`;
@@ -79,7 +81,9 @@ export function createTalkMarkers(onPick) {
       return;
     }
     const projection = boardProjection(surface,map,bounds);
-    const prompts = [...document.querySelectorAll('.story-toast-hud:not([hidden]), .game-parley, .session-chronicle, .game-action-content:has(.hub-action-stack)')]
+    // A marker held at the board's edge keeps off the party rail, the buttons and whatever is being said.
+    const prompts = [...document.querySelectorAll('.story-toast-hud:not([hidden]), .game-parley, .session-chronicle, .game-action-content:has(.hub-action-stack), ' +
+      '.game-notices > *, .game-party, .map-controls, .emote-button, .game-board-meta p:not(:empty)')]
       .map(panel => panel.getBoundingClientRect()).filter(rect => rect.width && rect.height);
     for (const entry of shown.values()) {
       entry.el.hidden = false;
@@ -116,8 +120,9 @@ export function createTalkMarkers(onPick) {
         entry.mark = mark;
         entry.el.setAttribute('aria-label', mark.label);
         const markup = `<span class="talk-marker-label">${escape(mark.label)}</span>` +
-          `<span class="talk-marker-bang" aria-hidden="true">${mark.door ? '⇄' : '!'}</span><span class="talk-marker-arrow" aria-hidden="true"></span>`;
+          `<span class="talk-marker-bang" aria-hidden="true">${mark.door ? '⇄' : mark.quiet ? '…' : '!'}</span><span class="talk-marker-arrow" aria-hidden="true"></span>`;
         entry.el.classList.toggle('is-door', Boolean(mark.door));
+        entry.el.classList.toggle('is-quiet', Boolean(mark.quiet));
         if (entry.markup !== markup) entry.el.innerHTML = entry.markup = markup;
       }
       place();

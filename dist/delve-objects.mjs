@@ -17,6 +17,7 @@ import {environmentRule} from './adventure-schema.mjs';
 import {changeSceneLighting,sceneLighting} from './adventure-lighting.mjs';
 import {normalizedMapPoint} from './adventure-projection.mjs';
 import {hoardCard,useHoard} from './delve-hoard.mjs';
+import {catchAlight,touchElement} from './surfaces.mjs';
 import {tell} from './delve-scenes.mjs';
 import {questCard,useQuestFixture} from './delve-quest.mjs';
 
@@ -132,6 +133,8 @@ function shatter(battle,map,prop,random,hurt,from){
   if(!rule.burst)return;
   const level=levelOf(map),dice=(level>=5?4:level>=3?3:2)+'d6',at={x:prop.x,y:prop.z};
   log(battle,'The '+rule.name.toLowerCase()+' '+rule.burst.text+'!');
+  const blast=[-1,0,1].flatMap(dy=>[-1,0,1].map(dx=>(at.x+dx)+':'+(at.y+dy)));
+  touchElement(battle,blast,rule.burst.type,{sceneKey:map.key,random,map});
   for(const actor of living(battle,map).filter(actor=>distanceFt(actor,at)<=5)){
     const rolled=rollDice(dice,{random}),save=savingThrow(actor,rule.burst.save,{battle,random,dc:12,map,damaging:true});
     recordDamage(battle,actor,save.saved?Math.floor(rolled.total/2):rolled.total,rule.burst.type,
@@ -235,6 +238,8 @@ export function kick(battle,map,actor,square,random=Math.random){
     const rule=environmentRule(map.pixel.id+'-coals-'+key,'Burning coals',[{kind:'damage',trigger:'enter',save:'dex',onSave:'half',damage:[{formula:'1d6',type:'fire'}]}]);
     const zone=scattered.length&&addEnvironmentZone(battle,map,normalizedMapPoint(map,prop.x+.5,prop.z+.5),rule,12,{duration:60,tint:'#ff7a2a66'},{cells:scattered});
     if(zone)zone.environment.fixedCells=true;
+    touchElement(battle,scattered,'fire',{sceneKey:map.key,by:actor.name,random,map});
+    catchAlight(battle,{random,map});
     syncRewardSheets(battle);
   });
 }
@@ -248,13 +253,20 @@ export function lootLying(battle,map){
     (marker.items?.some(item=>item.quantity>0)||Object.values(marker.lootCurrency??{}).some(amount=>amount>0)));
   return [...bodies,...spills];
 }
+/** Nothing here but what everybody has already turned down. Picking it up then takes a deliberate choice. */
+function allPassed(source){
+  const items=source.loot??source.items??[];
+  return !Object.values(source.lootCurrency??{}).some(amount=>amount>0)&&
+    items.every((item,index)=>!(item.quantity>0)||source.passed?.includes(index));
+}
 /** Out of a fight, whoever walks up to loose loot picks it up. */
 export function gather(battle,map,actor){
-  if(battle.round||battle.movement||battle.classReaction||actor?.side!=='party'||!actorIsUp(actor)||incapacitated(actor)||actor.dragging)return 0;
+  if(battle.round||battle.movement||battle.classReaction||actor?.side!=='party'||actor.summoner||!actorIsUp(actor)||incapacitated(actor)||actor.dragging)return 0;
   let taken=0;
   for(const source of lootLying(battle,map)){
-    if(!withinReach(battle,actor,source,map)||battle.lootRolls?.some(roll=>roll.sourceId===source.id))continue;
+    if(!withinReach(battle,actor,source,map,{hand:false})||battle.lootRolls?.some(roll=>roll.sourceId===source.id))continue;
     if(source.sealed||source.carriedBy||source.draggedBy||source.hidden&&!source.revealed||delveLootBlock(battle,map,source))continue;
+    if(allPassed(source))continue;
     takeLoot(battle,actor,source,map);taken++;
   }
   return taken;

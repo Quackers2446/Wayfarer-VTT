@@ -25,8 +25,6 @@ export const characterSheetEditors = (battle,id) => {
   const editors=battle?.sheetEditors?.[id];
   return Array.isArray(editors) ? editors : [];
 };
-export const canEditCharacterSheet = (battle,id,controller) => Boolean(controller &&
-  (characterSheetOwner(battle,id)===controller || characterSheetEditors(battle,id).includes(controller)));
 export const removedFromDelve = (battle,id) => battle.story?.delveRun?.removedCharacters?.includes(id) ?? false;
 
 /** Another living PC that can be attacked (same or rival party). */

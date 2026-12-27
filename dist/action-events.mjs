@@ -63,6 +63,16 @@ export function recordAction(battle, actor, event) {
   } else append(battle,actor,event);
 }
 
+/** News for the whole table (a win at the wheel, a fish landed): it shows in the chat as well as the log.
+ *  Inside another action the line is already carried by that action's messages. `holdMs` keeps it back
+ *  while the player's own screen is still revealing it. */
+export function recordTale(battle, actor, action, text, holdMs) {
+  if (capture?.battle === battle) return;
+  const rest = text.startsWith(actor?.name+' ') ? text.slice(actor.name.length+1) : text;
+  append(battle,actor,{action,kind:'tale',messages:[rest.charAt(0).toUpperCase()+rest.slice(1)],
+    rolls:[],impacts:[],healthChanges:[],...(holdMs && {holdMs})});
+}
+
 export function withActionEvent(battle, actor, details, run) {
   const previous = capture;
   const healthBefore = new Map(battle.actors.map(actor=>[actor.id,healthState(actor)]));

@@ -1,5 +1,5 @@
 import {escape} from './format.mjs';
-import {sessionCode,sessionHash,rememberedHubSession} from './multiplayer.mjs';
+import {sessionCode,sessionHash,rememberedHubSession} from './session-codes.mjs';
 const key='wayfarer-rooms-v1';
 let cached=[];
 try {const value=JSON.parse(localStorage.getItem(key));if(Array.isArray(value))cached=value.filter(room=>sessionCode(room.id));}catch{}

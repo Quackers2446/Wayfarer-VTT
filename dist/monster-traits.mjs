@@ -13,6 +13,51 @@ const conditions = 'blinded|charmed|deafened|frightened|grappled|paralyzed|poiso
 // ── Traits, read on demand so creatures already standing in a saved room have them too ──
 const trait = (actor, pattern) => (actor?.traits ?? actor?.trait ?? []).find?.(entry => pattern.test(entry?.name ?? ''));
 
+/** What an attack's own wording does beyond damage: grapples, knockdowns, poisons, draining and petrifying.
+ *  `onHit` is resolved by monsterHit; a knockdown uses the attack's proneDC. */
+export function attackEffect(action, reach = 5) {
+  const written = (action.entries ?? []).filter(entry => typeof entry === 'string').join(' ');
+  const body = plain(written.split('{@h}')[1] ?? '');
+  const onHit = {};
+  const proneDC = Number(body.match(/DC (\d+) Strength saving throw or be (?:[^.]*? and )?knocked prone/i)?.[1]) || null;
+
+  // A grapple the creature may choose in place of damage is left to whoever runs it.
+  const grapple = !/instead of (?:dealing|de)/i.test(body) && body.match(/(?:target|it) is grappled \(escape DC (\d+)\)/i);
+  if (grapple) {
+    Object.assign(onHit, {hold: Number(grapple[1]), reach, maxSize: body.match(/(Medium|Large) or smaller/i)?.[1][0].toUpperCase() ?? 'G'});
+    if (/restrained/i.test(body)) onHit.restrain = true;
+    const stuns = body.match(/DC (\d+) Intelligence saving throw or be stunned until this grapple ends/i);
+    if (stuns) onHit.holdStuns = Number(stuns[1]);
+  }
+
+  const drinks = body.match(/plus \d+ \((\d+d\d+)\) necrotic damage\. The target's hit point maximum is reduced by an amount equal to the necrotic damage/i);
+  if (drinks) Object.assign(onHit, {necrotic: drinks[1], feeds: /regains hit points equal/i.test(body)});
+
+  const save = body.match(/DC (\d+) (Strength|Dexterity|Constitution|Wisdom) saving throw/i);
+  if (save) {
+    const rest = body.slice(save.index);
+    const effect = {};
+    const state = rest.match(/(?:or be|and become) (?:magically )?(poisoned|paralyzed|frightened)(?: for (\d+) (minute|hour)| until the end of [^.]*?next turn)/i);
+    // Poison that also paralyzes is read as poisonParalysisDC.
+    if (state && !/poisoned for 1 minute\.[^.]{0,40}(?:target|creature) is (?:also )?paralyzed/i.test(rest)) {
+      effect.condition = state[1][0].toUpperCase() + state[1].slice(1).toLowerCase();
+      if (state[2]) effect.seconds = Number(state[2]) * (state[3].toLowerCase() === 'hour' ? 3600 : 60);
+      else effect.untilNextTurn = true;
+      if (/repeat the saving throw/i.test(rest)) effect.repeat = true;
+      if (/can't regain hit points/i.test(rest)) effect.noHealing = true;
+      if (/fails by 5 or more[^.]*unconscious/i.test(rest)) effect.sleepBy = 5;
+      if (/other than an elf or undead/i.test(body)) effect.sparesElvesAndUndead = true;
+    }
+    // "or take 10 (3d6) poison damage"; the half-on-a-save venoms are read as poisonSave.
+    const hurt = rest.match(/or take \d+ \((\d+d\d+(?: ?\+ ?\d+)?)\) (\w+) damage/i);
+    if (hurt) Object.assign(effect, {saveDamage: hurt[1], saveType: hurt[2].toLowerCase()});
+    if (/(?:have its )?hit point maximum (?:is )?reduced by an amount equal to the damage/i.test(rest)) effect.drain = true;
+    if (/against being magically petrified/i.test(rest)) effect.petrify = true;
+    if (Object.keys(effect).length) Object.assign(onHit, effect, {save: save[2].slice(0, 3).toLowerCase(), dc: Number(save[1])});
+  }
+  return {proneDC, ...(Object.keys(onHit).length ? {onHit} : {})};
+}
+
 export const hasMagicResistance = actor => Boolean(actor?.magicResistance || trait(actor, /^Magic Resistance$/i));
 export const hasUndeadFortitude = actor => Boolean(trait(actor, /^Undead Fortitude$/i));
 

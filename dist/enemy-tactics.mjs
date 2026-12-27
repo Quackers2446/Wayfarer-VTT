@@ -1,6 +1,7 @@
 // Judgement for monster turns. Everything here uses only what a fair DM would play on: what the
 // creature can see, who is visibly hurt or concentrating, and its own wits. Downed heroes and
 // undetected ones are left alone, and attackers spread out instead of piling onto one hero.
+import {burningCells} from './surfaces.mjs';
 import {actorIsUp, approachPath, canSee, condition, distanceFt, dropDown, incapacitated, jumpLandingCells, jumpReason, jumpToken, keyAt, ledgeDrops, lineClear, log, moveLeft, moveToken, occupies, previewMovement, speedOf, swingsOf, threatensOpportunity, turnAction} from './combat.mjs';
 import {climbLinks} from './climbing.mjs';
 import {athletics, escapeBonus, shove} from './maneuvers.mjs';
@@ -169,7 +170,7 @@ export function tryShove(battle, map, actor, targets, random) {
 export function tryLeap(battle, map, actor, canAttackFrom, walkCanAttack) {
   if (cunning(actor) === 'instinct' || battle.bonusUsed || jumpReason(battle,actor) || walkCanAttack()) return false;
   const harmful = new Set((battle.spellZones ?? []).filter(zone => zone.rule?.effects?.some(block => block.damage?.length))
-    .flatMap(zone => zone.cells ?? []));
+    .flatMap(zone => zone.cells ?? []).concat([...burningCells(battle)]));
   const provoked = cell => battle.actors.filter(foe => threatensOpportunity(battle,actor,foe,actor,cell,map)).length;
   const options = jumpLandingCells(battle,actor,map)
     .filter(cell => !harmful.has(keyAt(cell.x,cell.y)) && !jumpFallHeight(map,actor,[cell],battle) &&

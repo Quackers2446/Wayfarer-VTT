@@ -28,7 +28,7 @@ async function floorsOfRun(theme,level,size,seed,boss){
 const leader=map=>map.pixel.foes.find(foe=>foe.leader);
 
 // Every three-floor delve ends on one of its own named bosses, and no lord is met twice on the way.
-for(const theme of ['keep','underdark','forge','crown'])for(const boss of bossesOf(theme))for(const level of [1,3,6,11])for(let seed=1;seed<=10;seed++){
+for(const theme of ['keep','underdark','forge','hold','crown'])for(const boss of bossesOf(theme))for(const level of [1,3,6,11])for(let seed=1;seed<=10;seed++){
   const maps=await floorsOfRun(theme,level,4,seed*7919,boss.id);
   assert.equal(maps.length,3);
   const names=maps.map(map=>leader(map).nickname);
@@ -59,7 +59,7 @@ async function bossFight(theme,boss,level,size=4){
 const nextRound=battle=>{battle.round++;battle.turn=0;};
 
 // Down to the last floor: the boss is fitted, help waits, and arrives once when the boss is half down.
-for(const theme of ['keep','underdark','forge','frost','crown'])for(const {id} of bossesOf(theme).length?bossesOf(theme):[{}])for(const level of [1,4,9]){
+for(const theme of ['keep','underdark','forge','frost','hold','crown'])for(const {id} of bossesOf(theme).length?bossesOf(theme):[{}])for(const level of [1,4,9]){
   const maps=await floorsOfRun(theme,level,4,31337,id),map=maps.at(-1);
   const battle=newBattle();
   battle.actors.push(...['Aria','Brom','Cyn','Dee'].map(name=>hero(name,level)));
@@ -85,7 +85,7 @@ for(const theme of ['keep','underdark','forge','frost','crown'])for(const {id} o
 }
 
 // Each boss's own trick, at every level it is met.
-for(const theme of ['keep','underdark','forge','crown'])for(const boss of bossesOf(theme))for(const level of [1,5,9]){
+for(const theme of ['keep','underdark','forge','hold','crown'])for(const boss of bossesOf(theme))for(const level of [1,5,9]){
   const {map,battle,lord}=await bossFight(theme,boss.id,level),move=boss.move,note=boss.boss+' at level '+level;
   const anchors=battle.actors.filter(actor=>actor.delveAnchor);
   assert.equal(anchors.length,move.anchor?2:0,note);

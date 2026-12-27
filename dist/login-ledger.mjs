@@ -4,8 +4,11 @@ import {accountState,accountLedger,accountCharacters,refreshLedger,claimLedgerDa
 import {BIG_DAYS,GRAND_DAYS,STREAK_MARKS} from './login-calendar.mjs';
 import {choiceOptions,ledgerCosmetics,ledgerItems,monthPlan,rewardName} from './login-rewards.mjs';
 import {ledgerIcon} from './login-ledger-art.mjs';
-import {burstOn,preload} from './pvfx.mjs';
-import {playSound} from './audio-engine.mjs';
+// The effects and sound engines are large and only this window's celebrations need them here.
+const effects=()=>import('./pvfx.mjs');
+const burstOn=(...args)=>void effects().then(fx=>fx.burstOn(...args)).catch(()=>{});
+const preload=ids=>void effects().then(fx=>fx.preload(ids)).catch(()=>{});
+const playSound=(...args)=>void import('./audio-engine.mjs').then(sound=>sound.playSound(...args)).catch(()=>{});
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char]);
 let dialog=null,page=null,preview=false,target=null,picked=null,busy=false,message='',recipient='',timer=0;

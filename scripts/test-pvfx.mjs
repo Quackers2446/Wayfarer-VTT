@@ -110,6 +110,18 @@ assert.equal(zoneCues(zone,{shows:()=>false}).length,0);
   assert.equal(zoneCues(area('Fog'),{eyes:true}).length,4,'a cloud stands on square after square');
   assert.ok(zoneCues(area('Some unheard-of area'),{eyes:true}).length,'nothing is left invisible');
 }
+// Floor rings stay on the flat board: through a character's eyes they would stand up as arches.
+{
+  const cells=[];for(let x=1;x<=6;x++)for(let y=1;y<=6;y++)cells.push(x+':'+y);
+  const meadow={spellZones:[{id:'m',name:'Arrow of Renewal',cells}]};
+  assert.ok(zoneCues({spellZones:[{id:'g',name:'Grease',cells}]}).some(cue=>cue.id===M.ZONE_EDGE));
+  assert.ok(!zoneCues({spellZones:[{id:'g',name:'Grease',cells}]},{eyes:true}).some(cue=>cue.id===M.ZONE_EDGE));
+  const stood=zoneCues(meadow,{eyes:true});
+  assert.ok(stood.length&&stood.every(cue=>cue.id==='nature/sprout-burst'&&cue.sustain),'a meadow is flowers, held open');
+  stood.forEach(known);
+  const blast={hazardTelegraphs:[{id:'w',type:'fire',cells:['1:1','2:1','3:1','1:2','2:2','3:2','1:3','2:3','3:3']}]};
+  assert.ok(warningCues(blast,{eyes:true}).every(cue=>cue.id==='telegraphs/ground-crack-warn'));
+}
 assert.ok(warningCues(battle({hazardTelegraphs:[{id:'w',type:'fire',cells:['1:1','2:1','3:1','4:1']}]})).length);
 // A ragged patch of floor is marked on its own squares, never with a cone or other shape laid over it.
 for(const [id,cells] of [['surge:floor:2:1',['1:1','2:1','3:1','4:1','1:2','2:2','1:3','1:4']],['w',['1:1','2:1','3:1','4:1']]]){
@@ -178,7 +190,8 @@ const sent={type:'emote',emote:M.EMOTES[0][0],actorId:'hero',revision:3};
 assert.equal(tacticalPayload(sent,meta).emote,M.EMOTES[0][0]);
 assert.equal(tacticalPayload({...sent,emote:'<script>'},meta),null);
 assert.equal(tacticalPayload({...sent,actorId:'foe'},meta),null);
-assert.equal(tacticalPayload({...sent,revision:2},meta),null);
+// An emote points at nothing on the board, so one sent as the room saves still gets through.
+assert.equal(tacticalPayload({...sent,revision:2},meta).emote,M.EMOTES[0][0]);
 assert.equal(tacticalPayload(sent,{...meta,tactical:null}),null);
 
 

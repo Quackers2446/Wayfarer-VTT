@@ -46,7 +46,7 @@ function legacyRuleProblems(rule){
   problems.push('A spell barrier needs a persistent aura and a spell level limit.');
  if(rule.blocksSpellPath!=null&&(rule.blocksSpellPath!==true||!rule.blocksMovement||!rule.persistent))
   problems.push('Spell path blocking requires a persistent solid zone.');
- if(rule.sustain!=null&&(!rule.concentration||!['heat-metal','call-lightning','phantasmal-force','sunbeam','flame-blade'].includes(rule.sustain)))
+ if(rule.sustain!=null&&(!rule.concentration||!['heat-metal','call-lightning','phantasmal-force','sunbeam','flame-blade','aura-of-vitality','telekinesis','eyebite','compulsion','grasping-vine','dispel-evil-and-good','meteors'].includes(rule.sustain)))
   problems.push('Sustained spells need a supported concentration mode.');
  if(rule.concentration&&!rule.duration)problems.push('Concentration needs a positive duration.');
  if(rule.persistent && !rule.duration && !rule.endNextTurn)problems.push('Persistent effects need a duration.');
@@ -80,7 +80,7 @@ function legacyRuleProblems(rule){
 export const spellShapes=['creature','self','point','circle','cube','cone','line','wall','ring','aura','movable'];
 export const reactionTriggers=['hit','damage','damaged','falling','spellCast','magicMissile','attackSuccess','save','checkSuccess'];
 export const blockKinds=['damage','healing','effect','teleport','summon','dispel','sleep','revive','special'];
-export const specialNames=['polymorph','wish','time-stop','antimagic','tiny-hut'];
+export const specialNames=['polymorph','wish','time-stop','antimagic','tiny-hut','disguise','resize','stabilize','levitate','telekinesis','eyebite','grasping-vine'];
 export const blockTriggers=['cast','enter','start','end','ram','step','beam'];
 export const blockTargets=['targets','self','source'];
 export const blockAffects=['all','enemies','allies','others'];
@@ -94,10 +94,10 @@ const ruleObject=value=>Boolean(value)&&typeof value==='object'&&!Array.isArray(
 const ruleKeysOnly=(value,allowed)=>Object.keys(value).every(key=>allowed.includes(key));
 const ruleInt=(value,min,max)=>Number.isInteger(value)&&value>=min&&value<=max;
 const ruleModes=['adv','dis'];
-const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','ignoresCover','sustain','spellBarrier','blocksSpellPath','effects','visual','importNotes','nativeKey','notes','revision','updatedAt','castSeconds','points','squared'];
+const ruleTopKeys=['version','name','reference','source','edition','level','school','enabled','timing','reactionTrigger','reactionDamageTypes','range','sight','hearing','shape','radius','side','length','width','origin','targets','attack','concentration','duration','scale','persistent','endNextTurn','difficult','difficultFor','blocksVision','blocksRanged','blocksMovement','nearby','move','transfer','zoneName','tint','weaponAttack','ignoresCover','sustain','spellBarrier','blocksSpellPath','effects','visual','importNotes','nativeKey','notes','revision','updatedAt','castSeconds','points','squared','barsLiving','charges','chargesPerSlot'];
 const ruleBlockKeys=['kind','trigger','area','affects','to','save','onSave','autoSucceedCondition','always','damage','cure','condition','conditionDuration','repeatSave','repeatDamage','endsOnDamage','escape','status','push','tempHp','tempHpUpcast','excludeTypes','teleport','summon','dispel','flee','retaliation','healFraction','tether','sleepPool','sleepPoolUpcast','pendingDamage','images','dominated','splash','chaos','cureChoice','cureDustCp','revive','disintegrate','sightPool','disadvantagedTypes','targetHp','targetHpAbove','slay','noInitialSave','tally','banishOnFail','minHp','drainMaxHp','fullHeal','healPool','prismatic','special'];
 const ruleStrikeTypes=['searing','thunderous','wrathful','ensnaring','hail'];
-const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','jumpMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone','moveDamage','strike','tableCondition','goading','seeInvisible','regen','noSpells','minSwings','banished','conditionImmune','maxHpBonusRoll','escape'];
+const ruleStatusKeys=['name','acBonus','acBase','speedBonus','speedMultiplier','jumpMultiplier','flySpeed','attack','attackedBy','attackedNear','attackedFar','check','save','saveBonus','rollModifiers','resist','immune','vulnerable','resistAll','riders','markRiders','autoFail','noReactions','noOpportunityAttacks','incapacitated','speedZero','maxHpBonus','maxHpBonusPerSlot','negateFall','extraAction','until','ends','duration','images','exhale','retaliation','blockMagicMissile','zone','moveDamage','strike','tableCondition','goading','seeInvisible','regen','noSpells','minSwings','banished','conditionImmune','maxHpBonusRoll','escape','repeatSave','endsSpell'];
 
 function ruleDamageProblems(rule,list,label){
  const problems=[];
@@ -313,7 +313,7 @@ function ruleV2Problems(rule){
  else{
   for(const [i,block] of rule.effects.entries())problems.push(...ruleBlockProblems(rule,block,'Effect '+(i+1)));
   if(rule.attack&&rule.effects.some(block=>ruleObject(block)&&block.save&&(block.trigger??'cast')==='cast'&&!block.always))problems.push('Spell attacks cannot also use a saving throw unless the block is marked always.');
-  if(!rule.effects.length&&!rule.difficult&&!rule.blocksVision&&!rule.blocksRanged&&!rule.blocksMovement&&rule.spellBarrier==null)problems.push('Add an effect, difficult terrain or vision blocking.');
+  if(!rule.effects.length&&!rule.difficult&&!rule.blocksVision&&!rule.blocksRanged&&!rule.blocksMovement&&rule.spellBarrier==null&&!rule.barsLiving)problems.push('Add an effect, difficult terrain or vision blocking.');
  }
  return [...new Set(problems.filter(Boolean))];
 }

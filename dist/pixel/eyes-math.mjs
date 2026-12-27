@@ -12,6 +12,12 @@ export function turnedStep([dx,dy],yaw){
   return [dx||0,dy||0];
 }
 
+/** A direction for walking freely, turned with the eyes by however far they have turned. */
+export function turnedWalk([dx,dy],yaw){
+  const cos=Math.cos(yaw),sin=Math.sin(yaw);
+  return [dx*cos-dy*sin,dx*sin+dy*cos];
+}
+
 /** How far round to the right something is from straight ahead, from -PI to PI. */
 export function bearing(from,to,yaw){
   const turn=Math.atan2(to.x-from.x,-(to.z-from.z))-yaw;

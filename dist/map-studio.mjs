@@ -98,7 +98,8 @@ function blankBattle() {
   battle.fogEnabled = true;
   battle.fogSettings = fogSettings(battle);
   battle.fogCleared = false;
-  battle.ceilingFt = 10;
+  battle.ceilingFt = defaultCeilingForMap();
+  delete battle.ceilingChosen;
   battle.regionCeilings = {};
   battle.wallData = { manual: true, walls: [], doors: [] };
   return battle;
@@ -835,17 +836,17 @@ export function mountMapStudio(host) {
     }
     if (tool === "elevation") {
       ensureElevationDefaults(battle, map);
-      const ceiling = battle.ceilingFt;
+      const ceiling = battle.ceilingFt === 10 && !battle.ceilingChosen ? defaultCeilingForMap(map) : battle.ceilingFt;
       const regions = map.regions ?? [];
       return `
         <h2>Elevation</h2>
-        <p class="map-studio-hint">Indoor default 10 ft; set rooms to 20 ft. Unlimited for outdoor maps. Feature heights and creature altitude are edited on each object. Bridges that can be walked under use a Pass-under floor band on Walls (deck height) plus solid floor bands on the cliff approaches.</p>
+        <p class="map-studio-hint">Indoor default 30 ft; lower rooms where the roof is close. Unlimited for outdoor maps. Feature heights and creature altitude are edited on each object. Bridges that can be walked under use a Pass-under floor band on Walls (deck height) plus solid floor bands on the cliff approaches.</p>
         <label>Map ceiling (ft)
           <input data-edit="elevation" data-field="ceilingFt" type="number" min="0" max="10000" step="5" value="${ceiling == null ? "" : ceiling}" placeholder="blank = unlimited">
         </label>
         <div class="map-studio-edit-row">
-          <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="10">10 dungeon</button>
-          <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="20">20 tall</button>
+          <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="10">10 low</button>
+          <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="30">30 dungeon</button>
           <button type="button" class="button outline small" data-studio-action="ceiling-preset" data-value="">Unlimited</button>
         </div>
         <h3 class="map-studio-subhead">Region ceilings</h3>
@@ -1322,6 +1323,7 @@ export function mountMapStudio(host) {
   function applyElevationField(field, value, regionId) {
     ensureElevationDefaults(battle, map);
     if (field === "ceilingFt") {
+      battle.ceilingChosen = true;
       if (value === "" || value == null) battle.ceilingFt = null;
       else {
         const n = Number(value);

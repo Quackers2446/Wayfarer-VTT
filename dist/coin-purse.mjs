@@ -1,3 +1,4 @@
+export const COIN_UNITS = Object.freeze(["cp", "sp", "ep", "gp", "pp"]);
 export const coinValues = Object.freeze({cp:1,sp:10,ep:50,gp:100,pp:1000});
 
 export function copperBalance(currency = {}) {

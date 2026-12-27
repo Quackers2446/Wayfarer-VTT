@@ -1,4 +1,6 @@
 import {profilePortrait} from "./profile-photo.mjs";
+import {sessionCode, sessionHash, rememberedHubSession} from "./session-codes.mjs";
+export {sessionCode, sessionHash, rememberedHubSession};
 import {compactRoomSnapshot} from "./room-state.mjs";
 import {defaultSpawn, spawnMarkers} from "./spawn-points.mjs";
 import {escape} from "./format.mjs";
@@ -7,16 +9,8 @@ import {DEFAULT_PARTY_ID, actorPartyId, ensureParties, partyFull, partyLabel, pa
 
 const api = "/api/sessions";
 const recentKey = "wayfarer-last-session-v1";
-const hubKey = "wayfarer-hub-session-v1";
 const usernameKey = "wayfarer-username-v1";
-const sessionPattern = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
-export function sessionCode(input) {
-  const value = String(input ?? "").trim().split(/(?:#|^)game\//).at(-1).split("/sheet/")[0];
-  return sessionPattern.test(value) ? value.toLowerCase() : "";
-}
-
-export const sessionHash = (id) => "#game/" + id;
 export const inviteURL = (id) => new URL(sessionHash(id),location.href).href;
 export const sheetInviteURL = (id,actorId) => new URL(sessionHash(id)+"/sheet/"+encodeURIComponent(actorId),location.href).href;
 export function sheetInviteActor(input) {
@@ -30,15 +24,6 @@ export function recentSession(id) {
     if (id) localStorage.setItem(recentKey,id);
     return sessionCode(localStorage.getItem(recentKey));
   } catch {return "";}
-}
-
-/** Last Yawning Portal hub session for this browser (separate from campaign rooms). */
-export function rememberedHubSession(id) {
-  try {
-    if (id === null) localStorage.removeItem(hubKey);
-    else if (id) localStorage.setItem(hubKey, id);
-    return sessionCode(localStorage.getItem(hubKey));
-  } catch { return ""; }
 }
 
 export function rememberedUsername(username) {

@@ -230,3 +230,11 @@ assert.equal(spellHasAutomation({name:'Legend Lore',source:'PHB',edition:'2014',
 assert.equal(spellHasAutomation({name:'Fireball',source:'XPHB',edition:'2024',level:3},{}),false);
 assert.equal(builtinRule('xphb|ice storm').effects[0].damage[0].formula,'2d10');
 console.log('The Staff of Frost powers use one charge pool in both editions.');
+
+// A blank "slots" box means none are spent, including a level the class table doesn't give.
+const blank={...workbookHero('blank-slots','Wizard',3,{AK101:4,E107:2,AK113:2})};
+const blankSlots=enrichCharacter(blank).spellSlots;
+assert.deepEqual(blankSlots[1],{current:4,maximum:4});
+assert.deepEqual(blankSlots[3],{current:2,maximum:2},'a level 3 wizard with two level 3 slots written in');
+assert.deepEqual(partyActor(enrichCharacter(blank),0,0).slots[3],{current:2,maximum:2});
+console.log('Blank spell slot boxes count as unspent.');

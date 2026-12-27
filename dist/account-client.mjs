@@ -1,5 +1,5 @@
 import {applyRecordEconomy,recordEconomy,reconcileEconomy} from './character-sync.mjs';
-import {canLevelUp,characterLevel} from './campaign-progression.mjs';
+import {settleLevelXp,canLevelUp,characterLevel,xpAtLevel} from './campaign-progression.mjs';
 import {emptyWorkspace,mergeWorkspaces,importGuestWorkspace,preferredCharacterId} from './account-merge.mjs';
 import {storedImage,prepareTokenImage} from './character-token.mjs';
 import {knownRooms,rememberRooms} from './adventure-rooms.mjs';
@@ -230,8 +230,9 @@ function acceptCampaignAccount(cloud, base, characterId) {
   const local=current.characters.find(character=>character.id===characterId);
   const committed=cloud.workspace.characters.find(character=>character.id===characterId);
   if (original && local && committed) {
-    const {items,currency,xp,...currentSheet}=local;
-    const {items:oldItems,currency:oldCurrency,xp:oldXp,...previousSheet}=original;
+    const settled=character=>settleLevelXp(structuredClone(character));
+    const {items,currency,xp,stash,journal,...currentSheet}=settled(local);
+    const {items:oldItems,currency:oldCurrency,xp:oldXp,stash:oldStash,journal:oldJournal,...previousSheet}=settled(original);
     if (JSON.stringify(currentSheet)===JSON.stringify(previousSheet)) {
       const saved=structuredClone(committed);
       const change=reconcileEconomy(recordEconomy(original),recordEconomy(local),recordEconomy(committed));
@@ -287,7 +288,8 @@ export function commitCampaignLevel(characterId, {before,edits,after}) {
     if(!canLevelUp(record) || characterLevel(record)!==before.level || after.level!==before.level+1) {
       throw Error('The character’s level or experience changed. Reopen the wizard.');
     }
-    const saved={...record,sheetEdits:{...edits,xp:recordEconomy(record).xp},sheetUpdatedAt:Math.max(Date.now(),(record.sheetUpdatedAt??0)+1),
+    const xp=xpAtLevel(recordEconomy(record).xp,after.level);
+    const saved={...record,xp,sheetEdits:{...edits,xp},sheetUpdatedAt:Math.max(Date.now(),(record.sheetUpdatedAt??0)+1),
       progressionRevision:cache.revision+1};
     const workspace={...base,characters:base.characters.map(character=>character.id===characterId?saved:character)};
     let result;

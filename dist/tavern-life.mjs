@@ -8,13 +8,15 @@ import { driftwoodTalk, meelitGreeting, trophyTalk } from "./driftwood-talk.mjs"
 import { partsList, partsWorth, sellParts } from "./delve-objects.mjs";
 import { addInspiration, actorIsUp, d20, distanceFt, heal, incapacitated, lineClear, log, modifier, occupies, rollDice } from "./combat.mjs";
 import { actorPartyId } from "./parties.mjs";
-import { withActionEvent } from "./action-events.mjs";
+import { recordTale, withActionEvent } from "./action-events.mjs";
 import { grantInventoryItem, skillModifier, syncRewardSheets } from "./world-interactions.mjs";
 import { buyScrapMeat, MEAT_COST_SP, MEAT_NAME } from "./kennel-wolves.mjs";
 import {inventoryKey,itemIdentity,manageMagicItem} from "./magic-inventory.mjs";
 import {coinText,coinValueText,creditCoins,rewardCoins} from "./coin-purse.mjs";
+import {creelWorth} from "./wilds-fishing.mjs";
 import {isChristmas} from "./season.mjs";
-import {runSantaChoice,santaTalk} from "./christmas.mjs";
+import {hadPresent,runSantaChoice,santaTalk} from "./christmas.mjs";
+import {MEMORY_ASK,christmasMemory,hasChristmasMemory,meelitMemory} from "./christmas-memories.mjs";
 
 const first = "yp-first";
 const second = "yp-second";
@@ -177,7 +179,17 @@ const leads = {
 };
 
 const choice = (id,label,detail = "") => ({id,label,detail});
-export function tavernConversation(battle,map,actor,place,scope) {
+// Fish caught in the vale and not yet sold or eaten.
+const creelOf = (battle,actor) => battle.story?.wilds?.bags?.[actor.id]?.fish ?? [];
+
+// What this party has done, for the people who like to bring it up at Christmas.
+function toldAbout(battle,actor,state) {
+  const party = actorPartyId(actor), quest = party && (battle.story?.hubParties?.[party] ?? battle.story?.hub);
+  return {heads:Object.values(trophyHeads(battle)),tally:state.tally,bells:state.bells,cask:state.cask,leads:state.leads ?? {},
+    home:Boolean(quest?.homecoming),present:hadPresent(actor)};
+}
+// `remembering` is true while this player's open conversation is about Christmases past.
+export function tavernConversation(battle,map,actor,place,scope,remembering = false) {
   const token = tavernContact(battle,map,actor,place);
   if (!token) return null;
   const state = tavernState(battle,actor);
@@ -210,6 +222,8 @@ export function tavernConversation(battle,map,actor,place,scope) {
       choices = Object.entries(topics).filter(([id]) => id !== asked).map(([id,[label]]) => choice("ask:"+id,label));
       if (place === "aneirin") choices.unshift(choice("request-song","Ask for a tune"));
       if (place === "roseanne") {
+        const fish = creelOf(battle,actor);
+        if (fish.length) choices.unshift(choice("sell-fish","Sell her your fish for the pot · "+coinValueText(creelWorth(fish)),fish.length+" in your creel from Glasswater"));
         const worth = partsWorth(actor);
         if (worth) choices.unshift(choice("sell-parts","Sell her what you brought back · "+coinValueText(worth),partsList(actor)));
         choices.push(choice("buy-rations","Buy a packed supper","5 sp · one day of rations"));
@@ -334,7 +348,12 @@ export function tavernConversation(battle,map,actor,place,scope) {
       else if (item.attunement && item.attunedBy !== actor.id) choices.push(choice("attune:"+key,"Attune to "+item.name,"Uses one of three attunement slots"));
     }
   }
-  return {place,name:token.name,role:contacts[place].role,text,choices,receipt,supplies,readyPeople,board,casino:place==="sable"||place==="rook"};
+  const inSeason = isChristmas() && hasChristmasMemory(place), telling = inSeason && remembering;
+  if (telling) {
+    text = meelitMemory(place,actor) ?? christmasMemory(place,toldAbout(battle,actor,state));
+    choices = [choice("christmas-done","Wish "+token.name+" a merry Christmas"),...choices];
+  } else if (inSeason) choices = [choice("ask:christmas",MEMORY_ASK,"Only while the decorations are up"),...choices];
+  return {remembering:telling,place,name:token.name,role:contacts[place].role,text,choices,receipt,supplies,readyPeople,board,casino:place==="sable"||place==="rook"};
 }
 
 const signed = step => step > 0 ? "+" + step : String(step);
@@ -358,10 +377,11 @@ function delveBoard(battle,actor,scope) {
   const name = member => member.name;
   const receipt = delveReceipt(delveState(battle,partyId).lastResult);
   const pitch = {
-    keep:"Three floors, a lord on each, and the Count waiting at the bottom. Leave after any lord with what you have won.",
+    keep:"Three floors, a lord on each, and something worse at the bottom. Leave after any lord with what you have won.",
     underdark:"Three floors of caverns black but for the fungus. A torch shows the way — and shows you. Something at the bottom is listening.",
-    forge:"Three floors of dwarf-cut halls, lava and fire vents. Old Smoulder keeps the last hoard.",
+    forge:"Three floors of dwarf-cut halls, lava and fire vents. Whoever holds the last hoard is not sharing it.",
     frost:"One great frozen cavern, yours to roam. Win three rime shards from whatever you find out there, and the lord’s gate opens.",
+    hold:"Three floors of the old stories: goblin warrens, an orc war forge, and the vaults beneath. A warlord, a watching eye or a green dragon waits at the bottom.",
     crown:"Three floors through the places you have cleared, with their masters sent back, and the Hollow King beneath them all.",
   }[theme];
   const open = plan ? "An open delve waits in " + where(plan.theme ?? "keep").replace("'","’") + ". Planning a new one replaces it." : "";
@@ -407,8 +427,9 @@ function delveBoard(battle,actor,scope) {
       crown:delveUnlocked(battle,partyId,'crown')?"The last delve. The Hollow King waits under the others.":"Clear the Keep, Underdark and Forge to break the seal.",
       keep:"Stone halls and a lord’s hoard.",
       underdark:"Dark caverns, spores, and chasms.",
-      forge:"Lava, fire vents, and a dragon.",
+      forge:"Lava, fire vents, and old fires.",
       frost:"Open snowfields. Roam, then storm the gate.",
+      hold:"Goblins, orcs, cubes and dragons.",
     }[id],selected:id===theme})),
     difficulties: DIFFICULTIES.map(entry=>({step:entry.step,name:entry.name,selected:entry.step===step,
       detail:entry.step ? levelsFrom(entry.step) : "Matched to your party"})),
@@ -510,10 +531,21 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
   let result;
   if (place === "roseanne") state.metRoseanne = true;
   if (place === "delve-board") return runDelveChoice(battle,actor,id,random,scope);
+  if (id === "ask:christmas") {
+    // Personal memories stay in the player's own dialogue.
+    if (meelitMemory(place,actor)) return "";
+    const words = christmasMemory(place,toldAbout(battle,actor,state));
+    // Somebody who doesn't speak is described, not quoted.
+    log(battle, words.startsWith("“") ? (battle.actors.find(npc => npc.hubId === place)?.name ?? place) + ": " + words : words);
+    return "";
+  }
   if (place === "santa") {
     const {text,changed,log:line} = runSantaChoice(battle,actor,id,random);
     for (const changedActor of changed) changedActor.tavernUpdate = crypto.randomUUID();
-    if (line || text) log(battle, line ?? actor.name + " · Santa — " + text);
+    if (line || text) {
+      log(battle, line ?? actor.name + " · Santa — " + text);
+      recordTale(battle, actor, "Santa", line ?? text);
+    }
     syncRewardSheets(battle);
     return text;
   }
@@ -542,6 +574,7 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
     result = action === "identify" ? "Obaya names it: "+item.name+"." : actor.name+" attunes to "+item.name+".";
     if (previous !== JSON.stringify(tavernSupplies.map(field => actor[field]))) actor.tavernUpdate = crypto.randomUUID();
     log(battle, actor.name + " · Obaya — " + result);
+    if (action === "identify") recordTale(battle, actor, "Identified", result);
     syncRewardSheets(battle);
     return result;
   }
@@ -572,6 +605,14 @@ export function runTavernChoice(battle,map,actor,place,id,random = Math.random,s
     case "sell-parts": {
       const list = partsList(actor), paid = sellParts(actor,undefined,random);
       result = "Roseanne counts "+list+" into a ledger for the Guild and pays "+actor.name+" "+coinText(paid)+". “Don’t tell me how you got them.”";
+      break;
+    }
+    case "sell-fish": {
+      const fish = creelOf(battle,actor), count = fish.length, copper = creelWorth(fish);
+      if (!count) throw Error("Your creel is empty.");
+      battle.story.wilds.bags[actor.id].fish = [];
+      creditCoins(actor.currency ??= {},rewardCoins(copper,random));
+      result = "Roseanne weighs "+(count > 1 ? count+" fish" : "the fish")+" and pays "+actor.name+" "+coinValueText(copper)+". “The kitchen thanks you.”";
       break;
     }
     case "record-lead":

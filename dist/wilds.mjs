@@ -1,18 +1,24 @@
 // What can be done in Glasswater Vale: gathering, cooking, trading, errands, camps, the sleeping owlbear,
 // rowing, what is met on the trails, and the field journal. Everything kept lives in battle.story.wilds,
 // which belongs to the room, so it is the same for the whole table and survives walking back indoors.
-import {VALE,valeMap,valeFloor,valeTerrain,walkable,waterAt,PEOPLE,CAMPS,CHESTS,FIRES,ISLE,FORAGE,WILDLIFE,ARRIVAL} from './wilds-map.mjs';
+import {VALE,valeMap,valeFloor,valeTerrain,walkable,waterAt,PEOPLE,FOLK,TOWNSFOLK,WAYPOSTS,HILL,MERE_ISLE,onRiver,CAMPS,CHESTS,FIRES,ISLE,FORAGE,WILDLIFE,ARRIVAL} from './wilds-map.mjs';
+import {inColosseum,MASTER} from './colosseum.mjs';
+import {recordTale} from './action-events.mjs';
+import {noteAnimal,noteFish} from './journal.mjs';
+import {isChristmas} from './season.mjs';
+import {MEMORY_ASK,christmasMemory,meelitMemory} from './christmas-memories.mjs';
 import {boardBoat,boatBeside,boatOf,canGoAshore,goAshore,leaveBoat,tidyBoats} from './wilds-boats.mjs';
-import {actorIsUp,canStand,distanceFt,endInitiative,log,makeActor,occupies} from './combat.mjs';
+import {actorIsUp,canStand,distanceFt,endInitiative,heal,log,makeActor,occupies} from './combat.mjs';
 import {creatureActor} from './encounters.mjs';
 import {isPlayerCharacter} from './parties.mjs';
 import {delveLevel} from './hub-expeditions.mjs';
-import {grantInventoryItem,skillModifier} from './world-interactions.mjs';
-import {creditCoins,rewardCoins} from './coin-purse.mjs';
+import {grantInventoryItem,skillModifier,syncRewardSheets} from './world-interactions.mjs';
+import {coinValueText,copperBalance,creditCoins,rewardCoins,spendCopper} from './coin-purse.mjs';
+import {MEND_COPPER_PER_LEVEL,PIE_COPPER,TOWN_SHOPS} from './town-shops.mjs';
 import {chestMarkers,seeded} from './delve-loot.mjs';
-import {FISH,fishName,fishPrice} from './wilds-fishing.mjs';
+import {CAST_RANGE,CREEL,FISH,cheapest,creelWorth,fishName,fishPrice} from './wilds-fishing.mjs';
 
-export const VALE_REVISION=1;
+export const VALE_REVISION=4;
 export const REGROW_MS=8*60*1000,CAMP_BACK_MS=30*60*1000,ENCOUNTER_GAP_MS=4*60*1000;
 const OWLBEAR_DC=12;
 export const FORAGE_NAMES={berries:'berries',mushrooms:'mushrooms',herbs:'herbs',moonberries:'moonberries'};
@@ -57,6 +63,8 @@ export function campRoll(camp,power){
   if(camp.id==='rattletooth')return camp.foes.filter(([name])=>name==='Goblin'?false:name==='Wolf'?power>=4:power>=3)
     .concat(goblins.slice(0,Math.max(1,Math.min(3,1+Math.floor(power/2)))));
   if(camp.id==='tower')return camp.foes.filter(([name],i)=>name==='Bandit'?power>=4:i===0||power>=2);
+  // One more turns out for each step the party is stronger.
+  if(camp.id==='thornwood')return camp.foes.slice(0,Math.max(1,Math.min(camp.foes.length,Math.ceil(power/2))));
   return camp.foes;
 }
 const RESERVE=['Wolf','Wolf','Boar','Boar','Bandit','Bandit'];
@@ -84,6 +92,12 @@ export function seedValeGround(map,battle,{roster=battle.actors}={}){
     battle.wallRevision=(battle.wallRevision??0)+1;
     battle.terrain=valeTerrain();
     battle.valeRevision=VALE_REVISION;
+    // Somebody standing where a house has since gone up steps out of it.
+    for(const actor of battle.actors.filter(actor=>onVale(actor,map)&&Number.isInteger(actor.x)&&!actor.boat&&actor.side==='party')){
+      if(walkable(actor.x,actor.y))continue;
+      for(let ring=1,spot=null;ring<8&&!spot;ring++)for(let dx=-ring;dx<=ring&&!spot;dx++)for(let dy=ring;dy>=-ring&&!spot;dy--)
+        if(walkable(actor.x+dx,actor.y+dy))Object.assign(actor,spot={x:actor.x+dx,y:actor.y+dy});
+    }
   }
   battle.features??=[];battle.markers??=[];
   tidyBoats(battle);
@@ -163,7 +177,9 @@ const PEACEFUL=[
   'You find a child’s carved wooden fish. Perrin might know whose it is.',
 ];
 /** Where nothing comes looking for trouble. */
-const SAFE=[{x:71,z:56,r:12},{x:42,z:46,r:11},{x:17,z:47,r:9},{x:66,z:48,r:7}];
+const SAFE=[{x:71,z:56,r:12},{x:42,z:46,r:11},{x:17,z:47,r:9},{x:66,z:48,r:7},
+  // The whole of the city, and the roofs of the farms.
+  {x:133,z:110,r:48},{x:163,z:50,r:12}];
 const safeGround=actor=>SAFE.some(spot=>apart(actor,spot.x,spot.z)<=spot.r);
 /** Open squares some way off for whatever steps out of the trees. */
 function ambushSquares(battle,map,actor,foe,count,random){
@@ -187,11 +203,18 @@ export function noteVale(battle,actor,path=[]){
       if(Math.hypot(at.x-cx,at.y-cz)>Math.min(room.w,room.d)/2)continue;
       state.places.push(room.name);found.push({name:room.name,text:room.text});
       log(battle,room.name+'. '+room.text);
-      if(state.places.length===PLACE_COUNT)log(battle,'The field journal’s map of Glasswater Vale is complete.');
+      recordTale(battle,actor,'Field journal',actor.name+' finds '+room.name+'.');
+      if(state.places.length===PLACE_COUNT){
+        const done='The field journal’s map of Glasswater Vale is complete.';
+        log(battle,done);recordTale(battle,actor,'Field journal',done);
+      }
     }
-    for(const herd of WILDLIFE)if(!state.animals.includes(herd.kind)&&apart(at,herd.x,herd.z)<=6){
+    for(const herd of WILDLIFE)if(apart(at,herd.x,herd.z)<=6){
+      noteAnimal(actor,herd.kind);
+      if(state.animals.includes(herd.kind))continue;
       state.animals.push(herd.kind);
-      log(battle,actor.name+' notes a new animal in the field journal: '+ANIMAL_NAMES[herd.kind]+'.');
+      const seen=actor.name+' notes a new animal in the field journal: '+ANIMAL_NAMES[herd.kind]+'.';
+      log(battle,seen);recordTale(battle,actor,'Field journal',seen);
     }
   }
   return found;
@@ -236,6 +259,7 @@ function meet(battle,map,actor,random,quiet){
     creditCoins(actor.currency??={},rewardCoins(copper,random));
     const text=actor.name+' spots '+copper+' copper shining in the dust.';
     log(battle,text);
+    recordTale(battle,actor,'A small find',text);
     return {title:'A small find',text};
   }
   const text=PEACEFUL[Math.floor(random()*PEACEFUL.length)];
@@ -286,8 +310,21 @@ export function castSpot(actor){
   }
   return best&&{x:best.x,y:best.y};
 }
+/** Whether a hero could drop a float on that square from where they are. */
+export const canCast=(actor,spot)=>Boolean(spot&&castSpot(actor)&&waterAt(spot.x,spot.y)&&!walkable(spot.x,spot.y)&&
+  Math.hypot(spot.x-actor.x,spot.y-actor.y)<=CAST_RANGE);
+/** Every square of water within a cast of a hero. */
+export function castCells(actor){
+  const cells=[],reach=Math.ceil(CAST_RANGE);
+  for(let dx=-reach;dx<=reach;dx++)for(let dz=-reach;dz<=reach;dz++){
+    const spot={x:actor.x+dx,y:actor.y+dz};
+    if(Math.hypot(dx,dz)>=1.4&&canCast(actor,spot))cells.push(spot);
+  }
+  return cells;
+}
 /** Which water a hero is fishing, for what lives in it. */
-export const watersAt=(x,z)=>Math.hypot(x-28.5,z-7.5)<5?'falls':z<28&&x<34||x<31&&z<34?'beck':Math.hypot(x-ISLE.x,z-ISLE.z)<8?'deep':'shore';
+export const watersAt=(x,z)=>Math.hypot(x-28.5,z-7.5)<5?'falls':z<28&&x<34||x<31&&z<34||x>86&&onRiver(x,z)?'beck':
+  Math.hypot(x-ISLE.x,z-ISLE.z)<8||x<88&&Math.hypot(x-63,z-108)<16&&Math.hypot(x-MERE_ISLE.x,z-MERE_ISLE.z)>6?'deep':'shore';
 
 const usedToday=(battle,actor,what,now)=>valeState(battle).daily[actor.id+':'+what]===today(now);
 const useToday=(battle,actor,what,now)=>{valeState(battle).daily[actor.id+':'+what]=today(now);};
@@ -307,72 +344,116 @@ export function valeCard(battle,map,actor,{now=Date.now()}={}){
   const boat=boatOf(battle,actor);
   if(!actorIsUp(actor)||!Number.isInteger(actor.x)||battle.round&&!boat)return null;
   const state=valeState(battle),bag=bagOf(battle,actor),actions=[];
-  let title='',words='';
-  const offer=(heading,text,...list)=>{
-    // The card is headed, and described, by the nearest thing to hand.
-    if(!title){title=heading;words=text;}
+  // `view` names what there is to look at from here: V shows it, so it needs no button.
+  let title='',words='',view=null,at=null;
+  const offer=(spot,heading,text,...list)=>{
+    // The card is headed, described and marked on the board by the nearest thing to hand.
+    if(!title){title=heading;words=text;at=spot;}
     actions.push(...list);
   };
+  // Where the marker for a thing hangs: over somebody, or over a square.
+  const over=who=>({actor:who}),square=(x,y)=>({square:{x,y}});
   const act=(verb,arg,label,disabled=false)=>({id:['vale',verb,arg].filter(Boolean).join('|'),label,disabled});
-  const seated=()=>({seat:actor.id+':vale:'+actor.x+':'+actor.y,title,text:words,actions});
+  const festive=who=>isChristmas()?[act('memory',who,MEMORY_ASK)]:[];
+  const seated=()=>({seat:actor.id+':vale:'+actor.x+':'+actor.y,title,text:words,actions,view,at});
 
   // In a boat there is only the water, and the way off it.
   if(boat){
-    offer('In the boat',battle.round?'A fight has broken out ashore.':'Click the water to row there, or the shore to step out.',
+    offer(over(actor),'In the boat',battle.round?'A fight has broken out ashore.':'Click the water to row there, or the shore to step out.',
       ...!battle.round&&castSpot(actor)?[act('fish','','Cast a line')]:[],
-      ...canGoAshore(boat)?[act('ashore','','Step ashore')]:[],
-      ...battle.round?[]:[act('look','sunset','Watch the sunset')]);
+      ...canGoAshore(boat)?[act('ashore','','Step ashore')]:[]);
+    if(!battle.round)view='sunset';
     return seated();
   }
 
   if(near(actor,person(battle,'perrin')??{x:-99,y:-99},10)){
     const done=state.errands.perrin,has=bag.fish.some(fish=>fish.id==='trout');
-    offer('Old Perrin',done?'“Cast long, and keep your shadow off the water.”':
+    offer(over(person(battle,'perrin')),'Old Perrin',done?'“Cast long, and keep your shadow off the water.”':
       '“Bring me a Glasswater trout and I’ll make it worth your while. They like the beck.”',
-      act('talk','perrin','Talk'),...done?[]:[act('errand','perrin','Give him a trout',!has)]);
+      act('talk','perrin','Talk'),...festive('perrin'),...done?[]:[act('errand','perrin','Give him a trout',!has)]);
   }
   if(near(actor,person(battle,'sorrel')??{x:-99,y:-99},10)){
     const done=state.errands.sorrel,used=usedToday(battle,actor,'brew',now);
-    offer('Mother Sorrel',done?'“Three sprigs of herb and two mushrooms, and I’ll brew you something for the road.”':
+    offer(over(person(battle,'sorrel')),'Mother Sorrel',done?'“Three sprigs of herb and two mushrooms, and I’ll brew you something for the road.”':
       '“A moonberry, from high on the Greyback. Bring me one and you’ll not regret it.”',
-      act('talk','sorrel','Talk'),...done?[]:[act('errand','sorrel','Give her a moonberry',!bag.moonberries)],
+      act('talk','sorrel','Talk'),...festive('sorrel'),...done?[]:[act('errand','sorrel','Give her a moonberry',!bag.moonberries)],
       act('brew','',used?'Brewed for you today':'Brew a healing potion (3 herbs, 2 mushrooms)',used||bag.herbs<3||bag.mushrooms<2));
   }
   if(near(actor,person(battle,'wilds-hob')??{x:-99,y:-99},10)){
     const done=state.errands.hob,cleared=Boolean(state.camps.rattletooth?.cleared);
-    const worth=bag.fish.reduce((sum,fish)=>sum+fishPrice(fish.id,fish.cm),0)+forageCount(bag);
-    offer('Hob the Peddler',done?'“Fish, fruit, fungus. I buy the lot.”':
-      '“Those Rattletooth goblins have my whole mule-load. Send them packing and there’s gold in it.”',
-      act('talk','wilds-hob','Talk'),act('sell','',worth?'Sell your catch ('+worth+' cp)':'Nothing to sell',!worth),
+    const worth=creelWorth(bag.fish)+forageCount(bag);
+    offer(over(person(battle,'wilds-hob')),'Hob the Peddler',(done?'“Fish, fruit, fungus. I buy the lot.”':
+      '“Those Rattletooth goblins have my whole mule-load. Send them packing and there’s gold in it.”')+creelLine(bag.fish),
+      act('talk','wilds-hob','Talk'),...festive('wilds-hob'),act('sell','',worth?'Sell your catch ('+coinValueText(worth)+')':'Nothing to sell',!worth),
       ...done?[]:[act('errand','hob','Tell him the camp is cleared',!cleared)]);
+  }
+  // Anywhere inside the Colosseum, its Master will take a challenge.
+  const master=person(battle,MASTER.hubId);
+  if(master&&inColosseum(actor.x,actor.y)){
+    const alone=battle.actors.filter(entry=>isPlayerCharacter(entry)&&!entry.dead&&!entry.removedByHost).length<2;
+    offer(over(master),'The Colosseum','“'+FOLK.find(entry=>entry.hubId===MASTER.hubId).lines[0]+'”',
+      act('bouts','',alone?'A bout needs a second character':'Arrange a PvP bout',alone),act('talk',MASTER.hubId,'Talk'));
+  }
+  for(const folk of TOWNSFOLK)if(!folk.arena&&near(actor,person(battle,folk.hubId)??{x:-99,y:-99},10)){
+    const shop=TOWN_SHOPS[folk.shop],here=[];
+    if(shop)here.push(act('shop',folk.shop,shop.buys?'Trade':'Buy rations'));
+    if(folk.shop==='bakery'){
+      const had=usedToday(battle,actor,'pie',now),amount=pieHp(actor);
+      here.push(act('pie','',had?'You have had today’s pie':'A hot pie ('+coinValueText(PIE_COPPER)+', '+amount+' temporary HP)',
+        had||(actor.tempHp??0)>=amount||copperBalance(actor.currency)<PIE_COPPER));
+    }
+    if(folk.shop==='chapel'){
+      const hurt=wounded(battle,actor),price=mendPrice(hurt);
+      here.push(act('mend','',hurt.length?'Heal '+(hurt.length>1?'the '+hurt.length+' of you':hurt[0]===actor?'me':hurt[0].name)+' ('+coinValueText(price)+')':'Nobody here needs healing',
+        !hurt.length||copperBalance(actor.currency)<price));
+    }
+    offer(over(person(battle,folk.hubId)),shop?.name??(folk.shop==='chapel'?'The Lantern Chapel':folk.name),'“'+folk.lines[0]+'”',
+      ...here,act('talk',folk.hubId,'Talk'));
   }
   const owlbear=campFoes(battle,'owlbear')[0];
   if(owlbear&&owlbear.side==='neutral'&&actorIsUp(owlbear)&&apart(actor,owlbear.x,owlbear.y)<=7){
-    offer('A sleeping owlbear','Feathers rise and fall. Behind it, the glint of something it has dragged home.',
+    offer(over(owlbear),'A sleeping owlbear','Feathers rise and fall. Behind it, the glint of something it has dragged home.',
       ...state.crept?[]:[act('creep','','Creep past to its hoard (Stealth '+OWLBEAR_DC+')')],act('wake','','Wake it'));
   }
   const bush=forageHere(battle,actor,now);
-  if(bush)offer({berries:'A berry bush',mushrooms:'Mushrooms',herbs:'Wild herbs',moonberries:'Moonberries'}[bush.kind],'',
+  if(bush)offer(square(bush.x,bush.z),{berries:'A berry bush',mushrooms:'Mushrooms',herbs:'Wild herbs',moonberries:'Moonberries'}[bush.kind],'',
     act('pick',bush.id,'Gather '+FORAGE_NAMES[bush.kind]));
-  if(FIRES.some(fire=>apart(actor,fire.x,fire.z)<=2)&&!(owlbear&&apart(actor,owlbear.x,owlbear.y)<=7)){
-    offer('A campfire','Something hot would do everyone good.',
+  const fire=FIRES.find(entry=>apart(actor,entry.x,entry.z)<=2);
+  if(fire&&!(owlbear&&apart(actor,owlbear.x,owlbear.y)<=7)){
+    offer(square(fire.x,fire.z),'A campfire','Something hot would do everyone good.',
       act('cook','stew','Cook a stew (2 foraged)',forageCount(bag)<2),
       act('cook','fish','Grill a fish',!bag.fish.length));
   }
   if(apart(actor,69,35)<=1){
     const used=usedToday(battle,actor,'stones',now);
-    offer('The Standing Stones','The altar stone is warm, though the sun is not on it.',act('stones','',used?'The stones are silent today':'Sit among the stones',used));
+    offer(square(69,35),'The Standing Stones','The altar stone is warm, though the sun is not on it.',act('stones','',used?'The stones are silent today':'Sit among the stones',used));
   }
-  if(apart(actor,6,4)<=2)offer('The summit cairn','Every traveller adds a stone.',act('look','summit','Take in the view'),
-    act('cairn','',usedToday(battle,actor,'cairn',now)?'Your stone is on the pile':'Add a stone',usedToday(battle,actor,'cairn',now)));
+  if(apart(actor,6,4)<=2){
+    offer(square(6,4),'The summit cairn','Every traveller adds a stone.',
+      act('cairn','',usedToday(battle,actor,'cairn',now)?'Your stone is on the pile':'Add a stone',usedToday(battle,actor,'cairn',now)));
+    view='summit';
+  }
   const beside=boatBeside(battle,actor);
-  if(beside)offer(beside.crew.length?'A boat with room in it':'A rowing boat',
+  if(beside)offer(square(beside.x,beside.z),beside.crew.length?'A boat with room in it':'A rowing boat',
     'Perrin lends them to anybody who brings them back.',act('board',beside.id,'Get in the boat'));
-  if(castSpot(actor))offer('The water’s edge','Something turns over, out past the reeds.',
-    act('fish','','Cast a line'),act('look','sunset','Watch the sunset'));
-  if(apart(actor,73,54)<=2)offer('The signpost','Back: the Driftwood. On: everything else.',act('home','','Walk back to the Driftwood'));
+  const cast=castSpot(actor);
+  if(cast){
+    offer(square(cast.x,cast.y),'The water’s edge','Something turns over, out past the reeds.',act('fish','','Cast a line'));
+    view??='sunset';
+  }
+  // A signpost takes a hero to anywhere already found.
+  const post=WAYPOSTS.find(entry=>apart(actor,entry.x,entry.z)<=2);
+  if(post&&!battle.round){
+    const known=WAYPOSTS.filter(entry=>entry!==post&&(!entry.place||state.places.includes(entry.place)));
+    offer(square(post.x,post.z),'The signpost',known.length>1?'Fingers point every way. You know these roads.':'Places you have found will be painted here.',
+      ...known.map(entry=>act('travel',entry.id,'Walk to '+entry.name)));
+  }
+  if(actor.x>=HILL.x0&&actor.x<=HILL.x1&&actor.y>=HILL.z0&&actor.y<=HILL.z1){
+    offer(over(actor),'Lantern Hill','Roofs, river, lake, the long green plains, and the mountains behind.');
+    view='overlook';
+  }
 
-  if(!actions.length)return null;
+  if(!actions.length&&!view)return null;
   return seated();
 }
 
@@ -383,13 +464,25 @@ function nearOrFail(battle,map,actor,verb,arg,now){
   if(!action)throw Error('Move closer to do that.');
   if(action.disabled)throw Error('That can’t be done just now.');
 }
-const reward=(battle,actor,copper,random)=>creditCoins(actor.currency??={},rewardCoins(copper,random));
+const reward=(battle,actor,copper,random)=>{creditCoins(actor.currency??={},rewardCoins(copper,random));syncRewardSheets(battle);};
+// What is in the creel and what it would fetch, said by whoever is buying.
+function creelLine(fish){
+  if(!fish.length)return '';
+  const best=fish.reduce((top,one)=>fishPrice(one.id,one.cm)>fishPrice(top.id,top.cm)?one:top);
+  return ' In your creel: '+fish.length+' fish worth '+coinValueText(creelWorth(fish))+(fish.length>1?', the best a '+best.cm+' cm '+fishName(best.id).toLowerCase()+' at '+coinValueText(fishPrice(best.id,best.cm))+'.':'.');
+}
+const pieHp=actor=>3+delveLevel(actor);
+/** Heroes within reach of the chapel door who are short of hit points, the fallen among them. */
+const wounded=(battle,asker)=>valeHeroes(battle).filter(actor=>actor.hp<actor.maxHp&&distanceFt(actor,asker)<=15);
+const mendPrice=hurt=>hurt.reduce((sum,actor)=>sum+MEND_COPPER_PER_LEVEL*delveLevel(actor),0);
+function charge(battle,actor,copper){
+  actor.currency=spendCopper(actor.currency??{},copper);
+  actor.rewardsRevision=(actor.rewardsRevision??0)+1;
+  syncRewardSheets(battle);
+}
 const BREW={name:'Potion of Healing',reference:'dmg|potion of healing',magic:true,formula:'2d4+2',quantity:1};
-const warm=(battle,cook,amount)=>{
-  const fed=valeHeroes(battle).filter(actor=>actorIsUp(actor)&&distanceFt(actor,cook)<=15);
-  for(const actor of fed)actor.tempHp=Math.max(actor.tempHp??0,amount);
-  return fed.length;
-};
+// Temporary hit points never add together, so a meal only feeds those it would raise.
+const hungry=(battle,cook,amount)=>valeHeroes(battle).filter(actor=>actorIsUp(actor)&&distanceFt(actor,cook)<=15&&(actor.tempHp??0)<amount);
 /**
  * Carry out one thing from a vale card. Returns {status,fight,moved,speech,home}. Casting a line and looking
  * around are not here: they are on one player's screen, and only the float is told to the table (setLine).
@@ -399,7 +492,9 @@ export function valeUse(battle,map,actor,verb,arg='',{now=Date.now(),random=Math
   if(verb==='rescue'){rescue(battle,map,random);return {status:'You wake by Perrin’s fire.'};}
   if(!actor||!actorIsUp(actor))throw Error('Choose a character who is on their feet.');
   nearOrFail(battle,map,actor,verb,arg,now);
-  const bag=bagOf(battle,actor),say=text=>{log(battle,text);return {status:text};};
+  // Foraging, errands, sales and cooking are news; the rest is only for the log.
+  const news={pick:'Foraging',errand:'Errand done',brew:'Brewing',sell:'Sold',cook:'Cooking',pie:'A hot pie',mend:'Healed'}[verb];
+  const bag=bagOf(battle,actor),say=text=>{log(battle,text);if(news)recordTale(battle,actor,news,text);return {status:text};};
   switch(verb){
     case 'pick':{
       const item=FORAGE.find(entry=>entry.id===arg),count=item.kind==='moonberries'?1:1+Math.floor(random()*2);
@@ -407,15 +502,38 @@ export function valeUse(battle,map,actor,verb,arg='',{now=Date.now(),random=Math
       bag[item.kind]+=count;
       return say(actor.name+' gathers '+(count>1?count+' handfuls of ':'a handful of ')+FORAGE_NAMES[item.kind]+'.');
     }
+    case 'travel':{
+      const post=WAYPOSTS.find(entry=>entry.id===arg),gone=[];
+      for(const one of [actor,...followers]){
+        const [x,y]=post.land;
+        let spot=null;
+        for(let ring=0;ring<6&&!spot;ring++)for(let dx=-ring;dx<=ring&&!spot;dx++)for(let dy=-ring;dy<=ring&&!spot;dy++)
+          if(Math.max(Math.abs(dx),Math.abs(dy))===ring&&walkable(x+dx,y+dy)&&canStand(battle,one,x+dx,y+dy,map))spot={x:x+dx,y:y+dy};
+        if(!spot)continue;
+        leaveBoat(battle,one);
+        Object.assign(one,spot);delete one.spawnId;delete one.hubSitting;
+        gone.push(one);
+      }
+      if(!gone.length)throw Error('There is no room to stand there.');
+      noteVale(battle,actor);
+      return {...say((gone.length>1?actor.name+' and '+(gone.length-1)+' more walk':actor.name+' walks')+' to '+post.name+'.'),moved:true};
+    }
     case 'talk':{
-      const who=PEOPLE.find(entry=>entry.hubId===arg),line=who.lines[Math.floor(random()*who.lines.length)];
+      const who=FOLK.find(entry=>entry.hubId===arg),line=who.lines[Math.floor(random()*who.lines.length)];
       const speaker=person(battle,arg);
       log(battle,who.name+': '+line);
       return {status:who.name+' answers.',speech:speaker&&{actorId:speaker.id,name:who.name,lines:[line]}};
     }
+    case 'memory':{
+      const who=PEOPLE.find(entry=>entry.hubId===arg);
+      const words=meelitMemory(arg,actor)??christmasMemory(arg,{errand:Boolean(state.errands[arg==='wilds-hob'?'hob':arg])});
+      log(battle,who.name+': '+words);
+      // Too long for a bubble: the card that asked shows it.
+      return {status:'',memory:{who:who.name,words}};
+    }
     case 'errand':{
       if(arg==='perrin'){
-        bag.fish.splice(bag.fish.findIndex(fish=>fish.id==='trout'),1);
+        bag.fish.splice(cheapest(bag.fish,'trout'),1);
         state.errands.perrin=true;reward(battle,actor,200,random);
         return say('Perrin weighs the trout, grins, and pays '+actor.name+' 2 gold. “Now that is a fish.”');
       }
@@ -430,17 +548,34 @@ export function valeUse(battle,map,actor,verb,arg='',{now=Date.now(),random=Math
       bag.herbs-=3;bag.mushrooms-=2;useToday(battle,actor,'brew',now);grantInventoryItem(actor,{...BREW});
       return say('Mother Sorrel brews '+actor.name+' a potion of healing.');
     case 'sell':{
-      const copper=bag.fish.reduce((sum,fish)=>sum+fishPrice(fish.id,fish.cm),0)+forageCount(bag);
+      const copper=creelWorth(bag.fish)+forageCount(bag);
       bag.fish=[];for(const kind of Object.keys(FORAGE_NAMES))bag[kind]=0;
       reward(battle,actor,copper,random);
-      return say('Hob counts '+copper+' copper into '+actor.name+'’s palm.');
+      return say('Hob counts '+coinValueText(copper)+' into '+actor.name+'’s palm.');
     }
     case 'cook':{
+      const amount=(arg==='fish'?4:3)+delveLevel(actor),fed=hungry(battle,actor,amount);
+      // Nothing is used up on a meal that would do nobody any good.
+      if(!fed.length)throw Error('Nobody here would gain anything: temporary hit points don’t add up, and everyone already has '+amount+' or more.');
       let what;
-      if(arg==='fish'){what='grills a '+fishName(bag.fish.shift().id).toLowerCase();}
+      if(arg==='fish'){what='grills a '+fishName(bag.fish.splice(cheapest(bag.fish),1)[0].id).toLowerCase();}
       else{takeForage(bag,2);what='cooks a foraged stew';}
-      const amount=(arg==='fish'?4:3)+delveLevel(actor),fed=warm(battle,actor,amount);
-      return say(actor.name+' '+what+'. '+(fed>1?fed+' of you gain ':actor.name+' gains ')+amount+' temporary hit points.');
+      for(const eater of fed)eater.tempHp=amount;
+      return say(actor.name+' '+what+'. '+(fed.length>1?fed.length+' of you now have ':fed[0].name+' now has ')+amount+' temporary hit points.');
+    }
+    case 'pie':{
+      charge(battle,actor,PIE_COPPER);useToday(battle,actor,'pie',now);
+      actor.tempHp=pieHp(actor);
+      return say(actor.name+' burns their tongue on one of Maud’s pies and has '+actor.tempHp+' temporary hit points.');
+    }
+    case 'mend':{
+      const hurt=wounded(battle,actor);
+      charge(battle,actor,mendPrice(hurt));
+      for(const one of hurt){
+        heal(one,one.maxHp);
+        if(one.hp>0)one.conditions=(one.conditions??[]).filter(effect=>effect.name!=='Unconscious');
+      }
+      return say('Brother Aldous binds, murmurs and sends '+(hurt.length>1?'all '+hurt.length+' away':hurt[0].name+' away')+' whole.');
     }
     case 'stones':{
       useToday(battle,actor,'stones',now);
@@ -465,15 +600,14 @@ export function valeUse(battle,map,actor,verb,arg='',{now=Date.now(),random=Math
       return {...say(crew.length>1?actor.name+' and '+(crew.length-1)+' more climb into the boat.':actor.name+' climbs into the boat.'),moved:true};
     }
     case 'ashore':goAshore(battle,map,actor);return {...say(actor.name+' steps ashore.'),moved:true};
-    case 'home':return {status:'You walk back to the Driftwood.',home:true};
   }
   throw Error('That can’t be done here.');
 }
 function wake(owlbear){owlbear.side='hostile';owlbear.name='Old Scratch';}
 
 /** Put a hero's float out where the table can see it, or take it in. */
-export function setLine(battle,actor,out){
-  const spot=out&&castSpot(actor),lines=valeState(battle).lines;
+export function setLine(battle,actor,out,at){
+  const spot=out&&(canCast(actor,at)?{x:at.x,y:at.y}:castSpot(actor)),lines=valeState(battle).lines;
   if(spot)lines[actor.id]=spot;else delete lines[actor.id];
 }
 
@@ -487,20 +621,29 @@ export function reelIn(battle,actor,catchOf,{random=Math.random}={}){
   const bag=bagOf(battle,actor);
   let text;
   if(entry.junk){
+    noteFish(actor,catchOf.id,0);
     if(catchOf.id==='bottle'&&!state.errands.bottle){
       state.errands.bottle=true;reward(battle,actor,300,random);
       text=actor.name+' fishes up a corked bottle. Inside: 3 gold wrapped in a note that says “Sorry about the boat.”';
     }else text=actor.name+' reels in '+entry.junk+'.';
   }else{
     const cm=Math.round(Math.min(entry.max,Math.max(entry.min,Number(catchOf.cm)||entry.min)));
-    if(bag.fish.length>=12)text=actor.name+' catches a '+entry.name.toLowerCase()+' ('+cm+' cm) and lets it go: the creel is full.';
-    else{bag.fish.push({id:catchOf.id,cm});text=actor.name+' lands a '+entry.name.toLowerCase()+', '+cm+' cm.';}
+    noteFish(actor,catchOf.id,cm);
+    text=actor.name+' lands a '+entry.name.toLowerCase()+', '+cm+' cm.';
+    // A full creel keeps whichever fish are worth most.
+    const least=bag.fish.length>=CREEL?cheapest(bag.fish):-1;
+    if(least<0)bag.fish.push({id:catchOf.id,cm});
+    else if(fishPrice(catchOf.id,cm)>fishPrice(bag.fish[least].id,bag.fish[least].cm)){
+      const [out]=bag.fish.splice(least,1,{id:catchOf.id,cm});
+      text+=' The creel is full, so a '+fishName(out.id).toLowerCase()+' goes back.';
+    }else text=actor.name+' catches a '+entry.name.toLowerCase()+' ('+cm+' cm) and lets it go: the creel is full of better fish.';
     if(!(state.fish[catchOf.id]>=cm)){
       text+=state.fish[catchOf.id]?' A new record!':' New in the field journal.';
       state.fish[catchOf.id]=cm;
     }
   }
   log(battle,text);
+  recordTale(battle,actor,'Fishing',text);
   return text;
 }
 export {ARRIVAL};

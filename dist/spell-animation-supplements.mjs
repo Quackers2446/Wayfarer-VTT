@@ -15,6 +15,50 @@ function clip(id, label, spells, {kind = 'burst', anchor, length, diameter = 2, 
   };
 }
 
+// Spells drawn with a clip that is already bundled for something like them.
+const shared = [
+  ['mage hand','spell-fx-force-burst','burst'],
+  ['minor illusion','spell-fx-shimmer','burst'],
+  ['major image','spell-fx-shimmer','burst'],
+  ['mold earth','blfx-earth-burst','burst'],
+  ['animal friendship','spell-fx-charm','burst'],
+  ['comprehend languages','spell-fx-boon','burst'],
+  ['disguise self','spell-fx-shimmer','burst'],
+  ['tensers floating disk','spell-fx-ward','burst'],
+  ['unseen servant','spell-fx-shimmer','burst'],
+  ['enlarge reduce','spell-fx-boon','burst'],
+  ['illusory armor','spell-fx-ward','burst'],
+  ['spare the dying','spell-fx-life','burst'],
+  ['true strike','spell-fx-boon','burst'],
+  ['branding smite','blfx-holy-flare','burst'],
+  ['calm emotions','spell-fx-silence','burst'],
+  ['crown of madness','spell-fx-charm','burst'],
+  ['darkvision','spell-fx-boon','burst'],
+  ['beacon of hope','blfx-holy-flare','burst'],
+  ['conjure barrage','blfx-steel-wind','cone'],
+  ['freedom of movement','blfx-wind-aura','burst'],
+  ['giant insect','spell-fx-poison','burst'],
+  ['guardian of faith','blfx-holy-flare','burst'],
+  ['mordenkainens faithful hound','spell-fx-shimmer','burst'],
+  ['otilukes resilient sphere','5th-level-wall-of-force-wallofforce-01-grey-sphere-400x400','burst'],
+  ['animate objects','spell-fx-force-burst','burst'],
+  ['conjure volley','blfx-steel-wind','burst'],
+  ['contagion','spell-fx-poison','burst'],
+  ['mislead','spell-fx-shimmer','burst'],
+  ['wall of stone','blfx-earth-burst','line'],
+  ['mass suggestion','spell-fx-charm','burst'],
+  ['ray of enfeeblement','spell-fx-poison','burst'],
+  ['levitate','blfx-wind-aura','burst'],
+  ['cordon of arrows','blfx-steel-wind','burst'],
+  ['aura of vitality','spell-fx-life','burst'],
+  ['compulsion','spell-fx-charm','burst'],
+  ['grasping vine','spell-fx-thorn','burst'],
+  ['dispel evil and good','blfx-holy-flare','burst'],
+  ['telekinesis','spell-fx-force-burst','burst'],
+  ['eyebite','spell-fx-fear','burst'],
+].map(([name, file, kind]) => clip('fx-shared-' + name.replace(/ /g, '-'), name, [name],
+  {kind, duration: 1800, url: `/assets/animations/${file}.webm`}));
+
 // Boss Loot BLFX catalogue clips wired to the newer XGE/TCE built-ins.
 const blfxDedicated = [
   clip('fx-reuse-gaseous-form', 'Gaseous form',
@@ -362,5 +406,5 @@ const downloads = [
     {source: gh('Library/Generic/Energy/EnergyStrand_01_Regular_Purple_30ft_1600x400.webm'), kind: 'ray', duration: 1800}),
 ];
 
-export const spellFxCatalog = [...blfxDedicated, ...vernalbloom, ...existingFx, ...localReuse, ...downloads]
+export const spellFxCatalog = [...blfxDedicated, ...shared, ...vernalbloom, ...existingFx, ...localReuse, ...downloads]
   .filter((entry) => entry.spells.length > 0);

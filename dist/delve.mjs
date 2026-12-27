@@ -1,6 +1,7 @@
 // A delve: a party picks a difficulty at the tavern, everyone readies up, and one saved floor opens for them all.
 import {actorIsUp,log,settleHeights} from './combat.mjs';
-import {actorPartyId} from './parties.mjs';
+import {actorPartyId,isPlayerCharacter} from './parties.mjs';
+import {restPet} from './pets.mjs';
 import {creatureActor} from './encounters.mjs';
 import {isLanternItem,isTorchItem} from './carried-light.mjs';
 import {darkvisionRange} from './equipment.mjs';
@@ -9,6 +10,7 @@ import {keep} from './dungeon-rooms-keep.mjs';
 import {underdark} from './dungeon-rooms-underdark.mjs';
 import {forge} from './dungeon-rooms-forge.mjs';
 import {frost} from './dungeon-frost.mjs';
+import {hold} from './dungeon-hold.mjs';
 import {putToSleep} from './sleepers.mjs';
 import {tell} from './delve-scenes.mjs';
 import {addEnvironmentZone} from './custom-spells.mjs';
@@ -31,7 +33,9 @@ export {DIFFICULTIES,delveLevel};
 /** The last delve is not a place of its own: it goes down through the three it takes to open it. */
 const crown={id:'crown',name:'The Hollow Crown',floors:3,stages:CROWN_NEEDS,needs:CROWN_NEEDS};
 export const THEMES={keep,underdark,forge,frost};
-export const DESTINATIONS={...THEMES,crown};
+export const DESTINATIONS={...THEMES,hold,crown};
+/** The floors that belong to one delve only, found again by the name the floor keeps. */
+const STOREYS=Object.fromEntries(hold.storeys.map(storey=>[storey.storey,storey]));
 /** How many floors a delve in this place goes down. An open one is a single big floor. */
 const floorsOf=id=>themeOf(id).floors??DELVE_FLOORS;
 /** How deep this saved floor's delve goes. Floors saved before the number was kept still know their place. */
@@ -229,7 +233,7 @@ function bossFor(theme,depth,level,{boss,returned}={}){
 }
 
 export function delveMap({plan,levels,depth=1,faced=[]}){
-  const theme=themeOf(plan.theme),place=theme.stages?themeOf(theme.stages[depth-1]):theme;
+  const theme=themeOf(plan.theme),place=theme.storeys?.[depth-1]??(theme.stages?themeOf(theme.stages[depth-1]):theme);
   const seed=depth===1 ? plan.seed : (plan.seed+(depth-1)*982451653)%2147483646;
   // What the party really is, which is what its boss is chosen for: the floor itself is built deeper.
   const level=Math.max(1,Math.round(levels.reduce((a,b)=>a+b,0)/levels.length)+plan.step);
@@ -239,6 +243,7 @@ export function delveMap({plan,levels,depth=1,faced=[]}){
   const last=theme.stages?null:finaleTier(theme.id,strength,plan.boss);
   const banned=new Set([...faced,...(last?[last.name,...bossesOf(theme.id).map(boss=>boss.boss)]:[])]);
   const floor=generateFloor({theme:place,seed,levels:levels.map(level=>level+depth-1),step:plan.step,lord,banned});
+  if(place.storey)floor.storey=place.storey;
   // Ids carry the plan's own id, so two delves from the same seed never share creatures or fog.
   floor.id+='-'+plan.id.slice(0,8);
   const floors=floorsOf(theme.id),bottom=depth===floors;
@@ -260,6 +265,28 @@ export function deeperDelveMap(battle,map){
   return delveMap({plan,levels,depth,faced:map.delveFaced});
 }
 
+export const STAIRS_REST='Half of lost HP and spent spell slots come back on the stairs.';
+/**
+ * The stairs are a breather, not a night's sleep: half of the HP lost and of the spell slots spent comes
+ * back, rounded up, and everything else is carried down as it is. A fallen hero gets up; the dead do not.
+ * Call it before the new floor is seeded, so whoever gets up is placed with the rest.
+ */
+export function stairsRest(battle){
+  const back=(current,full)=>current+Math.ceil(Math.max(0,full-current)/2);
+  for(const actor of battle.actors){
+    if(actor.side!=='party'||actor.dead||actor.removedByHost||actor.hp<=0&&!isPlayerCharacter(actor))continue;
+    if(actor.hp<=0){
+      Object.assign(actor,{stable:false,successes:0,failures:0,prone:false});
+      actor.conditions=(actor.conditions??[]).filter(effect=>effect.name!=='Unconscious');
+    }
+    actor.hp=back(Math.max(0,actor.hp),actor.maxHp);
+    for(const pool of [...Object.values(actor.slots??{}),actor.resources?.pactMagic])
+      if(Number.isFinite(pool?.maximum))pool.current=back(pool.current??0,pool.maximum);
+    restPet(actor);
+  }
+  log(battle,'The party catches its breath on the stairs. '+STAIRS_REST.replace(' on the stairs',''));
+}
+
 export function canDelveDeeper(battle,map){
   if(!isDelve(map)||!map.pixel||battle.pausedAt||battle.round||battle.movement||battle.classReaction||
       battle.playerInspiration||battle.enemyInspiration||battle.story?.delveRun?.result||battle.lootRolls?.length||
@@ -269,7 +296,7 @@ export function canDelveDeeper(battle,map){
 }
 
 let stats=null;
-const monsterStats=()=>stats??=fetch(new URL('./rest-encounters.json',import.meta.url))
+export const monsterStats=()=>stats??=fetch(new URL('./rest-encounters.json',import.meta.url))
   .then(response=>{if(!response.ok)throw Error('The delve’s monsters could not be read.');return response.json();})
   .then(data=>data.monsters)
   .catch(error=>{stats=null;throw error;});
@@ -337,7 +364,7 @@ export async function seedDelve(map,battle,monsters){
   hazards(battle,map);
   darkness(battle,map);
   settleHeights(battle);
-  const {history,landmark}=themeOf(floor.theme);
+  const {history,landmark}=STOREYS[floor.storey]??themeOf(floor.theme);
   // Who built the place, what to steer by, and word of who waits at the bottom: one card, not three.
   const omen=finaleBoss(theme.id,map.delveBoss)?.omens?.[floor.finale?2:depth-1];
   // The history is told on the way in. Below that only the warning is new (the open Reach has none to give).

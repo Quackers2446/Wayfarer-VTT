@@ -163,6 +163,7 @@ export function refreshUndermountainScenery(state, {template, updatedAt}) {
   }
   if (template.elevation) {
     battle.ceilingFt = template.elevation.ceilingFt;
+    battle.ceilingChosen = Boolean(template.elevation.chosen);
     battle.regionCeilings = {...template.elevation.regions};
   }
   if (state.artworkMapKey !== map.key) {

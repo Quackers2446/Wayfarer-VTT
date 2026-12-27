@@ -4,7 +4,7 @@
 const SIZE=32;
 
 /** A drawing from a list of shapes, painted in order, with a dark outline round the whole of it. */
-function draw(shapes){
+export function draw(shapes){
   const palette=['#171320'],dots=Array(SIZE*SIZE).fill(null);
   const ink=hex=>{const at=palette.indexOf(hex);return at<0?palette.push(hex)-1:at;};
   const put=(x,y,color)=>{if(x>=0&&y>=0&&x<SIZE&&y<SIZE)dots[y*SIZE+x]=color;};

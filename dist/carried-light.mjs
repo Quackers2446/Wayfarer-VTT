@@ -1,22 +1,10 @@
 import {actorIsUp,canTakeTurn,handsOccupied,incapacitated,log,spendObjectAction,turnView} from './combat.mjs';
 import {occupiedEquipmentHands} from './equipment.mjs';
 
-const torch=/^torch(?:\s*\(|$)/i;
-// Plain "Lantern" plus the PHB hooded/bullseye forms (and "Lantern, hooded" catalogue order).
-const lantern=/^(?:(?:hooded|bullseye|oil)\s+)?lantern(?:,\s*(?:hooded|bullseye))?(?:\s*\(|$)/i;
-const oil=/^oil(?:\b|$)/i;
-const held=(actor,test)=>actor.items?.find(item=>test.test(item.name)&&(item.quantity??1)>0&&!item.unidentified);
-export const isTorchItem=item=>Boolean(item&&torch.test(item.name)&&(item.quantity??1)>0&&!item.unidentified);
-export const isLanternItem=item=>Boolean(item&&lantern.test(item.name)&&(item.quantity??1)>0&&!item.unidentified);
+import {held,torch,lantern,oil,canLightLantern} from './light-items.mjs';
+export {isTorchItem,isLanternItem,canLightTorch,canLightLantern,lightActionForItem} from './light-items.mjs';
+
 export const activeHandLight=(actor,battle)=>actor?.handLight?.expires>(battle.elapsed??0)?actor.handLight:null;
-export const canLightTorch=actor=>Boolean(actor&&held(actor,torch));
-export const canLightLantern=actor=>Boolean(actor&&held(actor,lantern)&&held(actor,oil));
-/** Inventory-row action for a light source, or "" when the item cannot be lit from the sheet. */
-export function lightActionForItem(actor,item){
-  if(isTorchItem(item)&&canLightTorch(actor))return 'torch';
-  if(isLanternItem(item)&&canLightLantern(actor))return 'lantern';
-  return '';
-}
 
 export function changeHandLight(battle,map,actor,action){
   if(!actorIsUp(actor)||incapacitated(actor)||actor.wildShape||handsOccupied(actor)||actor.x==null||actor.y==null)throw Error('A conscious character with a free hand can manage a light.');

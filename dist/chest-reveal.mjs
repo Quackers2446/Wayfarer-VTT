@@ -1,8 +1,9 @@
-// The opening of a delve's chest: a burst of light in the colour of the best thing inside, then a reel
-// for each roll that runs down to what it gave. Everyone looking at the floor sees it, whoever opened it.
+// The opening of a delve's chest: a reel for each roll that runs down to what it gave, then a burst of
+// light in the colour of the best thing found. Everyone looking at the floor sees it, whoever opened it.
 import {playSound} from './audio-engine.mjs';
 import {RARITIES,rollChest,seeded} from './delve-loot.mjs';
 import {escape} from './format.mjs';
+import {itemArt,itemSVG} from './item-art.mjs';
 
 /** Cards on a reel before the one it stops at, and after. */
 export const BEFORE=30;
@@ -79,7 +80,12 @@ function chestPicture(grade){
   </svg>`;
 }
 
-const card=({name,rarity})=>`<div class="chest-card" data-rarity="${tierOf(rarity)}">${picture(ICONS[iconFor(name)])}<span>${escape(name)}</span><small>${escape(rarity??'')}</small></div>`;
+// Magic gear has its own drawing; supplies, potions and scrolls use the small ones above.
+const cardPicture=(name,rarity)=>{
+  const art=rarity&&rarity!=='Supplies'?itemArt({name,rarity,magic:true}):null;
+  return art?itemSVG(art):picture(ICONS[iconFor(name)]);
+};
+const card=({name,rarity})=>`<div class="chest-card" data-rarity="${tierOf(rarity)}">${cardPicture(name,rarity)}<span>${escape(name)}</span><small>${escape(rarity??'')}</small></div>`;
 
 /** “Aria opens the iron chest”. */
 export const headline=({name,openedBy})=>openedBy?openedBy+' opens '+(name.startsWith('The ')?'t'+name.slice(1):'the '+name[0].toLowerCase()+name.slice(1)):name;
@@ -109,7 +115,6 @@ export function createChestReveals({play=playSound}={}){
     const random=seeded([...String(chest.id)].reduce((sum,ch)=>sum*31+ch.charCodeAt(0)|0,7));
     const node=document.createElement('div');
     node.className='chest-reveal';
-    node.dataset.best=tierOf(best);
     node.setAttribute('role','dialog');
     node.setAttribute('aria-label',chest.name);
     node.innerHTML=`<div class="chest-stage">
@@ -145,6 +150,8 @@ export function createChestReveals({play=playSound}={}){
       state.done=true;
       cancelAnimationFrame(state.frame);
       for(const entry of reels){entry.reel.dataset.live='';land(entry,quiet);}
+      // The light stays plain until every reel has stopped, so its colour gives nothing away.
+      node.dataset.best=tierOf(best);
       node.classList.add('open','spinning','done');
       for(const value of node.querySelectorAll('[data-count]'))value.textContent=value.dataset.count;
       node.querySelector('.chest-skip').textContent='Continue';

@@ -12,6 +12,7 @@ import {
 } from "./combat.mjs";
 import {slumbers, wake} from './sleepers.mjs';
 import {modsOf} from './conditions.mjs';
+import {dmTakesTurn} from './dm.mjs';
 import {companionInitiativeOwner,ownInitiativeAlly,runHomunculusTurn} from "./class-companions.mjs";
 import {runLoreholdCompanionTurn} from './lorehold-play.mjs';
 import {runDominatedTurn, runTurnedTurn} from "./dominate.mjs";
@@ -19,7 +20,7 @@ import {canStrike,clingingTo,monsterAction,reelRoper} from './monster-specials.m
 import {crowding,freeWalk,noteTarget,noticed,rankTargets,roundStamp,tryDrop,tryLeap,tryOpenDoor,tryPerch,tryPullUp,tryShove,tryShoveOff} from './enemy-tactics.mjs';
 import {
   AI_ROLES, checkMorale, chooseEnemyTile, classifyEnemyRole, fleeTowardExit, offerEnemyHelp,
-  pendingHazardTelegraphs, resolveHazardTelegraphs, rollEnemyRecharges, useRechargeAbility,
+  pendingHazardTelegraphs, resolveHazardTelegraphs, rechargeStamp, rollEnemyRecharges, useRechargeAbility,
 } from './enemy-ai-roles.mjs';
 
 const canAct = (actor) => actorIsUp(actor) && occupies(actor);
@@ -28,7 +29,7 @@ const attackRange = (weapon) => weapon.longRange || weaponRange(weapon);
 const waitingForSave = (actor) => actor?.resolveDeath && !actor.dead && !actor.stable && actor.hp === 0;
 /** Shared rooms track controllers{}; solo play deletes the map. Unclaimed PCs auto-skip. */
 const unclaimedParty = (battle, actor) => Boolean(
-  actor?.side === "party" &&
+  actor?.side === "party" && !battle.dm &&
   battle.controllers &&
   !battle.controllers[actor.summoner ?? actor.id] &&
   !needsDeathSave(battle,actor)
@@ -55,6 +56,8 @@ export function enemyTurnPending(battle) {
   if (actor?.dead) return true;
   // Befriended kennel wolves act automatically on the party's side.
   if (ownInitiativeAlly(actor)) return true;
+  // The DM's monsters wait to be played; the only thing to do first is roll their recharges.
+  if (dmTakesTurn(battle,actor)) return actor.rechargeRolledAt !== rechargeStamp(battle,actor);
   return actor?.side === "hostile" || autoSkipPartyTurn(battle,actor);
 }
 
@@ -318,6 +321,21 @@ function enemyTurn(battle, map, actor, heroes, random) {
 }
 
 /** For the live arena, which moves creatures itself: one turn's worth of a creature's kit, from where it stands. */
+/**
+ * The DM hands one monster's turn back to the game. The turn ends unless a player has a reaction to
+ * settle first, in which case the DM ends it afterwards.
+ */
+export function playTurnFor(battle, map, actor, random = Math.random) {
+  bindAdventureBoard(battle,map);
+  const heroes = battle.actors.filter(({id,side}) => side === "party" && battle.order.includes(id));
+  try { enemyTurn(battle,map,actor,heroes,random); }
+  catch (error) {
+    if (!REFUSED_STEP.test(error.message)) throw error;
+    log(battle,actor.name+' holds its ground.');
+  }
+  if (!battle.movement && !battle.classReaction && currentActor(battle) === actor) endTurn(battle,random,actor);
+}
+
 export function takeStandingTurn(battle, map, actor, heroes, random = Math.random) {
   const halted=actor.halted;
   actor.halted=true;
@@ -393,6 +411,10 @@ export function runEnemyTurns(battle, map, random = Math.random) {
       log(battle, actor.name + "’s turn was skipped (unclaimed).");
       endTurn(battle, random, actor);
       continue;
+    }
+    if (dmTakesTurn(battle,actor)) {
+      rollEnemyRecharges(battle,actor,random);
+      break;
     }
     if (actor?.side === "hostile") {
       try { enemyTurn(battle,map,actor,heroes,random); }

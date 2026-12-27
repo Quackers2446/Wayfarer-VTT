@@ -1,6 +1,6 @@
 // Which parts of a character belong to the account and which belong to a room.
 //
-//  • Account-wide ("economy"): inventory, equipment slots, currency, XP. Every room the character joins sees the same
+//  • Account-wide ("economy"): inventory, their tavern chest, equipment slots, currency, XP. Every room the character joins sees the same
 //    values; whatever happens in one room is merged into the character record and the others.
 //  • Room-local ("vitals"): HP, temp HP, spell slots, class resources, conditions, death saves and
 //    the party's short/long-rest counter. They live on the room's actor. Linked expeditions
@@ -8,14 +8,17 @@
 //
 // The economy merge is three-way. `actor.economyBase` is the last value room and record agreed on,
 // so deltas (gold spent here, loot found there) combine instead of one side overwriting the other.
-import {diceTerms} from "./combat.mjs";
+import {diceTerms} from "./dice-terms.mjs";
 import {coinValues,copperBalance,spendCopper} from "./coin-purse.mjs";
 import {inventoryKey} from "./magic-inventory.mjs";
 import {ruleKey} from "./rules-library.mjs";
+import {effectsOf} from "./wondrous-items.mjs";
+import {characterLevel,xpAtLevel} from "./campaign-progression.mjs";
+import {cleanJournal,mergeJournal} from "./journal.mjs";
 import {cleanLoadout,equipmentSlots} from "./loadout-state.mjs";
 
 /** Fields every room actor keeps in lockstep with the character record. */
-export const economyFields = Object.freeze(["items", "currency", "xp", "loadout"]);
+export const economyFields = Object.freeze(["items", "currency", "xp", "loadout", "stash"]);
 /** Fields that stay with the room, however the character is edited elsewhere. */
 export const roomVitalFields = Object.freeze(["hp", "tempHp", "slots", "resources", "conditions", "successes", "failures", "stable", "hitDiceSpent"]);
 
@@ -34,26 +37,36 @@ const roomItem = item => item.experimentalElixir || item.efaReplica || item.efaG
 const same = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 
 /** Normalised economy of an actor or a plain `{items, currency, xp}` object. */
+const coinsOf = currency => Object.fromEntries(Object.entries(currency ?? {}).filter(([, value]) => Number.isFinite(Number(value))).map(([unit, value]) => [unit, Number(value)]));
+// A chest that was never used is left out, so a source that knows nothing of chests never empties one.
+const stashOf = stash => stash ? {items: structuredClone(Array.isArray(stash.items) ? stash.items : []), currency: coinsOf(stash.currency)} : undefined;
+
 export function economyOf(source) {
   const items=structuredClone((Array.isArray(source?.items) ? source.items : []).filter(item=>!roomItem(item))
     .map(({artificerInfusion,...item})=>item));
   const loadout=cleanLoadout(source?.loadout,items);
+  const stash=stashOf(source?.stash);
+  const journal=cleanJournal(source?.journal);
   return {
+    ...(journal ? {journal} : {}),
     items,
-    currency: Object.fromEntries(Object.entries(source?.currency ?? {}).filter(([, value]) => Number.isFinite(Number(value))).map(([unit, value]) => [unit, Number(value)])),
+    currency: coinsOf(source?.currency),
     xp: number(source?.xp),
     ...(loadout ? {loadout} : {}),
+    ...(stash ? {stash} : {}),
   };
 }
 
-/** Economy of an account record, honouring sheet-edited XP. */
+const rawRecordXp = record => record?.sheetEdits && Object.hasOwn(record.sheetEdits, "xp") ? record.sheetEdits.xp : record?.xp;
+
+/** Economy of an account record, honouring sheet-edited XP and never short of the record's level. */
 export function recordEconomy(record) {
-  return economyOf({...record, xp: record?.sheetEdits && Object.hasOwn(record.sheetEdits, "xp") ? record.sheetEdits.xp : record?.xp});
+  return economyOf({...record, xp: xpAtLevel(rawRecordXp(record), characterLevel(record))});
 }
 
 export const economyDiffers = (a, b) => !same(economyOf(a), economyOf(b));
 
-/** Healing potions carried in an item list: the in-combat quick-use view. */
+/** Potions the hotbar can drink from an item list: healing ones, and those that declare what drinking does. */
 export function healingItems(items) {
   const strengths = {
     "potion of healing": "2d4+2", "healing potion": "2d4+2",
@@ -68,7 +81,8 @@ export function healingItems(items) {
     const formula = (item.formula && diceTerms(item.formula) ? item.formula : null)
       ?? (override && diceTerms(override) ? override : null)
       ?? strengths[ruleKey(name)];
-    return formula && quantity > 0 ? [{name, quantity, formula}] : [];
+    const drink = effectsOf(item)?.drink;
+    return (formula || drink) && quantity > 0 ? [{name, quantity, ...(formula ? {formula} : {}), ...(drink ? {drink} : {})}] : [];
   });
 }
 
@@ -147,6 +161,27 @@ function mergeNumbers(base, room, record) {
   return deficit ? spendCopper(result,Math.min(deficit,copperBalance(result))) : result;
 }
 
+/** A sheet imported again lists all a character owns; what waits in their chest is not also in the pack. */
+export function besideStash({items, currency}, stash) {
+  if (!stash) return {items, currency};
+  const stored = new Map();
+  for (const item of stash.items) stored.set(String(item.name).toLowerCase(), (stored.get(String(item.name).toLowerCase()) ?? 0) + itemQuantity(item));
+  return {
+    items: (items ?? []).flatMap(item => {
+      const name = String(item.name).toLowerCase(), taken = Math.min(itemQuantity(item), stored.get(name) ?? 0);
+      if (!taken) return [item];
+      stored.set(name, stored.get(name) - taken);
+      return itemQuantity(item) > taken ? [{...item, quantity: itemQuantity(item) - taken}] : [];
+    }),
+    currency: currency && Object.fromEntries(Object.entries(currency).map(([unit, amount]) => [unit, Math.max(0, number(amount) - number(stash.currency?.[unit]))])),
+  };
+}
+
+function mergeStash(base, room, record) {
+  if (!room || !record || same(room, record)) return room ?? record;
+  return {items: mergeItems(base?.items, room.items, record.items), currency: mergeNumbers(base?.currency, room.currency, record.currency)};
+}
+
 /** Combine two diverged economies. Without a base (legacy rooms) the larger holding wins. */
 export function mergeEconomy(base, room, record) {
   const [b, r, c] = [base ? economyOf(base) : null, economyOf(room), economyOf(record)];
@@ -159,11 +194,15 @@ export function mergeEconomy(base, room, record) {
     if (value!==undefined) slots[slot]=value;
   }
   const loadout=cleanLoadout(slots,items);
+  const stash=mergeStash(b?.stash, r.stash, c.stash);
+  const journal=mergeJournal(b?.journal, r.journal, c.journal);
   return {
+    ...(journal ? {journal} : {}),
     items,
     currency: mergeNumbers(b?.currency, r.currency, c.currency),
     xp: b ? Math.max(0, r.xp + c.xp - b.xp) : Math.max(r.xp, c.xp),
     ...(loadout ? {loadout} : {}),
+    ...(stash ? {stash} : {}),
   };
 }
 
@@ -171,18 +210,25 @@ export function mergeEconomy(base, room, record) {
  * Decide the economy room and record should both hold. `base` is the value they last agreed on.
  * Returns the merged economy plus which side (or the remembered base) needs to be rewritten.
  */
-export function reconcileEconomy(base, room, record) {
-  const [r, c] = [economyOf(room), economyOf(record)];
+export function reconcileEconomy(base, room, record, level = 1) {
+  // All three sides are raised to the level's XP together: raising only some would count the gap twice.
+  const settled = source => {
+    const economy = economyOf(source);
+    economy.xp = xpAtLevel(economy.xp, level);
+    return economy;
+  };
+  const [r, c] = [settled(room), settled(record)];
+  base &&= settled(base);
   let merged;
   if (same(r, c)) merged = r;
-  else if (base && same(r, economyOf(base))) merged = c;
-  else if (base && same(c, economyOf(base))) merged = r;
+  else if (base && same(r, base)) merged = c;
+  else if (base && same(c, base)) merged = r;
   else merged = mergeEconomy(base, r, c);
   return {
     merged,
     roomChanged: !same(merged, r),
     recordChanged: !same(merged, c),
-    baseChanged: !base || !same(merged, economyOf(base)),
+    baseChanged: !base || !same(merged, base),
   };
 }
 
@@ -197,6 +243,8 @@ export function applyEconomy(actor, economy) {
     ...(actor.items ?? []).filter(roomItem)];
   actor.currency = next.currency;
   actor.xp = next.xp;
+  if (next.stash) actor.stash = next.stash;
+  if (next.journal) actor.journal = next.journal;
   if (next.loadout || Object.keys(temporarySlots).length) actor.loadout={...next.loadout,...temporarySlots};
   else delete actor.loadout;
   if (itemsChanged) actor.potions = healingItems(actor.items);
@@ -209,6 +257,8 @@ export function applyRecordEconomy(record, economy) {
   record.items = next.items;
   record.currency = next.currency;
   record.xp = next.xp;
+  if (next.stash) record.stash = next.stash;
+  if (next.journal) record.journal = next.journal;
   if (next.loadout) record.loadout=next.loadout;
   else delete record.loadout;
   if (record.sheetEdits && Object.hasOwn(record.sheetEdits, "xp")) record.sheetEdits.xp = next.xp;
@@ -222,17 +272,19 @@ export function applyRecordEconomy(record, economy) {
 export function syncActorEconomy(actor, record, {dryRun = false, deferLoadout = false} = {}) {
   if (!record) return {actorChanged: false, recordChanged: false, record: null};
   const current=economyOf(actor);
-  const result = reconcileEconomy(actor.economyBase, current, recordEconomy(record));
+  const level = Math.max(characterLevel(actor), characterLevel(record));
+  const result = reconcileEconomy(actor.economyBase, current, recordEconomy(record), level);
+  const recordChanged = result.recordChanged || result.merged.xp !== (Number(rawRecordXp(record)) || 0);
   // Account edits can update the backpack during initiative. The room owns the active loadout until combat ends.
   const room=deferLoadout ? economyOf({...result.merged,loadout:current.loadout}) : result.merged;
   const roomChanged=!same(room,current);
   const actorChanged = roomChanged || !actor.economyBase || !same(room,economyOf(actor.economyBase));
   if (!dryRun) {
     if (roomChanged) applyEconomy(actor, room);
-    if (result.recordChanged) applyRecordEconomy(record, result.merged);
+    if (recordChanged) applyRecordEconomy(record, result.merged);
     actor.economyBase = structuredClone(room);
   }
-  return {actorChanged, recordChanged: result.recordChanged, record: result.merged};
+  return {actorChanged, recordChanged, record: result.merged};
 }
 
 /** Prepare a room transaction against a private record. Publish its delta only after the room saves. */

@@ -1,5 +1,6 @@
 // Exhaustion, ammunition, carrying capacity and downtime: the bookkeeping between and behind fights.
 import {modsOf, syncStatusHp} from './conditions.mjs';
+import {noteDeath} from './journal.mjs';
 import {coinText,copperBalance,creditCoins,rewardCoins,spendCopper} from './coin-purse.mjs';
 import {shopOffers} from './shop-stock.mjs';
 
@@ -19,7 +20,7 @@ export function setExhaustion(actor, level) {
   actor.conditions = (actor.conditions ?? []).filter(entry => entry.name !== 'Exhaustion');
   if (next) actor.conditions.push({name: 'Exhaustion', exhaustion: next, expires: Number.MAX_SAFE_INTEGER, maxHpBase: next >= 4 ? Math.floor((actor.maxHp - (actor.maxHpBonusApplied ?? 0)) / 2) : 0});
   syncStatusHp(actor);
-  if (next === 6) {actor.hp = 0; actor.dead = true; actor.defeatedAt = Date.now();}
+  if (next === 6) {if(!actor.dead)noteDeath(actor); actor.hp = 0; actor.dead = true; actor.defeatedAt = Date.now();}
   return next;
 }
 

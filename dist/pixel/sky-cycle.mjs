@@ -23,22 +23,36 @@ const blend=(a,b,t)=>{
   return from.reduce((all,value,i)=>all<<8|Math.round(value+(to[i]-value)*t),0);
 };
 
+// Looking down on the board there is hardly any sky to tell the hour by, so the light on the ground has
+// to do it: a darker blue night, and a low orange sun with violet shade at either end of the day.
+const BOARD={
+  night:{above:0x465690,below:0x131728,fill:.62,direct:0x88a0e4,strength:.4},
+  day:LOOKS.day,
+  twilight:{above:0xd0909a,below:0x3c2848,fill:.72,direct:0xff8418,strength:2.3},
+};
+
+/** The night, day or horizon value of each of `keys`, as far through the change as the hour is. */
+function hourly(looks,keys,daylight,twilight){
+  const look={};
+  for(const key of keys){
+    const mix=(a,b,t)=>key==='fill'||key==='strength'?a+(b-a)*t:blend(a,b,t);
+    look[key]=mix(mix(looks.night[key],looks.day[key],daylight),looks.twilight[key],twilight*.85);
+  }
+  return look;
+}
+
 /** The sky at `ms` on the clock. Bearings are compass bearings (0 north, a quarter turn east). */
 export function skyAt(ms){
   const through=(ms%DAY_MS+DAY_MS)%DAY_MS/DAY_MS,turn=through*Math.PI*2,height=Math.sin(turn);
   const daylight=ease(-.25,.3,height),twilight=1-ease(0,.5,Math.abs(height));
   const night=1-ease(-.35,.05,height);
-  const look={};
-  for(const key of Object.keys(LOOKS.day)){
-    const mix=(a,b,t)=>key==='fill'||key==='strength'?a+(b-a)*t:blend(a,b,t);
-    look[key]=mix(mix(LOOKS.night[key],LOOKS.day[key],daylight),LOOKS.twilight[key],twilight*.85);
-  }
+  const look=hourly(LOOKS,Object.keys(LOOKS.day),daylight,twilight);
   // Up in the east, over by the south, down in the west; the moon follows half a day behind.
   const sun={bearing:Math.PI/2+turn,elevation:height*PEAK,across:through*2};
   const moon={bearing:turn-Math.PI/2,elevation:-height*PEAK,across:(through*2+1)%2};
   const minutes=ms/60000;
   return {
-    ...look,through,daylight,night,sun,moon,
+    ...look,through,daylight,twilight,night,sun,moon,
     phase:twilight>.45?(Math.cos(turn)>0?'Dawn':'Dusk'):height>0?'Day':'Night',
     stars:night,
     // Some nights burn brighter than others.
@@ -50,10 +64,21 @@ export function skyAt(ms){
   };
 }
 
+/** What lights the floor at this hour when it is seen from above, in place of the sky's own values. */
+export function boardLight({daylight,twilight,night}){
+  return {
+    ...hourly(BOARD,['above','below','fill','direct','strength'],daylight,twilight),
+    // Lamps and torches have to carry the night.
+    lamps:1+.9*night,
+    // The sun may sit lower, so it rakes across walls and roofs.
+    lowest:.26,
+  };
+}
+
 /** The way the light falls: from the sun by day, the moon by night, never so low the ground goes unlit. */
-export function lightFrom({sun,moon,daylight}){
+export function lightFrom({sun,moon,daylight,lowest=.42}){
   const toward=({bearing,elevation})=>{
-    const up=Math.max(.42,elevation);
+    const up=Math.max(lowest,elevation);
     return [Math.sin(bearing)*Math.cos(up),Math.sin(up),-Math.cos(bearing)*Math.cos(up)];
   };
   const a=toward(sun),b=toward(moon),mixed=a.map((value,i)=>b[i]+(value-b[i])*daylight);

@@ -358,6 +358,17 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   traitNames.clear();
   for(const name of [...baseTraits,...validSelected.flatMap(feature=>[feature.name,...nestedEntries(feature.entries).map(entry=>entry.name)])]) traitNames.add(name);
   prerequisiteContext.traits=[...traitNames];
+  // Two picks the source writes as prose: a totem animal and a dragon ancestor.
+  for (const [feature,level,label,prefix,names] of edition==='2014' ? [
+    ['Totem Spirit',3,'Totem Spirit · animal','Totem Spirit: ',['Bear','Eagle','Wolf']],
+    ['Dragon Ancestor',1,'Dragon Ancestor · damage type','Draconic Ancestry: ',['Acid','Cold','Fire','Lightning','Poison']]] : []) {
+    if (!traitNames.has(feature)) continue;
+    const id=ruleKey(feature).replaceAll(' ','-')+'|choice';
+    const choice={id,label,level,count:1,kind:'options',options:names.map(name=>({id:name.toLowerCase(),name}))};
+    choice.selected=choiceValues(character,choice) ?? [];choice.remaining=1-choice.selected.length;choice.note="";
+    choices.push(choice);
+    for (const option of choice.options) if (choice.selected.includes(option.id)) traitNames.add(prefix+option.name);
+  }
   for (const choice of choices) {
     for (const option of choice.options) {
       const problems=prerequisiteProblems(option,choice.kind==="advancement" && classes.length===1 ? {...prerequisiteContext,level:choice.level} : prerequisiteContext);
@@ -382,6 +393,8 @@ export function buildClassFeatures(character,classes,mod,pb,edition) {
   if(pact) for (const [rank,needed] of mysticArcanum) if(pactRow.level>=needed) pools["arcanum:"+rank]={name:"Mystic Arcanum · level "+rank,maximum:1,rest:"long"};
   if (traitNames.has("Bardic Inspiration")) pools.inspiration = {name:"Bardic Inspiration",maximum:Math.max(1,mod.cha ?? 0),
     rest:traitNames.has("Font of Inspiration") ? "short" : "long"};
+  if (edition==='2014' && traitNames.has('War Priest')) pools.warPriest={name:'War Priest',maximum:Math.max(1,mod.wis ?? 0),rest:'long'};
+  if (edition==='2014' && traitNames.has("Dark One's Own Luck")) pools.darkLuck={name:'Dark One’s Own Luck',maximum:1,rest:'short'};
   if (traitNames.has("Second Wind")) pools.secondWind = {name:"Second Wind",maximum:1,rest:"short"};
   if (traitNames.has("Action Surge")) pools.actionSurge = {name:"Action Surge",maximum:levels.Fighter >= 17 ? 2 : 1,rest:"short"};
   if (edition === "2014" && traitNames.has("Wholeness of Body")) pools.wholeness = {name:"Wholeness of Body",maximum:1,rest:"long"};

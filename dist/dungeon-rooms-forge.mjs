@@ -321,6 +321,7 @@ export const forgeMonsters=[
   {name:'Chain Devil',cr:8,boss:'The Chainmaster',lordOnly:true},
   {name:'Young Red Dragon',cr:10,size:'L',boss:'Old Smoulder',lordOnly:true},
   {name:'Efreeti',cr:11,size:'L',boss:'The Lord of the Crucible',lordOnly:true},
+  {name:'Earth Elemental',cr:5,size:'L',boss:'The Living Seam'},
 ];
 /** What sleeps on the hoard: the first whose floor is at most `upTo` levels deep. */
 export const forgeSleepers=[
@@ -342,6 +343,7 @@ export const forge={id:'forge',name:'Dragon’s Forge',rooms:forgeRooms,monsters
   history:'Dwarves sank this forge toward the mountain’s heat and woke a dragon doing it. Duergar and kobolds have squatted at their benches ever since.',
   landmark:{kind:'chimney',line:'Far off, a great chimney still breathes red. The master of this forge will be under it.'},
   scenes:[
+    {for:['Earth Elemental'],pieces:['orecart','orepile','orepile'],line:'The ore carts have been thrown about like toys.'},
     {for:['Kobold','Winged Kobold'],pieces:['stool','dicetable','stool'],line:'Kobolds are squabbling over dice and somebody’s left boot.'},
     {for:['Kobold','Winged Kobold','Duergar','Cultist'],pieces:['stool','cookfire','stool'],line:'Supper is on: a spit, a sooty pot and an argument about salt.'},
     {for:['Duergar','Kobold'],pieces:['cage','anvil'],captive:true,line:'A prisoner is caged beside the anvil, made to watch their own shackles being forged.'},

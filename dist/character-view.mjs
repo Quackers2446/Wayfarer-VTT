@@ -1,7 +1,9 @@
 import {stormUpgrades,stormWeapons,thundermongerDice} from "./thundersmith-rules.mjs";
 import {levelUpClasses} from "./character-level-up.mjs";
-import {canLevelUp} from "./campaign-progression.mjs";
-import {lightActionForItem} from "./carried-light.mjs";
+import {canLevelUp,characterXp,xpAtLevel,xpProgress} from "./campaign-progression.mjs";
+import {lightActionForItem} from "./light-items.mjs";
+import {itemArt,itemBadge,itemRarity,RARITY_NAMES} from "./item-art.mjs";
+import {itemScore, wondrousCatalog} from "./wondrous-items.mjs";
 import {attunedGear,gearBonus,inventoryKey,itemIdentity} from "./magic-inventory.mjs";
 import {equippedAttacks,equipmentArmorClass,equipmentDefenses,equipmentItem,equipmentSlotNames,itemAttunement,itemAttunedBy,managesWeapons,occupiedEquipmentHands,planEquipmentChange,slotItem,usesEquippedGear} from "./equipment.mjs";
 import {equipmentSlots} from "./loadout-state.mjs";
@@ -63,8 +65,25 @@ function sections(character, embedded) {
 
 const sectionIcons = {overview:"compass",actions:"sword",skills:"dice",inventory:"database",spells:"sparkles",rules:"book",edit:"edit"};
 
+/** Each ability as it stands with what is worn. The sheet's own scores are left as they were written. */
+function wornAbilities(character) {
+  return character.abilities.map(ability => {
+    const score = itemScore(character, ability.abbr.toLowerCase());
+    if (score <= (ability.score ?? 0)) return ability;
+    const modifier = Math.floor((score - 10) / 2), own = ability.modifier ?? 0;
+    return {...ability, score, modifier, fromItem: true, own, ...(ability.save != null && {save: ability.save + modifier - own})};
+  });
+}
+
 function health(character, compact) {
-  const {hp, maxHp, tempHp} = character;
+  let {hp, maxHp, tempHp} = character;
+  // A character in a room already carries these hit points; on the desk they are only shown.
+  const con = !character.gameActorId && Number.isFinite(maxHp) && wornAbilities(character).find(ability => ability.abbr === "CON" && ability.fromItem);
+  const extra = con ? Math.max(0, con.modifier - con.own) * (character.level ?? 1) : 0;
+  if (extra) {
+    if (hp >= maxHp) hp += extra;
+    maxHp += extra;
+  }
   const available = Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0;
   const ratio = available ? Math.max(0, Math.min(1, hp / maxHp)) : null;
   return `<div class="sheet-vital health">
@@ -82,6 +101,18 @@ function feetStat(value) {
   if (value == null || value === "") return "—";
   if (typeof value === "number" && Number.isFinite(value)) return text(value) + " ft";
   return /^\d+(\.\d+)?$/.test(String(value)) ? text(value) + " ft" : text(value);
+}
+
+function xpRow(character) {
+  if (character.level == null) return "";
+  const bar = xpProgress(character.level, character.xp ?? characterXp(character)), count = value => value.toLocaleString("en-US");
+  const note = bar.next == null ? "Highest level" : bar.ready ? "Ready for level " + (bar.level + 1)
+    : count(bar.next - bar.have) + " more for level " + (bar.level + 1) + (bar.level < 6 ? " · free to level up until level 6" : "");
+  return `<div class="sheet-xp${bar.ready ? " is-ready" : ""}">
+    <p><strong>Experience</strong><span>${count(bar.have)}${bar.next == null ? "" : " / " + count(bar.next)} XP</span></p>
+    <progress max="1" value="${bar.part.toFixed(4)}" aria-label="Experience toward the next level"></progress>
+    <small>${note}</small>
+  </div>`;
 }
 
 function vitals(character, compact = false) {
@@ -108,10 +139,10 @@ function abilityScores(character) {
       <h2 id="ability-heading">Ability scores</h2>
       <button type="button" class="button small outline" data-action="edit-abilities">${icon("edit", 14)} Edit scores</button>
     </header>
-    <dl class="sheet-abilities">${character.abilities.map((ability) => `<div>
+    <dl class="sheet-abilities">${wornAbilities(character).map((ability) => `<div>
       <dt>${escape(ability.label)}</dt>
       <dd><strong aria-label="Modifier ${signed(ability.modifier)}">${signed(ability.modifier)}</strong>
-        <span>Score ${text(ability.score)}</span></dd>
+        <span>Score ${text(ability.score)}${ability.fromItem ? " · item" : ""}</span></dd>
     </div>`).join("")}</dl>
   </section>`;
 }
@@ -161,7 +192,7 @@ function attackList(attacks, {editable = true} = {}) {
 function overview(character, embedded) {
   const facts = [
     ["Background", character.background], ["Alignment", character.alignment],
-    ["Player", character.player], ["Experience", character.xp == null ? null : character.xp.toLocaleString()],
+    ["Player", character.player], ["Experience", character.xp == null ? null : xpAtLevel(character.xp, character.level).toLocaleString()],
   ].filter(([, value]) => value != null && value !== "");
   const loadoutActive=!character.wildShape && managesWeapons(character);
   const attacks=loadoutActive ? equippedAttacks(character) : character.attacks;
@@ -196,7 +227,7 @@ function overview(character, embedded) {
 }
 
 function skillContent(character) {
-  const saves = character.abilities.filter((ability) => ability.save != null);
+  const saves = wornAbilities(character).filter((ability) => ability.save != null);
   return `<div class="sheet-skill-row">
     ${saves.length ? `<section class="sheet-box" aria-labelledby="saving-throws-heading">
       <header class="sheet-box-heading"><h2 id="saving-throws-heading">Saving throws</h2></header>
@@ -278,17 +309,17 @@ function attunementTracker(character) {
   const slots = shown.length;
   return `<section class="attunement-tracker" aria-label="Attunement"><h3>Attunement ${slots}/3</h3>
     <p>${shown.length ? shown.map(item => escape(item.name)+(item.equippedBy || usesEquippedGear(character,item) ? " · equipped" : "")).join(", ") : "No attuned items."}</p>
-    <ul class="shop-list">${items.filter(item => (item.quantity??1)>0 && (item.unidentified || itemAttunement(item))).map(item => {
+    <ul class="shop-list">${items.filter(item => (item.quantity??1)>0 && (item.unidentified || itemAttunement(item) || item.wondrous && item.effects && !item.formula && !item.effects.drink && !equipmentItem(item))).map(item => {
       const key = inventoryKey(item);
       const name = itemIdentity(item);
       const actions = [
         item.unidentified ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="identify" data-id="${escape(key)}">Identify</button>` : "",
         !item.unidentified && itemAttunement(item) && itemAttunedBy(item) !== (character.gameActorId ?? character.id) ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="attune" data-id="${escape(key)}">Attune</button>` : "",
         itemAttunedBy(item) ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="unattune" data-id="${escape(key)}">End attunement</button>` : "",
-        !equipmentItem(item) && item.attunedBy && item.equippedBy !== (character.gameActorId ?? character.id) ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="equip" data-id="${escape(key)}">Equip</button>` : "",
+        !equipmentItem(item) && (item.attunedBy || item.wondrous && !itemAttunement(item) && !item.unidentified) && item.equippedBy !== (character.gameActorId ?? character.id) ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="equip" data-id="${escape(key)}">Equip</button>` : "",
         item.equippedBy ? `<button type="button" class="button outline small" data-action="magic-item" data-magic="unequip" data-id="${escape(key)}">Unequip</button>` : "",
       ].filter(Boolean).join("");
-      return `<li class="shop-row"><span>${escape(name)}</span><span class="shop-row-trade">${actions}</span></li>`;
+      return `<li class="shop-row"><span>${itemBadge(item,'small')} ${escape(name)}</span><span class="shop-row-trade">${actions}</span></li>`;
     }).join("")}</ul></section>`;
 }
 
@@ -319,8 +350,9 @@ function equipmentPanel(character,{quickSwap=false}={}) {
       const itemLabel=imported && !item ? 'From sheet' : attack?.damage ? `${signed(attack.bonus)} to hit · ${attack.damage}` :
         info?.kind==='shield' ? '+'+info.ac+' AC' : '';
       const candidates=quickSwap && canChange ? gear.filter(entry=>entry.item!==item && entry.rule.slots.includes(slot)) : [];
-      return `<li class="equipment-slot${item || imported ? ' occupied' : ''}" data-equipment-slot="${slot}">
-        <div class="equipment-slot-icon">${icon(slotIcons[slot],20)}</div>
+      const art=itemArt(item);
+      return `<li class="equipment-slot${item || imported ? ' occupied' : ''}" data-equipment-slot="${slot}"${art?.rarity ? ` data-rarity="${art.rarity}" style="--rarity:${art.color}"` : ''}>
+        ${art ? itemBadge(item) : `<div class="equipment-slot-icon">${icon(slotIcons[slot],20)}</div>`}
         <div class="equipment-slot-body"><span>${equipmentSlotNames[slot]}</span><strong>${escape(name)}</strong>
           ${item?.artificerInfusion ? `<small>${escape(item.artificerInfusion.name)}${item.artificerInfusion.maximum ? ' · '+item.artificerInfusion.charges+'/'+item.artificerInfusion.maximum+' charges' : ''}</small>` : ''}
           ${itemLabel ? `<small>${escape(itemLabel)}</small>` : ''}</div>
@@ -454,8 +486,16 @@ export function fillSheetResults(character, section) {
         <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Weight</th><th scope="col" style="min-width:75px; text-align:center;">Actions</th></tr></thead>
         <tbody>${items.map((item) => {
           const description = describe(itemIdentity(item));
+          const art = itemArt(item), rarity = art && itemRarity(item);
+          const about = item.unidentified ? "" : item.description ?? wondrousCatalog[item.wondrous]?.description ?? "";
+          // Rules the game does not run for this item, so the table knows to.
+          const manual = item.unidentified || !item.manual?.length ? "" :
+            `<details class="item-manual"><summary>Rules for the table (${item.manual.length})</summary><ul>${item.manual.map(line=>`<li>${escape(line)}</li>`).join("")}</ul></details>`;
+          // A long description folds away so the pack stays a list.
+          const summary = !about ? "" : about.length <= 180 ? `<small class="item-about">${escape(about)}</small>` :
+            `<details class="item-manual"><summary>Description</summary><p>${escape(about)}</p></details>`;
           return `<tr>
-            <td>${text(description.name)}${notes(description)}${item.delveLoot ? '<small class="equipment-worn">Run loot</small>' : ''}${item.artificerInfusion ? `<small class="equipment-worn">${escape(item.artificerInfusion.name)}</small>` : ''}${equipmentPicker(character,item.originalIndex)}</td>
+            <td><div class="inventory-item">${itemBadge(item)}<div>${text(description.name)}${rarity ? `<span class="item-rarity" style="--rarity:${art.color}">${RARITY_NAMES[rarity]}</span>` : ""}${summary}${manual}${notes(description)}${item.delveLoot ? '<small class="equipment-worn">Run loot</small>' : ''}${item.artificerInfusion ? `<small class="equipment-worn">${escape(item.artificerInfusion.name)}</small>` : ''}${equipmentPicker(character,item.originalIndex)}</div></div></td>
             <td>
               <span class="qty-control">
                 <button type="button" class="qty-btn" data-action="dec-item-qty" data-index="${item.originalIndex}" aria-label="Decrease quantity">−</button>
@@ -494,7 +534,7 @@ export function fillSheetResults(character, section) {
             aria-label="View 5e spell ${escape(reference.name)}">${text(description.name)}</button>` : text(description.name);
         const sourceLabel = reference ? reference.source : (homebrewSource ? "HB" : "");
         return `<li><div>${spellName}${sourceLabel ? `<small class="spell-source">${escape(sourceLabel)}${reference && spell.level !== reference.level ? " · Reference level " + reference.level : ""}</small>` : ""}
-          ${spell.castUsage?.itemOnly?`<small class="spell-source">${escape(spell.grantedBy)} · ${spell.castUsage.atWill?'At will':spell.castUsage.maximum+(spell.castUsage.rest==='short'?' per short rest':' per long rest')}</small>`:''}
+          ${spell.castUsage?.itemOnly?`<small class="spell-source">${escape(spell.grantedBy)} · ${spell.castUsage.atWill?'At will':spell.castUsage.itemId?.startsWith('wondrous:')?'Costs '+spell.castUsage.cost+' of '+spell.castUsage.maximum+', back at dawn':spell.castUsage.maximum+(spell.castUsage.rest==='short'?' per short rest':' per long rest')}</small>`:''}
           ${notes(description)}</div>
           ${spell.castUsage?.itemOnly?'':`<div class="spell-row-actions">
             <button type="button" class="tag ${spell.prepared ? 'tag-prepared' : 'tag-unprepared'}" data-action="toggle-prepared" data-index="${spell.originalIndex}" aria-label="Toggle prepared status for ${escape(description.name)}">${spell.prepared ? "Prepared" : "Unprepared"}</button>
@@ -570,7 +610,7 @@ export function characterPage(character, requestedSection, {embedded = false, to
       ${character.level != null || shareable ? `<div class="sheet-level-control">${character.level==null ? "" : `<span class="level-badge">Level ${text(character.level)}</span>`}${levelUp}
         ${shareable ? `<button class="button small outline" type="button" data-action="share-dashboard-sheet">${icon("users",14)} Share sheet</button>` : ""}</div>` : ""}
     </header>${section==="inventory" ? "" : boardToken}`}
-    ${section==="inventory" ? "" : vitals(character,embedded)}
+    ${section==="inventory" ? "" : xpRow(character)+vitals(character,embedded)}
     <nav class="sheet-nav" aria-label="Character sheet sections">
       ${nav.map(([key,label]) => {
         const current = key === section ? ' aria-current="page"' : "";

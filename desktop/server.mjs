@@ -287,7 +287,11 @@ export async function createDesktopServer({bundle,data,live,port,secret,onSigned
     let name;
     try{name=decodeURIComponent(url.pathname).slice(1)||'index.html';}catch{return new Response(null,{status:400});}
     // No asset list: the files are already on disk, so the page's own cache need not copy them again.
-    if(name==='version.json')return json({build:version.build,assets:{}});
+    // The page adds "?check" as a room is opened, when it wants the newest deploy now, not at the next ten-minute look.
+    if(name==='version.json'){
+      if(url.searchParams.has('check'))await checkForUpdate();
+      return json({build:version.build,assets:{}});
+    }
     const full=path.join(dir,name);
     const info=safeFile(name)?await stat(full).catch(()=>null):null;
     if(!info?.isFile())return new Response(null,{status:404});

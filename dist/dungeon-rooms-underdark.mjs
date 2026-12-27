@@ -311,6 +311,10 @@ export const underdarkMonsters=[
   {name:'Umber Hulk',cr:5,size:'L',boss:'The Burrower'},{name:'Drow Elite Warrior',cr:5,boss:'The Blade Below',ranged:true},
   {name:'Roper',cr:5,size:'L',boss:'The Hanging Spire'},
   {name:'Drider',cr:6,size:'L',boss:'The Cast-Out',ranged:true},{name:'Grick Alpha',cr:7,size:'L',boss:'The Rift Hunter'},
+  // Old dungeon hands that have always been at home in the deep.
+  {name:'Gelatinous Cube',cr:2,size:'L',boss:'The Patient Square'},{name:'Minotaur',cr:3,size:'L',boss:'The Maze Keeper'},
+  {name:'Basilisk',cr:3,boss:'The Stone Gardener'},{name:'Spectator',cr:3,boss:'The Unblinking',ranged:true},
+  {name:'Black Pudding',cr:4,size:'L'},{name:'Troll',cr:5,size:'L',boss:'The Bridge Tenant'},{name:'Otyugh',cr:5,size:'L',boss:'The Midden Lord'},
 ];
 export const underdark={id:'underdark',name:'The Underdark',rooms:underdarkRooms,monsters:underdarkMonsters,
   props:{fire:'glowcap',pillar:'stalagmite',column:'spire',cover:'mushrooms',shrine:'crystals',hazard:'spores'},
@@ -325,6 +329,12 @@ export const underdark={id:'underdark',name:'The Underdark',rooms:underdarkRooms
   history:'Drow cut these ways to march slaves to the surface. When their house fell, everything that hunts in the dark moved in.',
   landmark:{kind:'spire',line:'Far off in the dark a great crystal glimmers. Whatever rules down here keeps close to it.'},
   scenes:[
+    {for:['Minotaur'],pieces:['rack','bones'],line:'Scratches count off the days on every wall. Something is sharpening its axe on the last of them.'},
+    {for:['Basilisk'],pieces:['rubble','bones','rubble'],line:'The cave is full of very lifelike statues. All of them are running.'},
+    {for:['Spectator'],pieces:['candles','crate','candles'],line:'One great eye floats over a chest it was once told to guard, muttering to itself.'},
+    {for:['Gelatinous Cube','Black Pudding'],pieces:['pot','bones'],line:'The stone here has been licked bare. A ring and a buckle drift past in the dark.'},
+    {for:['Otyugh'],pieces:['bones','crate','bones'],line:'A heap of refuse heaves and sighs. Three stalked things look up out of it.'},
+    {for:['Troll'],pieces:['stool','cookfire','bones'],line:'Supper is boiling, and it was evidently wearing boots.'},
     {for:['Drow'],pieces:['cage','candles'],captive:true,line:'The drow have a prisoner caged, and are putting questions to them, not gently.'},
     {for:['Drow','Drow Elite Warrior','Duergar','Goblin'],pieces:['stool','dicetable','stool'],line:'They are gambling for a dead delver’s kit.'},
     {for:['Duergar'],pieces:['stool','cookfire','stool'],line:'They sit round a low fire, grumbling over supper.'},

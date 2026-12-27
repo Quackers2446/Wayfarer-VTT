@@ -15,7 +15,7 @@ const boundTo=(actor,item)=>Boolean(item.attunedBy && [actor.id,actor.gameActorI
   actor.id?.replace(/^party:/,'')].includes(item.attunedBy));
 export const gearBonus = (actor, key) => actor.wildShape ? 0 : (actor.items ?? [])
   .filter(item => inventoryQuantity(item)>0 && !item.unidentified &&
-    (item.equippedBy===actor.id && boundTo(actor,item) || usesEquippedGear(actor,item) && (!item.attunement || boundTo(actor,item))))
+    (item.equippedBy===actor.id && (!item.attunement || boundTo(actor,item)) || usesEquippedGear(actor,item) && (!item.attunement || boundTo(actor,item))))
   .reduce((sum,item) => sum+(Number(item.bonuses?.[key]) || 0),0);
 
 export function lootItem(item, {newTreasure = false} = {}) {
@@ -43,6 +43,8 @@ export function manageMagicItem(actor, key, action, {atSage = false, afterRest =
     if (item.unidentified || !itemAttunement(item)) throw Error('Choose an identified item that requires attunement.');
     if (!afterRest && !atSage) throw Error('Attunement requires a completed rest.');
     if (binding.attunedBy===actor.id) return item;
+    const levels=actor.classRules?.levels;
+    if (item.classes && levels && !item.classes.some(name=>levels[name])) throw Error('Only a '+item.classes.join(' or ').toLowerCase()+' can attune to this.');
     const bound = attunedGear(actor);
     if (bound.length>=ATTUNEMENT_LIMIT) throw Error('All three attunement slots are in use.');
     if (bound.some(entry => (entry.reference ?? entry.name).toLowerCase()===(item.reference ?? item.name).toLowerCase())) {
@@ -56,7 +58,7 @@ export function manageMagicItem(actor, key, action, {atSage = false, afterRest =
     delete item.equippedBy;
     if (item.instanceId) for (const slot of equipmentSlots) if (actor.loadout?.[slot]===item.instanceId) actor.loadout[slot]=null;
   } else if (action==='equip') {
-    if (item.unidentified || item.attunedBy!==actor.id) throw Error('Attune to the item before equipping it.');
+    if (item.unidentified || itemAttunement(item) && binding.attunedBy!==actor.id) throw Error('Attune to the item before equipping it.');
     item.equippedBy = actor.id;
   } else if (action==='unequip') {
     delete item.equippedBy;

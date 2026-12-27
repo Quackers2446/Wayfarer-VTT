@@ -55,27 +55,29 @@ export function buildSelectData(select) {
   const items = [];
   const options = [];
   let optIndex = 0;
+  // A search box hides the options it filters out; this list is drawn by hand, so it has to skip them too.
   for (const child of select.children) {
+    if (child.hidden) continue;
     if (child.tagName === 'OPTGROUP') {
+      const shown = [...child.children].filter(opt => opt.tagName === 'OPTION' && !opt.hidden);
+      if (!shown.length) continue;
       items.push({
         type: 'group',
         label: child.label || child.getAttribute('label') || ''
       });
-      for (const opt of child.children) {
-        if (opt.tagName === 'OPTION') {
-          const item = {
-            type: 'option',
-            value: opt.value,
-            text: opt.text || opt.label || opt.value,
-            selected: opt.selected,
-            disabled: opt.disabled,
-            index: optIndex,
-            optionEl: opt
-          };
-          items.push(item);
-          options.push(item);
-          optIndex++;
-        }
+      for (const opt of shown) {
+        const item = {
+          type: 'option',
+          value: opt.value,
+          text: opt.text || opt.label || opt.value,
+          selected: opt.selected,
+          disabled: opt.disabled,
+          index: optIndex,
+          optionEl: opt
+        };
+        items.push(item);
+        options.push(item);
+        optIndex++;
       }
     } else if (child.tagName === 'OPTION') {
       const item = {

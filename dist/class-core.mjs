@@ -19,7 +19,9 @@ export const isRaging = (actor) => Boolean(rageEntry(actor));
 export const recklessEntry = (actor) => actor?.conditions?.find((entry) => entry.name === RECKLESS);
 
 /** Mechanical mods a Rage carries: physical resistance and Strength-save advantage. */
-export const rageMods = () => ({resist:[...PHYSICAL_TYPES],save:{str:"adv"}});
+export const rageMods = actor => ({resist:[...PHYSICAL_TYPES,
+  // A bear totem shrugs off everything but the mind.
+  ...(hasClassTrait(actor,'Totem Spirit: Bear') ? ['acid','cold','fire','force','lightning','necrotic','poison','radiant','thunder'] : [])],save:{str:"adv"}});
 
 export function rageDamageBonus(actor) {
   const damage = actor?.classRules?.rageDamage;

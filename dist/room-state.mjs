@@ -10,7 +10,7 @@ import {alignUndermountainGrid,isDungeonOpening,validUndermountainAlignment} fro
 
 // One canonical battle/character ledger belongs to a room. Scenes contain only
 // physical map data; they never contain another battle, party, XP or inventory.
-export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion','delveFixtures','delveQuest','delveRoad','broken','raisedClimbs','lit','kicked','weather'];
+export const sceneFields=['terrain','markers','features','wallData','wallRevision','fogEnabled','fogSettings','fogCleared','fogDefaultApplied','fogMemory','fogMemoryByActor','explored','alignedGrid','gridManual','gridOverlay','gridSquareFt','artworkFit','sceneReady','worldLootVersion','spellZones','showDmArtwork','ceilingFt','ceilingChosen','regionCeilings','templateArtworkId','_ypFloorKey','_ypTemplateUpdatedAt','_ypTavernRevision','_wdmmTemplateUpdatedAt','wdmmPopulationVersion','delveFixtures','delveQuest','delveRoad','broken','raisedClimbs','lit','kicked','weather'];
 const clone=value=>structuredClone(value);
 function setActorFloor(actor,sceneKey) {
  if(actor.sceneKey!==sceneKey && actor.conditions?.some(effect=>effect.name==='Hidden' && Number.isFinite(effect.stealth))) {
@@ -27,6 +27,15 @@ export function roomMapChoices(state,available=[]){
   return list.filter(m=>(m.playerAsset||!paired.has(m.asset))&&m.title!=='Player Version');
 }
 const scenery=battle=>Object.fromEntries(sceneFields.filter(key=>battle[key]!==undefined).map(key=>[key,clone(battle[key])]));
+/**
+ * The open country's ground and walls are the same in every room and laid again on arrival, so a floor nobody
+ * is looking at does not carry them: they are a large part of what a room may weigh.
+ */
+const shelved=(environment,key)=>{
+  if(key!==valeMap.key)return environment;
+  const {terrain,wallData,...rest}=environment;
+  return {...rest,terrain:{}};
+};
 const positions=(battle,key)=>Object.fromEntries(battle.actors.filter(actor=>actor.side==='party' && (actor.sceneKey??key)===key).map(actor=>[actor.id,{x:actor.x,y:actor.y}]));
 
 // The active floor already has its map and scenery in currentMap and battle.
@@ -79,7 +88,7 @@ export function commitRoomState(previous,map,battle,alignment=null){
   sceneKey:actor.sceneKey ?? map.key,
  }));
  const presentIds=new Set([...party,...presentNpc].map(actor=>actor.id));
- if(map.module==='YPHub' && previous?.currentMap?.module==='YPHub'){
+ if(map.module==='YPHub' && previous?.currentMap?.module==='YPHub' || map.module==='Bout'){
   party.push(...(previous.battle?.actors??[]).filter(actor=>actor.side==='party' && !presentIds.has(actor.id) && (actor.sceneKey??oldKey)!==map.key));
  }
  const elsewhere=(previous?.battle?.actors ?? []).filter(actor=>actor.side!=='party' && !presentIds.has(actor.id) && (actor.sceneKey ?? oldKey)!==map.key);
@@ -100,14 +109,16 @@ export function commitHubFloorState(previous,map,battle,alignment=null){
   const next=clone(previous),focusKey=next.currentMap.key;
   const local=battle.actors.map(actor=>({...clone(actor),sceneKey:actor.sceneKey??map.key}));
   const localIds=new Set(local.map(actor=>actor.id));
+  // Scenery stays with the focus floor. Everything else is the live game, whole: laying it over the last
+  // save would bring back whatever was finished and removed, such as a loot roll already paid out.
   next.battle={
-    ...next.battle,
+    ...Object.fromEntries(Object.entries(next.battle).filter(([key])=>sceneFields.includes(key))),
     ...Object.fromEntries(Object.entries(battle).filter(([key])=>key!=='actors'&&!sceneFields.includes(key))),
     actors:[...next.battle.actors.filter(actor=>!localIds.has(actor.id)&&(actor.sceneKey??focusKey)!==map.key),...local],
   };
   const scene=ensureWorldMap(next,map,alignment);
   scene.alignment=alignment;
-  scene.environment={...scenery(battle),_ypFloorKey:map.key};
+  scene.environment={...shelved(scenery(battle),map.key),_ypFloorKey:map.key};
   scene.partyPositions=positions(next.battle,map.key);
   return next;
 }
@@ -148,7 +159,7 @@ function relocateParty(state,nextMap,{allowModuleChange=false}={}){
  if(state.battle.round || state.battle.movement || state.battle.classReaction)throw Error('Finish combat and pending reactions before changing maps.');
  const next=clone(state),scene=next.world.maps[nextMap.key];
  const departing=ensureWorldMap(next,state.currentMap,state.alignment);
- departing.environment=scenery(state.battle);
+ departing.environment=shelved(scenery(state.battle),state.currentMap.key);
  for(const field of sceneFields)delete next.battle[field];
  // Template application flags and placement failures belong to the scene being left.
  delete next.battle._fromTemplate;
@@ -348,6 +359,8 @@ export function clientFloorBattle(state,map){
 
 /** Resolve which map a client should show for a controlled/selected party actor. */
 export function viewerFloorMap(state,actor,available=[]){
+ // Those not fighting watch the bout.
+ if(state.bout)return state.currentMap;
  const key=actor?.sceneKey ?? state.currentMap?.key;
  if(!key)return state.currentMap;
  if(state.currentMap?.key===key)return state.currentMap;

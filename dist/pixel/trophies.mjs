@@ -2,7 +2,7 @@
 // drawn here dot by dot.
 import * as THREE from './vendor/three.module.js';
 const INK={k:'#1c1a22',w:'#f4f1ea',W:'#b9bfcc',p:'#cfc4c8',P:'#9c8b96',r:'#c2382c',R:'#7f1f1f',y:'#f0c04c',Y:'#a9772a',
-  v:'#8d63b8',V:'#57397d',l:'#c3a0e0',o:'#e0682c',i:'#a8e0ff',I:'#5f9fd0',g:'#7fd6c0',h:'#efe0b8',H:'#b7a274'};
+  v:'#8d63b8',V:'#57397d',l:'#c3a0e0',o:'#e0682c',i:'#a8e0ff',I:'#5f9fd0',g:'#7fd6c0',h:'#efe0b8',H:'#b7a274',G:'#4f8f32'};
 
 const HEADS={
   // The Count: a widow's peak, red eyes and a very high collar.
@@ -36,6 +36,54 @@ const HEADS={
     '..v..vv..vv..v..',
     '.Vv..V....V..vV.',
     '.V...VV..VV...V.',
+  ],
+  // Warlord Gorrak: a scowl, two tusks and a red hand's mark.
+  warlord:[
+    '.....kkkkkk.....',
+    '...kkkkkkkkkk...',
+    '..GGGGGGrrGGGG..',
+    '..GGGGGrrrrGGG..',
+    '.GGkkkGGGGkkkGG.',
+    'GGGyrkGGGGkryGGG',
+    '.GGGGGGGGGGGGG..',
+    '..GGGkkGGkkGGG..',
+    '..GGkkkkkkkkGG..',
+    '...hGkrrrrkGh...',
+    '...hhGGGGGGGhh..',
+    '....hGGGGGGh....',
+    '......GGGG......',
+  ],
+  // The Eye Beneath: one eye, and a little one on every stalk.
+  watcher:[
+    '.ww..ww..ww..ww.',
+    '.wk..wk..kw..kw.',
+    '..v..v....v..v..',
+    '...v.vvvvvv.v...',
+    '...vvllllvvvv...',
+    '..vvwwwwwwwwvv..',
+    '.vvwwwiiiiwwwvv.',
+    '.vvwwwikkiwwwvv.',
+    '.vvwwwiiiiwwwvv.',
+    '..vvwwwwwwwwvv..',
+    '..vvkkkkkkkkvv..',
+    '...vvwkwkwkvv...',
+    '.....vvvvvv.....',
+  ],
+  // Vexthorn: swept horns, a long green snout and a very white smile.
+  wyrm:[
+    '..............hh',
+    '...........hhhH.',
+    '.....hh..hhHH...',
+    '......Hh.GGGG...',
+    '.......GGGGGGG..',
+    '....GGGGGGyyGGG.',
+    '..GGGGGGGGykGGG.',
+    '.GGGGGGGGGGGGGG.',
+    'GkGGGGGGGGGGGGG.',
+    'GGGGGGGGGGGGGG..',
+    'wkwkwkwkGGGGGG..',
+    '.kkkkkkk.GGGGG..',
+    '..GGGGG..GGGGG..',
   ],
   // Old Smoulder: horns, a long red snout and a lazy yellow eye.
   dragon:[

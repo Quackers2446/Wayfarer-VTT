@@ -107,7 +107,9 @@ const find=async(theme,pick)=>{
   beside(map,battle,aria,found.x,found.z);
   battle.round=1;battle.turn=0;battle.order=['Aria'];
   assert.throws(()=>smash(battle,map,aria,{x:found.x,y:found.z}),/Choose a weapon/);
+  battle.surfaces=[{id:'spill',kind:'oil',cells:[(found.x+1)+':'+found.z],sceneKey:map.key,expires:60,triggered:{}}];
   const {hurt}=smash(battle,map,aria,{x:found.x,y:found.z},{name:'Longsword',reach:5},()=>0);
+  assert.equal(battle.surfaces[0].kind,'fire','the blast lights oil beside it');
   assert.deepEqual(hurt,['Aria']);
   assert.ok(aria.hp<24);
   assert.equal(gather(battle,map,aria),0,'no picking up mid-fight');

@@ -198,3 +198,21 @@ assert.deepEqual(updated.actors.filter(actor=>actor.hubId==="sable").map(actor=>
   [oldDealer.id,"Rook Vell",5,15],
 ]);
 assert.ok(old.currentMap.regions.some(region=>region.id==="kitchen"));
+
+// Away from the floor the room opens on, what was finished stays finished: a paid-out loot roll must not
+// come back with the next save.
+{
+  const first=ypMapByKey(YP_FIRST),second=ypMapByKey(YP_SECOND);
+  const start=commitRoomState({battle:structuredClone(battle),room:{name:"Yawning Portal",adventure:"YPHub",kind:"hub"}},first,battle);
+  const open=clientFloorBattle(start,second);
+  open.lootRolls=[{id:"roll",claimants:[hero.id]}];
+  const pending=commitHubFloorState(start,second,open);
+  assert.equal(pending.battle.lootRolls.length,1);
+  const paid=clientFloorBattle(pending,second);
+  delete paid.lootRolls;
+  const saved=commitHubFloorState(pending,second,paid);
+  assert.equal(saved.battle.lootRolls,undefined,"A resolved roll is gone from the save");
+  assert.equal(saved.currentMap.key,first.key);
+  assert.deepEqual(saved.battle.wallData,pending.battle.wallData,"The focus floor keeps its own scenery");
+  console.log("Finished loot rolls stay finished on other floors.");
+}

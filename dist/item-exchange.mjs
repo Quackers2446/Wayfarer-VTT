@@ -4,12 +4,13 @@
 //    (`takeLoot` in world-interactions.mjs) is how anyone picks them up again.
 //  • A trade lives in `battle.trades`. Each side sets what it gives (possibly nothing); the exchange
 //    happens only once both sides have accepted the same offers, and any change un-accepts both.
+import {COIN_UNITS} from "./coin-purse.mjs";
 import {actorIsUp, canTakeTurn, distanceFt, incapacitated, lineClear, log} from "./combat.mjs";
 import {inventoryKey} from "./magic-inventory.mjs";
 import {cleanLoadout} from "./loadout-state.mjs";
 import {healingItems} from "./character-sync.mjs";
 
-export const COIN_UNITS = Object.freeze(["cp", "sp", "ep", "gp", "pp"]);
+export {COIN_UNITS};
 export const TRADE_REACH_FT = 5;
 
 const fail = message => { throw new Error(message); };

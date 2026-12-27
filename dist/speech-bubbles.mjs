@@ -175,7 +175,30 @@ export function createSpeechBubbles() {
     return shown;
   }
 
+  /** A picture and a word over a character's head for a few seconds. */
+  function emote(actorId, art, label) {
+    const actor = view?.battle?.actors?.find((entry) => entry.id === actorId);
+    if (!actor || !observable(actor)) return false;
+    clearActor(actorId);
+    const el = document.createElement("div");
+    el.className = "speech-bubble emote-bubble";
+    el.dataset.actor = actorId;
+    el.innerHTML = `<div class="speech-bubble-card"><strong>${escape(label)}</strong></div><span class="speech-bubble-tail" aria-hidden="true"></span>`;
+    el.firstElementChild.prepend(art);
+    ensureHost().append(el);
+    const entry = {el, actor, hold: 0, gap: 0, frame: 0};
+    active.set(actorId, entry);
+    placeOne(entry);
+    entry.hold = setTimeout(() => {
+      el.classList.add("is-leaving");
+      // A newer bubble may have taken its place by now.
+      entry.hold = setTimeout(() => { if (active.get(actorId) === entry) clearActor(actorId); }, 280);
+    }, HOLD_MS);
+    return true;
+  }
+
   return {
+    emote,
     sync(next) {
       view = next;
       if (!next?.surface) {

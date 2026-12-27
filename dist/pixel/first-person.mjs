@@ -1,12 +1,13 @@
 // The first-person view of a pixel floor: whose eyes, where they look, what a click lands on, and the
 // little map and edge arrows that say what is behind you. Nothing here decides anything: walking,
 // fighting and opening still go through the game, which is told the same squares as on the board.
-import {CELL,areaShown,castSolid,ceilingAt,doors,footing,lens,setFirstPerson,shutDoorways,view} from './scene.mjs';
+import {CELL,areaShown,castSolid,ceilingAt,doors,footing,lens,setFirstPerson,shutDoorways,underSky,view} from './scene.mjs';
 import {figureUnder,figures} from './figures.mjs';
 import {chooseFirstPerson,firstPersonChosen} from './eyes-choice.mjs';
-import {QUARTER,bearing,forward,lineClear,openFacing,turnedStep,walkEye} from './eyes-math.mjs';
+import {QUARTER,bearing,forward,lineClear,openFacing,turnedStep,turnedWalk,walkEye} from './eyes-math.mjs';
 import {figureScale} from '../actor-space.mjs';
 import {altitudeOf} from '../elevation.mjs';
+import {FOOT} from './relief.mjs';
 import {subscribeActionEvents} from '../action-events.mjs';
 
 /** How far off a name can be read, in squares. */
@@ -23,7 +24,7 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
   const hud=element(frame,'div','eyes-hud');
   const map=element(hud,'canvas','eyes-map');map.width=map.height=176;map.tabIndex=0;map.setAttribute('role','button');
   const close=element(hud,'button','eyes-map-close','✕');close.type='button';close.setAttribute('aria-label','Close the big map');
-  const help=element(hud,'p','eyes-help','Drag to look · W A S D walk · Q E turn · click to act · M big map · V board view');
+  const help=element(hud,'p','eyes-help','Mouse or drag to look · W A S D walk · Q E turn · click to act · M big map · V board view');
   const arrows=element(hud,'div','eyes-arrows');
   let drawnAt=0,arrowsShown='';
 
@@ -86,7 +87,8 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
     const actor=figure?.actor,span=figure?.group.scale.x??1;
     const at=figure?.group.position??{x:start[0]+.5,z:start[1]+.5};
     const fresh=memory.floor!==floor.id,other=figure?.id!==memory.self;
-    memory.eye=walkEye(fresh||other||!lens.self||reducedMotion?.matches?null:memory.eye,
+    // Walked freely by hand, the eyes go exactly where the body is, with no squares to pace between.
+    memory.eye=walkEye(fresh||other||!lens.self||figure?.free||reducedMotion?.matches?null:memory.eye,
       actor?{x:actor.x+span/2,z:actor.y+span/2}:{x:at.x,z:at.z},at,dt);
     const {x,z}=memory.eye;
     if(fresh){memory.floor=floor.id;memory.yaw=lens.yaw=openFacing(floor.grid,Math.floor(x),Math.floor(z));}
@@ -100,9 +102,9 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
     lens.yaw+=snap?off:off*Math.min(1,dt*14);
     // Eye height goes by size; the fallen see from the floor. No head bob: the walking hop is left out.
     const tall=figure?.down?.2:Math.min(1.45,.84*(actor?figureScale(actor):1)*span);
-    const ground=footing(x,z)+(actor?Math.min(1.4,Math.max(0,altitudeOf(actor))/15):0);
+    const ground=footing(x,z)+(actor?altitudeOf(actor)*FOOT:0);
     // A look from a high place may be taken from a little higher still, clear of what crowds it.
-    const eye=memory.visit&&memory.lift?ground+tall+memory.lift:Math.min(ground+tall,ceilingAt(x,z)-.25);
+    const eye=memory.visit&&memory.lift?ground+tall+memory.lift:Math.min(ground+tall,underSky()?Infinity:ceilingAt(x,z)-.25);
     memory.y=snap?eye:memory.y+(eye-memory.y)*Math.min(1,dt*10);
     // Set a little back in the square, so a neighbour is not pressed against the glass. Not where the
     // ground behind stands higher: the eyes would be inside the rock.
@@ -233,9 +235,16 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
       memory.pitch=lens.pitch=clamp(memory.pitch+dy*.0042,-.75,.55);
     },
     turn(direction){memory.yaw=(Math.round(memory.yaw/QUARTER)+direction)*QUARTER;},
+    /** Turn to watch a spot on the floor, such as a float out on the water. */
+    attend(x,z){
+      const dx=x-memory.x,dz=z-memory.z;
+      memory.yaw=Math.atan2(dx,-dz);
+      memory.pitch=clamp(-Math.atan2(memory.y,Math.hypot(dx,dz))*.7,-.6,.05);
+    },
     zoom(factor){memory.fov=clamp(memory.fov*factor,44,86);},
     /** A walk as seen by the walker, as a walk on the grid. */
     step:direction=>turnedStep(direction,memory.yaw),
+    heading:direction=>turnedWalk(direction,memory.yaw),
     /** How many screen pixels a square covers a few paces off: the size to draw effects at. */
     scale:()=>view.height/(2*Math.tan(lens.fov*Math.PI/360)*3),
     /** Whether something at a spot should go without its name: behind you, far off, or out of sight. */

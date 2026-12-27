@@ -100,6 +100,9 @@ const TROPHY_TALK={
     castellan:"“A knight with nobody inside. I’ve played to rooms like that.”",
     widow:"He plays three slow notes. “That’s as much of hers as I’ll borrow. She’d want the rest left alone.”",
     brood:"“The Brood Queen wants a skipping rhyme, and I refuse to teach children that one.”",
+    warlord:"“Gorrak. I’ve got him rhyming with ‘war rack’. He can’t complain.”",
+    watcher:"“Don’t hang it facing the stage. I mean it. It had too many opinions when it was alive.”",
+    wyrm:"“A green dragon! They lie beautifully, you know. Professionally, I’m a little sorry.”",
     tremor:"“Old Tremor! Finally, a monster that keeps time. Badly.”",
     tyrant:"“The Slag Tyrant rhymes with ‘fire ant’ if you drink first. I have.”",
     warden:"“A hammer that never stopped for anyone. I know a drummer like that.”",
@@ -124,7 +127,7 @@ const TROPHY_TALK={
 };
 /** [question, answer] about the newest-weighted trophy this patron has a view on, or null. */
 export function trophyTalk(place,heads){
-  const said=["crown","warden","tyrant","dragon","tremor","brood","mind","widow","castellan","count","winter"]
+  const said=["crown","wyrm","watcher","warlord","warden","tyrant","dragon","tremor","brood","mind","widow","castellan","count","winter"]
     .find(id=>heads.includes(id)&&TROPHY_TALK[place]?.[id]);
   return said?["Ask about the wall",TROPHY_TALK[place][said]]:null;
 }

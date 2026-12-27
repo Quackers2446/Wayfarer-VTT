@@ -5,10 +5,23 @@ import {cleanLoadout} from './loadout-state.mjs';
 
 export const spellSustainActions=Object.freeze({
   'heat-metal':{name:'Pulse Heat Metal',timing:'bonus'},
+  'aura-of-vitality':{name:'Mend with the Aura',timing:'bonus',aim:'creature',prompt:'Choose a creature within 30 feet to heal.'},
+  telekinesis:{name:'Move with Telekinesis',timing:'action',aim:'any',prompt:'Choose a square to move the held creature to, or another creature to seize.'},
+  eyebite:{name:'Turn the Eyebite gaze',timing:'action',aim:'creature',prompt:'Choose a creature within 60 feet.'},
+  compulsion:{name:'March the compelled',timing:'bonus',aim:'point',prompt:'Choose a square in the direction they should march.'},
+  'grasping-vine':{name:'Lash with the vine',timing:'bonus',aim:'creature',prompt:'Choose a creature within 30 feet of the vine.'},
+  'dispel-evil-and-good':{name:'Dismiss or break a spell',timing:'action',aim:'creature',prompt:'Choose a creature within 5 feet. This ends the spell.'},
   'call-lightning':{name:'Call down lightning',timing:'action',aim:'point'},
   sunbeam:{name:'Release Sunbeam',timing:'action',aim:'point'},
-  'flame-blade':{name:'Strike with Flame Blade',timing:'action',aim:'creature'},
+  meteors:{name:'Hurl meteors',timing:'bonus',aim:'point',prompt:'Choose where the meteor lands, within 120 feet.'},
+  'flame-blade':{name:'Strike with Flame Blade',timing:'action',aim:'creature',guess:true,prompt:'Choose a creature within melee reach, or guess a square.'},
 });
+
+const thisTurn=(battle,sustain)=>sustain.round===battle.round && sustain.combat===battle.combatId;
+/** The volley that comes with casting Minute Meteors, still to be had: it costs no bonus action. */
+export const meteorsFree=(battle,sustain)=>sustain?.mode==='meteors' && Boolean(sustain.free) && thisTurn(battle,sustain);
+/** Meteors already hurled this turn. */
+export const meteorsThrown=(battle,sustain)=>sustain?.mode==='meteors' && Boolean(battle.round) && !sustain.free && thisTurn(battle,sustain);
 
 const metalArmor=/\b(chain(?: mail| shirt)?|scale mail|breastplate|half plate|plate|splint|ring mail|studded leather)\b/i;
 const metalWeapon=/\b(dagger|(?:long|short|great|broad)?sword|rapier|scimitar|(?:battle|great|hand)?axe|javelin|spear|mace|flail|(?:war|light)?[ -]?hammer|sickle|pike|lance|halberd|glaive|trident|morningstar|naginata)\b/i;

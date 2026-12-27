@@ -7,7 +7,7 @@ import {stormWeapons} from "./thundersmith-rules.mjs";
 import {resolveStormAction,stormActions} from "./thundersmith-play.mjs";
 import {martialArtsWeapon} from "./attack-scaling.mjs";
 import {equippedAttacks,equippedInfusion,equipmentAllowsBladesong,equipmentDisadvantage,equipmentMonk,managesWeapons} from "./equipment.mjs";
-import {wondrousBoost,wornWondrous} from './wondrous-items.mjs';
+import {itemAdvantage,wondrousBoost} from './wondrous-items.mjs';
 import {
   turnView, canTakeTurn, actorIsUp, addCondition, addInspiration, advanceTime, canSee, condition, currentActor, d20, distanceFt, endWildShape, hasFeature, heal, incapacitated,
   log, occupies, rollDice, savingThrow, speedOf, applyDamage,
@@ -50,6 +50,13 @@ export function migrateSubclassResources(actor) {
   if (hasClassTrait(actor,"Combat Superiority")) {
     const pool = superiorityResource(levelOf(actor,"Fighter"));
     (actor.resources ??= {})["superiority-dice"] ??= {...pool,current:pool.maximum};
+  }
+  if (hasClassTrait(actor,'War Priest')) {
+    const maximum=Math.max(1,actor.ability?.wis ?? 0);
+    (actor.resources ??= {}).warPriest ??= {name:'War Priest',maximum,current:maximum,rest:'long'};
+  }
+  if (hasClassTrait(actor,"Dark One's Own Luck")) {
+    (actor.resources ??= {}).darkLuck ??= {name:'Dark One’s Own Luck',maximum:1,current:1,rest:'short'};
   }
   if (hasClassTrait(actor,"Wholeness of Body")) {
     (actor.resources ??= {}).wholeness ??= {name:"Wholeness of Body",maximum:1,current:1,rest:"long"};
@@ -316,7 +323,7 @@ export function rollClassSkillCheck(actor,name,random = Math.random,battle) {
   const lorehold=loreholdCheck(battle,actor,name);
   const physical=name==='athletics' ? 'str' : ['acrobatics','stealth','sleight of hand'].includes(name) ? 'dex' : null;
   const spirit=name==='athletics' && spiritCheck(battle,actor,'Bear') || name==='perception' && spiritCheck(battle,actor,'Hawk');
-  const result = d20(modifier+lorehold.bonus,{actor,check:true,ability:physical,battle,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit || name==='stealth' && wornWondrous(actor,'cloak-of-the-bat')),
+  const result = d20(modifier+lorehold.bonus,{actor,check:true,ability:physical,battle,advantage:Boolean(astral || acrobatics || raging || lorehold.advantage || spirit || ['stealth','perception'].includes(name) && itemAdvantage(actor,name)),
     disadvantage:equipmentDisadvantage(actor,physical,{stealth:name==='stealth'}),
     random,label:name+" check"});
   // Indomitable Might: a Strength check total below your Strength score becomes that score.
@@ -402,6 +409,8 @@ export function restParty(battle,long = false,{advance=true,partyId,sceneKey,ran
     withActionEvent(battle,actor,{action:long ? "Long rest · 8 hours" : "Short rest · 1 hour",kind:"rest"},()=>{
     if (actor.wildShape && (long || actor.wildShape.expires <= (battle.elapsed ?? 0)+3600)) endWildShape(battle,actor);
     restPet(actor);
+    if (long) delete actor.arcaneWard;
+    delete actor.relentlessSpent;
     if (hasClassTrait(actor,"Ancient Companion")) {
       actor.loreholdRestReady=true;
       syncLoreholdLessons(battle,actor);

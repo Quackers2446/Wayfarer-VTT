@@ -4,7 +4,7 @@ import {PIXEL_SPRITES,STOCK_PIXEL_SPRITES,PIXEL_COLOR_PRESETS,classPixelSprite,c
 import {cleanPixelArt} from './pixel-art-schema.mjs';
 import {TOKEN_WALK_LIFT} from './pixel-art.mjs';
 import {characterTokenArtwork} from './character-token.mjs';
-import {paintTokenFace} from './monster-art.mjs';
+import {paintTokenFace} from './token-face.mjs';
 import * as art from './pixel/art.mjs';
 import {choiceFeedback,choiceToolbar} from './choice-picker.mjs';
 

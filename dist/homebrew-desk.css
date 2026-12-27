@@ -52,3 +52,4 @@
   .homebrew-entry-list{max-height:180px}
   .homebrew-fields,.homebrew-attack,.homebrew-abilities{grid-template-columns:minmax(0,1fr)}
 }
+.homebrew-form details>.homebrew-fields{padding:0 12px}

@@ -98,10 +98,9 @@ export const batch = [
     effects: [condition('Charmed', {save: 'int', repeatSave: 'end'})]}),
   xge('Flame Arrows', 3, {range: 5, concentration: true, duration: 3600, targets: {base: 1, side: 'ally'},
     effects: [status({name: 'Flame Arrows', riders: [{formula: '1d6', type: 'fire', when: 'weapon'}]})]}),
-  xge("Melf's Minute Meteors", 3, {range: 0, shape: 'self', concentration: true, duration: 60,
-    // Full meteor volley UI deferred; grants a reusable fire burst rider while concentrating.
-    effects: [status({name: "Minute Meteors",
-      riders: [{formula: '2d6', type: 'fire', when: 'spell'}]})]}),
+  // Six motes (two more per slot above 3rd) circle the caster; the sustain action hurls them (held-spells.mjs).
+  xge("Melf's Minute Meteors", 3, {range: 0, shape: 'self', concentration: true, duration: 600, sustain: 'meteors',
+    effects: [status({name: 'Minute Meteors'})]}),
 
   // ─── level 4 ───
   xge('Vitriolic Sphere', 4, {range: 150, shape: 'circle', radius: 20, effects: [

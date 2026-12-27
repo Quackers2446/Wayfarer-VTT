@@ -216,7 +216,11 @@ export function carryPair(battle, mover) {
 }
 
 // ── Underwater ──
-export const inWater = (battle, actor, map) => Boolean(map?.underwater || actorCells(actor).some(cell => battle.terrain?.[keyAt(cell.x, cell.y)] === 'water'));
+export const inWater = (battle, actor, map) => Boolean(map?.underwater || actorCells(actor).some(cell => {
+  const terrain = battle.terrain?.[keyAt(cell.x, cell.y)];
+  // Deep water is under whoever flies over it, not around them.
+  return terrain === 'water' || terrain === 'deep' && !(actor.altitudeFt > 0);
+}));
 export const submerged = (battle, actor, map) => Boolean(map?.underwater || actor.submerged && inWater(battle, actor, map));
 
 export function toggleSubmerged(battle, actor, map) {

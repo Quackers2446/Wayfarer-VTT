@@ -8,6 +8,8 @@ import {addGold} from './coin-purse.mjs';
 import {curableConditions, restoreCondition} from './spell-recovery.mjs';
 import {exhaustionLevel, setExhaustion} from './survival.mjs';
 import {builtinList, builtinRule} from './spell-library/index.mjs';
+import {DISGUISES} from './utility-spells.mjs';
+import {eyebite, graspingVine, levitate, telekinesis} from './held-spells.mjs';
 
 const error = message => {throw new Error(message);};
 const forever = Number.MAX_SAFE_INTEGER;
@@ -156,7 +158,44 @@ export function wishStrainDamage(battle, caster, level, random) {
   applyDamage(battle, caster, roll.total, 'necrotic', false, random);
 }
 
+// Disguise Self: the face chosen in the casting form, worn until the spell ends.
+function disguise({battle, caster, options}) {
+  const look = DISGUISES.find(entry => entry.id === options.disguise) ?? DISGUISES[0];
+  caster.conditions = (caster.conditions ?? []).filter(entry => entry.spell !== 'phb|disguise self');
+  caster.conditions.push({name: 'Disguise Self', spell: 'phb|disguise self', source: caster.id, disguise: look.id, expires: (battle.elapsed ?? 0) + 3600});
+  log(battle, caster.name + ' now looks like a ' + look.label.toLowerCase() + '.');
+}
+
+// Enlarge/Reduce: an unwilling creature saves; the form says which way, or allies grow and foes shrink.
+function resize({battle, caster, target, options, random, map}) {
+  if (!target || target.dead) error('Enlarge/Reduce needs a creature.');
+  const shift = options.resize === 'reduce' ? -1 : options.resize === 'enlarge' ? 1 : target.side === caster.side ? 1 : -1;
+  const word = shift > 0 ? 'Enlarged' : 'Reduced';
+  if (target.side !== caster.side && savingThrow(target, 'con', {battle, dc: caster.spellDC, map, random}).saved) {
+    log(battle, target.name + ' resists Enlarge/Reduce.');
+    return;
+  }
+  (target.conditions ??= []).push({name: word, spell: 'phb|enlarge reduce', source: caster.id, concentration: caster.id,
+    sizeShift: shift, expires: (battle.elapsed ?? 0) + 60,
+    mods: shift > 0 ? {save: {str: 'adv'}, strengthCheckAdv: true} : {save: {str: 'dis'}, strengthCheckDis: true}});
+  log(battle, target.name + ' is ' + word.toLowerCase() + '.');
+}
+
+// Spare the Dying: a dying creature stops slipping away, and stays down.
+function stabilize({battle, caster, target}) {
+  if (!target || target.dead || target.hp > 0) error('Spare the Dying needs a creature at 0 hit points.');
+  target.stable = true;
+  log(battle, caster.name + ' stabilizes ' + target.name + '.');
+}
+
 export const specialSpells = {
+  levitate,
+  telekinesis,
+  eyebite,
+  'grasping-vine': graspingVine,
+  stabilize,
+  disguise,
+  resize,
   polymorph,
   wish,
   'time-stop': ({battle, caster, random}) => {

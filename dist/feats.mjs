@@ -58,7 +58,7 @@ export function bonusStrikeWeapons(actor,budget,attacks) {
   if (budget.lightStrike) {
     for (const weapon of melee) {
       if (!isLight(weapon)) continue;
-      if (sameWeapon(weapon) === budget.lightStrike && !carriesTwo(actor,weapon)) continue;
+      if (sameWeapon(weapon) === budget.lightStrike && !weapon.pair && !carriesTwo(actor,weapon)) continue;
       const modifier = damageAbility(actor,weapon);
       // Without the fighting style the off hand adds no ability bonus to damage (a penalty still applies).
       const damage = !style(actor,'Two-Weapon Fighting') && modifier > 0 ? weapon.damage+'-'+modifier : weapon.damage;

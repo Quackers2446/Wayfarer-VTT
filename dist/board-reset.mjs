@@ -12,7 +12,7 @@ export async function resetSceneBoard(battle, map, { populate, training, reviveP
     delete actor.carrying; delete actor.carriedBy; delete actor.dragging; delete actor.draggedBy;
   }
   Object.assign(next, { order: [], turn: 0, round: 0, spent: 0, dash: 0, action: null,
-    attacksMade: 0, bonusUsed: false, terrain: {}, markers: preserveSpawnMarkers(battle.markers), features: [], spellZones: [], sceneReady: false });
+    attacksMade: 0, bonusUsed: false, terrain: {}, markers: preserveSpawnMarkers(battle.markers), features: [], spellZones: [], surfaces: [], sceneReady: false });
   for (const key of ['earlyMovement', 'sharedTurns', 'sharedEnded', 'combatId', 'equipmentChangeRounds', 'unplacedScene', 'worldLootVersion']) delete next[key];
   delete next._fromTemplate;
   if (next.sceneProps) delete next.sceneProps[map.key];
@@ -26,7 +26,7 @@ export async function resetSceneBoard(battle, map, { populate, training, reviveP
     next.sceneReady = true;
   } else {
     const settings = ["wallData", "wallRevision", "fogEnabled", "fogSettings", "fogCleared", "alignedGrid", "gridManual",
-      "artworkFit", "gridOverlay", "gridSquareFt", "ceilingFt", "regionCeilings"];
+      "artworkFit", "gridOverlay", "gridSquareFt", "ceilingFt", "ceilingChosen", "regionCeilings"];
     const saved = Object.fromEntries(settings.map(key => [key, next[key]]));
     await populate(map, next);
     for (const key of settings) {

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {cp, mkdir, readdir, readFile, rm, stat, writeFile} from "node:fs/promises";
 import {relative, sep} from "node:path";
 import {fileURLToPath} from "node:url";
+import {gzipSync} from "node:zlib";
+import {bundleClient} from "./bundle-client.mjs";
 
 // One shared, data-only validator is used by browser editing and room saves.
 await cp(new URL('../dist/spell-rule-schema.mjs',import.meta.url),new URL('../worker/spell-rule-schema.mjs',import.meta.url));
@@ -124,6 +126,12 @@ for (const name of await readdir(dist)) {
     });
   }
 }
+// What a first visit downloads before the desk can show, compressed. Screens opened later don't count.
+const FIRST_LOAD_LIMIT_KB=400;
+const {initial}=await bundleClient(dist,client);
+const firstLoad=(await Promise.all(initial.map(async name=>gzipSync(await readFile(new URL(name,client))).length))).reduce((sum,size)=>sum+size,0);
+console.log('First load: '+initial.length+' script files, '+Math.round(firstLoad/1024)+' KB compressed.');
+assert.ok(firstLoad<FIRST_LOAD_LIMIT_KB*1024,'The first load grew past '+FIRST_LOAD_LIMIT_KB+' KB. Something heavy is imported at startup again.');
 const sessionCode = await readFile(new URL("../worker/session.mjs",import.meta.url),"utf8");
 const roomOwnerCode = await readFile(new URL("../worker/room-owner.mjs",import.meta.url),"utf8");
 const playerAuthCode = await readFile(new URL("../worker/player-auth.mjs",import.meta.url),"utf8");
@@ -141,7 +149,9 @@ const inlinedShop = shopAuthorityCode
   .replace(/import \{[^\n]*\} from '\.\/coin-purse\.mjs';/,"")
   .replace("import {cleanLoadout} from './loadout-state.mjs';",loadoutStateCode)
   .replace("import {shopOffers} from './shop-stock.mjs';",
-    shopStockCode.replace("import {PETS,petItem} from './pets.mjs';",petsCode).replace(/export /g,""))
+    shopStockCode.replace("import {PETS,petItem} from './pets.mjs';",petsCode)
+      // Magic items import nothing and share names with the stock list, so they are served from the client files.
+      .replace("'./wondrous-items.mjs'","'../dist/wondrous-items.mjs'").replace(/export /g,""))
   .replace(/export /g,"");
 const partiesCode = await readFile(new URL("../dist/parties.mjs",import.meta.url),"utf8");
 const hubExpeditionsCode = await readFile(new URL("../dist/hub-expeditions.mjs",import.meta.url),"utf8");

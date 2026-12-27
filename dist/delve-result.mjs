@@ -1,4 +1,5 @@
 import {VALE,valeLootBlock} from './wilds-map.mjs';
+import {recordTale} from './action-events.mjs';
 import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 import {economyOf,healingItems} from './character-sync.mjs';
 import {coinText,coinValueText,copperBalance} from './coin-purse.mjs';
@@ -10,6 +11,8 @@ import {warmEggs} from './pets.mjs';
 import {grantInventoryItem} from './world-interactions.mjs';
 import {placeName,recordDelve} from './delve-records.mjs';
 import {endBoons} from './delve-boons.mjs';
+import {xpAtLevel} from './campaign-progression.mjs';
+import {noteExpedition,noteLord} from './journal.mjs';
 
 export function delveWon(battle,map){
   const floor=map?.module==='Delve' && map.pixel;
@@ -69,9 +72,11 @@ export function finishDelve(battle,map,status){
     depth:map?.delveDepth??1,floors:map?.delveFloors??1,lords,
     members:battle.actors.filter(actor=>isPlayerCharacter(actor)&&!actor.removedByHost).map(actor=>{
     endBoons(actor);
+    noteExpedition(actor,map?.delveTheme??map?.pixel?.theme??'keep',status==='cleared');
+    for(const lord of lords)noteLord(actor,lord.name);
     const before=Object.hasOwn(run.start??{},actor.id)?run.start[actor.id]:null;
     const tally=run.tally?.[actor.id];
-    const member={id:actor.id,name:actor.name,level:Number(actor.level)||1,xpBefore:before?.xp??Number(actor.xp)??0,
+    const member={id:actor.id,name:actor.name,level:Number(actor.level)||1,xpBefore:xpAtLevel(before?.xp??actor.xp,actor.level),
       ...(tally&&{kills:tally.kills,downs:tally.downs,dealt:tally.dealt,...(tally.best&&{best:tally.best})}),
       ...((actor.dead||actor.hp<=0)&&{fell:true})};
     const purse=actor.delvePurse;
@@ -102,6 +107,11 @@ export function finishDelve(battle,map,status){
       items:Object.entries(legacy.items).map(([name,count])=>[name,count-(Object.hasOwn(before.items,name)?before.items[name]:0)])
         .filter(([,count])=>count>0)};
   })};
+  const hero=battle.actors.find(actor=>actor.id===run.result.members[0]?.id);
+  if(hero && delvePaid(status) && lords.length){
+    const news=run.result.members.map(member=>member.name).join(', ')+' brought down '+lords.map(lord=>lord.name).join(' and ')+'.';
+    log(battle,news);recordTale(battle,hero,'Delve won',news);
+  }
   if(status==='defeated')delete battle.lootRolls;
   delete run.start;
   delete run.extraction;
@@ -119,7 +129,7 @@ export function creditDelvePayout(battle,partyId,payout={}){
     if(!member)continue;
     addDelveCoins(actor,member.currency,false);
     for(const item of member.items)grantInventoryItem(actor,structuredClone(item));
-    actor.xp=(Number(actor.xp)||0)+member.xp;
+    actor.xp=xpAtLevel(actor.xp,actor.level)+member.xp;
     actor.earnedXp=(actor.earnedXp??0)+member.xp;
     actor.rewardsRevision=(actor.rewardsRevision??0)+1;
   }

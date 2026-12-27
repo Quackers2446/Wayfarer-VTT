@@ -194,7 +194,7 @@ test('Heat Metal persists on worn armor and Call Lightning selects a new point w
   assert.equal(turnView(heat.battle,heat.caster).bonusUsed,true);
 
   const lightning=setup('phb|call lightning',{targets:[{}, {x:11,y:10}]});
-  lightning.battle.ceilingFt=10;
+  lightning.battle.ceilingFt=10;lightning.battle.ceilingChosen=true;
   assert.throws(()=>lightning.cast(null,{square:lightning.targets[0]}),/ceiling/);
   delete lightning.battle.ceilingFt;
   lightning.cast(null,{square:lightning.targets[0]});

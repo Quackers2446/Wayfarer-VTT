@@ -1,6 +1,9 @@
 // Spells unlocked by new engine primitives (sleep pool, flee, temp HP retaliation, vision zones,
 // tethers, counterspell, mirror images, weapon cantrips, Aid max-HP, Dragon's Breath, Misty Step).
-import {spell, dmg, damage, status, tempHp, sleep, teleportSelf} from './builders.mjs';
+import {spell, dmg, damage, condition, status, tempHp, sleep, summon, teleportSelf} from './builders.mjs';
+
+// A choice made while casting is settled by code in greater-spells.mjs, named by `special`.
+const chosen = special => ({kind: 'special', trigger: 'cast', area: 'footprint', special});
 
 export const batch = [
   spell('Booming Blade', 0, {source: 'TCE', range: 5, weaponAttack: true, effects: [
@@ -40,4 +43,27 @@ export const batch = [
 
   spell('Counterspell', 3, {timing: 'reaction', reactionTrigger: 'spellCast', range: 60, shape: 'self',
     effects: [status({name: 'Counterspell'})]}),
+
+  // Utility spells from the party's sheets.
+  spell('Mage Hand', 0, {range: 0, shape: 'self', duration: 60, effects: [status({name: 'Mage Hand'})],
+    notes: 'Doors, levers, chests and loose loot can be worked from 30 feet.'}),
+  spell('Minor Illusion', 0, {range: 30, sight: true, shape: 'cube', side: 5, duration: 60,
+    persistent: true, blocksVision: true, zoneName: 'Illusion', effects: [], notes: 'An image to hide behind.'}),
+  spell('Mold Earth', 0, {source: 'XGE', range: 30, sight: true, shape: 'cube', side: 5, duration: 3600,
+    persistent: true, difficult: true, zoneName: 'Churned earth', effects: []}),
+  spell('Animal Friendship', 1, {range: 30, sight: true, duration: 86400, targets: {base: 1, perSlot: 1, side: 'other', types: ['beast']},
+    effects: [condition('Charmed', {save: 'wis', conditionDuration: 86400, endsOnDamage: true})]}),
+  spell('Comprehend Languages', 1, {range: 0, shape: 'self', duration: 3600, effects: [status({name: 'Comprehend Languages'})],
+    notes: 'Foes with a tongue of their own can be understood, and can surrender or plead.'}),
+  spell('Disguise Self', 1, {range: 0, shape: 'self', duration: 3600, effects: [chosen('disguise')]}),
+  spell('Tenser’s Floating Disk', 1, {range: 30, sight: true, shape: 'point', duration: 3600,
+    effects: [summon({name: 'Floating Disk', hp: 1, ac: 10, speed: 30, attacks: []})]}),
+  spell('Unseen Servant', 1, {range: 60, sight: true, shape: 'point', duration: 3600,
+    effects: [summon({name: 'Unseen Servant', hp: 1, ac: 10, speed: 15, attacks: []})]}),
+  spell('Enlarge/Reduce', 2, {range: 30, sight: true, concentration: true, duration: 60, targets: {base: 1}, effects: [chosen('resize')]}),
+  spell('Major Image', 3, {range: 120, sight: true, shape: 'cube', side: 20, concentration: true, duration: 600,
+    persistent: true, blocksVision: true, zoneName: 'Illusion', effects: []}),
+  // Pebbly's own: cast at will, on themself only.
+  spell('Illusory Armor', 0, {source: 'HB', range: 0, shape: 'self', duration: 3600, effects: [status({name: 'Illusory Armor'})],
+    notes: 'An attacker saves against it with Intelligence; fooled, it attacks at -2 until it lands a hit.'}),
 ];

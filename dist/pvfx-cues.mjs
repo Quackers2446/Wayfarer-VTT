@@ -295,7 +295,8 @@ export function hitCues(event,impacts,battle){
 }
 
 // ---------- K. movement ----------
-export function moveCues(event,battle,{isWater=()=>false}={}){
+// `arrive` is how long until the token gets there: what it kicks up at the far end waits for it.
+export function moveCues(event,battle,{isWater=()=>false,arrive=0}={}){
   const path=event.path??[],end=finite(event.pushTo)?spot({creatureSize:event.creatureSize,...event.pushTo}):
     finite(path.at(-1))?spot({creatureSize:event.creatureSize,...path.at(-1)}):finite(event)?spot(event):null;
   const from=finite(event.from)?spot({creatureSize:event.creatureSize,...event.from}):finite(event)?spot(event):null;
@@ -305,9 +306,10 @@ export function moveCues(event,battle,{isWater=()=>false}={}){
   const wet=isWater(end.x,end.y,actor);
   if(event.kind==='jump'||/^(jumped|leaped)/i.test(action)){
     const far=distance(from,end)>=4;
-    cues.push(on(far?M.MOVES.launch:M.MOVES.hop,from,{anchor:'ground'}),on(M.MOVES.land,end,{delay:320}));
-    if(actor?.speciesTraits?.length||far)cues.push(on(M.MOVES.ledge,end,{delay:260}));
-    if(wet)cues.push(on(M.MOVES.dive,end,{delay:300}),on(M.MOVES.ripple,end,{delay:450,hold:1200}));
+    const touch=arrive||320;
+    cues.push(on(far?M.MOVES.launch:M.MOVES.hop,from,{anchor:'ground'}),on(M.MOVES.land,end,{delay:touch}));
+    if(actor?.speciesTraits?.length||far)cues.push(on(M.MOVES.ledge,end,{delay:Math.max(0,touch-60)}));
+    if(wet)cues.push(on(M.MOVES.dive,end,{delay:Math.max(0,touch-20)}),on(M.MOVES.ripple,end,{delay:touch+130,hold:1200}));
   }else if(event.kind==='forced-move'){
     const slide={from,at:end,kind:'flight',id:M.MOVES.knock};
     if(distance(from,end))cues.push(slide,on(M.MOVES.skid,end,{delay:220,from,face:true,hold:600}));
@@ -325,15 +327,15 @@ export function moveCues(event,battle,{isWater=()=>false}={}){
     cues.push(on('wind/updraft',end,{hold:700}));
   }else if(/^moved/i.test(action)){
     const feet=event.distance??distance(from,end)*5;
-    if(wet)cues.push(on(M.MOVES.swim,end,{delay:200}),on(M.MOVES.drip,from),on(M.MOVES.ripple,end,{delay:300,hold:1200}));
+    if(wet)cues.push(on(M.MOVES.swim,end,{delay:Math.max(200,arrive-100)}),on(M.MOVES.drip,from),on(M.MOVES.ripple,end,{delay:Math.max(300,arrive),hold:1200}));
     else if(feet>=15){
       cues.push(on(M.MOVES.step,from,{anchor:'ground',from:end,face:true}));
       if(feet>actor?.speed||feet>=35)cues.push(on(M.MOVES.run,from,{delay:90,from:end,face:true}));
     }
-    if(/haste|longstrider|dash/.test(names)&&feet>=10)cues.push(on(M.MOVES.speed,end,{delay:120,hold:600,from,face:true}));
+    if(/haste|longstrider|dash/.test(names)&&feet>=10)cues.push(on(M.MOVES.speed,end,{delay:Math.max(120,arrive-150),hold:600,from,face:true}));
     if(/burn|fire/.test(names))cues.push({id:M.MOVES.fireDash,kind:'aim',anchor:'body',from,at:end});
     if(/storm|overcharg/.test(names))cues.push({id:M.MOVES.stormDash,kind:'flight',from,at:end});
-    if(event.interrupted)cues.push(on(M.MOVES.skid,end,{delay:250,hold:500}));
+    if(event.interrupted)cues.push(on(M.MOVES.skid,end,{delay:Math.max(250,arrive-80),hold:500}));
   }
   return cues;
 }

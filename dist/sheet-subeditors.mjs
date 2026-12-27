@@ -1,3 +1,5 @@
+import {createGift,wondrousCatalog} from './wondrous-items.mjs';
+import {createMagicItem,loadMagicItems} from './magic-library.mjs';
 import {getHomebrew,homebrewId} from "./homebrew-store.mjs?v=species-library";
 import {itemToAttack,itemToSheetEntry} from "./homebrew-schema.mjs?v=species-library";
 import {attackContext} from "./attack-scaling.mjs";
@@ -306,6 +308,9 @@ export function openItemEditor({character, itemIndex = -1, onSave}) {
     </label>
   `;
 
+  // Fetched now so it is here by the time the name is saved.
+  if (!isEdit) void loadMagicItems().catch(()=>{});
+
   openSubeditor({
     title: isEdit ? "Edit inventory item" : "Add inventory item",
     subtitle: isEdit ? `Modify details for ${rawName}` : `Add gear or treasure to ${character.name}`,
@@ -320,6 +325,10 @@ export function openItemEditor({character, itemIndex = -1, onSave}) {
       const weight = weightStr ? Number.parseFloat(weightStr) : null;
       const note = data.get("note")?.trim() || "";
       const homebrew = getHomebrew("items",homebrewId(name));
+      // A named magic item arrives with its rules, not as a line of text.
+      const wonder = !isEdit && !homebrew && Object.keys(wondrousCatalog).find(id => wondrousCatalog[id].name.toLowerCase() === name.toLowerCase());
+      const magic = wonder ? createGift(wonder) : !isEdit && !homebrew ? createMagicItem(name) : null;
+      if (magic) return onSave({...magic, quantity, ...(note ? {note} : {})});
       const weapon = catalogWeapon({name});
       const kindValue = homebrew?.kind ?? (weapon?.name.toLowerCase() === name.toLowerCase() && data.get("kind") === "gear"
         ? "weapon" : data.get("kind") || "gear");

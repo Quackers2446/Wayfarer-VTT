@@ -4,16 +4,61 @@ import {EMOTES} from './pvfx-map.mjs';
 
 const RADIUS=92,HALF=118;
 
-function icon(id){
-  const info=effectInfo(id),canvas=document.createElement('canvas');
-  canvas.setAttribute('aria-hidden','true');
-  if(!info)return canvas;
+// The art is small inside its frame and fades in and out, so find the frames that read and crop to them.
+function readable(info,image){
+  const canvas=document.createElement('canvas');
   canvas.width=info.w;canvas.height=info.h;
-  const image=sheet(info),frame=Math.min(info.frames-1,Math.floor(info.frames/2));
-  const paint=()=>{
-    const context=canvas.getContext('2d');
-    context.imageSmoothingEnabled=false;
+  const context=canvas.getContext('2d',{willReadFrequently:true});
+  context.imageSmoothingEnabled=false;
+  const frames=[];
+  for(let frame=0;frame<info.frames;frame++){
+    context.clearRect(0,0,info.w,info.h);
     drawFrame(context,info,image,frame,info.px,info.py,1);
+    const {data}=context.getImageData(0,0,info.w,info.h);
+    const seen={frame,count:0,left:info.w,top:info.h,right:0,bottom:0};
+    for(let at=3;at<data.length;at+=4){
+      if(data[at]<=90)continue;
+      const x=(at>>2)%info.w,y=(at>>2)/info.w|0;
+      seen.count++;
+      seen.left=Math.min(seen.left,x);seen.right=Math.max(seen.right,x+1);
+      seen.top=Math.min(seen.top,y);seen.bottom=Math.max(seen.bottom,y+1);
+    }
+    frames.push(seen);
+  }
+  const best=frames.reduce((most,seen)=>seen.count>most.count?seen:most);
+  return {best,lively:frames.filter(seen=>seen.count>=best.count*.5),source:canvas,context};
+}
+
+/** An emote's picture filling a square: its clearest frame, or a loop of the clear ones. */
+export function emoteArt(id,{animate=false}={}){
+  const canvas=document.createElement('canvas'),info=effectInfo(id);
+  canvas.setAttribute('aria-hidden','true');
+  canvas.width=canvas.height=64;
+  if(!info)return canvas;
+  const image=sheet(info);
+  const paint=()=>{
+    const {best,lively,source,context}=readable(info,image);
+    if(!best.count)return;
+    const still=!animate||matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const shown=still?[best]:lively;
+    const left=Math.min(...shown.map(seen=>seen.left)),top=Math.min(...shown.map(seen=>seen.top));
+    const width=Math.max(...shown.map(seen=>seen.right))-left,height=Math.max(...shown.map(seen=>seen.bottom))-top;
+    const scale=canvas.width/Math.max(width,height),out=canvas.getContext('2d');
+    out.imageSmoothingEnabled=false;
+    let step=0,attached=false;
+    const draw=()=>{
+      context.clearRect(0,0,info.w,info.h);
+      drawFrame(context,info,image,shown[step++%shown.length].frame,info.px,info.py,1);
+      out.clearRect(0,0,canvas.width,canvas.height);
+      out.drawImage(source,left,top,width,height,(canvas.width-width*scale)/2,(canvas.height-height*scale)/2,width*scale,height*scale);
+    };
+    draw();
+    if(shown.length<2)return;
+    const timer=setInterval(()=>{
+      if(canvas.isConnected)attached=true;
+      else if(attached)return clearInterval(timer);
+      draw();
+    },120);
   };
   if(image.ready)paint();else image.addEventListener('load',paint,{once:true});
   return canvas;
@@ -44,7 +89,7 @@ export function emoteWheel({onPick}){
       const angle=index/EMOTES.length*Math.PI*2-Math.PI/2;
       pick.style.left=(HALF+Math.cos(angle)*RADIUS)+'px';
       pick.style.top=(HALF+Math.sin(angle)*RADIUS)+'px';
-      pick.append(icon(id));
+      pick.append(emoteArt(id));
       pick.addEventListener('click',()=>{close();onPick(emote);},{signal});
       pick.addEventListener('pointerenter',()=>show(label),{signal});
       pick.addEventListener('focus',()=>show(label),{signal});

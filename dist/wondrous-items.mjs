@@ -1,9 +1,24 @@
-// Santa's gifts: the wondrous items themselves and the parts of their rules that are pure data.
+// Magic items. An item says what it does in `effects` (and `bonuses`, `enhancement`); everything here reads that,
+// whether the item is one of Santa's gifts, a find from a delve chest, a library item or a homebrew one.
 // No imports, so conditions.mjs can ask what a worn item does to its wearer's numbers.
+//
+// effects: {score:{str:19}, resist:[], immune:[], vulnerable:[], conditionImmune:[], advantage:['stealth','perception',
+//   'spell-saves','dex-saves'], speedBonus, speedMultiplier, fly:'walk'|feet, toggle:'bat'|'wings'|'boots',
+//   darkvision, darkvisionBonus, critImmune, stabilizes, blockMagicMissile, displacement, unarmoredAC,
+//   riders:[{formula,type,against:[],unless:[],natural,tempHp,knockdown,lit}], charges:{max,recharge,crumbles,pool},
+//   spells:[{key,name,level,timing,cost|uses|atWill,rank,dc,attack,label,pool,poolName,reference}],
+//   drink:{tempHp,seconds,condition,mods,scores,cure:[]}}
 
 const gear = (name, rarity, description, extra = {}) => ({name, rarity, description, magic: true, attunement: true, ...extra});
 
-export const wondrousCatalog = {
+const spell = (key, name, level, timing = 'action') => ({key, name, level, timing});
+// A wand that spends one to three charges on a bigger casting.
+const wand = (pool, key, name, level, word, rank, extra = {}) => ({charges: {max: 7, recharge: '1d6+1', crumbles: true, pool},
+  spells: [1, 2, 3].map(cost => ({...spell(key, name, level), cost, rank: rank(cost), label: name + ' · ' + word + ' (' + cost + ')', ...extra}))});
+const bead = (key, name, level, timing, pool, title, extra = {}) =>
+  ({...spell(key, name, level, timing), uses: 1, pool: 'bead:' + pool, poolName: 'Prayer beads · ' + name, label: title + ' · ' + name, ...extra});
+
+const giftCatalog = {
   'ring-of-spell-storing': gear('Ring of Spell Storing', 'rare',
     'Holds up to 5 levels of spells. It arrives holding Shield and Misty Step. Out of a fight, spend a spell slot to store another of your prepared spells.',
     {bonuses: {}}),
@@ -26,7 +41,7 @@ export const wondrousCatalog = {
   'mantle-of-spell-resistance': gear('Mantle of Spell Resistance', 'rare', 'Advantage on saving throws against spells.'),
   'staff-of-the-woodlands': gear('Staff of the Woodlands', 'rare',
     'A +2 quarterstaff, +2 to spell attacks, and 10 charges of woodland magic that return at dawn.',
-    {weapon: true, baseWeapon: 'Quarterstaff', weaponDice: '1d6', damageType: 'bludgeoning', versatile: true, enhancement: 2}),
+    {bonuses: {spellAttack: 2}, weapon: true, baseWeapon: 'Quarterstaff', weaponDice: '1d6', damageType: 'bludgeoning', versatile: true, enhancement: 2}),
   'flame-tongue': gear('Flame Tongue', 'rare', 'A longsword you can set alight as a bonus action: 2d6 extra fire damage, and it lights the way.',
     {weapon: true, baseWeapon: 'Longsword', weaponDice: '1d8', damageType: 'slashing', versatile: true}),
   'boots-of-speed': gear('Boots of Speed', 'rare',
@@ -39,6 +54,106 @@ export const wondrousCatalog = {
   'wand-of-fireballs': gear('Wand of Fireballs', 'rare',
     'Seven charges of Fireball (save DC 15); spend 2 or 3 for a bigger blast. Regains 1d6+1 at dawn. Spending the last one may burn the wand away.'),
 };
+
+// What turns up in delve chests (delve-loot.mjs). `slot` is where a worn thing goes.
+const worn = (slot, extra = {}) => ({slot, ...extra});
+const loose = {attunement: false};
+const blade = (baseWeapon, weaponDice, damageType, extra = {}) => ({weapon: true, baseWeapon, weaponDice, damageType, ...extra});
+const longsword = extra => blade('Longsword', '1d8', 'slashing', {versatile: true, ...extra});
+const staff = extra => blade('Quarterstaff', '1d6', 'bludgeoning', {versatile: true, ...extra});
+
+export const foundCatalog = {
+  'gauntlets-of-ogre-power': gear('Gauntlets of Ogre Power', 'uncommon', 'Your Strength is 19 while you wear them.', worn('gloves')),
+  'winged-boots': gear('Winged Boots', 'uncommon', 'Take wing as a bonus action and fly as fast as you walk.', worn('boots')),
+  'brooch-of-shielding': gear('Brooch of Shielding', 'uncommon', 'Resistance to force damage, and Magic Missile cannot harm you.'),
+  'cloak-of-elvenkind': gear('Cloak of Elvenkind', 'uncommon', 'Advantage on Stealth.', worn('cloak')),
+  'boots-of-elvenkind': gear('Boots of Elvenkind', 'uncommon', 'Your steps are silent: advantage on Stealth.', worn('boots', loose)),
+  'periapt-of-wound-closure': gear('Periapt of Wound Closure', 'uncommon', 'If you are dying at the start of your turn, you stabilize.'),
+  'wand-of-magic-missiles': gear('Wand of Magic Missiles', 'uncommon',
+    'Seven charges of Magic Missile; spend 2 or 3 for more darts. Regains 1d6+1 at dawn.', loose),
+  'circlet-of-blasting': gear('Circlet of Blasting', 'uncommon', 'Scorching Ray (+5 to hit) once between dawns.', worn('head', loose)),
+  'adamantine-armor': gear('Adamantine Breastplate', 'uncommon', 'Critical hits against you become ordinary hits.',
+    {...loose, baseArmor: 'Breastplate'}),
+  'ring-of-warmth': gear('Ring of Warmth', 'uncommon', 'Resistance to cold damage.', worn('ring')),
+  'ring-of-fire-resistance': gear('Ring of Fire Resistance', 'rare', 'Resistance to fire damage.', worn('ring')),
+  'dragon-slayer': gear('Dragon Slayer', 'rare', 'A +1 longsword that bites dragons for 3d6 more.', {...loose, ...longsword({enhancement: 1})}),
+  'giant-slayer': gear('Giant Slayer', 'rare',
+    'A +1 greataxe: 2d6 more against giants, and they must pass a DC 15 Strength save or fall prone.',
+    {...loose, ...blade('Greataxe', '1d12', 'slashing', {twoHanded: true, enhancement: 1})}),
+  'vicious-rapier': gear('Vicious Rapier', 'rare', 'A natural 20 deals 7 more damage.',
+    {...loose, ...blade('Rapier', '1d8', 'piercing', {finesse: true})}),
+  'sword-of-life-stealing': gear('Sword of Life Stealing', 'rare',
+    'A natural 20 drinks deep: 10 necrotic damage and 10 temporary hit points for you. Nothing from constructs or undead.', longsword()),
+  'cape-of-the-mountebank': gear('Cape of the Mountebank', 'rare', 'Vanish in brimstone: Dimension Door once between dawns.', worn('cloak', loose)),
+  'wand-of-lightning-bolts': gear('Wand of Lightning Bolts', 'rare',
+    'Seven charges of Lightning Bolt (save DC 15); spend 2 or 3 for a bigger bolt. Regains 1d6+1 at dawn.'),
+  'staff-of-healing': gear('Staff of Healing', 'rare',
+    'Ten charges of Cure Wounds, Lesser Restoration and Mass Cure Wounds. Regains 1d6+4 at dawn.',
+    {...staff(), classes: ['Bard', 'Cleric', 'Druid']}),
+  'frost-brand': gear('Frost Brand', 'veryRare', '1d6 extra cold damage, and resistance to fire while you wield it.', longsword()),
+  'staff-of-fire': gear('Staff of Fire', 'veryRare',
+    'Resistance to fire, and ten charges of Burning Hands, Fireball and Wall of Fire. Regains 1d6+4 at dawn.',
+    {...staff(), classes: ['Druid', 'Sorcerer', 'Warlock', 'Wizard']}),
+  'belt-of-fire-giant-strength': gear('Belt of Fire Giant Strength', 'veryRare', 'Your Strength is 25 while you wear it.'),
+  'holy-avenger': gear('Holy Avenger', 'legendary',
+    'A +3 longsword: 2d10 extra radiant damage to fiends and undead, and advantage on your saves against spells while you wield it.',
+    {...longsword({enhancement: 3}), classes: ['Paladin']}),
+};
+export const wondrousCatalog = {...giftCatalog, ...foundCatalog};
+for (const [id, effects] of Object.entries(handEffects())) wondrousCatalog[id].effects = effects;
+
+// Kept apart from the descriptions above so what each item does can be read in one place.
+function handEffects() {
+  return {
+    'amulet-of-health': {score: {con: 19}},
+    'cloak-of-displacement': {displacement: true},
+    'belt-of-hill-giant-strength': {score: {str: 21}},
+    'mantle-of-spell-resistance': {advantage: ['spell-saves']},
+    'flame-tongue': {riders: [{formula: '2d6', type: 'fire', lit: true}]},
+    'mace-of-disruption': {riders: [{formula: '2d6', type: 'radiant', against: ['undead', 'fiend']}]},
+    'sun-blade': {riders: [{formula: '1d8', type: 'radiant', against: ['undead']}]},
+    'boots-of-speed': {speedMultiplier: 2, toggle: 'boots'},
+    'bracers-of-defense': {unarmoredAC: 2},
+    'cloak-of-the-bat': {advantage: ['stealth'], fly: 40, toggle: 'bat'},
+    'wand-of-fireballs': wand('wand', 'fireball', 'Fireball', 3, 'wand', cost => cost + 2, {dc: 15}),
+    'necklace-of-prayer-beads': {spells: [
+      bead('cure wounds', 'Cure Wounds', 1, 'bonus', 'curing', 'Bead of Curing', {rank: 2}),
+      bead('bless', 'Bless', 1, 'action', 'blessing', 'Bead of Blessing'),
+      bead('branding smite', 'Branding Smite', 2, 'bonus', 'smiting', 'Bead of Smiting')]},
+    'staff-of-the-woodlands': {charges: {max: 10, recharge: '1d6+4', pool: 'staff'}, spells: [
+      ['speak with animals', 'Speak with Animals', 1, 1], ['barkskin', 'Barkskin', 2, 2],
+      ['locate animals or plants', 'Locate Animals or Plants', 2, 2], ['speak with plants', 'Speak with Plants', 3, 3],
+      ['wall of thorns', 'Wall of Thorns', 6, 6], ['pass without trace', 'Pass without Trace', 2, 0],
+    ].map(([key, name, level, cost]) => ({...spell(key, name, level), cost, label: name + ' · staff (' + cost + ')'}))},
+    'gauntlets-of-ogre-power': {score: {str: 19}},
+    'winged-boots': {fly: 'walk', toggle: 'wings'},
+    'brooch-of-shielding': {resist: ['force'], blockMagicMissile: true},
+    'cloak-of-elvenkind': {advantage: ['stealth']},
+    'boots-of-elvenkind': {advantage: ['stealth']},
+    'periapt-of-wound-closure': {stabilizes: true},
+    'wand-of-magic-missiles': wand('missiles', 'magic missile', 'Magic Missile', 1, 'wand', cost => cost),
+    'circlet-of-blasting': {spells: [{...spell('scorching ray', 'Scorching Ray', 2), uses: 1, pool: 'circlet', attack: 5, label: 'Scorching Ray · circlet'}]},
+    'adamantine-armor': {critImmune: true},
+    'ring-of-warmth': {resist: ['cold']},
+    'ring-of-fire-resistance': {resist: ['fire']},
+    'dragon-slayer': {riders: [{formula: '3d6', against: ['dragon']}]},
+    'giant-slayer': {riders: [{formula: '2d6', against: ['giant'], knockdown: 15}]},
+    'vicious-rapier': {riders: [{formula: '7', natural: 20}]},
+    'sword-of-life-stealing': {riders: [{formula: '10', type: 'necrotic', natural: 20, tempHp: 10, unless: ['construct', 'undead']}]},
+    'cape-of-the-mountebank': {spells: [{...spell('dimension door', 'Dimension Door', 4), uses: 1, pool: 'cape', label: 'Dimension Door · cape'}]},
+    'wand-of-lightning-bolts': wand('lightning', 'lightning bolt', 'Lightning Bolt', 3, 'wand', cost => cost + 2, {dc: 15}),
+    'staff-of-healing': {charges: {max: 10, recharge: '1d6+4', pool: 'healing'}, spells: [
+      ...[1, 2, 3, 4].map(cost => ({...spell('cure wounds', 'Cure Wounds', 1), cost, rank: cost, label: 'Cure Wounds · staff (' + cost + ')'})),
+      {...spell('lesser restoration', 'Lesser Restoration', 2), cost: 2, label: 'Lesser Restoration · staff (2)'},
+      {...spell('mass cure wounds', 'Mass Cure Wounds', 5), cost: 5, label: 'Mass Cure Wounds · staff (5)'}]},
+    'frost-brand': {resist: ['fire'], riders: [{formula: '1d6', type: 'cold'}]},
+    'staff-of-fire': {resist: ['fire'], charges: {max: 10, recharge: '1d6+4', pool: 'fire'}, spells: [
+      ['burning hands', 'Burning Hands', 1, 1], ['fireball', 'Fireball', 3, 3], ['wall of fire', 'Wall of Fire', 4, 4],
+    ].map(([key, name, level, cost]) => ({...spell(key, name, level), cost, label: name + ' · staff (' + cost + ')'}))},
+    'belt-of-fire-giant-strength': {score: {str: 25}},
+    'holy-avenger': {advantage: ['spell-saves'], riders: [{formula: '2d10', type: 'radiant', against: ['fiend', 'undead']}]},
+  };
+}
 
 export const classGiftTable = {
   Artificer: ['ring-of-spell-storing', 'amulet-of-health', 'cloak-of-displacement'],
@@ -60,25 +175,42 @@ const ids = actor => [actor.id, actor.gameActorId, 'party:' + actor.id, actor.id
 const held = item => item && !item.unidentified && (item.quantity ?? 1) > 0;
 const bound = (actor, item) => Boolean(item.attunedBy && ids(actor).includes(item.attunedBy));
 const slotted = (actor, item) => Boolean(item.instanceId && Object.values(actor.loadout ?? {}).includes(item.instanceId));
-const find = (actor, id, test) => actor?.items?.find(item => item.wondrous === id && held(item) && test(item));
+const usable = (actor, item) => held(item) && (!item.attunement || bound(actor, item));
+const on = (actor, item) => usable(actor, item) && (slotted(actor, item) || Boolean(item.equippedBy && ids(actor).includes(item.equippedBy)));
+const find = (actor, id, test) => actor?.items?.find(item => item.wondrous === id && test(actor, item));
 
 /** The wearer's attuned copy, wherever they carry it (spell items and the axe's curse). */
-export const attunedWondrous = (actor, id) => find(actor, id, item => !item.attunement || bound(actor, item));
+export const attunedWondrous = (actor, id) => find(actor, id, usable);
 /** Attuned and actually on: in an equipment slot, or worn through the equip toggle. */
-export const wornWondrous = (actor, id) => find(actor, id,
-  item => (!item.attunement || bound(actor, item)) && (slotted(actor, item) || Boolean(item.equippedBy && ids(actor).includes(item.equippedBy))));
+export const wornWondrous = (actor, id) => find(actor, id, on);
 
-/** How much a worn item raises this ability modifier above the wearer's own. */
+/** What an item does. Copies saved before items carried their own effects still find them by id. */
+export const effectsOf = item => item?.effects ?? wondrousCatalog[item?.wondrous]?.effects ?? null;
+const wornEffects = actor => actor?.items?.length ?
+  actor.items.filter(item => effectsOf(item) && on(actor, item)).map(effectsOf) : [];
+/** True when something worn has this flag (critImmune, stabilizes). */
+export const itemFlag = (actor, key) => wornEffects(actor).some(effects => effects[key]);
+export const itemAdvantage = (actor, kind) => !actor?.wildShape && wornEffects(actor).some(effects => effects.advantage?.includes(kind));
+export const itemDarkvision = (actor, own = 0) => actor?.wildShape ? own : wornEffects(actor).reduce((range, effects) =>
+  Math.max(range, effects.darkvision ?? 0, effects.darkvisionBonus && own ? own + effects.darkvisionBonus : 0), own);
+
+/** The score a worn item sets for this ability (an Amulet of Health's 19), or 0 when nothing does. */
+export const itemScore = (actor, ability) => Math.max(0, ...wornEffects(actor).map(effects => effects.score?.[ability] ?? 0));
+
+/** How much a worn item or a drunk potion raises this ability modifier above the drinker's own. */
 export function wondrousBoost(actor, ability) {
-  if (!actor?.items?.length || actor.wildShape) return 0;
-  if (ability === 'str') return wornWondrous(actor, 'belt-of-hill-giant-strength') ? Math.max(0, 5 - (actor.ability?.str ?? 0)) : 0;
-  if (ability === 'con') return wornWondrous(actor, 'amulet-of-health') ? Math.max(0, 4 - (actor.ability?.con ?? 0)) : 0;
-  return 0;
+  if (!actor || actor.wildShape) return 0;
+  const score = Math.max(0, ...wornEffects(actor).map(effects => effects.score?.[ability] ?? 0),
+    ...(actor.conditions ?? []).map(entry => entry.scores?.[ability] ?? 0));
+  return score ? Math.max(0, Math.floor((score - 10) / 2) - (actor.ability?.[ability] ?? 0)) : 0;
 }
 
-/** Status modifiers (conditions.mjs vocabulary) that worn gifts put on their owner. */
+// What a button has to have switched on before a toggled power applies.
+const TOGGLES = {bat: 'batFlight', wings: 'wingedFlight', boots: 'bootsOfSpeed'};
+
+/** Status modifiers (conditions.mjs vocabulary) that items put on their owner. */
 export function wondrousMods(actor) {
-  if (!actor?.items?.length) return [];
+  if (!actor) return [];
   const mods = [], level = actor.level ?? 1, shaped = actor.wildShape;
   // Extra hit points follow the character through a shape change, or the bookkeeping would take them from the beast.
   const conSource = shaped ? {...actor, wildShape: undefined, ability: shaped.normal?.ability ?? actor.ability} : actor;
@@ -88,77 +220,80 @@ export function wondrousMods(actor) {
   if (shaped) return mods;
   const str = wondrousBoost(actor, 'str');
   if (str) mods.push({saveBonus: {str}});
-  if (actor.bootsOfSpeed && wornWondrous(actor, 'boots-of-speed')) mods.push({speedMultiplier: 2});
-  if (actor.batFlight && wornWondrous(actor, 'cloak-of-the-bat')) mods.push({flySpeed: 40});
-  if (!actor.displacementDown && wornWondrous(actor, 'cloak-of-displacement')) mods.push({attackedBy: 'dis', displacement: true});
+  for (const effects of wornEffects(actor)) {
+    const own = {};
+    for (const key of ['resist', 'immune', 'vulnerable', 'conditionImmune']) if (effects[key]?.length) own[key] = [...effects[key]];
+    for (const kind of effects.advantage ?? []) {
+      const ability = /^(str|dex|con|int|wis|cha)-saves$/.exec(kind)?.[1];
+      if (ability) (own.save ??= {})[ability] = 'adv';
+    }
+    if (effects.speedBonus) own.speedBonus = effects.speedBonus;
+    if (effects.blockMagicMissile) own.blockMagicMissile = true;
+    if (effects.displacement && !actor.displacementDown) Object.assign(own, {attackedBy: 'dis', displacement: true});
+    if (!effects.toggle || actor[TOGGLES[effects.toggle]]) {
+      if (effects.speedMultiplier) own.speedMultiplier = effects.speedMultiplier;
+      if (effects.fly) own.flySpeed = effects.fly === 'walk' ? actor.speed || 30 : effects.fly;
+    }
+    if (Object.keys(own).length) mods.push(own);
+  }
   return mods;
 }
 
-/** Bracers of Defense count only for someone with neither armor nor shield. */
-export const bracersAC = (actor, {armor, shield} = {}) =>
-  !actor?.wildShape && !armor && !shield && wornWondrous(actor, 'bracers-of-defense') ? 2 : 0;
+/** Bracers of Defense and the like count only for someone with neither armor nor shield. */
+export const bracersAC = (actor, {armor, shield} = {}) => actor?.wildShape || armor || shield ? 0 :
+  Math.max(0, ...wornEffects(actor).map(effects => effects.unarmoredAC ?? 0));
 
-const isUndead = target => /undead/i.test(target?.creatureType ?? '');
-const isFiend = target => /fiend/i.test(target?.creatureType ?? '');
+const kindOf = (target, kinds) => new RegExp(kinds.join('|'), 'i').test(target?.creatureType ?? '');
 
-/** Extra damage dice a gift weapon rolls against this target. */
+/** Extra damage dice a magic weapon rolls against this target. */
 export function wondrousRiders(attacker, weapon, target) {
-  if (weapon.wondrous === 'flame-tongue' && attacker.flameLit) return [{formula: '2d6', type: 'fire'}];
-  if (weapon.wondrous === 'sun-blade' && isUndead(target)) return [{formula: '1d8', type: 'radiant'}];
-  if (weapon.wondrous === 'mace-of-disruption' && (isUndead(target) || isFiend(target))) return [{formula: '2d6', type: 'radiant'}];
-  return [];
+  const riders = weapon.itemRiders ?? wondrousCatalog[weapon.wondrous]?.effects?.riders ?? [];
+  return riders.filter(rider => (!rider.lit || attacker.flameLit) && (!rider.against || kindOf(target, rider.against)) &&
+    !(rider.unless && kindOf(target, rider.unless)));
 }
-export const disrupts = (weapon, target) => weapon.wondrous === 'mace-of-disruption' && (isUndead(target) || isFiend(target));
+export const disrupts = (weapon, target) => weapon.wondrous === 'mace-of-disruption' && kindOf(target, ['undead', 'fiend']);
 
-const spell = (key, name, level, timing = 'action', extra = {}) => ({key, name, level, timing, ...extra});
-const beads = [
-  spell('cure wounds', 'Cure Wounds', 1, 'bonus', {label: 'Bead of Curing · Cure Wounds', pool: 'curing', rank: 2}),
-  spell('bless', 'Bless', 1, 'action', {label: 'Bead of Blessing · Bless', pool: 'blessing'}),
-  spell('branding smite', 'Branding Smite', 2, 'bonus', {label: 'Bead of Smiting · Branding Smite', pool: 'smiting'}),
-];
-const woodland = [
-  ['speak with animals', 'Speak with Animals', 1, 'action', 1], ['barkskin', 'Barkskin', 2, 'action', 2],
-  ['locate animals or plants', 'Locate Animals or Plants', 2, 'action', 2], ['speak with plants', 'Speak with Plants', 3, 'action', 3],
-  ['wall of thorns', 'Wall of Thorns', 6, 'action', 6], ['pass without trace', 'Pass without Trace', 2, 'action', 0],
-];
 /** What the Ring of Spell Storing holds when Santa hands it over. */
 export const ringStartingSpells = [spell('shield', 'Shield', 1, 'reaction'), spell('misty step', 'Misty Step', 2, 'bonus')];
 export const RING_LEVELS = 5;
 export const ringPool = key => 'wondrous:ring:' + key;
 
-/** Spells and charge pools from the attuned gifts, in the shape item spells already take. */
+/** Spells and charge pools from the attuned items, in the shape item spells already take. */
 export function wondrousSpells(actor) {
   const spells = [], resources = {};
   if (!actor?.items?.length || actor.wildShape) return {spells, resources};
-  const add = (item, id, entry, resource, pool, usage = {}) => {
-    resources[resource] ??= pool;
-    spells.push({name: entry.name, key: entry.key, level: entry.level, timing: entry.timing, source: 'PHB', edition: '2014',
+  const add = (item, entry, resource, pool, usage = {}) => {
+    if (resource) resources[resource] ??= pool;
+    spells.push({name: entry.name, key: entry.key, level: entry.level, timing: entry.timing ?? 'action', source: 'PHB', edition: '2014',
       reference: entry.reference ?? 'phb|' + entry.key, prepared: true, grantedBy: item.name, components: {v: true},
       ...(entry.castingAbility ? {castingAbility: entry.castingAbility} : {}),
       ...(entry.label ? {label: entry.label} : {}),
-      castUsage: {itemOnly: true, itemPower: true, itemId: 'wondrous:' + id, resource, cost: 1, ...(entry.rank ? {rank: entry.rank} : {}), ...usage}});
+      castUsage: {itemOnly: true, itemPower: true, itemId: 'wondrous:' + item.wondrous, ...(resource ? {resource, cost: 1, maximum: pool.maximum} : {}),
+        ...(entry.rank ? {rank: entry.rank} : {}), ...usage}});
   };
   const ring = attunedWondrous(actor, 'ring-of-spell-storing');
   for (const entry of ring?.stored ?? []) {
     const pool = ringPool(ringEntryId(entry));
     if ((actor.resources?.[pool]?.current ?? entry.uses ?? 1) <= 0) continue;
-    add(ring, 'ring-of-spell-storing', {...entry, label: entry.name + ' · ring'}, pool,
+    add(ring, {...entry, label: entry.name + ' · ring'}, pool,
       {name: 'Ring of Spell Storing · ' + entry.name, current: entry.uses ?? 1, maximum: entry.uses ?? 1, rest: 'manual'});
   }
-  const necklace = attunedWondrous(actor, 'necklace-of-prayer-beads');
-  if (necklace) for (const bead of beads) {
-    add(necklace, 'necklace-of-prayer-beads', bead, 'wondrous:bead:' + bead.pool,
-      {name: 'Prayer beads · ' + bead.name, current: 1, maximum: 1, rest: 'dawn'});
-  }
-  const staff = attunedWondrous(actor, 'staff-of-the-woodlands');
-  if (staff) for (const [key, name, level, timing, cost] of woodland) {
-    add(staff, 'staff-of-the-woodlands', spell(key, name, level, timing, {label: name + ' · staff (' + cost + ')'}), 'wondrous:staff',
-      {name: 'Staff of the Woodlands charges', current: 10, maximum: 10, rest: 'dawn', recharge: '1d6+4'}, {cost});
-  }
-  const wand = attunedWondrous(actor, 'wand-of-fireballs');
-  if (wand) for (const cost of [1, 2, 3]) {
-    add(wand, 'wand-of-fireballs', spell('fireball', 'Fireball', 3, 'action', {label: 'Fireball · wand (' + cost + ')', rank: cost + 2}), 'wondrous:wand',
-      {name: 'Wand of Fireballs charges', current: 7, maximum: 7, rest: 'dawn', recharge: '1d6+1'}, {cost, dc: 15});
+  const seen = new Set();
+  for (const item of actor.items) {
+    const effects = effectsOf(item);
+    if (!effects?.spells?.length || !item.wondrous || seen.has(item.wondrous) || !usable(actor, item)) continue;
+    seen.add(item.wondrous);
+    const {charges} = effects;
+    for (const entry of effects.spells) {
+      const extra = {...(entry.dc ? {dc: entry.dc} : {}), ...(entry.attack ? {attack: entry.attack} : {})};
+      const shown = {...entry, label: entry.label ?? entry.name + ' · ' + item.name + (entry.cost > 1 ? ' (' + entry.cost + ')' : '')};
+      if (entry.atWill) add(item, shown, null, {}, {atWill: true, ...extra});
+      else if (entry.uses) add(item, shown, 'wondrous:' + (entry.pool ?? item.wondrous + ':' + entry.key),
+        {name: entry.poolName ?? item.name + ' · ' + entry.name, current: entry.uses, maximum: entry.uses, rest: 'dawn'}, extra);
+      else if (charges) add(item, shown, 'wondrous:' + (charges.pool ?? item.wondrous),
+        {name: item.name + ' charges', current: charges.max, maximum: charges.max, rest: 'dawn', ...(charges.recharge ? {recharge: charges.recharge} : {})},
+        {cost: entry.cost ?? 1, ...(charges.crumbles ? {crumbles: true} : {}), ...extra});
+    }
   }
   return {spells, resources};
 }
@@ -222,7 +357,7 @@ export function giftClass(actor) {
 
 export function classGifts(actor) {
   const name = giftClass(actor);
-  if (!name) return Object.keys(wondrousCatalog);
+  if (!name) return Object.keys(giftCatalog);
   // An armored ranger gets the cloak of spell resistance in place of bracers that would do nothing.
   const armored = name === 'Ranger' && (actor.classRules?.heavyArmor || actor.loadout?.armor || actor.equipmentRules?.armor && actor.equipmentRules.armor !== 'unarmored');
   return classGiftTable[name].map(id => armored && id === 'bracers-of-defense' ? 'mantle-of-spell-resistance' : id);

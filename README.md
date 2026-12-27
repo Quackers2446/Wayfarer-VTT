@@ -64,30 +64,48 @@ Open [http://127.0.0.1:5173/](http://127.0.0.1:5173/) in your web browser.
 - **Action Messages & Dice Effects**: Player and monster actions appear in a taller log at the far left and animated token callouts, with floating damage/healing. Expand the log for the full available combat history, return to compact view, or minimize it to its header. The size preference persists locally; scrolling keeps the visible entry in place as new actions arrive. Beveled d4, d6, d8, d10, d12, and d20 models show the recorded dice pool on a flat table through a true overhead orthographic camera, then reveal the natural result, modifier, and total. A transparent full-screen canvas and viewport-sized physics bounds keep entire dice visible, including on mobile and during resizing. Player dice and attack callouts last longer than monster ones; callouts can be dismissed. Large pools retain every die type in the animation and report the full count. All players see the same committed results. Use **Tools → Dice animations** to switch to a brief static reveal; reduced-motion preferences and browsers without WebGL are also supported.
 - **Story Journal**: Automatically reads room polygon entries and surfaces DM read-aloud boxed text as the party explores. Freeing captives like Sildar Hallwinter updates the campaign story journal.
 
+### DM mode and your own dungeons
+- **Dungeon builder** (side menu): paint floor, doors, torches, furniture and the party's start square, or begin from a random layout, then **Run this dungeon as DM**. Drawings are saved in the browser that made them. A room keeps the plan it was created with, so later edits need a new room.
+- **Being the DM**: tick **I’ll be the DM** on a new room (any map), or use **Be the DM** in an existing one. Place any bundled monster as a foe, an ally you run or a bystander, hidden if you like; move anything; click a door to open or shut it; start and end fights.
+- **Turns**: players control only their own characters. A monster's turn waits for you, with no timer, and attacks, damage and saves still resolve themselves. **Play this turn for me** hands one turn back to the monster AI. Opportunity attacks and legendary and lair actions stay automatic.
+
 ### Christmas (1 December to 6 January)
 The Driftwood Tavern and the Frozen Reach dress up by themselves (`dist/season.mjs`): a tree, garlands, wreaths and stockings, fairy lights on the cabins, reindeer in the snow and a hat on everyone standing. Santa and Comet visit the tavern.
 
 Talk to Santa for one present per character each Christmas, drawn from three items for that character's class, or to wrap something from your pack for a friend to open. The items and their rules are in `dist/wondrous-items.mjs`. To see it out of season, run `globalThis.wayfarerSeason = 'christmas'` before the tavern loads (`'none'` turns it off).
 
 ### Delves
+- **Send-off**: when the last player readies, everyone sees a banner naming the destination and the party, a 3-2-1 countdown and a cheer from each hero, while the floor is made behind it.
 
 Plan one at the board in the Driftwood Tavern. The Count's Keep, the Underdark and Dragon's Forge are three
-floors each. Beat a floor's lord to leave with the spoils, or go deeper for the boss at the bottom. Coming home
+floors each. Beat a floor's lord to leave with the spoils, or go deeper for the boss at the bottom: each place
+has three, with different tricks to beat. Coming home
 shows what each hero earned, a first clear lets them pick a prize, and the boss's head goes up on the wall.
 Clear all three to open the Hollow Crown.
 
 ### Glasswater Vale
 
-The back door of the Driftwood Tavern leads to open country: a lake, a mountain, pinewoods and meadows, to
-wander without a delve.
+The back door of the Driftwood Tavern opens onto Bellwater, a red-roofed city on a lake with a river through
+it, and the open country round it: plains, farms, woods, mountains and the older Glasswater lake, to wander
+without a delve. **Signposts** walk you and your followers back to places you've found, and **Lantern Hill** looks out over
+all of it.
+Out there, a small marker shows what there is to do where you stand; click it for the choices. The country
+follows the seasons of the calendar, with snow, ice and bare crowns through the winter.
+
+- **Shops.** Along High Street: Maud's bakery, a smith, a general store, an apothecary and a curio shop, each
+  under its own sign. At the chapel, Brother Aldous heals for a fee.
 
 - **On the water.** The boats are on the lake itself. Get in (your nearby heroes come too), click water to row
   there, and click a shore or Heron Isle to step out. The walking keys row as well.
-- **Fishing.** Cast from the dock, any bank or a boat: the float sits on the water beside you. Strike when it goes
-  under, then hold to reel and ease off when the fish runs (Space or the button). What bites depends on the water
-  and the hour.
-- **The view.** **Watch the sunset**, or **Take in the view** from the summit, looks out through your hero's eyes
-  while the sun goes down, on your screen only. Drag to look around; **Back to the board**, V or Escape returns.
+- **Fishing.** Cast from the dock, any bank or a boat, or just click water within 30 ft. Fish show as shadows, and
+  a bigger shadow is a bigger fish; drop the float by one to draw it in. Strike when the float goes right under,
+  then hold to reel and ease off when the fish runs (Space or the button). What bites depends on the water and the
+  hour. In first person the rod is in your hand and the catch is held up to look at.
+- **Selling the catch.** Hob in the vale and Mme Roseanne in the Driftwood buy fish. Value climbs steeply with
+  length: a few coppers for a minnow, a few silver for most fish, several gold for a great pike or a moonfish.
+  The catch shows its worth, the field journal lists your creel, and a full creel keeps the 12 best.
+- **The view.** Where the card says so (the summit, Lantern Hill, some spots on the water), press **V** to look
+  out through your hero's eyes while the sun goes down, on your screen only. Drag to look around; **Back to the board**, V or Escape returns.
 - **Walking.** Berries, mushrooms and herbs to gather, animals to spot, standing stones, a summit with the whole
   vale below, and campfires to cook at.
 - **People and trouble.** Old Perrin, Mother Sorrel and Hob the Peddler have errands. Two goblin camps, a sleeping
@@ -146,7 +164,11 @@ python3 scripts/build-character-rules.py /path/to/5etools.zip
 
 ### Packaging for Cloudflare Deployment
 ```bash
-# Package static assets into dist/client and worker into dist/server
+# Once: install the bundler the build uses
+npm install --prefix scripts
+
+# Package static assets into dist/client and worker into dist/server.
+# The published app is bundled and minified; the build fails if the first load passes 400 KB compressed.
 node scripts/build.mjs
 
 # Apply D1 migrations locally with Wrangler
@@ -307,7 +329,7 @@ node scripts/build-map-walls.mjs --module LMoP                                  
 
 ## Desktop app
 
-`desktop/` wraps the site in an app for Mac, Windows and Linux. It serves its own copy of the site, passes `/api` through to the live site when online, and runs the same server locally (SQLite) when offline. After a deploy it downloads only the files that changed.
+`desktop/` wraps the site in an app for Mac, Windows and Linux. It serves its own copy of the site, passes `/api` through to the live site when online, and runs the same server locally (SQLite) when offline. After a deploy it downloads only the files that changed. Opening a tavern, room or adventure from the dashboard checks for a new version and reloads straight into it (web and desktop).
 
 ```bash
 cd desktop

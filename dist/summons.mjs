@@ -6,6 +6,7 @@ import {extraSlots} from './spell-scaling.mjs';
 import {ruleKey} from './spell-rule-schema.mjs';
 import {familiarForms} from './familiar-forms.mjs';
 import {inventoryQuantity} from './magic-inventory.mjs';
+import {isFloatingDisk,UNTOUCHABLE} from './utility-spells.mjs';
 
 const beastForms={air:{hp:20,flySpeed:60},land:{hp:30,climbSpeed:30},water:{hp:30,swimSpeed:30}};
 const conjuredAnimals={
@@ -101,6 +102,9 @@ export function spawnSummons(battle, caster, rule, spec, square, slot, {map,canS
   spec=summonForm(spec,form,slot,type);
   const count = (spec.count?.base ?? 1) + extraSlots(rule, slot) * (spec.count?.perSlot ?? 0);
   const spectral = spectralWeapon(rule);
+  // One disk, one servant: casting again replaces the last.
+  if(['phb|tensers floating disk','phb|unseen servant'].includes(rule.reference))
+    for(const old of summonedBy(battle,caster.id).filter(actor=>actor.summonSpell===rule.reference))dismissSummons(battle,caster.id,{only:old.id});
   const created = [];
   const taken = new Set();
   const spots = [square];
@@ -122,7 +126,7 @@ export function spawnSummons(battle, caster, rule, spec, square, slot, {map,canS
       creatureSize: spec.size ?? 'M', creatureType: spec.creatureType ?? 'construct', initiative: caster.initiative ?? 0, initiativeRoll: caster.initiativeRoll,
       summoner: caster.id, summonSpell: rule.reference, summonConcentration: Boolean(rule.concentration),
       summonExpires: rule.duration ? (battle.elapsed ?? 0) + rule.duration : null, conditionImmune: spectral ? ['charmed', 'frightened', 'poisoned'] : [],
-      spectralWeapon: spectral, untargetable: spectral,
+      spectralWeapon: spectral, untargetable: spectral || UNTOUCHABLE.includes(rule.reference),
     });
     const spot = spots.find(candidate => !taken.has(candidate.x + ':' + candidate.y) && map && candidate.x >= 0 && candidate.y >= 0 && candidate.x < map.cols && candidate.y < map.rows &&
       (profile!=='conjured-animals' || distanceFt(caster,candidate)<=rule.range) && canStand(battle, actor, candidate.x, candidate.y, map));
@@ -131,7 +135,7 @@ export function spawnSummons(battle, caster, rule, spec, square, slot, {map,canS
     actor.x = spot.x; actor.y = spot.y;
     battle.actors.push(actor);
     if (battle.round && profile==='familiar') joinInitiative(battle,actor,random);
-    else if (battle.round && battle.order.includes(caster.id)) {
+    else if (battle.round && battle.order.includes(caster.id) && !isFloatingDisk(actor)) {
       const at = battle.order.indexOf(caster.id) + 1 + created.length;
       battle.order.splice(at, 0, actor.id);
       if (at <= battle.turn) battle.turn += 1;

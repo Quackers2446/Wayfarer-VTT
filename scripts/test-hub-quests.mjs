@@ -353,7 +353,8 @@ console.log("Tavern dialogue branches, failed-check fallback, party isolation, t
   heroes.forEach((hero,index)=>Object.assign(hero,{x:sarith.x,y:sarith.y+(index===0 ? 1 : -1),sceneKey:map.key}));
   const conversation=hero=>tavernConversation(room,map,hero,'sarith');
   const opening=conversation(heroes[1]);
-  const topic=opening.choices.find(choice=>choice.id.startsWith('ask:')).id;
+  // In December the first thing offered is a memory, which lives on the card rather than the hero.
+  const topic=opening.choices.find(choice=>choice.id.startsWith('ask:')&&choice.id!=='ask:christmas').id;
   runTavernChoice(room,map,heroes[0],'sarith',topic);
   assert.notEqual(conversation(heroes[0]).text,opening.text);
   assert.deepEqual(conversation(heroes[1]),opening,'The same NPC keeps each teammate’s conversation independent');

@@ -283,6 +283,16 @@ body:has(.game-main) {
   display: none
 }
 
+/* The rail is one portrait wide: the empty-party link has to wrap inside it. */
+.game-party .game-roster > .game-link {
+  display: block;
+  padding: 6px 2px;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal
+}
+
 .game-party-group {
   margin: 6px 0 2px;
   padding: 0 2px;
@@ -300,6 +310,13 @@ body:has(.game-main) {
 .game-leave-combat {
   border-color: var(--game-gold-deep);
   color: var(--game-gold-soft)
+}
+
+/* Still clickable, so that pressing it says what is holding you. */
+.game-leave-combat.game-leave-blocked {
+  border-style: dashed;
+  border-color: var(--game-muted);
+  color: var(--game-muted)
 }
 
 .game-roster {
@@ -438,6 +455,11 @@ body:has(.game-main) {
   background: var(--game-ok);
   border-radius: 4px
 }
+
+/* Experience sits under hit points: thinner, and gold so the two never read as one. */
+.game-character progress.game-xp { height: 3px; margin-top: 2px }
+.game-character progress.game-xp::-webkit-progress-value { background: #e8b64c }
+.game-character progress.game-xp::-moz-progress-bar { background: #e8b64c }
 
 .game-stage {
   position: relative;
@@ -4579,6 +4601,223 @@ body:has(.game-notices) .story-toast-hud {
   color: var(--game-muted)
 }
 
+.game-flight {
+  position: absolute;
+  z-index: 2;
+  right: 8px;
+  top: 46%;
+  translate: 0 -50%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 96px;
+  padding: 5px;
+  border-radius: 8px;
+  background: var(--game-glass);
+  color: var(--game-text);
+  text-align: center
+}
+.game-flight .game-button {
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px;
+  font-weight: 700;
+  touch-action: manipulation
+}
+.game-flight p {
+  margin: 0;
+  line-height: 1.25
+}
+.game-flight strong {
+  display: block;
+  font-size: .9rem
+}
+.game-flight small {
+  display: block;
+  font-size: .72rem
+}
+.game-compact .game-flight {
+  width: 80px;
+  padding: 4px
+}
+.game-compact .game-flight .game-button {
+  min-height: 42px;
+  padding: 4px
+}
+
+/* Seen through a character's eyes the little map has the right-hand side. */
+.game-stage:has(.board-frame.eyes) > .game-flight {
+  right: auto;
+  left: 8px;
+  top: 60%
+}
+
+/* The rod's panel, at the foot of the board and clear of the water. */
+.game-angling {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 10px;
+  translate: -50% 0;
+  box-sizing: border-box;
+  width: min(380px, calc(100% - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border: 1px solid var(--game-button-border);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--game-deep) 90%, transparent);
+  color: var(--game-text);
+  text-align: center;
+  user-select: none;
+  touch-action: none
+}
+.game-angling [hidden] {
+  display: none !important
+}
+.game-angling-words {
+  margin: 0;
+  font-size: .85rem;
+  line-height: 1.35
+}
+.game-angling[data-state="bite"] .game-angling-words {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #ffd75e
+}
+.game-angling.is-running .game-angling-words {
+  font-weight: 800;
+  color: #ffb36b
+}
+.game-angling.is-danger {
+  border-color: #ff6a5a
+}
+.game-angling.is-danger .game-angling-words {
+  color: #ff8a7c
+}
+.game-angling-gauges {
+  display: flex;
+  flex-direction: column;
+  gap: 5px
+}
+.game-angling-gauge {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+  font-size: .75rem;
+  text-align: left
+}
+.game-angling-bar {
+  position: relative;
+  height: 14px;
+  border: 1px solid #0008;
+  border-radius: 3px;
+  background: #0b0f1a;
+  overflow: hidden
+}
+.game-angling-bar i {
+  display: block;
+  height: 100%;
+  width: 0
+}
+.game-angling-gauge.is-line i {
+  background: #8fd06a
+}
+.game-angling-gauge.is-strain i {
+  background: #f2cf55
+}
+.game-angling.is-danger .game-angling-gauge.is-strain i {
+  background: #ff5a5a
+}
+.game-angling-gauge.is-strain .game-angling-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 70%;
+  border-left: 2px solid #ff6a5a;
+  background: #ff5a5a2e
+}
+.game-angling-catch {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 10px
+}
+.game-angling-art {
+  width: 144px;
+  height: 72px;
+  image-rendering: pixelated
+}
+.game-angling-name {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  font-size: .95rem
+}
+.game-angling-name small {
+  font-size: .8rem
+}
+.game-angling-buttons {
+  display: flex;
+  gap: 6px
+}
+.game-angling-buttons .game-button {
+  justify-content: center;
+  min-height: 44px
+}
+.game-angling-go {
+  flex: 1;
+  font-weight: 800;
+  font-size: 1rem
+}
+.game-angling[data-state="bite"] .game-angling-go {
+  background: #ffd75e;
+  color: #1a1206
+}
+.game-angling-go.is-held {
+  filter: brightness(1.25);
+  translate: 0 1px
+}
+.game-angling-away {
+  width: 44px
+}
+.game-compact .game-angling {
+  bottom: calc(48px + env(safe-area-inset-bottom, 0px))
+}
+
+/* Through your own eyes the hand and rod have the foot of the view, and the catch is already held up in it. */
+.game-stage:has(.board-frame.eyes) > .game-angling {
+  top: 8px;
+  bottom: auto
+}
+.game-stage:has(.board-frame.eyes) .game-angling-art {
+  display: none
+}
+.game-compact .game-stage:has(.board-frame.eyes) > .game-angling {
+  left: auto;
+  right: 6px;
+  translate: none;
+  width: min(300px, calc(100% - 88px))
+}
+
+/* Door labels float above everything, and would sit on the rod's buttons. */
+body:has(.game-angling) .talk-marker-layer {
+  visibility: hidden
+}
+
+/* The rod in your own hand. */
+.eyes-rod {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  pointer-events: none
+}
+
 .altitude-controls {
   margin: 0 0 .65rem;
   padding: .55rem .65rem;
@@ -5429,24 +5668,6 @@ body:has(.game-notices) .story-toast-hud {
     color: var(--game-text)
   }
 
-  .game-compact .game-altitude-quick {
-    display: flex;
-    flex: none;
-    gap: 4px;
-    align-items: center
-  }
-
-  .game-compact .game-altitude-quick .game-button {
-    min-height: 40px;
-    padding: 8px 10px;
-    font-weight: 700;
-    touch-action: manipulation
-  }
-
-  .game-compact .game-altitude-quick .game-button-label {
-    display: inline
-  }
-
   .game-compact .game-hud {
     padding-bottom: max(4px, env(safe-area-inset-bottom, 0px));
     z-index: 30
@@ -5898,6 +6119,11 @@ body:has(.game-notices) .story-toast-hud {
 }
 .game-compact .tavern-casino-panel { --casino-height-limit: min(54dvh, calc(100% - 16px)); }
 .tavern-casino-panel > header > div { flex: 1; min-width: 0; }
+.tavern-casino-panel > ul { margin-top: 12px; }
+/* A walking hint would only poke out from under the talk card. */
+body:has(.tavern-conversation) .game-move-preview { display: none; }
+/* A passing remark must not land on top of a memory being read. */
+body:has([data-id="vale|farewell"]) .speech-bubble-layer { visibility: hidden; }
 .chat-history { overflow-anchor: none; }
 .tavern-casino {
   --wheel-red:#a8323b; --wheel-black:#24231f; --wheel-green:#1f8059;
@@ -6512,6 +6738,8 @@ body:has(.shop-flyout) .story-toast-hud { visibility: hidden; }
 body:has(.game-fixture) .story-toast-hud { top: calc(max(12px, env(safe-area-inset-top, 0px)) + 188px); }
 .game-fixture { width: min(560px, calc(100vw - 24px)); }
 .game-fixture p { flex: 1 1 100%; text-align: center; }
+.game-fixture-view { display: block; margin-top: 2px; }
+.game-fixture-view kbd { font: inherit; font-weight: 700; border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; }
 /* The open floor's running goal: always up, so it is slimmer than a card that wants an answer. */
 .game-quest { display: grid; justify-items: center; gap: 4px; width: max-content; max-width: min(940px, calc(100vw - 24px)); padding: 6px 12px 8px; }
 /* The strip is always there, so story cards and anything waiting on an answer sit below it. */
@@ -7218,7 +7446,8 @@ body:has(.delve-board-panel) .speech-bubble-layer { visibility: hidden; }
   background:color-mix(in srgb, var(--theme-ground,#17231d) 85%, #000); cursor:pointer; }
 .pvfx-wheel button:hover, .pvfx-wheel button:focus-visible { border-color:var(--theme-accent,#edcf90); outline:2px solid var(--theme-accent,#edcf90); outline-offset:1px; }
 .pvfx-wheel canvas { max-width:100%; max-height:100%; image-rendering:pixelated; }
-.game-board-meta .emote-button { pointer-events:auto; align-self:flex-start; margin-block-end:.25rem; margin-inline-start:.5rem; }
+/* Last in its column, which hangs from the bottom: messages come and go above it and it stays put. */
+.game-board-meta .emote-button { display:block; pointer-events:auto; margin-block-start:.25rem; margin-inline-start:.5rem; }
 
 /* Shown over the board only while a see-through bridge is being clicked through. */
 .iso-board > .bridge-aim {
@@ -7247,3 +7476,164 @@ body:has(.delve-board-panel) .speech-bubble-layer { visibility: hidden; }
 .game-screen .game-character .game-character-info :is(strong, small),
 .game-screen .game-character .game-button { font-size: .69rem; }
 .game-compact .hotbar-cost { font-size: .69rem; }
+
+/* The DM's controls, and the line players see on the DM's turns. */
+/* In the corner, so it stays off the squares the DM is clicking. */
+.dm-panel { position: fixed; top: 58px; right: 10px; z-index: 2; pointer-events: auto; display: grid; gap: 6px; width: min(300px, calc(100vw - 96px)); max-height: 55vh; overflow: auto;
+  padding: 8px 10px; border: 1px solid #9f8951; border-radius: 10px; background: #1b2a20; color: #f0ead8; font-size: 13px; }
+.dm-panel-closed, .dm-notice { width: auto; }
+.dm-notice { left: 50%; right: auto; transform: translateX(-50%); white-space: nowrap; }
+.dm-panel-closed { padding: 0; border: 0; background: none; }
+.dm-panel p { margin: 0; }
+.dm-panel header, .dm-row, .dm-form label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dm-panel header { justify-content: space-between; }
+.game-screen .dm-panel .game-button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+.dm-panel .game-button[aria-pressed="true"] { background: #e8ce91; color: #1b2a20; }
+.dm-form { display: grid; gap: 6px; }
+.dm-form input:not([type="checkbox"]), .dm-form select { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid #6d7a68; border-radius: 6px; background: #f6f1e2; color: #1b2a20; }
+.dm-selected span { flex: 1; font-weight: 600; }
+
+/* The delve send-off: over the top of the tavern, with the heroes still in view below. */
+.send-off {
+  position: fixed;
+  z-index: 90;
+  top: max(64px, env(safe-area-inset-top, 0px));
+  left: 50%;
+  translate: -50% 0;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: min(380px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  padding: 16px 24px;
+  border: 2px solid #ffcc3d;
+  border-radius: 14px;
+  background: var(--theme-panel, #24352a);
+  color: var(--theme-text, #f4efdf);
+  box-shadow: 0 0 0 6px #ffcc3d26, 0 18px 44px #000c;
+  text-align: center;
+  pointer-events: none;
+  animation: send-off-drop .45s cubic-bezier(.2, 1.4, .4, 1) both;
+}
+.send-off p, .send-off h2 { margin: 0; }
+.send-off h2 { font-size: clamp(1.6rem, 4vw, 2.4rem); color: #ffd966; line-height: 1.15; }
+.send-off-ready { font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: .78rem; }
+.send-off-detail { color: var(--theme-muted, #b9c8b6); }
+.send-off ul { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin: 4px 0 0; padding: 0; list-style: none; }
+.send-off li {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  max-width: 88px;
+  overflow-wrap: anywhere;
+  font-size: .8rem;
+  animation: send-off-seat .4s cubic-bezier(.2, 1.6, .4, 1) calc(.25s + var(--seat) * .14s) both;
+}
+.send-off-face {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border: 2px solid #ffcc3d;
+  border-radius: 50%;
+  background: #0006;
+  font-size: 1.4rem;
+  font-weight: 700;
+}
+.send-off-face canvas { width: 100%; height: 100%; }
+.send-off-count { min-height: 2.6rem; font-size: 2.2rem; font-weight: 800; color: #ffd966; }
+.send-off-count span { display: inline-block; animation: send-off-beat .6s ease-out both; }
+@keyframes send-off-drop { from { opacity: 0; transform: translateY(-40px) scale(.9); } }
+@keyframes send-off-seat { from { opacity: 0; transform: translateY(14px) scale(.4); } }
+@keyframes send-off-beat { from { opacity: 0; transform: scale(2); } }
+@media (prefers-reduced-motion: reduce) {
+  .send-off, .send-off li, .send-off-count span { animation: none; }
+}
+
+/* A character's own chest in the tavern, laid out like the quartermaster's ledger. */
+.locker-load { margin: 0; font-size: .86rem; line-height: 1.25; }
+.locker-load.is-heavy { font-weight: 700; color: #ff9b85; }
+.locker-moves { display: flex; align-items: center; gap: 6px; }
+.locker-moves .shop-submit { min-width: 64px; }
+.locker-ledger .shop-row { align-items: center; }
+
+/* Pictures: only the board. */
+body.ui-hidden .game-screen { grid-template-rows: minmax(0, 1fr); }
+body.ui-hidden .game-screen > :not(.game-middle),
+body.ui-hidden .game-middle > :not(.game-stage),
+body.ui-hidden .game-stage > :not(.game-board),
+body.ui-hidden :is(.crypt-labels, .board-label, .board-block-label, .speech-bubble-layer, .talk-marker-layer,
+  .story-toast-hud, .chat-toast-hud, .combat-turn-hud, .combat-victory-hud, .voice-speaking-hud,
+  .token-name-tooltip, .token-hover, .token-condition-label, .token-check-label) {
+  display: none !important;
+}
+body.ui-hidden.ui-idle, body.ui-hidden.ui-idle * { cursor: none !important; }
+.ui-show {
+  position: fixed;
+  z-index: 2000;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  padding: 10px 18px;
+  border: 1px solid rgb(255 255 255 / .35);
+  border-radius: 999px;
+  background: rgb(10 18 14 / .82);
+  color: #f4efdf;
+  font: inherit;
+  cursor: pointer;
+  transition: opacity .25s;
+}
+body.ui-idle .ui-show { opacity: 0; }
+
+dialog.keybinds {
+  width: min(440px, calc(100vw - 24px));
+  max-height: min(640px, calc(100dvh - 32px));
+  padding: 16px;
+  border: 1px solid #4b5b48;
+  border-radius: 14px;
+  background: #19271f;
+  color: #f4efdf;
+}
+dialog.keybinds[open] { display: flex; flex-direction: column; gap: 10px; }
+dialog.keybinds::backdrop { background: rgb(0 0 0 / .55); }
+.keybinds header, .keybinds-row { display: flex; align-items: center; gap: 8px; }
+.keybinds h2 { flex: 1; margin: 0; font-size: 1.2rem; }
+.keybinds h3 { margin: 10px 0 2px; font-size: .85rem; color: #edcf90; }
+.keybinds p { margin: 0; color: #b9c8b6; font-size: .85rem; }
+.keybinds-list { overflow-y: auto; min-height: 0; flex: 1; }
+.keybinds-row { padding: 4px 0; }
+.keybinds-row span { flex: 1; min-width: 0; }
+.keybinds button { padding: 7px 12px; border: 1px solid #5d6e58; border-radius: 8px; background: #2c3e31; color: inherit; font: inherit; cursor: pointer; }
+.keybinds button:disabled { opacity: .3; cursor: default; }
+.keybinds-key { min-width: 110px; }
+.keybinds-key:not(.set) { color: #b9c8b6 !important; }
+.keybinds-key.set { border-color: #edcf90 !important; }
+.keybinds-reset { align-self: flex-start; }
+
+/* PvP bouts */
+.bout-row { display: flex; flex-wrap: wrap; gap: 4px; }
+.bout-pick[aria-pressed="true"] { border-color: #ffcc3d; background: #ffcc3d; color: #2b1d05; }
+.bout-fighters { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.bout-fighters li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.bout-fighters li > span:first-child { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.bout-fighters small { color: var(--game-muted, #b9c8b6); }
+.bout-bet { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.bout-bet > span:first-child { display: grid; }
+.bout-bet small { color: var(--game-muted, #b9c8b6); }
+.game-bout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 24px);
+  padding: 7px 14px;
+  border: 1px solid var(--theme-accent, #edcf90);
+  border-radius: 10px;
+  background: var(--theme-panel, #24352a);
+  color: var(--theme-text, #f4efdf);
+  box-shadow: 0 8px 22px #000a;
+}
+.game-bout p { display: grid; margin: 0; text-align: center; }
+.game-bout small { color: var(--theme-muted, #b9c8b6); }

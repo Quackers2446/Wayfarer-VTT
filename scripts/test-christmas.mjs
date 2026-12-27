@@ -220,3 +220,55 @@ const cast = (battle, caster, label, target, options = {}, random = dice(.5)) =>
 
 delete globalThis.wayfarerSeason;
 console.log('test-christmas: ok');
+
+// ---------- memories ----------
+{
+  const {MEMORY_ASK, christmasMemory, hasChristmasMemory} = await import('../dist/christmas-memories.mjs');
+  const {HUB_PATRONS} = await import('../dist/hub-ambience.mjs');
+  const {PEOPLE} = await import('../dist/wilds-map.mjs');
+  const everyone = ['roseanne', 'henry', 'aneirin', 'gundren', 'eldeth', 'sarith', 'rook', 'sable', 'santa', 'comet', 'durnan', 'nella', 'bram',
+    'threestrings', 'obaya', 'esvele', 'volo', 'cass', 'mira', 'torvin', 'pell', 'lirael', 'sister-bran', 'osric', ...PEOPLE.map(person => person.hubId)];
+  for (const place of everyone) assert.ok(hasChristmasMemory(place) && christmasMemory(place).length > 80, place + ' remembers something');
+  for (const patron of HUB_PATRONS) assert.ok(hasChristmasMemory(patron.hubId), patron.name + ' remembers something');
+  assert.ok(!christmasMemory('roseanne').includes('bare'), 'no talk of heads before there are any');
+  assert.ok(christmasMemory('roseanne', {heads: ['count']}).includes('bare'));
+
+  globalThis.wayfarerSeason = 'christmas';
+  const battle = newBattle();
+  const visit = name => {
+    const actor = hero('party:' + name, 'Fighter', {name});
+    battle.actors = [actor];
+    actor.sceneKey = driftwoodMap.key;
+    seedHubPatrons(driftwoodMap, battle);
+    const host = battle.actors.find(npc => npc.hubId === 'roseanne');
+    Object.assign(actor, {x: host.x + 1, y: host.y});
+    return actor;
+  };
+  const open = (actor, remembering) => tavernConversation(battle, driftwoodMap, actor, 'roseanne', undefined, remembering);
+  const pick = (actor, id) => performTavernChoice(battle, driftwoodMap, actor, 'roseanne', id, id, dice(0));
+  const guest = visit('Bryn'), greeting = open(guest).text;
+  assert.equal(open(guest).choices[0].label, MEMORY_ASK, 'the memory is the first thing offered');
+  pick(guest, 'ask:christmas');
+  const telling = open(guest, true);
+  assert.ok(telling.text.includes('Six fishermen'));
+  assert.equal(telling.choices[0].label, 'Wish Mme Roseanne a merry Christmas');
+  assert.ok(!telling.choices.some(choice => choice.id === 'ask:christmas'));
+  assert.ok(battle.log.some(entry => /Six fishermen/.test(entry.text ?? entry)), 'the table hears it');
+  assert.equal(open(guest).text, greeting, 'opening the talk again starts from the greeting');
+  for (const place of everyone) assert.ok(!christmasMemory(place, {heads: ['count', 'mind'], home: true, present: true,
+    errand: true, cask: 'done', tally: 'settled', bells: 'names', leads: {esvele: true}}).includes('” “'), place + ' speaks without a break between quotes');
+
+  const meelit = visit('Meelit Wheatloaf');
+  const heard = battle.log.length;
+  pick(meelit, 'ask:christmas');
+  assert.match(open(meelit, true).text, /heel of bread/, 'Meelit is told');
+  assert.ok(!battle.log.slice(heard).some(entry => /heel of bread/.test(entry.text ?? entry)), 'privately');
+
+  globalThis.wayfarerSeason = 'none';
+  const later = visit('Bryn');
+  assert.ok(!open(later, true).choices.some(choice => choice.id === 'ask:christmas' || choice.id === 'christmas-done'), 'gone after Twelfth Night');
+  assert.ok(!open(later, true).text.includes('fishermen'));
+  globalThis.wayfarerSeason = 'christmas';
+}
+console.log('Everyone has a Christmas memory, offered only in season.');
+

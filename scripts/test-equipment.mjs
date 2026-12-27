@@ -6,7 +6,7 @@ import {classWeapons,useClassAction} from '../dist/class-actions.mjs';
 import {abilityReason} from '../dist/class-abilities.mjs';
 import {characterPage} from '../dist/character-view.mjs';
 import {economyOf,reconcileEconomy,syncActorEconomy} from '../dist/character-sync.mjs';
-import {equippedAttacks,equipmentDisadvantage,slotItem,unbackedSheetWeapons} from '../dist/equipment.mjs';
+import {equippedAttacks,equipmentDisadvantage,slotItem} from '../dist/equipment.mjs';
 import {partyActor} from '../dist/encounters.mjs';
 import {dropItems} from '../dist/item-exchange.mjs';
 import {inventoryKey,manageMagicItem} from '../dist/magic-inventory.mjs';
@@ -45,7 +45,7 @@ test('The in-room Overview shows equipped items and offers compatible swaps with
   assert.doesNotMatch(overview,/data-slot="mainHand">Shield<\/button>/);
   assert.match(overview,/Torch lit[\s\S]*?data-light="drop">Set down/);
   assert.match(overview,/<h3>Longsword<\/h3>/,'Quick actions also use the equipped weapon');
-  assert.doesNotMatch(overview,/<h3>Battleaxe<\/h3>/);
+  assert.match(overview,/<h3>Battleaxe<\/h3>/,'and a weapon on the sheet stays to hand');
   const used=characterPage({...character,equipmentRound:2,equipmentChangeUsed:true},'overview',{embedded:true});
   assert.match(used,/Equipment change used this round/);
   assert.match(used,/<strong>Longsword<\/strong>/);
@@ -60,7 +60,7 @@ test('Slot assignments drive AC, weapon attacks, grip, and distinct copies',()=>
   assert.equal(actor.items.find(item=>item.name==='Longsword').quantity,1);
   assert.equal(classWeapons(actor,battle)[0].bonus,5);
   assert.equal(classWeapons(actor,battle)[0].damage,'1d8+3');
-  assert.ok(!classWeapons(actor,battle).some(a=>a.name==='Battleaxe'));
+  assert.ok(classWeapons(actor,battle).some(a=>a.name==='Battleaxe'),'the sheet’s own weapon is still to hand');
   equip(battle,actor,'offHand','Longsword');
   assert.notEqual(actor.loadout.mainHand,actor.loadout.offHand);
   equip(battle,actor,'offHand','Shield');
@@ -77,7 +77,7 @@ test('Slot assignments drive AC, weapon attacks, grip, and distinct copies',()=>
   assert.equal(classWeapons(actor,battle)[0].damage,'1d10+3');
   assert.equal(classWeapons(actor,battle)[0].twoHanded,true);
   changeActorEquipment(battle,actor,{slot:'mainHand'});
-  assert.deepEqual(classWeapons(actor,battle).map(weapon=>weapon.name),['Unarmed Strike']);
+  assert.deepEqual(classWeapons(actor,battle).map(weapon=>weapon.name),['Battleaxe','Unarmed Strike'],'emptied hands leave only the sheet’s own');
 });
 
 test('Armor requirements still apply, and changing worn gear spends an action',()=>{
@@ -196,16 +196,29 @@ test('Concurrent copies from one backpack stack do not duplicate or delete weapo
   assert.ok(resolved.items.some(item=>item.name==='Shield'),'The shield returns to the backpack');
 });
 
-test('A sheet weapon with no pack item is reported as unbacked once hands are managed, so the hotbar can explain it',()=>{
+test('A sheet weapon can be used whether or not the pack holds it, and without equipping it',()=>{
   const sheet=items=>({id:'s',name:'Suraya',characterClass:'Ranger',level:5,species:'Elf',background:'Outlander',hp:40,maxHp:40,ac:15,speed:'30',proficiency:3,
     abilities:[['STR',10],['DEX',18],['CON',12],['INT',10],['WIS',12],['CHA',10]].map(([abbr,score])=>({abbr,score,modifier:Math.floor((score-10)/2),save:null})),
     skills:[],spells:[],items,attacks:[{name:'Shortsword',bonus:7,damage:'1d6+4',damageType:'piercing'}],spellSlots:{}});
   const bare=partyActor(sheet([]));
   bare.loadout={mainHand:null,offHand:null};
-  assert.ok(!equippedAttacks(bare).some(attack=>attack.name==='Shortsword'));
-  assert.deepEqual(unbackedSheetWeapons(bare).map(attack=>attack.name),['Shortsword'],'named so the hotbar can say why');
+  assert.equal(equippedAttacks(bare).filter(attack=>attack.name==='Shortsword').length,1);
   const packed=partyActor(sheet([{name:'Shortsword',quantity:1,reference:'phb|shortsword'}]));
   packed.loadout={mainHand:null,offHand:null};
-  assert.ok(!equippedAttacks(packed).some(attack=>attack.name==='Shortsword'),'with a pack item, it must be equipped to attack');
-  assert.deepEqual(unbackedSheetWeapons(packed),[],'it has a pack item, so it is not unbacked');
+  assert.equal(equippedAttacks(packed).filter(attack=>attack.name==='Shortsword').length,1,'listed once, with no need to equip it');
+});
+
+test('A bow and a pair of swords are both to hand whatever is slotted, and the sheet’s bracketed dice roll',()=>{
+  const sheet={id:'s',name:'Suraya',characterClass:'Ranger',level:5,species:'Elf',background:'Outlander',hp:40,maxHp:40,ac:15,speed:'30',proficiency:3,
+    abilities:[['STR',10],['DEX',16],['CON',12],['INT',10],['WIS',12],['CHA',10]].map(([abbr,score])=>({abbr,score,modifier:Math.floor((score-10)/2),save:null})),
+    skills:[],spells:[],spellSlots:{},
+    items:[{name:'Vernalbloom',quantity:1,reference:'phb|longbow',baseItem:'longbow'},{name:'Shortsword',quantity:1,reference:'phb|shortsword'}],
+    attacks:[{name:'Vernalbloom',bonus:7,damage:'d8 + (d6) + 3'},{name:'Shortswords',bonus:5,damage:'(2)d6 + 3'}]};
+  const hero=partyActor(sheet);
+  const bow=hero.items.find(item=>item.name==='Vernalbloom');
+  changeActorEquipment(newBattle(),hero,{slot:'mainHand',item:bow});
+  const weapons=classWeapons(hero,newBattle(),{strikes:true}).filter(weapon=>!weapon.unarmed);
+  assert.deepEqual(weapons.map(weapon=>[weapon.name,weapon.damage]),[['Vernalbloom','d8 + 3'],['Shortsword','d6 + 3']]);
+  assert.ok(weapons[1].pair,'two swords, so the off hand can follow up');
+  assert.ok(!weapons[1].equipmentId,'drawn as needed, not tied to a slot');
 });
