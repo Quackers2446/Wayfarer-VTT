@@ -8,6 +8,9 @@ const ask=(question,answer)=>judge(SETS.flat().find(p=>p.q.includes(question)),a
 for(const day of SETS){assert.ok(day.length>=7);for(const p of day)assert.equal(judge(p,p.nat.split('|')[0])?.t,p.cap??4,`${p.q}: best answer must score top`)}
 for(const [q,a] of [['weapon','rusty sword'],['race or species','teifling'],['D&D class','palladin'],['dungeon','bags of gold'],['flies','harpies']])assert.ok(ask(q,a),`${a} should count`);
 for(const [q,a] of [['weapon','banana sword'],['flies','penguin'],['druid','unicorn'],['tavern','submarine'],['D&D spell','expelliarmus']])assert.equal(ask(q,a),null,`${a} should be refused`);
+// A word that counts only after its spelling is corrected is marked, so the game can offer the correction first.
+assert.equal(ask('race or species','teifling')?.fuzzy,true);
+assert.ok(!ask('race or species','tiefling').fuzzy&&!ask('weapon','sword').fuzzy);
 console.log('One in a Dungeon answers: OK');
 // The well-known top answers count under each of their names; short lists never reach One in a Dungeon.
 for(const p of SETS.flat())for(const a of (p.k??p.nat).split('|'))assert.equal(judge(p,a)?.t,p.cap??4,`${p.q}: ${a} should score top`);

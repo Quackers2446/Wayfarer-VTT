@@ -97,7 +97,7 @@ function drawCrowd(host,data,coin,max){
 const visitor=()=>{try{let id=localStorage.getItem('oiad-id');if(!id)localStorage.setItem('oiad-id',id=crypto.randomUUID());return id}catch{return crypto.randomUUID()}};
 
 function mount(host,ctx){
- const {day,practice,hits,prompts,answers,judge,words,key,TIER,slain,gold,goldOf,coin,top,rows}=ctx;
+ const {day,practice,hits,prompts,answers,judge,words,key,TIER,LOOT,slain,gold,goldOf,coin,top,rows}=ctx;
  const books=[],open=new Set(),shownAll=new Set();
  // One entry per answer: its best tier, and every spelling that leads to it.
  const book=i=>books[i]??=(()=>{const by=new Map();for(const v of answers(prompts[i]).values()){const id=key(v.name);let e=by.get(id);if(!e)by.set(id,e={id,name:cap(v.name),t:v.t,keys:[]});e.t=Math.max(e.t,v.t);e.keys.push(v.k)}return [...by.values()].sort((a,b)=>a.name.localeCompare(b.name))})();
@@ -127,7 +127,7 @@ function mount(host,ctx){
    return;
   }
   list.innerHTML=[4,3,2,1,0].map(t=>{const tier=all.filter(e=>e.t===t),id=i+':'+t,first=shownAll.has(id)?tier:[...tier.filter(e=>picked(i,e.id).length),...tier.filter(e=>!picked(i,e.id).length)].slice(0,FIRST);
-   return tier.length?`<h3 class="t${t}">${TIER[t]} <span>${tier.length}</span></h3><ul class="chips">${first.map(e=>chip(i,e)).join('')}</ul>${first.length<tier.length?`<button type="button" class="q" data-more="${id}">Show all ${tier.length}</button>`:''}`:''}).join('');
+   return tier.length?`<h3 class="t${t}">${LOOT[t]} ${TIER[t]} <span>${tier.length}</span></h3><ul class="chips">${first.map(e=>chip(i,e)).join('')}</ul>${first.length<tier.length?`<button type="button" class="q" data-more="${id}">Show all ${tier.length}</button>`:''}`:''}).join('');
  }
  rows.forEach((row,i)=>{
   row.insertAdjacentHTML('beforeend','<span class="s said" hidden></span><button type="button" class="q see" aria-expanded="false">See all answers</button><div class="all" hidden><input type="search" class="find" placeholder="Search these answers" autocomplete="off" spellcheck="false"><div class="list" aria-live="polite"></div></div>');
@@ -153,7 +153,7 @@ function mount(host,ctx){
   if(mine&&mine.hits.some((h,i)=>h.name!==hits[i]?.name))board.insertAdjacentHTML('beforeend','<p class="s">You already played today on another device. Friends see that first run.</p>');
   // What each friend said to the same question, above the list of all answers.
   const said=friends.filter(f=>f.result);
-  if(said.length)rows.forEach((row,i)=>row.querySelector('.see').insertAdjacentHTML('beforebegin',`<div class="fr">${said.map(f=>{const h=f.result.hits[i];return `<span><em>${esc(f.name)}</em> ${esc(h.name||'Out of time')} <span class="t${h.t}">${h.t<0?'Natural 1':TIER[h.t]}</span></span>`}).join('')}</div>`));
+  if(said.length)rows.forEach((row,i)=>row.querySelector('.see').insertAdjacentHTML('beforebegin',`<div class="fr">${said.map(f=>{const h=f.result.hits[i];return `<span><em>${esc(f.name)}</em> ${esc(h.name||'Out of time')} <span class="t${h.t}">${LOOT[h.t]} ${h.t<0?'Natural 1':TIER[h.t]}</span></span>`}).join('')}</div>`));
  }
  let asked=0;
  const run=()=>({day,slain,hits:hits.map(({t,name})=>({t,name}))});
