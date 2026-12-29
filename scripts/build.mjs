@@ -5,8 +5,11 @@ import {relative, sep} from "node:path";
 import {fileURLToPath} from "node:url";
 import {gzipSync} from "node:zlib";
 import {bundleClient} from "./bundle-client.mjs";
+import {writeAnswers} from "./oiad-answers.mjs";
 
 // One shared, data-only validator is used by browser editing and room saves.
+// What the server checks One in a Dungeon runs against comes from the game's own questions.
+await writeAnswers();
 await cp(new URL('../dist/spell-rule-schema.mjs',import.meta.url),new URL('../worker/spell-rule-schema.mjs',import.meta.url));
 await cp(new URL('../dist/adventure-schema.mjs',import.meta.url),new URL('../worker/adventure-schema.mjs',import.meta.url));
 await cp(new URL('../dist/state-patch.mjs',import.meta.url),new URL('../worker/state-patch.mjs',import.meta.url));

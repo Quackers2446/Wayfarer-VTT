@@ -1,6 +1,8 @@
 # One in a Dungeon: credits
 
 - Pixel art: Dungeon Tileset II by 0x72, CC0. https://0x72.itch.io/dungeontileset-ii
+- Letters: Pixelify Sans, Copyright 2021 The Pixelify Sans Project Authors (https://github.com/eifetx/Pixelify-Sans), SIL Open Font License 1.1 (https://openfontlicense.org). The Latin letters are included.
+- Digits: Jersey 15, Copyright 2023 The Soft Type Project Authors, SIL Open Font License 1.1 (https://openfontlicense.org). Only the ten digits are included. https://github.com/scfried/soft-type-jersey
 - Some answer words come from WordNet 3.0, Copyright 2006 by Princeton University. All rights reserved. The full notice is below.
 - The list of common English words in `questions.js` (`REAL`), and some answer rarities, come from wordfreq by Robyn Speer, whose data is CC BY-SA 4.0. https://github.com/rspeer/wordfreq
 

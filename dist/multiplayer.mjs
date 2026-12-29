@@ -4,6 +4,7 @@ export {sessionCode, sessionHash, rememberedHubSession};
 import {compactRoomSnapshot} from "./room-state.mjs";
 import {defaultSpawn, spawnMarkers} from "./spawn-points.mjs";
 import {escape} from "./format.mjs";
+import {privacyToggle} from "./adventure-rooms.mjs";
 import {perfBytes, perfCount, perfEnabled, perfSample} from "./perf.mjs";
 import {DEFAULT_PARTY_ID, actorPartyId, ensureParties, partyFull, partyLabel, partyMembers, partyRosterLimit, removedFromDelve} from "./parties.mjs";
 
@@ -88,6 +89,7 @@ export function createSession(map, state, artwork, tokens, controller, expeditio
     expeditionId,
     testHub: Boolean(options.testHub),
     freshHub: Boolean(options.freshHub),
+    private: Boolean(options.private),
   });
   const init={method:"POST",body:payload,headers:{"Content-Type":"application/json"}};
   if (artwork || tokens.size) {
@@ -109,6 +111,8 @@ export function characterLevelLimit(controller,campaign) {
 }
 
 export const listRooms = controller => request("/api/rooms?controller="+encodeURIComponent(controller));
+
+export const setRoomPrivacy=(id,hidden)=>request(`${api}/${id}/privacy`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({private:hidden})});
 
 export const deleteRoom=(id,revision)=>request(`${api}/${id}`,{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({revision})});
 
@@ -230,6 +234,8 @@ export function tablePanel(table, characters, battle, message, needsSignIn, cont
     <label class="play-field" for="session-link">Invite link</label>
     <div class="session-inline"><input id="session-link" type="url" readonly value="${escape(inviteURL(table.id))}">
       <button type="button" class="game-button" data-play="copy-session">Copy link</button></div>
+    ${table.canKick ? `<div class="session-privacy">${table.tavernPrivate ? "" : privacyToggle(table.id,table.private,table.state?.room?.name)}
+      <p class="session-voice-hint">${table.tavernPrivate ? "The tavern is private, so this room is too." : table.private ? "Friends can’t join from their Friends page. Anyone you send the link to still can." : "Friends of anyone here can join from their Friends page."}</p></div>` : ""}
     <p class="session-voice-hint">Proximity voice uses each claimed token’s position on the map. Join from Menu → Voice (or the mic control) when you are ready to talk.</p>
     ${sessionPlayers(table.players,battle,controller,table.voice?.members ?? [],table.canKick)}
     <p>Progress saves automatically. Share the invite link, then tap Claim under a party portrait (or in Menu → Party) to play as that character.</p>

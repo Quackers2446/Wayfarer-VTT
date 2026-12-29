@@ -128,3 +128,6 @@
 .friend-avatar{width:40px;height:40px}.friend-name{display:grid;gap:4px;flex:1;min-width:150px;overflow-wrap:anywhere}.friend-name small{color:var(--muted);font-size:.84rem}.friend-actions{display:flex;gap:8px;flex-wrap:wrap}
 .friend-run{display:flex;flex-wrap:wrap;align-items:center;gap:3px}.friend-run span{margin-left:6px}
 .friend-hit{width:12px;height:12px;border-radius:2px;background:#b8b4aa}.friend-hit-1{background:#4f9e34}.friend-hit-2{background:#2f7fc4}.friend-hit-3{background:#d9731a}.friend-hit-4{background:#d4a50c}.friend-hit-miss{background:#8c2f22}
+.friend-name .friend-here{color:var(--text,inherit);font-size:.9rem}.friend-actions .button.primary{text-decoration:none}
+.session-privacy{margin:8px 0 0}
+.room-privacy{display:inline-flex;align-items:center;align-self:flex-start;flex-wrap:wrap;gap:8px;margin-top:10px;padding:5px 11px;border:1px solid var(--border);border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:.8rem;cursor:pointer}.room-privacy b{font-weight:700}.room-privacy span{text-decoration:underline;text-underline-offset:3px;opacity:.8}.room-privacy:hover span{opacity:1}.room-privacy:disabled{opacity:.6;cursor:default}

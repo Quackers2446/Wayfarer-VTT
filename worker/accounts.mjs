@@ -295,7 +295,8 @@ export const accounts=(()=>{
     if(!player)return response({message:'Sign in to use your friends list.'},401);
     const expected=request.headers.get('X-Wayfarer-Account');
     if(expected&&expected!==player.id)return response({message:'The signed-in account changed. Reload and try again.'},403);
-    return await friendsRoute(request,env,player,path,{response,jsonBody});
+    // Where friends are playing is only for those who may join them: a game-only pass cannot.
+    return await friendsRoute(request,env,player,path,{response,jsonBody,inGame:player===user});
    }
    if(path==='/api/auth/nonce'&&request.method==='POST'){
     if(!env.GOOGLE_CLIENT_ID)return response({message:'Google sign-in is waiting for site configuration.'},503);

@@ -44,6 +44,10 @@ export function rememberRoom(id,map,state) {
     party:state.battle.actors.filter(actor=>actor.side==='party').map(actor=>actor.name),round:state.battle.round,
     createdAt:room.createdAt || Date.now(),updatedAt:room.updatedAt || Date.now(),lastVisited:Date.now()}]);
 }
+/** The host's switch for whether friends can walk in from their Friends page. It says how things stand, and what a press does. */
+export function privacyToggle(id,hidden,name){
+  return `<button type="button" class="room-privacy" data-play="room-privacy" data-id="${escape(id)}" data-private="${hidden?'1':''}" aria-label="${escape((hidden?'Private. Let friends join ':'Friends can join. Make private: ')+(name||'this room'))}"><b>${hidden?'Private':'Friends can join'}</b><span>${hidden?'Let friends join':'Make private'}</span></button>`;
+}
 export function roomList(rooms,{loading=false,error='',deleting=''}={}) {
   const campaigns=rooms.filter(room=>room.kind!=='hub' && room.adventure!=='YPHub');
   const date=value=>{try{return new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}).format(value);}catch{return 'recently';}};
@@ -56,6 +60,7 @@ export function roomList(rooms,{loading=false,error='',deleting=''}={}) {
       <h2>${escape(room.name)}</h2><p class="room-map-name">${escape(room.mapName)}</p>
       <p class="room-party">${escape(Array.isArray(room.party) && room.party.length ? room.party.join(' · ') : 'No characters yet')}</p>
       <div class="room-card-bottom"><small>Saved ${escape(date(room.updatedAt))}</small><a class="button outline small" href="${sessionHash(room.id)}" aria-label="Resume ${escape(room.name)}">Resume room</a></div>
+      ${room.canDelete ? privacyToggle(room.id,room.private,room.name) : ''}
       ${room.canDelete ? `<button type="button" class="room-delete" data-play="delete-room" data-id="${escape(room.id)}" aria-label="Delete ${escape(room.name)}" ${deleting?'disabled':''}>${deleting===room.id?'Deleting…':'Delete room'}</button>`:''}
     </article>`).join('')}</div>
     ${!campaigns.length ? `<p class="room-empty">${loading ? 'Loading your rooms…' : 'Create a campaign room for an adventure, or meet your party at a tavern.'}</p>` : ''}

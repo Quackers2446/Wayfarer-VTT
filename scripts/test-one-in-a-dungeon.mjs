@@ -18,3 +18,13 @@ assert.ok(SETS.length>=12);
 assert.equal(new Set(SETS.flat().map(p=>p.q)).size,SETS.flat().length,'A question is asked twice');
 for(const [q,a] of [['vegetable','potatoes'],['vegetable','tomatoes'],['feast','roast boar']])assert.ok(ask(q,a),`${a} should count`);
 console.log('One in a Dungeon question sets: OK');
+
+// The server checks finished runs against answers.json, so it must match what the game accepts, and its
+// table of monsters must match the game's.
+import {answerBook} from './oiad-answers.mjs';
+assert.equal(await readFile(new URL('answers.json',root),'utf8'),await answerBook(),'answers.json is out of date: run scripts/oiad-answers.mjs');
+const line=page.split('\n').find(row=>row.startsWith('const LINE='));
+const monsters=new Function(`${line}\nreturn LINE.map(m=>m[1])`)();
+const served=/MONSTER_HP=\[([\d,]+)\]/.exec(await readFile(new URL('../worker/friends.mjs',import.meta.url),'utf8'))[1].split(',').map(Number);
+assert.deepEqual(served,monsters,'worker/friends.mjs must count monsters the way the game does');
+console.log('One in a Dungeon answer book: OK');

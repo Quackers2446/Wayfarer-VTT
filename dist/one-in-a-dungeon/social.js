@@ -76,18 +76,19 @@ async function friendsPanel(host,{changed,state}={}){
  }catch(error){if(host.isConnected)retry(host,error,again)}
 }
 
-// Where your score falls among everyone who has finished today: one bar per two monsters.
-function drawCrowd(host,data,max){
+// Where your haul falls among everyone who has finished today. The server counts in points, `coin` gold each,
+// and each bar covers six of them; the last one takes the very top score as well.
+function drawCrowd(host,data,coin,max){
  const {players,spread,mine}=data,others=players-1;
  if(others<1){host.innerHTML='<p class="beat">You’re the first to finish today’s dungeon.</p><p class="s">Come back later to see how you compare.</p>';return null}
  let below=0,total=0;for(const [score,n] of Object.entries(spread)){total+=score*n;if(+score<mine)below+=n}
  const beat=Math.round(Math.min(below,others)/others*100),average=total/players;
- const bins=[];for(let from=0;from<=max;from+=2){const to=Math.min(from+1,max);bins.push({from,to,n:(spread[from]??0)+(to>from?spread[to]??0:0)})}
- const top=Math.max(...bins.map(b=>b.n)),summary=`${players} players · average ${Math.round(average*10)/10}`;
- const say=b=>`${b.from}–${b.to} slain: ${b.n} ${b.n===1?'player':'players'} (${Math.round(b.n/players*100)}%)`;
+ const bins=[];for(let from=0;from<max;from+=6){const to=from+6>=max?max:from+5;let n=0;for(let score=from;score<=to;score++)n+=spread[score]??0;bins.push({from,to,n})}
+ const top=Math.max(...bins.map(b=>b.n)),summary=`${players} players · average ${Math.round(average*coin)} gold`;
+ const say=b=>`${b.from*coin}–${b.to*coin} gold: ${b.n} ${b.n===1?'player':'players'} (${Math.round(b.n/players*100)}%)`;
  host.innerHTML=`<p class="beat">You beat <strong>${beat}%</strong> of players today</p>
   <div class="spread">${bins.map((b,i)=>{const you=mine>=b.from&&mine<=b.to;return `<button type="button" data-bin="${i}" class="${you?'you':''}" title="${say(b)}" aria-label="${say(b)}${you?', your score':''}"><span style="height:${b.n?Math.max(4,b.n/top*100):0}%">${you?'<em>You</em>':''}</span></button>`}).join('')}</div>
-  <div class="axis" aria-hidden="true"><span>0</span><i style="left:${(average+.5)/(bins.length*2)*100}%">▲ avg</i><span>${max} slain</span></div>
+  <div class="axis" aria-hidden="true"><span>0</span><i style="left:${(average+.5)/(max+1)*100}%">▲ avg</i><span>${max*coin} gold</span></div>
   <p class="s readout" aria-live="polite">${summary}</p>`;
  const readout=host.querySelector('.readout');
  for(const bar of host.querySelectorAll('[data-bin]')){const show=()=>{readout.textContent=say(bins[+bar.dataset.bin])};bar.onmouseenter=bar.onfocus=bar.onclick=show;bar.onmouseleave=bar.onblur=()=>{readout.textContent=summary}}
@@ -96,11 +97,11 @@ function drawCrowd(host,data,max){
 const visitor=()=>{try{let id=localStorage.getItem('oiad-id');if(!id)localStorage.setItem('oiad-id',id=crypto.randomUUID());return id}catch{return crypto.randomUUID()}};
 
 function mount(host,ctx){
- const {day,practice,hits,prompts,answers,judge,words,key,TIER,slain,slainOf,max,rows}=ctx;
+ const {day,practice,hits,prompts,answers,judge,words,key,TIER,slain,gold,goldOf,coin,top,rows}=ctx;
  const books=[],open=new Set(),shownAll=new Set();
  // One entry per answer: its best tier, and every spelling that leads to it.
  const book=i=>books[i]??=(()=>{const by=new Map();for(const v of answers(prompts[i]).values()){const id=key(v.name);let e=by.get(id);if(!e)by.set(id,e={id,name:cap(v.name),t:v.t,keys:[]});e.t=Math.max(e.t,v.t);e.keys.push(v.k)}return [...by.values()].sort((a,b)=>a.name.localeCompare(b.name))})();
- let friends=[],crowd=null,query='';
+ let friends=[],crowd=null;
 
  // How many players gave an answer: a percentage once there are enough of them for one to mean something.
  const share=(i,id)=>{if(!crowd||crowd.players<2)return '';let n=0;for(const [name,count] of Object.entries(crowd.said[i]??{}))if(key(name)===id)n+=count;
@@ -114,44 +115,41 @@ function mount(host,ctx){
   const mine=hits[i]?.name?share(i,key(hits[i].name)):'';
   line.textContent=mine?(mine.endsWith('%')?mine+' of players':mine+' players')+' said this':'';line.hidden=!mine;
   panel.hidden=!open.has(i);button.setAttribute('aria-expanded',open.has(i));button.textContent=open.has(i)?'Hide answers':'See all answers';
-  if(panel.hidden){panel.innerHTML='';return}
-  const all=book(i);
-  panel.innerHTML=[4,3,2,1,0].map(t=>{const tier=all.filter(e=>e.t===t),id=i+':'+t,first=shownAll.has(id)?tier:[...tier.filter(e=>picked(i,e.id).length),...tier.filter(e=>!picked(i,e.id).length)].slice(0,FIRST);
+  const list=panel.querySelector('.list');
+  if(panel.hidden){list.innerHTML='';return}
+  const all=book(i),typed=panel.querySelector('.find').value.trim();
+  // Typing in the panel narrows it to what matches, with the answer your words would have scored first.
+  if(typed){
+   const word=words(typed),part=key(typed),near=judge(prompts[i],typed),exact=near?key(near.name):null;
+   const matches=all.filter(e=>e.id===exact||part&&e.keys.some(k=>k.includes(part))||word&&words(e.name).includes(word))
+    .sort((a,b)=>(b.id===exact)-(a.id===exact)||b.t-a.t||a.name.localeCompare(b.name));
+   list.innerHTML=matches.length?`<ul class="chips">${matches.slice(0,FIRST).map(e=>chip(i,e,true)).join('')}</ul>${matches.length>FIRST?`<p class="s">Keep typing to narrow ${matches.length-FIRST} more.</p>`:''}`:`<p class="s">No accepted answer matches “${esc(typed)}”.</p>`;
+   return;
+  }
+  list.innerHTML=[4,3,2,1,0].map(t=>{const tier=all.filter(e=>e.t===t),id=i+':'+t,first=shownAll.has(id)?tier:[...tier.filter(e=>picked(i,e.id).length),...tier.filter(e=>!picked(i,e.id).length)].slice(0,FIRST);
    return tier.length?`<h3 class="t${t}">${TIER[t]} <span>${tier.length}</span></h3><ul class="chips">${first.map(e=>chip(i,e)).join('')}</ul>${first.length<tier.length?`<button type="button" class="q" data-more="${id}">Show all ${tier.length}</button>`:''}`:''}).join('');
  }
  rows.forEach((row,i)=>{
-  row.insertAdjacentHTML('beforeend','<span class="s said" hidden></span><button type="button" class="q see" aria-expanded="false">See all answers</button><div class="all" hidden></div>');
+  row.insertAdjacentHTML('beforeend','<span class="s said" hidden></span><button type="button" class="q see" aria-expanded="false">See all answers</button><div class="all" hidden><input type="search" class="find" placeholder="Search these answers" autocomplete="off" spellcheck="false"><div class="list" aria-live="polite"></div></div>');
+  const find=row.querySelector('.find');
+  find.setAttribute('aria-label','Search the answers to: '+prompts[i].q);
+  find.oninput=()=>drawRow(i);
   row.querySelector('.see').onclick=()=>{open.has(i)?open.delete(i):open.add(i);drawRow(i)};
   row.querySelector('.all').onclick=e=>{const more=e.target.closest('[data-more]');if(more){shownAll.add(more.dataset.more);drawRow(i)}};
  });
 
- host.innerHTML=`<div class="friends"><h2>Friends</h2><div class="board" aria-live="polite"></div><details class="manage"><summary>Your friends list</summary><div class="panel"></div></details></div>
- <div class="answers"><h2>Search answers</h2>
-  <input type="search" class="find" aria-label="Search every answer" placeholder="Would it have counted?" autocomplete="off" spellcheck="false">
-  <div class="book" aria-live="polite"></div></div>`;
- const $=s=>host.querySelector(s),board=$('.board'),list=$('.book'),find=$('.find'),manage=$('.manage');
+ host.innerHTML=`<div class="friends"><h2>Friends</h2><div class="board" aria-live="polite"></div><details class="manage"><summary>Your friends list</summary><div class="panel"></div></details></div>`;
+ const $=s=>host.querySelector(s),board=$('.board'),manage=$('.manage');
  const clearFriendLines=()=>{for(const row of rows)row.querySelector('.fr')?.remove()};
 
- function drawSearch(){
-  const typed=query.trim();if(!typed){list.innerHTML='';return}
-  const word=words(typed),part=key(typed);
-  const found=prompts.map((p,i)=>{
-   const near=judge(p,typed),exact=near?key(near.name):null;
-   const matches=book(i).filter(e=>e.id===exact||part&&e.keys.some(k=>k.includes(part))||word&&words(e.name).includes(word))
-    .sort((a,b)=>(b.id===exact)-(a.id===exact)||b.t-a.t||a.name.localeCompare(b.name));
-   return {p,i,matches};
-  }).filter(f=>f.matches.length);
-  list.innerHTML=found.length?found.map(({p,i,matches})=>`<h3>${esc(p.q)} <span>${matches.length}</span></h3><ul class="chips">${matches.slice(0,FIRST).map(e=>chip(i,e,true)).join('')}</ul>${matches.length>FIRST?`<p class="s">Keep typing to narrow ${matches.length-FIRST} more.</p>`:''}`).join(''):`<p class="s">No accepted answer matches “${esc(typed)}”.</p>`;
- }
- find.oninput=()=>{query=find.value;drawSearch()};
- const redraw=()=>{rows.forEach((_,i)=>drawRow(i));drawSearch()};
+ const redraw=()=>rows.forEach((_,i)=>drawRow(i));
 
  const note=text=>{board.innerHTML=`<p class="s">${esc(text)}</p>`};
  function drawBoard(mine){
   clearFriendLines();
   if(!friends.length)return note('No friends on your list yet.');
-  const table=[{name:'You',you:true,result:{hits,slain}},...friends].sort((a,b)=>(b.result?.slain??-1)-(a.result?.slain??-1));
-  board.innerHTML=`<ol>${table.map(f=>`<li>${f.you?'<span class="face" aria-hidden="true">★</span>':face(f)}<span class="name">${esc(f.name)}</span>${f.result?`${squares(f.result.hits)}<strong>${f.result.slain}</strong>`:'<span class="s wait">not played yet</span>'}</li>`).join('')}</ol>`;
+  const paid=f=>f.result?goldOf(f.result.hits):-1,table=[{name:'You',you:true,result:{hits}},...friends].sort((a,b)=>paid(b)-paid(a));
+  board.innerHTML=`<ol>${table.map(f=>`<li>${f.you?'<span class="face" aria-hidden="true">★</span>':face(f)}<span class="name">${esc(f.name)}</span>${f.result?`${squares(f.result.hits)}<strong>${paid(f)} <small>gold</small></strong>`:'<span class="s wait">not played yet</span>'}</li>`).join('')}</ol>`;
   if(mine&&mine.hits.some((h,i)=>h.name!==hits[i]?.name))board.insertAdjacentHTML('beforeend','<p class="s">You already played today on another device. Friends see that first run.</p>');
   // What each friend said to the same question, above the list of all answers.
   const said=friends.filter(f=>f.result);
@@ -168,8 +166,7 @@ function mount(host,ctx){
    if(!player){friends=[];clearFriendLines();redraw();board.innerHTML='';return}
    const data=await call('/api/account/daily',json('POST',run(),{'X-Wayfarer-Account':player.id}));
    if(stale())return;
-   // A friend's stored total is recounted here, so everyone is scored by the same stairs.
-   friends=data.friends.map(f=>f.result?{...f,result:{...f.result,slain:slainOf(f.result.hits)}}:f);
+   friends=data.friends;
    drawBoard(data.mine);redraw();
   }catch(error){if(!stale())retry(board,error,loadBoard)}
  }
@@ -179,8 +176,8 @@ function mount(host,ctx){
   try{
    const data=await call('/api/account/scores',json('POST',{...run(),visitor:visitor()}));
    if(!spot.isConnected)return;
-   crowd=data;ctx.ranked?.(drawCrowd(spot,data,max));
-   if(data.mine!==slain)spot.insertAdjacentHTML('beforeend',`<p class="s">Your first run today (${data.mine}) is the one counted.</p>`);
+   crowd=data;ctx.ranked?.(drawCrowd(spot,data,coin,top));
+   if(data.mine*coin!==gold)spot.insertAdjacentHTML('beforeend',`<p class="s">Your first run today (${data.mine*coin} gold) is the one counted.</p>`);
    redraw();
   }catch{if(spot.isConnected)spot.innerHTML='<p class="s">Scores from other players show up when you play through Wayfarer while online.</p>'}
  }

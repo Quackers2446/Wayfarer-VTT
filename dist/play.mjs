@@ -122,7 +122,7 @@ import { clearApiKey } from './ai-forecast.mjs';
 import { createMovingFog, fogSettings, visionActors, visionSettings, viewerVision, viewerMemory, viewerPartyId } from './dynamic-fog.mjs';
 // Temporarily disable Gemini wall forecast — wipe any remembered browser key.
 try { clearApiKey(); } catch { /* ignore */ }
-import { knownRooms, forgetRoom, rememberRoom, rememberRooms, roomList, roomActivityLabel } from './adventure-rooms.mjs';
+import { knownRooms, forgetRoom, rememberRoom, rememberRooms, roomList, roomActivityLabel, privacyToggle } from './adventure-rooms.mjs';
 import { declineTruce, needsDeathSave, attacksLeft, turnView, canTakeTurn, sharedTurnGroup, turnBudgetStamp, handsOccupied, escapeOf, isSpectralSummon } from './combat.mjs';
 import { leaveCombat, leaveRefusal } from './leave-combat.mjs';
 import { creatureSize, tokenSize, sizeRank, actorCells, containsCell, touchesArea } from './actor-space.mjs';
@@ -234,7 +234,7 @@ import { DM_CREATURES } from "./dm-creatures.mjs";
 import {footlockerAt,footlockerPanel,footlockerReach,moveStash} from './footlockers.mjs';
 import {
   listRooms, deleteRoom, artworkURL, createSession, inviteURL, joinDelve, joinPanel, readSession, recentSession, rememberedHubSession, rememberedUsername, sessionCode, sessionHash, sheetInviteActor,
-  kickFromRoom, retryRoomRequest, syncSessionPlayers, tablePanel, writeSession
+  kickFromRoom, retryRoomRequest, setRoomPrivacy, syncSessionPlayers, tablePanel, writeSession
 } from "./multiplayer.mjs";
 import { connectSessionLive } from "./session-live.mjs";
 import { gameplayTime, setGameplayPaused } from "./game-pause.mjs";
@@ -817,6 +817,7 @@ function roomCreationForm(moduleOptions, ready) {
     <p class="play-hint"><a class="text-link" href="#dungeon-builder">${roomDraft.adventure===CUSTOM?"Edit your dungeons in the builder":"Or paint your own dungeon in the builder"}</a></p>
     <div class="room-party-guidance"><p>You can add more characters in the room after you arrive.</p><button type="button" class="button outline small" data-action="upload">Import character sheets</button></div>
     <label class="room-prepared"><input id="new-room-dm" type="checkbox" ${roomDraft.dm ? 'checked' : ''}> I’ll be the DM: I run the monsters and see the whole map</label>
+    <label class="room-prepared"><input id="new-room-private" type="checkbox" ${roomDraft.private ? 'checked' : ''}> Private room: friends can’t join it from their Friends page</label>
     ${roomDraft.dm ? `<label class="room-prepared"><input id="new-room-table" type="checkbox" ${roomDraft.atTable ? 'checked' : ''}> We’re playing in person: table mode (you keep initiative and HP, players roll their own dice)</label><p class="play-hint">Players add their own characters when they join.</p>` : context.characters.length ? `<fieldset class="room-party-picker"${searchParty?' data-choice-picker="starting-party"':''}${roomDraft.prepared?' disabled':''}>
       <legend>Starting party <span class="room-party-count">${selected.size} selected</span><span class="room-party-limit">· up to ${MAX_PARTY_SIZE}</span></legend>
       ${searchParty?choiceToolbar('Characters')+choiceFeedback:''}
@@ -910,6 +911,7 @@ function hubEntryPage() {
         ${admin ? '<button class="button outline" data-play="hub-fresh-setup">New tavern</button>' : ""}
         ${admin ? '<button class="button outline" data-play="hub-test-setup">Create a test tavern</button>' : ""}
       </div>
+      ${resume?.canDelete ? privacyToggle(resume.id,resume.private,hubPartyLine(resume)) : ""}
     </div>
     ${others.length ? `<details class="hub-other-taverns">
       <summary>Other taverns <span>${others.length}</span></summary>
@@ -917,6 +919,7 @@ function hubEntryPage() {
         <h2>${escape(hubPartyLine(entry))}</h2>
         <div class="room-card-bottom"><small>Last visited ${escape(roomActivityLabel(entry))}</small>
           <a class="button outline small" href="${sessionHash(entry.id)}" aria-label="Open tavern with ${escape(hubPartyLine(entry))}">Open</a></div>
+        ${entry.canDelete ? privacyToggle(entry.id,entry.private,hubPartyLine(entry)) : ""}
         ${entry.canDelete ? `<button type="button" class="room-delete" data-play="delete-room" data-id="${escape(entry.id)}" aria-label="Delete tavern" ${deletingRoom ? "disabled" : ""}>${deletingRoom === entry.id ? "Deleting…" : "Delete tavern"}</button>` : `<button type="button" class="room-delete" data-play="forget-hub" data-id="${escape(entry.id)}" aria-label="Forget tavern">Forget</button>`}
       </article>`).join("")}</div>
     </details>` : ""}
@@ -6839,7 +6842,7 @@ async function hostTable({ roomName, username, roomKind, hubSession, tavern } = 
     const result = await createSession({ ...map, detectedGrid }, state, customArtwork, tokens, controller, undefined, kind === "hub" ? {
       freshHub: hubCreateMode === "fresh",
       testHub: hubCreateMode === "test",
-    } : false);
+    } : { private: Boolean(roomDraft.private) });
     rooms = rememberRoom(result.id, map, state);
     if (kind === "hub") rememberedHubSession(result.id);
     if (username) {
@@ -7192,9 +7195,12 @@ async function pollPlayers(connection) {
   try {
     const result = await syncSessionPlayers(connection.id, controller);
     if (table !== connection) return;
-    const playersChanged = JSON.stringify(result.players) !== JSON.stringify(connection.players) || Boolean(result.canKick)!==connection.canKick;
+    const playersChanged = JSON.stringify(result.players) !== JSON.stringify(connection.players) || Boolean(result.canKick)!==connection.canKick ||
+      Boolean(result.private)!==Boolean(connection.private) || Boolean(result.tavernPrivate)!==Boolean(connection.tavernPrivate);
     connection.players = result.players;
     connection.canKick = Boolean(result.canKick);
+    connection.private = Boolean(result.private);
+    connection.tavernPrivate = Boolean(result.tavernPrivate);
     if (playersChanged && !connection.writing && !camera?.gesturing()) scheduleSoftRedraw();
     // Away players temporarily lose claims so anyone else can Claim — or combat auto-skips.
     releaseOfflineClaims(connection, result.players);
@@ -7476,6 +7482,8 @@ async function connectTable(connection, username) {
     connection.player = entry.player;
     connection.players = entry.players;
     connection.canKick = Boolean(entry.canKick);
+    connection.private = Boolean(entry.private);
+    connection.tavernPrivate = Boolean(entry.tavernPrivate);
     connection.needsUsername = false;
     rememberedUsername(entry.player);
     const original = await retryRoomRequest(()=>readSession(connection.id));
@@ -9058,6 +9066,19 @@ document.addEventListener("click", async (event) => {
     return;
   }
   lastPortraitClick=null;
+  if (play === 'room-privacy') {
+    const hidden = !button.dataset.private;
+    button.disabled = true;
+    void (async () => {
+      try {
+        await setRoomPrivacy(id, hidden);
+        if (rooms.some(entry => entry.id === id)) rooms = rememberRooms([{ id, private: hidden }]);
+        if (table?.id === id) table.private = hidden;
+      } catch (error) {
+        if (table?.id === id) tableMessage = error.message; else roomsError = error.message;
+      } finally { redraw(); }
+    })(); return;
+  }
   if (play === 'delete-room') {
     if (deletingRoom) return;
     const roomId = id; ++roomListRequest; roomsLoading = false; deletingRoom = roomId; roomsError = ''; redraw();
@@ -11234,6 +11255,7 @@ document.addEventListener("input", (event) => {
     if (field) { field.focus({ preventScroll: true }); try { field.setSelectionRange(start, end); } catch {} }
     return;
   }
+  if (event.target.id === 'new-room-private') { roomDraft.private = event.target.checked; return; }
   if (event.target.id === 'new-room-name') { roomDraft.name = event.target.value; return; }
   if (event.target.id === 'new-room-username' || event.target.id === "hub-username") { roomDraft.username = event.target.value; return; }
   if (event.target.id === 'new-room-dm') { roomDraft.dm = event.target.checked; redraw(); return; }

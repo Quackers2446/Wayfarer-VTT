@@ -26,7 +26,7 @@ import {
 } from './session-commands.mjs';
 const api = "/api/sessions";
 const sessionId = "[\\da-f]{8}-(?:[\\da-f]{4}-){3}[\\da-f]{12}";
-const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/delve-join|/kick|/pause|/tokens/([\\da-f]{64}))?$`);
+const sessionPath = new RegExp(`^/api/sessions/(${sessionId})(/artwork|/chat|/players|/voice|/live|/delve-join|/kick|/pause|/privacy|/tokens/([\\da-f]{64}))?$`);
 const uuid = new RegExp(`^${sessionId}$`);
 const chatHistory = 200;
 const voiceSignalHistory = 240;
@@ -595,6 +595,7 @@ async function create(request, env) {
       return reply({id,revision:saved.revision});
     }
     if(account)await accounts.addRoom(env,account,id,true);
+    if(input.private===true)await env.DB.prepare("INSERT OR IGNORE INTO private_rooms(room_id) VALUES (?)").bind(id).run();
   } catch (error) {
     if (!input.expeditionId) await Promise.allSettled(uploaded.map((key) => imageStore(env).delete(key)));
     throw error;
@@ -1249,7 +1250,12 @@ async function sessionPlayers(request, env, id) {
   if(account)await accounts.addRoom(env,account,id);
   const players = results.map(({id,username,last_seen,photo}) => ({id,username,online:now-last_seen<60000,delveOnline:now-last_seen<DELVE_DISCONNECT_MS,...(photo?{photo}:{})}));
   await notifyRoomSync(env, id, "players");
-  return reply({player:player.username,players,canKick:await canModerateRoom(request,env,id)}, 200, guestAuthCookie ? {"Set-Cookie": guestAuthCookie} : {});
+  const host=await canModerateRoom(request,env,id);
+  // An expedition from a private tavern is private too.
+  const access=host?await env.DB.prepare(`SELECT EXISTS(SELECT 1 FROM private_rooms WHERE room_id=?) AS own,
+    EXISTS(SELECT 1 FROM game_sessions s JOIN private_rooms r ON r.room_id=json_extract(s.state,'$.room.hubSession') WHERE s.id=?) AS tavern`)
+    .bind(id,id).first():null;
+  return reply({player:player.username,players,canKick:host,...(access&&{private:Boolean(access.own),tavernPrivate:Boolean(access.tavern)})}, 200, guestAuthCookie ? {"Set-Cookie": guestAuthCookie} : {});
 }
 
 async function removalsReady(env){
@@ -1296,6 +1302,18 @@ async function pauseRoom(request,env,id) {
     return reply(snapshot);
   }
   return fail(409,"The room changed while pausing. Try again.");
+}
+
+// The host decides whether friends can walk in from their Friends page. The invite link works either way.
+async function roomPrivacy(request,env,id){
+  if(request.method!=="POST")return fail(405,"This action is unavailable.");
+  const raw=await boundedBody(request,256);
+  let input;try{input=raw&&JSON.parse(await raw.text());}catch{return fail(400,"The request could not be read.");}
+  if(typeof input?.private!=="boolean")return fail(400,"Choose whether the room is private.");
+  if(!await env.DB.prepare("SELECT id FROM game_sessions WHERE id=?").bind(id).first())return fail(404,"This room could not be found.");
+  if(!await canModerateRoom(request,env,id))return fail(403,"Only the host can change who can join.");
+  await env.DB.prepare(input.private?"INSERT OR IGNORE INTO private_rooms(room_id) VALUES (?)":"DELETE FROM private_rooms WHERE room_id=?").bind(id).run();
+  return reply({private:input.private});
 }
 
 /**
@@ -1749,6 +1767,7 @@ async function listRooms(request,env,url) {
       WHERE json_extract(value,'$.side')='party') AS party,
     s.owner_key_hash AS ownerKeyHash,
     (SELECT user_id FROM account_rooms WHERE room_id=s.id AND role='owner') AS accountOwner,
+    EXISTS(SELECT 1 FROM private_rooms WHERE room_id=s.id) AS private,
     p.joined_at AS joinedAt,p.last_seen AS lastVisited
     FROM game_sessions s LEFT JOIN session_players p ON p.session_id=s.id AND p.controller=?
     WHERE p.controller=? OR EXISTS(SELECT 1 FROM account_rooms ar WHERE ar.room_id=s.id AND ar.user_id=?) ORDER BY COALESCE(json_extract(s.state,'$.room.updatedAt'),p.last_seen) DESC LIMIT 100`)
@@ -1759,7 +1778,7 @@ async function listRooms(request,env,url) {
     return {id:row.id,canDelete:row.accountOwner?row.accountOwner===account?.id:ownsRoom(row.ownerKeyHash,presented),name:room.name || row.mapName,adventure:room.adventure || row.adventure,
       adventureName:room.adventureName || row.adventure,mapName:row.mapName,mapKey:row.mapKey,kind,
       hubSession:typeof room.hubSession==='string'?room.hubSession:null,
-      party:JSON.parse(row.party || '[]'),round:row.round,createdAt:room.createdAt || row.joinedAt,
+      party:JSON.parse(row.party || '[]'),round:row.round,private:Boolean(row.private),createdAt:room.createdAt || row.joinedAt,
       updatedAt:room.updatedAt || row.lastVisited,lastVisited:row.lastVisited};
   })});
 }
@@ -1790,6 +1809,7 @@ export async function sessionRequest(request, env) {
     if (match?.[2] === "/delve-join") return await joinDelve(request,env,match[1]);
     if (match?.[2] === "/kick") return await kickPlayer(request,env,match[1]);
     if (match?.[2] === "/pause") return await pauseRoom(request,env,match[1]);
+    if (match?.[2] === "/privacy") return await roomPrivacy(request,env,match[1]);
     if (match?.[2] === "/chat") return await sessionChat(request,env,match[1],url.searchParams.get("after"));
     if (match?.[2] && request.method === "GET") {
       const id = match[1];
