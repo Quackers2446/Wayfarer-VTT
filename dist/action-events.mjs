@@ -23,6 +23,9 @@ function diceKinds(dice) {
   return [...kinds.values()];
 }
 
+/** Who is doing what right now, for a prompt raised in the middle of it. */
+export const captureContext = () => ({who:capture?.actor?.name ?? '', by:capture?.actor?.id, action:capture?.details.action ?? ''});
+
 export function captureRoll(result, details) {
   capture?.rolls.push({result,details});
 }

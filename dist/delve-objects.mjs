@@ -73,6 +73,7 @@ export const BREAKABLE={
   // Pushed over, these come down on whatever is beyond them.
   column:{name:'Cracked column',topple:true},
   spire:{name:'Cracked stalagmite',topple:true},
+  obelisk:{name:'Cracked crystal pillar',topple:true},
 };
 export const propKey=({x,z})=>x+':'+z;
 export const isBroken=(battle,prop)=>Boolean(battle.broken?.[propKey(prop)]);
@@ -276,10 +277,16 @@ export function gather(battle,map,actor){
 const stateOf=(battle,id)=>battle.delveFixtures?.[id]??{};
 const touch=(battle,id)=>((battle.delveFixtures??={})[id]??={});
 const nameOf={stray:'Stray',shrine:'Shrine',fountain:'Spring',trader:'Peddler',hoard:'Hoard',captive:'Prisoner',guide:'Scout',omen:'Frozen warden',relic:'Rime shard'};
+/** A floor with its own words for its shards and its sealed warden uses them for those two. */
+export const fixtureName=(map,kind)=>{
+  const words=map?.pixel?.quest?.words;
+  return words&&kind==='omen'?words.warden.name.replace(/^The /,'').replace('Warden','warden'):words&&kind==='relic'?words.shard:nameOf[kind];
+};
 const captives={
   keep:{name:'Mara',line:'I came to copy the names off the old tombs. Then one of them answered.',aid:'An old watch trick. Plant your feet, then take one slow breath before you move.'},
   underdark:{name:'Tavi',line:'I guide mushroom pickers through these tunnels. I ought to know better than to take a shortcut alone.',aid:'The dark makes every noise feel close. Count three breaths and listen again.'},
   frost:{name:'Quartermaster Ilse',line:'They wanted to know what I had sewn into my coat. I did not tell them.',aid:'On the ice we say: hands in your armpits, then move.'},
+  crystal:{name:'Foreman Ysolde',line:'They could not make sense of my survey, so they kept me to read it to them.',aid:'Underground we say: breathe out first, then breathe in.'},
   forge:{name:'Orin',line:'I used to mend bellows here. The new smiths wanted me to test their shackles.',aid:'My shop had a saying. Get your breath back before you go back to the anvil.'},
 };
 const captiveOf=map=>captives[map.pixel.theme]??captives.keep;
@@ -410,7 +417,7 @@ export function useFixture(battle,map,actor,id,choice,random=Math.random){
   if(battle.round)fail('Not while there is fighting to do.');
   if(fixture.kind!=='hoard'&&distanceFt(atHeight(battle,actor),atHeight(battle,{x:fixture.x,y:fixture.z}))>5)fail('Stand beside it first.');
   const once=()=>{const state=touch(battle,id);if(state.used?.includes(actor.id))fail(actor.name+' has already had their turn here.');(state.used??=[]).push(actor.id);};
-  withActionEvent(battle,actor,{action:nameOf[fixture.kind],kind:'ability'},()=>{
+  withActionEvent(battle,actor,{action:fixtureName(map,fixture.kind),kind:'ability'},()=>{
     if(fixture.kind==='stray'){
       const pet=PETS[fixture.pet],{item,cp}=pet.offer;
       if(touch(battle,id).taken)fail('It has already gone with someone.');

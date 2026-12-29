@@ -1,6 +1,8 @@
 import {attackAnimationCatalog} from "./attack-visuals.mjs";
 import {loadRules,spellKey} from "./rules-library.mjs";
 import {escape} from './format.mjs';
+import {DM_CREATURES} from './dm-creatures.mjs';
+import {BEAST_ART} from './pixel/beast-art.mjs';
 import {icon} from './icons.mjs';
 import {damageTypes} from './spell-rule-schema.mjs';
 import {
@@ -49,6 +51,51 @@ function validation(problems) {
   return `<p class="homebrew-validation" role="status">${problems.length ? escape(problems.join(' ')) : 'Ready to save.'}</p>`;
 }
 
+const builtIn = (id) => DM_CREATURES.find((data) => 'dm:' + data.name === id);
+const capital = (word) => word[0].toUpperCase() + word.slice(1);
+const sizes = {T: 'Tiny', S: 'Small', M: 'Medium', L: 'Large', H: 'Huge', G: 'Gargantuan'};
+const creatureType = (data) => capital(data.type.type ?? data.type);
+/** A stat block's markup, read out as plain words. */
+const words = (text) => String(text).replace(/\{@atk mw\}/g, 'Melee Weapon Attack:').replace(/\{@h\}/g, 'Hit: ')
+  .replace(/\{@hit (\d+)\}/g, '+$1').replace(/\{@dc (\d+)\}/g, 'DC $1').replace(/\{@recharge (\d)\}/g, '(Recharge $1–6)')
+  .replace(/\{@\w+ ([^|}]+)[^}]*\}/g, '$1');
+const defences = (list) => (list ?? []).map((entry) => typeof entry === 'string' ? entry
+  : (entry.resist ?? entry.immune ?? entry.vulnerable).join(', ') + ' ' + entry.note).join(', ');
+
+/** One of the DM's own creatures, to read. */
+function statBlock(data) {
+  const key = data.name.toLowerCase(), art = BEAST_ART[key];
+  const {walk, fly, swim} = data.speed;
+  const line = (label, value) => value ? `<p><b>${label}</b> ${escape(value)}</p>` : '';
+  const signed = (entries) => Object.entries(entries ?? {}).map(([name, bonus]) => capital(name) + ' ' + bonus).join(', ');
+  const block = (entry) => `<p><b>${escape(words(entry.name))}.</b> ${escape(words(entry.entries.join(' ')))}</p>`;
+  const spells = (data.spellcasting ?? []).map((casting) => ({name: casting.name, entries: [...casting.headerEntries,
+    ...Object.entries(casting.daily).map(([uses, list]) => parseInt(uses, 10) + '/day' + (uses.endsWith('e') ? ' each: ' : ': ') + list.join(', ') + '.')]}));
+  return `<article class="homebrew-statblock">
+    <header class="homebrew-selected">
+      ${art ? `<span class="homebrew-beast" role="img" aria-label="${escape(data.name)}" style="width:${art.w}px;height:${art.h}px;background-image:url('${new URL('./assets/pixel/' + key + '.png', import.meta.url)}')"></span>` : ''}
+      <div><h2>${escape(data.name)}</h2>
+        <p>${escape(sizes[data.size[0]] + ' ' + creatureType(data).toLowerCase())} · CR ${escape(data.cr)}</p></div>
+    </header>
+    ${line('Armor Class', data.ac[0].ac)}
+    ${line('Hit points', data.hp.average + ' (' + data.hp.formula + ')')}
+    ${line('Speed', [walk + ' ft', fly && 'fly ' + fly.number + ' ft (hover)', swim && 'swim ' + swim + ' ft'].filter(Boolean).join(', '))}
+    <dl class="homebrew-scores">${['str', 'dex', 'con', 'int', 'wis', 'cha'].map((ability) =>
+      `<div><dt>${ability.toUpperCase()}</dt><dd>${data[ability]} (${data[ability] >= 10 ? '+' : ''}${Math.floor((data[ability] - 10) / 2)})</dd></div>`).join('')}</dl>
+    ${line('Saving throws', signed(data.save))}
+    ${line('Skills', signed(data.skill))}
+    ${line('Vulnerable to', defences(data.vulnerable))}
+    ${line('Resists', defences(data.resist))}
+    ${line('Immune to', defences(data.immune))}
+    ${line('Condition immunities', defences(data.conditionImmune))}
+    ${line('Senses', [...(data.senses ?? []), 'passive Perception ' + data.passive].join(', '))}
+    ${line('Languages', (data.languages ?? []).join(', '))}
+    <h3>Traits</h3>${[...(data.trait ?? []), ...spells].map(block).join('')}
+    <h3>Actions</h3>${data.action.map(block).join('')}
+    <p class="homebrew-hint">Built into Wayfarer. Place it from the dungeon builder’s creature tool, or by name in DM mode.</p>
+  </article>`;
+}
+
 export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
   let tab = 'monsters';
   let selectedId = null;
@@ -69,6 +116,12 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
   }
 
   function choose(id) {
+    if (builtIn(id)) {
+      selectedId = id;
+      draft = null;
+      render();
+      return;
+    }
     const entry = listHomebrew(tab).find((item) => item.id === id);
     if (!entry) return;
     selectedId = id;
@@ -358,6 +411,7 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
   }
 
   function listPanel() {
+    const own = tab !== 'monsters' ? [] : DM_CREATURES.filter((data) => data.name.toLowerCase().includes(query.toLowerCase()));
     const entries = listHomebrew(tab).filter((entry) =>
       !query || [entry.name, entry.note, entry.className, entry.baseWeapon, tab === 'species' && entry.aliases?.join(' ')].filter(Boolean).join(' ').toLowerCase().includes(query.toLowerCase()));
     const kind = entryTypes[tab];
@@ -367,18 +421,22 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
       <button type="button" class="button primary small" data-homebrew-action="new">${icon('plus', 14)} New ${escape(kind)}</button>
     </div>
     <aside class="homebrew-library" aria-label="Saved ${escape(tab)}">
-      <div class="homebrew-entry-list">${entries.map((entry) => `<button type="button" data-homebrew-select="${escape(entry.id)}" aria-pressed="${selectedId === entry.id}">
+      <div class="homebrew-entry-list">${own.map((data) => `<button type="button" data-homebrew-select="dm:${escape(data.name)}" aria-pressed="${selectedId === 'dm:' + data.name}">
+        <strong>${escape(data.name)}</strong>
+        <span>${escape(creatureType(data))} · CR ${escape(data.cr)}</span>
+      </button>`).join('')}${entries.map((entry) => `<button type="button" data-homebrew-select="${escape(entry.id)}" aria-pressed="${selectedId === entry.id}">
         <strong>${escape(entry.name)}</strong>
         <span>${tab === 'monsters' ? escape(entry.creatureType) + ' · AC ' + entry.ac
           : tab === 'items' ? escape(entry.kind) : tab === 'species' ? escape(speciesSizes[entry.size]) + ' · ' + entry.speed + ' ft'
           : escape(entry.className || 'Feature')}</span>
-      </button>`).join('') || '<p class="homebrew-empty">No matching entries.</p>'}</div>
+      </button>`).join('') || (own.length ? '' : '<p class="homebrew-empty">No matching entries.</p>')}</div>
     </aside>`;
   }
 
   function render() {
     const pack = loadHomebrew();
-    ensureDraft();
+    const shown = tab === 'monsters' && builtIn(selectedId);
+    if (!shown) ensureDraft();
     host.innerHTML = `<section class="homebrew-desk" aria-label="Homebrew library">
       <header class="homebrew-heading">
         <div>
@@ -392,15 +450,15 @@ export function mountHomebrewDesk(host, {onAddToCharacter} = {}) {
         </div>
       </header>
       <div class="library-tabs" aria-label="Homebrew kind">
-        ${[['monsters', 'Creatures', pack.monsters], ['species', 'Species', pack.species], ['items', 'Items', pack.items], ['features', 'Features', pack.features], ['spells', 'Spells', null]].map(([id, label, group]) =>
+        ${[['monsters', 'Creatures', {...pack.monsters, ...Object.fromEntries(DM_CREATURES.map((data) => ['dm:' + data.name, data]))}], ['species', 'Species', pack.species], ['items', 'Items', pack.items], ['features', 'Features', pack.features], ['spells', 'Spells', null]].map(([id, label, group]) =>
           `<button type="button" data-homebrew-tab="${id}" aria-pressed="${tab === id}">${escape(label)}${group ? `<span>${Object.keys(group).length}</span>` : ''}</button>`).join('')}
       </div>
       ${tab === 'spells' ? spellsPanel() : `<div class="homebrew-workspace">
         ${listPanel()}
         <div class="homebrew-editor">
-          <header class="homebrew-selected"><div><h2>${escape(draft.name || 'Untitled')}</h2>
+          ${shown ? statBlock(shown) : `<header class="homebrew-selected"><div><h2>${escape(draft.name || 'Untitled')}</h2>
             <p>${selectedId ? 'Editing saved homebrew' : 'New draft · save to keep it in this browser'}</p></div></header>
-          ${{monsters:monsterForm, items:itemForm, features:featureForm, species:speciesForm}[tab](draft,selectedId)}
+          ${{monsters:monsterForm, items:itemForm, features:featureForm, species:speciesForm}[tab](draft,selectedId)}`}
         </div>
       </div>`}
       <p class="homebrew-status" role="status">${escape(statusText)}</p>

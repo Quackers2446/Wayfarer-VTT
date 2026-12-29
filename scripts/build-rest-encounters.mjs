@@ -5,6 +5,7 @@ import {keepMonsters} from '../dist/dungeon-rooms-keep.mjs';
 import {underdarkMonsters} from '../dist/dungeon-rooms-underdark.mjs';
 import {forgeMonsters,forgeSleepers} from '../dist/dungeon-rooms-forge.mjs';
 import {frostMonsters,frostSleepers} from '../dist/dungeon-frost.mjs';
+import {crystalMonsters,crystalSleepers} from '../dist/dungeon-crystal.mjs';
 import {finaleCreatures} from '../dist/delve-finale-data.mjs';
 import {hold} from '../dist/dungeon-hold.mjs';
 const root=new URL('../../5etools-v2.41.2/data/',import.meta.url),maps={},policies={},monsters={};
@@ -20,8 +21,9 @@ function resolve(m,depth=0){if(!m||depth>12)return null;const parent=m._copy?res
  }
  if(m._copy?._templates?.some(t=>t.name==='Reduced Threat')){result.hp.average=Math.floor(result.hp.average/2);if(['H','G'].includes(result.size?.[0]))result.size=['L'];for(const ability of ['str','dex','con','int','wis','cha'])(result.save??={})[ability]=String(Number(result.save?.[ability]??Math.floor((result[ability]-10)/2))-2);for(const field of ['action','trait'])if(result[field])result[field]=JSON.parse(JSON.stringify(result[field]).replace(/\{@(hit|dc) ([-+]?\d+)\}/g,(_,kind,n)=>'{@'+kind+' '+(Number(n)-2)+'}'));result.restXpMultiplier=.5;}
  return result;}
-const reference=({name})=>name.toLowerCase()+'|mm';
-const delveRoster=new Set([...keepMonsters,...underdarkMonsters,...forgeMonsters,...forgeSleepers,...frostMonsters,...frostSleepers,
+// Crystal dragons are only printed in Fizban's Treasury; everything else comes from the Monster Manual.
+const reference=({name})=>name.toLowerCase()+(/crystal dragon/i.test(name)?'|ftd':'|mm');
+const delveRoster=new Set([...keepMonsters,...underdarkMonsters,...forgeMonsters,...forgeSleepers,...frostMonsters,...frostSleepers,...crystalMonsters,...crystalSleepers,
   ...hold.storeys.flatMap(storey=>[...storey.monsters,...storey.sleepers])].map(reference));
 // The named bosses at the bottom of each delve, the help they call and what hatches for them.
 for(const name of finaleCreatures())delveRoster.add(reference({name}));

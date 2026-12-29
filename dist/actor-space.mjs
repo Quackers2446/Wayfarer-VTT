@@ -3,9 +3,13 @@ const codes={tiny:'T',small:'S',medium:'M',large:'L',huge:'H',gargantuan:'G'};
 const widths={L:2,H:3,G:4};
 // Pebbly and Meelit are mousefolk, so Small, including where they joined a room before the game knew that.
 const SMALL_FOLK=/\b(?:pebbly|meelit)\b/i;
+// Kaira and Holifer are Large. A hero's sheet is overruled once, as they are made into an actor (encounters.mjs):
+// a size already on an actor must be left alone, as sight checks a big creature one Medium square at a time.
+export const isGreatBeast=name=>/^(?:kaira|holifer)\b/i.test(name??'');
 export function creatureSize(actor) {
   let value=actor?.creatureSize ?? actor?.size;
   if (value==null && actor?.side==='party' && !actor.summoner && SMALL_FOLK.test(actor.name??'')) return 'S';
+  if (value==null && !actor?.summoner && isGreatBeast(actor?.name)) return 'L';
   if (value==null) {
     const name=actor?.statName ?? (actor?.side!=='party' ? actor?.name?.replace(/\s\d+$/,'') : '');
     value=monsterSizes[String(name).toLowerCase()+'|'+String(actor?.source ?? 'MM').toLowerCase()] ?? 'M';

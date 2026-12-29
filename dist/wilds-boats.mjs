@@ -28,7 +28,7 @@ export function boatOf(battle,actor){
 }
 export const crewOf=(battle,boat)=>boat.crew.map(id=>battle.actors.find(actor=>actor.id===id)).filter(Boolean);
 /** A boat with a seat free, close enough to climb into. */
-export const boatBeside=(battle,actor)=>Number.isInteger(actor?.x)?boatList(battle)
+export const boatBeside=(battle,actor)=>Number.isInteger(actor?.x)&&(actor.sceneKey??VALE)===VALE?boatList(battle)
   .filter(boat=>boat.crew.length<CREW&&apart(actor.x,actor.y,boat.x,boat.z)<=REACH)
   .sort((a,b)=>apart(actor.x,actor.y,a.x,a.z)-apart(actor.x,actor.y,b.x,b.z))[0]??null:null;
 

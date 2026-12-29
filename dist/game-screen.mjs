@@ -2,7 +2,7 @@ import {audioControls} from './audio-engine.mjs';
 import {choosableDiceStyles,readDiceStyle} from './dice-styles.mjs';
 import {diceInWorld} from './dice-stage.mjs';
 import { tavernGamesPanel } from "./tavern-games-view.mjs";
-import {canEndTurn, canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, movementBudget, movementGroup, moveLeft, needsDeathSave, isSpectralSummon} from "./combat.mjs";
+import {canEndTurn, canTakeTurn, sharedTurnGroup, actorIsUp, concentrationRemaining, currentActor, listedInOrder, movementBudget, movementGroup, moveLeft, needsDeathSave, isSpectralSummon} from "./combat.mjs";
 import {escape} from "./format.mjs";
 import {xpProgress} from './campaign-progression.mjs';
 import {icon} from "./icons.mjs";
@@ -310,7 +310,7 @@ export function gameScreen({
   defeated=false, recovery=null, stranded=null, withdraw=null, pvpLeave=false, flee=null, truceVoted=false, truce=null, turnAlerts=false, lootRolls=[], darkness=null, stuck=null, fixture=null, quest=null, delveCall=null, delveExit=null, boons=null, boss=null, monsterSprites=null, dungeonView=null, firstPerson=null, uiSkin=null,
   compact=false, actionsSheetOpen=true, aiming=false, aimMessage="", tavernConversation=null, parleyContent="", endingTurn=null,
   bout=null, boutContent="",
-  flight=null, dmPanel="", dmTurns="", yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", lockerContent="", chronicle="", levelReady=[], travel=null, canPause=false, vale=false,
+  flight=null, dmPanel="", dmTurns="", manualDice=false, yourTurn=false, yourReadyIds=[], shopOpen=false, shopContent="", lockerContent="", chronicle="", levelReady=[], travel=null, canPause=false, vale=false, worldMap=false,
 }) {
   const paused = Boolean(battle.pausedAt);
   const active = battle.round > 0;
@@ -368,6 +368,7 @@ export function gameScreen({
     firstPerson === null ? "" : button(firstPerson ? "Switch to map view" : "Switch to first person","eye","first-person",'title="Shortcut: V"'),
     uiSkin === null ? "" : button(uiSkin === "carved" ? "Switch to plain look" : "Switch to carved look","sparkles","ui-skin",'title="A trial skin for the hotbar, buttons and cards, on your screen only"'),
     button("Keyboard shortcuts","hand","keybinds",'title="Set your own keys for moves and attacks"'),
+    button(manualDice ? "Dice: I type my rolls" : "Dice: rolled by the game","sparkles","manual-dice",`aria-pressed="${manualDice}" title="Roll real dice and type the numbers, on your screen only"`),
     button("Hide UI for a picture","eye","hide-ui",'title="Just the board. Escape or H brings it back"'),
     // Only the tile board stands monsters up, so only there is there a choice to make.
     monsterSprites === null ? "" : button(monsterSprites ? "Monsters: sprites" : "Monsters: tokens","eye","monster-style",`aria-pressed="${monsterSprites}" title="How monsters look on your screen"`),
@@ -383,9 +384,11 @@ export function gameScreen({
       </div>
       <div class="game-top-right">
         ${shared ? `<span class="game-save-status" role="status">${escape(saveStatus || 'Saved')}</span>` : ''}
+        ${manualDice ? '<button type="button" class="game-button game-typing-rolls" data-play="manual-dice" title="Let the game roll the dice again">Typing rolls ✕</button>' : ''}
         <span class="game-phase${yourTurn && !paused ? " is-your-turn" : ""}" aria-live="polite"><i></i>${escape(phaseLabel)}</span>
         ${canPause ? `<button type="button" class="game-button game-pause-toggle" data-play="game-pause" aria-label="${paused ? "Resume game" : "Pause game"}" title="${paused ? "Resume game" : "Pause game"}"><span aria-hidden="true">${paused ? "▶" : "Ⅱ"}</span><span class="game-button-label">${paused ? "Resume" : "Pause"}</span></button>` : ""}
         ${shared ? `<div class="game-voice-slot"></div>` : ""}
+        ${worldMap ? button("Map","map","world-map",'id="game-world-map" title="The world map"') : ""}
         ${vale ? button("Journal","book","vale-journal",'id="game-vale-journal" title="The field journal of Glasswater Vale"') : ""}
         ${button(chatLabel,"chat","game-chat",`id="game-chat-toggle" aria-pressed="${chatOpen}" title="${escape(chatLabel)}"`)}
         <details class="game-top-menu">
@@ -410,8 +413,8 @@ export function gameScreen({
         ${shared ? `<div class="game-voice-channel-slot"></div>` : ""}
         ${active ? `<div class="game-initiative" aria-label="Initiative order">${battle.order.filter((id) => !visibleInitiative || visibleInitiative.has(id)).map((id) => {
           const actor = battle.actors.find((entry) => entry.id === id);
-          // A coffin or an anvil holds a place in the order but never takes a turn, so it is not listed.
-          if (!actor || actor.delveAnchor) return "";
+          // Slain foes are left out, as are coffins and anvils, which never take a turn.
+          if (!listedInOrder(actor)) return "";
           const yours = readyMine.has(actor.id);
           const phase = sharedTurnPhase(battle, actor);
           const phaseMark = phase === "ready" ? " · Ready" : phase === "acting" ? " · Acting" : phase === "done" ? " · Done" : "";
@@ -477,8 +480,8 @@ export function gameScreen({
       <p><strong>${escape(boons.name)}, take one boon for this floor</strong>${boons.left ? `<small> · ${boons.left} more to choose after</small>` : ""}</p>
       <div class="game-boons-row">${boons.offers.map(offer=>`<button type="button" class="game-boon" data-play="delve-boon" data-actor="${escape(boons.actorId)}" data-id="${escape(offer.id)}"${busy ? " disabled" : ""}><i aria-hidden="true">${escape(offer.icon)}</i><strong>${escape(offer.name)}</strong><span>${escape(offer.text)}</span></button>`).join("")}</div>
     </div>` : ""}
-    ${quest ? `<div class="game-quest" role="region" aria-label="Rime shards">
-      <p role="status"><strong>${quest.open ? 'The Rime Gate is open' : 'Rime shards ' + quest.have + ' of ' + quest.need}</strong>
+    ${quest ? `<div class="game-quest" role="region" aria-label="${escape(quest.shards)}">
+      <p role="status"><strong>${escape(quest.open ? quest.gate + ' is open' : quest.shards + ' ' + quest.have + ' of ' + quest.need)}</strong>
         <span class="game-quest-shards" aria-hidden="true">${Array.from({length:quest.need},(_,i)=>i<quest.have?'◆':'◇').join('')}</span></p>
       ${quest.fighting ? "" : `<div class="game-quest-leads">${quest.leads.map(lead=>`<button type="button" class="game-button" data-play="quest-look" data-id="${escape(lead.id)}" title="Look ${escape(lead.dir)}, about ${lead.ft} ft"><span>${escape(lead.name)}</span><small>${lead.ft} ft</small></button>`).join('')}<button type="button" class="game-button" data-play="quest-look" data-id="back" title="Look back at your character"><span>Back to me</span></button></div>`}
     </div>` : ""}
@@ -826,6 +829,10 @@ export function patchGameScreen(element, source) {
     else if (nextSave && !liveSave) liveRight.prepend(nextSave);
     else if (!nextSave) liveSave?.remove();
 
+    const liveTyping = liveRight.querySelector(".game-typing-rolls"), nextTyping = nextRight.querySelector(".game-typing-rolls");
+    if (nextTyping && !liveTyping) liveRight.prepend(nextTyping);
+    else if (!nextTyping) liveTyping?.remove();
+
     const livePhase = liveRight.querySelector(".game-phase");
     const nextPhase = nextRight.querySelector(".game-phase");
     if (livePhase && nextPhase) {
@@ -849,6 +856,9 @@ export function patchGameScreen(element, source) {
     if (nextVoiceSlot && !voiceSlot) liveChat.before(nextVoiceSlot);
     else if (!nextVoiceSlot) voiceSlot?.remove();
     if (liveChat.outerHTML !== nextChat.outerHTML) liveChat.replaceWith(nextChat);
+    const liveMap = liveRight.querySelector("#game-world-map"), nextMap = nextRight.querySelector("#game-world-map");
+    if (nextMap && !liveMap) (liveRight.querySelector("#game-vale-journal") ?? liveRight.querySelector("#game-chat-toggle")).before(nextMap);
+    else if (!nextMap) liveMap?.remove();
     const liveJournal = liveRight.querySelector("#game-vale-journal"), nextJournal = nextRight.querySelector("#game-vale-journal");
     if (nextJournal && !liveJournal) liveRight.querySelector("#game-chat-toggle").before(nextJournal);
     else if (!nextJournal) liveJournal?.remove();

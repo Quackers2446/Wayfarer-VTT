@@ -1,7 +1,8 @@
 // The pixel art: 0x72's tileset (CC0), plus the few crypt fittings it lacks, painted here to match.
 import {SUMMON_ART} from './summon-art.mjs';
+import {BEAST_ART,BEAST_FRAMES} from './beast-art.mjs';
 import {disguiseSprite} from '../utility-spells.mjs';
-import {classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
+import {beastSprite,classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {TOKEN_POSES,composePixelArt,pixelArtKey} from '../pixel-art.mjs';
 import {ANCHORS} from '../delve-anchors.mjs';
@@ -71,6 +72,14 @@ async function loadTiles(){
     if(box.length===4)tiles.set(name,[...box.map(Number),image]);
   }
   loadPrisonerFrames();
+  // The DM's creatures: standing frames, moving frames, then the strike.
+  await Promise.all(Object.entries(BEAST_ART).map(async([name,{w,h}])=>{
+    const sheet=await picture(new URL(name+'.png',root)).catch(()=>null);
+    if(!sheet)return;
+    for(const [row,[pose,count]] of [['idle',BEAST_FRAMES],['run',BEAST_FRAMES],['hit',1]].entries())for(let frame=0;frame<count;frame++){
+      tiles.set(name+'_'+pose+'_anim_f'+frame,[frame*w,row*h,w,h,sheet]);
+    }
+  }));
   // The party sheet has a pair of rows each, idle above run; Pebbly's come first, then Meelit's.
   if(party)Object.keys(SHEET).forEach((name,index)=>{
     for(const [row,action] of ['idle','run'].entries())for(let frame=0;frame<4;frame++){
@@ -116,10 +125,15 @@ export function registerDrawing(drawing,name){
   return key;
 }
 export const hasFrame=name=>tiles.has(name);
+// ---------- the DM's creatures ----------
+export const isBeast=base=>Object.hasOwn(BEAST_ART,base);
+/** Dots across the creature's own squares, and how far off the floor it rides. */
+export const beastShape=base=>BEAST_ART[base];
+export const beastStrike=base=>base+'_hit_anim_f0';
 /** Whether this sprite was drawn dot by dot, and so has a swing of its own. */
 export const isDrawing=base=>drawnAnchors.has(base+'_hit_anim_f0');
 /** Whether this sprite has more dots to a square than the board does, and needs the finer render. */
-export const isFine=base=>base==='holo'||isDrawing(base)||Object.hasOwn(SHEET,base)||isHeroSprite(base);
+export const isFine=base=>base==='holo'||isBeast(base)||isDrawing(base)||Object.hasOwn(SHEET,base)||isHeroSprite(base);
 // Where a sprite holds and hangs things; the tileset's own are all shaped alike.
 export function anchorsFor(base,name){
   if(drawnAnchors.has(name))return drawnAnchors.get(name);
@@ -163,6 +177,10 @@ export function tile(c,name,x,y,{flip=false,crop=null}={}){
 }
 /** The sprite's frame for now: running if asked and drawn, else standing. */
 export function frame(base,running,time){
+  if(isBeast(base)){
+    const pose=running?'run':'idle';
+    return `${base}_${pose}_anim_f${Math.floor(time*BEAST_ART[base].speed[pose])%BEAST_FRAMES}`;
+  }
   if(base==='holo'&&tiles.has('holo_idle_anim_f0')){
     const index=Math.floor(time*50/7)%HOLO_FRAMES; // The clip shows a frame every 140 ms.
     return `holo_${running?'run':'idle'}_anim_f${index}`;
@@ -268,6 +286,9 @@ const PEOPLE={
   'bw-ysolde':{base:'elf_f',swap:{ee8e2e:'6a4aa8',facb3e:'a886e0','3d734f':'24204a','4ba747':'3d3580'}},
   // The Colosseum's Master of Games: a grey beard, a red sash and a blue coat.
   'bw-varro':{base:'dwarf_m',swap:{da4e38:'c9ced8',e46e33:'eef1f6','7b8994':'8a2f2a','775c55':'26406e'}},
+  'th-berta':{base:'elf_f',swap:{ee8e2e:'5a4634',facb3e:'8a6c4c','3d734f':'7a3b2e','4ba747':'b4593c'}},
+  'th-wil':{base:'dwarf_m',swap:{da4e38:'b98a3a',e46e33:'d9ad55','7b8994':'5a6b3a','775c55':'3f4d28'}},
+  'th-oda':{base:'elf_f',swap:{ee8e2e:'c9ced8',facb3e:'eef1f6','3d734f':'3b4f6a','4ba747':'6b86a8'}},
   'bw-aldous':{base:'elf_m',human:true,swap:{ee8e2e:'8a6a50',facb3e:'b8987a','314152':'9a9488','4ba747':'f2ecdd','3d734f':'d9a441'}},
 };
 const prisonerLook={base:'elf_m',human:true,swap:{
@@ -357,6 +378,8 @@ export function spriteFor(actor){
     return custom&&availableSprite(custom)?custom:classPixelSprite(actor);
   }
   if(actor.hubPatron||actor.hubId)return actor.creatureType==='humanoid'?'dwarf_m':'knight_m';
+  const beast=beastSprite(actor);
+  if(beast&&availableSprite(beast))return beast;
   const name=String(actor.statName??actor.name).toLowerCase(),type=String(actor.creatureType??'');
   const byName=[[/skeleton|shadow/,'skelet'],[/flying sword/,'weapon_knight_sword'],[/animated armor/,'knight_m'],[/mummy/,'big_zombie'],[/vampire/,'wogol'],[/wight|wraith|lich|mage|necro|cult/,'necromancer'],[/mimic/,'chest_mimic_open'],[/goblin/,'goblin'],[/ogre|giant|troll/,'ogre'],
     [/shaman/,'orc_shaman'],[/orc|hobgoblin|bugbear/,'orc_warrior'],[/zombie|ghoul|ghast/,'zombie'],[/ooze|pudding|jelly|cube/,'muddy'],[/imp|quasit/,'imp']].find(([pattern])=>pattern.test(name));

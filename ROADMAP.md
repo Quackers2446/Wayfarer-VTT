@@ -19,7 +19,7 @@ Each step ends with something you can play, so any of them can stop there.
 | 6 | Pets that follow you, with small benefits; some fight | **Built** (24 December 2026), not yet deployed or playtested; see "Pets" |
 | 7 | Field Journal: creatures met, fish, pets, and records (kills, deaths, table losses) | **Built** (26 December 2026), not yet deployed or playtested; counting starts with this version |
 | 8 | PvP bouts: any two sides of the room's characters in a random themed arena, out of each other's sight | **Built** (26 December 2026), not yet deployed or playtested with friends; friendly (nobody dies, nothing spent is kept). Called at the Colosseum in Bellwater, south of High Street; each side may bet gold |
-| 9 | The world: a starting town, regions on one world map, the Hollow Crown as the goal, quest lines and a quest builder | **Planned** (26 December 2026), nothing built; see `WORLD_PLAN.md` |
+| 9 | The world: a starting town, regions on one world map, the Hollow Crown as the goal, quest lines and a quest builder | **Started** (26 December 2026): South Road, Thistledown, the world map and every region (Keep, caves, Underdark, Forge, Hold, Reach, Black Tarn) built, without plot or quests, not yet deployed; see `WORLD_PLAN.md` |
 
 Suggested order, with plan 3 done: the first-person **spike** (2.0, cheap, tells us how much of plan 2 is
 real), then plan 1 steps 1 to 3, then the rest of plan 2. Height is what makes first person worth having:

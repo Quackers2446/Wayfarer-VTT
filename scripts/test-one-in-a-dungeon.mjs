@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const root=new URL('../dist/one-in-a-dungeon/',import.meta.url);
+const [data,page]=await Promise.all(['questions.js','index.html'].map(f=>readFile(new URL(f,root),'utf8')));
+const matcher=page.slice(page.indexOf('// --- matching'),page.indexOf('// --- game')>0?page.indexOf('// --- game'):page.indexOf('// --- state')>0?page.indexOf('// --- state'):page.indexOf('const now=new Date()'));
+const {SETS,judge}=new Function(`${data}\n${matcher}\nreturn {SETS,judge}`)();
+const ask=(question,answer)=>judge(SETS.flat().find(p=>p.q.includes(question)),answer);
+for(const day of SETS){assert.ok(day.length>=7);for(const p of day)assert.equal(judge(p,p.nat.split('|')[0])?.t,p.cap??4,`${p.q}: best answer must score top`)}
+for(const [q,a] of [['weapon','rusty sword'],['race or species','teifling'],['D&D class','palladin'],['dungeon','bags of gold'],['flies','harpies']])assert.ok(ask(q,a),`${a} should count`);
+for(const [q,a] of [['weapon','banana sword'],['flies','penguin'],['druid','unicorn'],['tavern','submarine'],['D&D spell','expelliarmus']])assert.equal(ask(q,a),null,`${a} should be refused`);
+console.log('One in a Dungeon answers: OK');
+// The well-known top answers count under each of their names; short lists never reach One in a Dungeon.
+for(const p of SETS.flat())for(const a of (p.k??p.nat).split('|'))assert.equal(judge(p,a)?.t,p.cap??4,`${p.q}: ${a} should score top`);
+assert.equal(ask('D&D class','artificer').t,2);
+console.log('One in a Dungeon known top answers: OK');
+// Fourteen-odd days of questions: seven each, none asked twice, and -es plurals count.
+assert.ok(SETS.length>=12);
+assert.equal(new Set(SETS.flat().map(p=>p.q)).size,SETS.flat().length,'A question is asked twice');
+for(const [q,a] of [['vegetable','potatoes'],['vegetable','tomatoes'],['feast','roast boar']])assert.ok(ask(q,a),`${a} should count`);
+console.log('One in a Dungeon question sets: OK');

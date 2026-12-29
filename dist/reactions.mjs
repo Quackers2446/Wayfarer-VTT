@@ -1,4 +1,5 @@
 import {carriesSpellItem} from "./weapon-effects.mjs";
+import {liveReactions} from './manual-dice.mjs';
 // Reaction framework.  A creature "arms" reaction spells (`actor.reactions = [{reference, slot?}]`, serializable); the engine
 // calls fireReactions(...) at trigger points inside attack / damage / fall resolution.  This is the same pattern the
 // app already uses for Cutting Words: no blocking prompt, the armed reaction is spent automatically when it is useful.
@@ -29,6 +30,11 @@ export function disarmReaction(actor, reference) {
   if (!actor.reactions.length) delete actor.reactions;
 }
 export const isArmed = (actor, reference) => (actor.reactions ?? []).some(entry => entry.reference === reference);
+/** What will fire for this creature: armed beforehand, or picked while a roll was held for the DM. */
+export function armedOf(actor) {
+  const picked = liveReactions(actor.id).filter(choice => choice.reference);
+  return [...picked, ...(actor.reactions ?? []).filter(entry => !picked.some(choice => choice.reference === entry.reference))];
+}
 
 // Reaction spells a character could arm: spells on the sheet whose rule has timing 'reaction'.
 export function reactionSpells(actor, rules) {
@@ -53,7 +59,7 @@ const pickSlot = (reactor, rule, armed = {}, spell) => {
 };
 // Would the reaction's AC bonus turn this hit into a miss?  Avoids wasting Shield on hits it cannot stop.
 // Self-shape spells (Shield) apply their status to the caster even when the block has no explicit `to`.
-const acGain = rule => rule.effects.reduce((sum, block) => {
+export const acGain = rule => rule.effects.reduce((sum, block) => {
   const applies = (block.to ?? (rule.shape === 'self' ? 'self' : 'targets')) === 'self';
   return sum + (applies ? block.status?.acBonus ?? 0 : 0);
 }, 0);
@@ -75,7 +81,7 @@ export function rerollSuccessfulD20(battle,actor,roll,trigger,map,random=Math.ra
   map ??= adventureBoard(battle);
   let rule;
   for (const reactor of battle.actors) {
-    const armed=reactor.reactions?.find(entry=>entry.reference===silveryBarbsRef);
+    const armed=armedOf(reactor).find(entry=>entry.reference===silveryBarbsRef);
     if (!armed || reactor.side===actor.side && (reactor.side!=='party' || sameParty(reactor,actor)) ||
         running.has(reactor) || !actorIsUp(reactor) || !occupies(reactor) || !canReact(reactor)) continue;
     rule ??= customSpellRule(silveryBarbsRef,battle.spellRules);
@@ -347,8 +353,8 @@ export function resolveManualReaction(battle, choice, event, {map, random = Math
 
 export function fireReactions(battle, trigger, context, random = Math.random) {
   const reactor = context.reactor;
-  if (!reactor?.reactions?.length || running.has(reactor) || !actorIsUp(reactor) || !canReact(reactor)) return false;
-  for (const armed of [...reactor.reactions]) {
+  if (!reactor || !armedOf(reactor).length || running.has(reactor) || !actorIsUp(reactor) || !canReact(reactor)) return false;
+  for (const armed of armedOf(reactor)) {
     const rule = customSpellRule(armed.reference, battle.spellRules);
     if (!rule || rule.timing !== 'reaction' || !triggerList(rule).includes(trigger)) continue;
     if (battle.round && battle.cast?.bonus && reactor.id === battle.actors.find(actor => actor.id === battle.order[battle.turn])?.id) continue;
@@ -376,7 +382,7 @@ export function reactToFalling(battle,fallers,map,random=Math.random) {
   const candidates=fallers.filter(actor=>occupies(actor) && !modsOf(actor).negateFall);
   for(const reactor of battle.actors){
     if(!actorIsUp(reactor) || !occupies(reactor) || !canReact(reactor) || running.has(reactor))continue;
-    const armed=reactor.reactions?.find(entry=>entry.reference==='phb|feather fall');
+    const armed=armedOf(reactor).find(entry=>entry.reference==='phb|feather fall');
     const rule=armed && customSpellRule(armed.reference,battle.spellRules);
     if(!rule || !triggerList(rule).includes('falling'))continue;
     const cast=armedCast(reactor,rule,armed);
@@ -400,9 +406,9 @@ export function reactToFalling(battle,fallers,map,random=Math.random) {
 export function tryCounterspell(battle, caster, rule, spellLevel, map, random = Math.random) {
   if (!rule.level && rule.level !== 0) return false;
   for (const reactor of battle.actors) {
-    if (reactor === caster || reactor.side === caster.side || !reactor.reactions?.length || !actorIsUp(reactor) || !canReact(reactor)) continue;
+    if (reactor === caster || reactor.side === caster.side || !armedOf(reactor).length || !actorIsUp(reactor) || !canReact(reactor)) continue;
     if (map && occupies(reactor) && occupies(caster) && distanceFt(reactor, caster) > 60) continue;
-    for (const armed of [...reactor.reactions]) {
+    for (const armed of armedOf(reactor)) {
       const counter = customSpellRule(armed.reference, battle.spellRules);
       if (!counter || counter.timing !== 'reaction' || counter.reactionTrigger !== 'spellCast') continue;
       const cast = armedCast(reactor,counter,armed);

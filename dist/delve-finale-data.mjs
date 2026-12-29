@@ -193,6 +193,12 @@ export const FINALES={
     rally:{title:'The storm answers',text:'The lord of the hold calls, and the Reach sends what it has through the drifts.'},
     fallen:'The blue ice groans and settles. Outside, for the first time, the snow stops.',
   },
+  crystal:{
+    place:'the Crystal Hollows',trophy:'prism',
+    adds:[['Kobold','Darkmantle'],['Dust Mephit','Gargoyle'],['Gargoyle','Xorn']],
+    rally:{title:'The cavern sings',text:'The lord of the Hollows sounds one long note, and what lives in the walls comes to it.'},
+    fallen:'The last note fades. Far above, a hundred small dragons begin, very quietly, to sing again.',
+  },
   hold:{place:'the Broken Hold',bosses:[
     {id:'warlord',boss:'Warlord Gorrak',
       tiers:[

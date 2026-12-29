@@ -2,12 +2,13 @@
 // boss's hoard the first time they see that place cleared. Kept in the tavern room's story.
 import {CROWN_NEEDS,FINALES,bossNamed,bossesOf} from './delve-finale-data.mjs';
 import {DIFFICULTIES} from './dungeon-generator.mjs';
+import {SITES} from './delve-sites.mjs';
 import {classGifts,createGift,wondrousCatalog} from './wondrous-items.mjs';
 import {grantInventoryItem} from './world-interactions.mjs';
 import {attunedGear,ATTUNEMENT_LIMIT} from './magic-inventory.mjs';
 import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 
-export const PLACE_IDS=['keep','underdark','forge','frost','hold','crown'];
+export const PLACE_IDS=['keep','underdark','forge','frost','crystal','hold','crown'];
 export const delveRecords=(battle,partyId)=>battle.story?.delveRecords?.[partyId]??null;
 export const clearsOf=(battle,partyId,place)=>delveRecords(battle,partyId)?.places?.[place]?.clears??0;
 
@@ -25,7 +26,7 @@ export function trophiesOf(battle){
 export function trophyHeads(battle){
   const all=Object.values(battle.story?.delveRecords??{});
   return Object.fromEntries(trophiesOf(battle).map(place=>[place,
-    all.map(records=>records.places?.[place]?.trophy).find(Boolean)??bossesOf(place)[0]?.id??'winter']));
+    all.map(records=>records.places?.[place]?.trophy).find(Boolean)??bossesOf(place)[0]?.id??FINALES[place]?.trophy??'winter']));
 }
 
 /**
@@ -37,6 +38,15 @@ export function recordDelve(battle,partyId,result){
   const records=(story.delveRecords??={})[partyId]??={places:{},lords:{},pending:{},claimed:{},seen:[]};
   if(records.seen.includes(result.id))return records;
   records.seen=[...records.seen,result.id].slice(-12);
+  if(result.site&&result.status==='cleared'){
+    const sites=records.sites??={};
+    sites[result.site]=(sites[result.site]??0)+1;
+  }
+  // A one-floor delve out in the country is not a clearing of the place it takes its look from.
+  if(SITES[result.site]?.side){
+    for(const lord of result.lords??[])records.lords[lord.name]=(records.lords[lord.name]??0)+1;
+    return records;
+  }
   const sealed=!delveUnlocked(battle,partyId,'crown');
   const place=records.places[result.theme]??={runs:0,clears:0,best:null,deepest:0};
   place.runs++;
@@ -69,6 +79,8 @@ const HOARDS={
     wonder:['boots-of-speed','Cinderstep Boots']},
   frost:{weapon:'Rimebite',guard:['The Winter Coat','A white cloak that the wind cannot find.'],
     wonder:['mantle-of-spell-resistance','Rimeheart Mantle']},
+  crystal:{weapon:'Prismedge',guard:['The Prism Ward','A ring of clear crystal that throws colour on whatever is near.'],
+    wonder:['bracers-of-defense','Bracers of the Singing Stone']},
   hold:{weapon:'Holdbreaker',guard:['The Warlord’s Signet','A heavy iron ring with a red hand on it, taken off whoever was in charge.'],
     wonder:['belt-of-hill-giant-strength','Gorrak’s War Belt']},
   crown:{weapon:'Last Light',guard:['Ring of the Broken Crown','One third of the Hollow Crown, bent to fit a finger.'],wonder:null},

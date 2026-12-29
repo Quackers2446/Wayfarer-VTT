@@ -6,7 +6,7 @@ import {seeded} from './delve-loot.mjs';
 import {isPlayerCharacter} from './parties.mjs';
 
 const FOREVER=31536000;
-const WARDS={keep:'necrotic',underdark:'poison',forge:'fire',frost:'cold'};
+const WARDS={keep:'necrotic',underdark:'poison',forge:'fire',frost:'cold',crystal:'radiant'};
 
 export const BOONS={
   stew:{name:'Roseanne’s Stew',icon:'🍲',text:actor=>'+'+stewed(actor)+' maximum hit points.',

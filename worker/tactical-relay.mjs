@@ -32,12 +32,17 @@ export function sameTacticalScope(left, right) {
 
 export function tacticalPayload(message, meta) {
   const scope = meta.tactical;
-  // A ping or an aim means nothing on an out-of-date board; a wave does.
-  if (!scope || message.type !== 'emote' && message.revision !== meta.tacticalRevision || message.actorId !== scope.actorId) return null;
+  // A ping or an aim means nothing on an out-of-date board; a wave or a pat on the head does.
+  if (!scope || message.type !== 'emote' && message.type !== 'pet' && message.revision !== meta.tacticalRevision || message.actorId !== scope.actorId) return null;
   const point = (x,y) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < scope.cols && y < scope.rows;
   const packet = {type:message.type, by:meta.controller, actorId:scope.actorId, roomId:meta.sessionId,
     sceneKey:scope.sceneKey, partyId:scope.partyId, revision:meta.tacticalRevision, source:meta.tacticalSource};
   if (message.type === 'emote') return EMOTES.some(([name]) => name === message.emote) ? {...packet,emote:message.emote} : null;
+  // Which animal, by its herd and its place in it: each browser moves its own.
+  if (message.type === 'pet') {
+    const {herd,n} = message;
+    return Number.isInteger(herd) && herd >= 0 && herd < 1000 && Number.isInteger(n) && n >= 0 && n < 20 ? {...packet,herd,n} : null;
+  }
   if (message.type === 'ping') {
     const color = pingStyles.get(message.kind);
     return color && point(message.x,message.y) ? {...packet,x:message.x,y:message.y,kind:message.kind,color,ttlMs:3000} : null;

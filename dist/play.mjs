@@ -6,10 +6,14 @@ import {sensesGroundedCreature} from './combat.mjs';
 import {tellDelveRoom} from './delve-scenes.mjs';
 import {advanceQuest,questView} from './delve-quest.mjs';
 import {advanceRoad,roadCard,useRoad} from './delve-road.mjs';
-import {ANIMALS,FORAGE_NAMES,PLACE_COUNT,bagOf,castSpot,reelIn,noteVale,setLine,settleCamps,valeCard,valeMoved,valeState,valeUse,valeWiped,watersAt,canCast,castCells} from './wilds.mjs';
-import {CAMPS,isVale,valeFloor,walkable,waterAt} from './wilds-map.mjs';
+import {ANIMALS,FORAGE_NAMES,PLACE_COUNT,ALL_PLACES,bagOf,castSpot,reelIn,noteVale,setLine,settleCamps,valeCard,valeMoved,valeState,valeUse,valeWiped,watersAt,canCast,castCells} from './wilds.mjs';
+import {PET_REACH,petLine} from './petting.mjs';
+import {walkable} from './wilds-map.mjs';
+import {ALL_CAMPS,areaOf,areaOfActor,isWild} from './wild-areas.mjs';
 import {CREEL,FISH,creelWorth,fishName,fishPrice} from './wilds-fishing.mjs';
-import {closeValeView,openJournal} from './wilds-views.mjs';
+import {closeValeView,openJournal,openWorldMap} from './wilds-views.mjs';
+import {worldMapView} from './world-map-view.mjs';
+import {PLACE_IDS,clearsOf} from './delve-records.mjs';
 import {boatBeside,boatList,boatOf,boatable,crewOf,leaveBoat,sail,tidyBoats} from './wilds-boats.mjs';
 import {createAngling} from './wilds-angling.mjs';
 import {DAY_MS,skyAt} from './pixel/sky-cycle.mjs';
@@ -32,7 +36,7 @@ import {projectEnvironmentZones} from './custom-spells.mjs';
 import {beginParley,chooseParley,holdingParley,nearbyParleys,parleyForNpc,renderParley,sceneParley} from './parley-engine.mjs';
 import {parleyGraphs,parleyPassage} from './adventure-parley-data.mjs';
 import {alertedEnemyIds,hideAction,observeExplorationStep,scopedSightCones,usesAdventureStealth} from './stealth-engine.mjs';
-import {adventureFeatures,strikeAdventureProp,toggleAdventureDoor} from "./adventure-props.mjs";
+import {adventureFeatures,strikeAdventureProp,toggleAdventureDoor,unfoundTraps} from "./adventure-props.mjs";
 import {castAtStructure,strikeStructure,structureAt,structureById,structureDistance,structureSpellMode,structureSpellReach,structureSummary,burstStructures} from "./structures.mjs";
 import {stormElements} from "./thundersmith-play.mjs";
 import {applyThundersmith,stormWeapons,syncStormArmory} from "./thundersmith-rules.mjs";
@@ -91,7 +95,7 @@ import { ROULETTE_DURATION } from "./tavern-games.mjs";
 import { playAneirin, playSound, sceneSoundtrack, setSoundtrack, stopSound } from "./audio-engine.mjs";
 import {doorCue,doorFoley,foleyLevel,FOOTSTEPS} from "./foley.mjs";
 import { applyReturnedTavernSupplies, hasTavernConversation, performTavernChoice, tavernContact, tavernConversation, tavernJournal, tavernSupplyFingerprint, tavernWallet } from "./tavern-life.mjs";
-import { collectWellAscent, enterSavedTavern, ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubDepartureActions, hubPartyQuest, tavernDoor, tavernDoors, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, tavernEntrance, TAVERN_ENTRANCES, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
+import { collectWellAscent, enterSavedTavern, ensureYpFloorScenery, expeditionParties, expeditionStateForParties, hubActions, hubPlaces, hubDepartureActions, hubPartyQuest, delveHome, tavernDoor, tavernDoors, isYpHub, isYpOutdoorCell, runHubAction, seedYpHubScene, tavernEntrance, TAVERN_ENTRANCES, ypBalconyStep, ypDefaultMap, ypFloorGeometry, ypMapByKey, ypViewerViewMode, YP_CELLAR, YP_FIRST, YP_SECOND, YP_THIRD, YP_ROOF } from "./hub-quests.mjs";
 import { HUB_TABLES, tickHubAmbience } from "./hub-ambience.mjs";
 import {
   canProvokeKennel, followKennelAllies, pullAlertedDen, pullBefriendedPack, resolveKennelAttack,
@@ -147,7 +151,7 @@ import { createSpeechBubbles } from "./speech-bubbles.mjs";
 import { createTokenHover, renderConditionIcons } from "./token-hover.mjs";
 import { activeConditionNames } from "./conditions.mjs";
 import { createTokenMotion } from './token-motion.mjs';
-import { atRest, freeWalk, walkFrame } from './free-walk.mjs';
+import { TOP_SPEED, atRest, freeWalk, walkFrame } from './free-walk.mjs';
 import { followParty, partyFollowers } from './party-follow.mjs';
 import { createGameChat } from "./game-chat.mjs";
 import { createSpatialVoice } from "./spatial-voice.mjs";
@@ -179,9 +183,15 @@ import { ARENAS, boutMap } from "./bout-arena.mjs";
 import { inColosseum } from "./colosseum.mjs";
 import { addDoor, addWall, barredAgainst, doorAt, doorInVision, doorWithinReach, getWallData, interactableDoorAt, mapFloor, mapWalls, pointToSegmentDistance, removeDoor, removeWall, segKey, toggleDoor, crossesMapWall } from "./map-walls.mjs";
 import { escape, plural, signed, text } from "./format.mjs";
-import {dmRun,isDm,setRevealed,unrevealed} from "./dm.mjs";
+import {dmChangeHp,dmRun,isDm,setRevealed,unrevealed} from "./dm.mjs";
+import {answerRoll,beginAttempt,createRolls,rewind,RollNeeded,ruleRoll,withRolls} from "./manual-dice.mjs";
+import {asRolled,rollCard} from "./dm-roll.mjs";
+import {armedShields,choiceKey,heldReactions} from "./held-reactions.mjs";
+import {askRoll} from "./roll-prompt.mjs";
 import {dmAbilities,useDmAbility} from "./dm-turn.mjs";
 import {renderDmNotice,renderDmPanel} from "./dm-panel.mjs";
+import {currentEntry,joinOrder,paperHero,playerSight,rememberParty,reveal,rollInitiative as tableRoll,setTableMode,tableOn,uncoverSquare} from "./table-mode.mjs";
+import {createTableScreen} from "./table-screen.mjs";
 import {CUSTOM,dungeonMap,savedDungeons,startSquare} from "./custom-dungeon.mjs";
 import { icon, iconCursor } from "./icons.mjs";
 import { attachArchive, archiveName, formatEntries, hasArchive, hostedMapImage, loadRules, mapImage, monsterRecord } from "./rules-library.mjs";
@@ -198,17 +208,17 @@ import { boardMarkerPaintKey, defeatedCreature, drawGrid, gridPosition, nearestG
 import { createCamera, mapControls, mapHint, mapViewport } from "./map-camera.mjs";
 import { cleanView, setCleanView } from "./clean-view.mjs";
 import { combo, commandFor, openKeybinds, WALKS } from "./keybinds.mjs";
-import { boardViewFor, openingBoardView } from "./board-views.mjs";
+import { boardProjection, boardViewFor, openingBoardView } from "./board-views.mjs";
 import { monsterSprites, setMonsterSprites } from "./pixel/monster-tiles.mjs";
 import { chooseFirstPerson, firstPersonChosen, onFirstPersonChange } from "./pixel/eyes-choice.mjs";
 import { chooseSkin, skinChosen } from "./ui-skin.mjs";
 import { createAuthoredPixelCamera, createPaintedPixelCamera, createPixelCamera, hasPaintedPlan, releasePixelBoard, warmPixelBoard } from "./pixel/view.mjs";
 import { cleanPixelPalette, validPixelSprite } from "./character-sprites.mjs";
 import { cleanPixelArt } from "./pixel-art-schema.mjs";
-import { drawnTokenArtwork } from "./pixel-art-token.mjs";
+import { drawnTokenArtwork, paintSpritePortraits, spriteTokenArtwork } from "./pixel-art-token.mjs";
 import { arriving, doorMarkup, dropArrival, openArrival, showArrival } from "./arrival.mjs";
 import { sendOffDone, showSendOff } from "./send-off.mjs";
-import { DESTINATIONS, DIFFICULTIES, canDelveDeeper, cancelDelveCall, deeperDelveMap, delveCall, delveCheck, delveDeparture, delvePlan, isDelve, monsterStats, seedDelve, setDelveReady, stairsRest, STAIRS_REST } from "./delve.mjs";
+import { DESTINATIONS, DIFFICULTIES, canDelveDeeper, cancelDelveCall, deeperDelveMap, delveCall, delveCheck, delveDeparture, delvePlan, isDelve, monsterStats, seedDelve, setDelveReady, setDelveSite, stairsRest, STAIRS_REST } from "./delve.mjs";
 import { besideSleeper, creep, slumbers } from "./sleepers.mjs";
 import { BREAKABLE, breakableAt, burningBrazierAt, coldBrazierAt, fixtureCard, gather, kick, kindle, smash, useFixture } from "./delve-objects.mjs";
 import { creditDelvePayout, delveLootBlock, delveOutcome, delvePaid, delveReceipt, delveResult, delveWon, descentStatus, extractionStatus, finishDelve, saveDelveResult, voteToDescend } from "./delve-result.mjs";
@@ -217,9 +227,10 @@ import {boonOffers,boonPending,takeBoon} from "./delve-boons.mjs";
 import {advanceFinale,bossView} from "./delve-finale.mjs";
 import {choosePrize,pendingPrizes} from "./delve-records.mjs";
 import {delvePresentPlayers} from './hub-expeditions.mjs';
-import { chestChances } from "./delve-loot.mjs";
+import { chestChances, chestMarkers } from "./delve-loot.mjs";
 import { createChestReveals } from "./chest-reveal.mjs";
 import { driftwoodMap, hubName, isDriftwood } from "./driftwood-tavern.mjs";
+import { DM_CREATURES } from "./dm-creatures.mjs";
 import {footlockerAt,footlockerPanel,footlockerReach,moveStash} from './footlockers.mjs';
 import {
   listRooms, deleteRoom, artworkURL, createSession, inviteURL, joinDelve, joinPanel, readSession, recentSession, rememberedHubSession, rememberedUsername, sessionCode, sessionHash, sheetInviteActor,
@@ -239,7 +250,7 @@ import {
 import {
   actorIsUp, advanceTime, applyDamage, armorClass, breathTypes, canEndTurn, castSpell, checkSpellTethers, condition, currentActor, d20, deathSave, finishDeathSaveTurn, recoverDownedCharacter, diceTerms, distanceFt, drinkPotion, helpUp, throwHealingPotion,
   endConcentration, settleAfterFight, endInitiative, endTurn, fallingDamage, helpAttack, hasFeature, incapacitated, joinInitiative, joinNearbyCombat, keyAt, moveLeft,
-  approachForInteract, approachForStrike, approachSpot, canSee, canMoveThisTurn, exploreToken, exploringMovement, heal, jumpReachFt, jumpToken, jumpLandingCells, jumpReason, JUMP_MOVE_COST, lineClear, log, moveToken, newBattle, occupies, opportunity, placeToken, canStand, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
+  approachForInteract, dropFromInitiative, listedInOrder, approachForStrike, approachSpot, canSee, canMoveThisTurn, exploreToken, exploringMovement, heal, jumpReachFt, jumpToken, jumpLandingCells, jumpReason, JUMP_MOVE_COST, lineClear, log, moveToken, newBattle, occupies, opportunity, placeToken, canStand, stuckCells, previewMovement, recordSpell, resolveDeflection, resolveOpportunity, requestTruce, rollDice,
   rollStrike, sneakAttackStatus, slotRank, spellCells, spellHasAutomation, spellTargetCount, startInitiative, supportedSpell, sustainWitchBolt, triggerCampAmbush, turnAction, wakeCreature,
   canFly, changeAltitude, clampAltitude, settleAltitude, settleHeights, syncAbsoluteAltitude, climbRock, dropDown, ledgeDrops,
 } from "./combat.mjs";
@@ -318,7 +329,11 @@ let artworkNote = "";
 let customArtwork;
 let table;
 // The DM's own tools. What they are doing is theirs alone; only what it changes is shared.
-let dmTool="",dmPick="",dmSide="hostile",dmUnseen=false,dmMoving="",dmPanelOpen=true,dmBestiary=null,dmNames=[];
+let dmTool="",dmPick="",dmSide="hostile",dmUnseen=false,dmMoving="",dmPanelOpen=true,dmBestiary=null,dmNames=[],dmStarters=[],dmBestiaryArchived=false,dmAmount="",dmGhost=null,dmPicked=null;
+let manualDice=false;
+/** How long a shared room waits on someone rolling their own dice before their turn can be ended. */
+const ROLLING_TIME_MS=5*60_000;
+try { manualDice = localStorage.getItem("wayfarer-manual-dice") === "1"; } catch { /* storage unavailable */ }
 let tableOpen = false;
 let partyOpen = false;
 // The PvP setup panel while it is open, and whether Yield has been pressed once.
@@ -617,7 +632,7 @@ function playFootsteps(steps){
     if(volume<.025)continue;
     const water=['water','deep'].includes(battle.terrain?.[keyAt(x,y)])||
       map.module==='WDMM'&&regionAt(map,...cellCenter(map,{x,y}))?.id===SLANTED_AREA;
-    const timber=map.module==='YPHub'&&!isVale(map)&&map.key!==YP_CELLAR&&map.key!==YP_ROOF&&!isYpOutdoorCell(map,x,y);
+    const timber=map.module==='YPHub'&&!isWild(map)&&map.key!==YP_CELLAR&&map.key!==YP_ROOF&&!isYpOutdoorCell(map,x,y);
     const clips=FOOTSTEPS[water?'water':timber?'wood':'stone'];
     void playSound(clips[stepVariant++%clips.length],{volume,rate:.94+Math.random()*.12});
   }
@@ -802,7 +817,7 @@ function roomCreationForm(moduleOptions, ready) {
     <p class="play-hint"><a class="text-link" href="#dungeon-builder">${roomDraft.adventure===CUSTOM?"Edit your dungeons in the builder":"Or paint your own dungeon in the builder"}</a></p>
     <div class="room-party-guidance"><p>You can add more characters in the room after you arrive.</p><button type="button" class="button outline small" data-action="upload">Import character sheets</button></div>
     <label class="room-prepared"><input id="new-room-dm" type="checkbox" ${roomDraft.dm ? 'checked' : ''}> I’ll be the DM: I run the monsters and see the whole map</label>
-    ${roomDraft.dm ? '<p class="play-hint">Players add their own characters when they join.</p>' : context.characters.length ? `<fieldset class="room-party-picker"${searchParty?' data-choice-picker="starting-party"':''}${roomDraft.prepared?' disabled':''}>
+    ${roomDraft.dm ? `<label class="room-prepared"><input id="new-room-table" type="checkbox" ${roomDraft.atTable ? 'checked' : ''}> We’re playing in person: table mode (you keep initiative and HP, players roll their own dice)</label><p class="play-hint">Players add their own characters when they join.</p>` : context.characters.length ? `<fieldset class="room-party-picker"${searchParty?' data-choice-picker="starting-party"':''}${roomDraft.prepared?' disabled':''}>
       <legend>Starting party <span class="room-party-count">${selected.size} selected</span><span class="room-party-limit">· up to ${MAX_PARTY_SIZE}</span></legend>
       ${searchParty?choiceToolbar('Characters')+choiceFeedback:''}
       <div class="room-party-grid" data-choice-list>${context.characters.map((record, index) => {
@@ -840,6 +855,7 @@ async function createAdventureRoom() {
   if (!roomDraft.prepared && map.module === 'training') fresh.actors = trainingActors().filter(actor => !characters.length && !roomDraft.dm || actor.side !== 'party');
   delete fresh.controllers;
   if (roomDraft.dm) fresh.dm = 'solo'; else delete fresh.dm;
+  if (roomDraft.dm && roomDraft.atTable) setTableMode(fresh, true); else delete fresh.tracker;
   if(!roomDraft.prepared)previewState=null;
   if (map.module === CUSTOM && !roomDraft.prepared) {
     const [x, y] = map.pixel.start[0] ? map.pixel.start[0] : [0, 0];
@@ -847,6 +863,7 @@ async function createAdventureRoom() {
   }
   battle = fresh; selectedId = ''; pending = true; status = ''; redraw();
   try {
+    if (map.module === CUSTOM && !roomDraft.prepared) await furnishBuilderRoom(characters);
     await launchGame({ roomName: name, username, roomKind: "campaign" }, characters);
     roomDraft.name = ''; roomDraft.prepared = false; rooms = knownRooms();
   } catch (error) { if (location.hash === route) status = error.message; }
@@ -1416,13 +1433,30 @@ const wallEditor = createWallEditor({
       { cosmetic: true, retryMove: () => scope === (table?.id ?? 'local') + ':' + map.key && JSON.stringify(battle.wallData ?? map.wallData ?? { manual: true, walls: [], doors: [] }) === expected });
   }
 });
-const displayVision = () => viewerVision(battle, map, table ? controller : null).visible;
+/** Everyone at the table but the DM, on the shared screen or their own phone, sees the same of the map. */
+const playersScreen = () => tableOn(battle) && !amDm();
+let screenSight;
+/** What players see in table mode: what the party sees now, over what it has walked past. */
+function screenFog() {
+  const tracker = battle.tracker, stamp = [map.key, battle.wallRevision ?? 0, tracker.fog, tracker.seen, tracker.shown,
+    ...battle.actors.filter(actor => actor.side === "party").map(actor => actor.x + "," + actor.y)].join("|");
+  if (screenSight?.stamp === stamp) return screenSight.fog;
+  const sight = playerSight(battle, map);
+  if (!sight) return null;
+  const bytes = new Uint8Array(Math.ceil(map.cols * map.rows / 8));
+  for (const key of sight.remembered) { const [x, y] = key.split(":").map(Number), n = y * map.cols + x; bytes[n >> 3] |= 1 << (n & 7); }
+  screenSight = {stamp, fog: {visible: sight.visible, polygons: [], usesLighting: false,
+    memory: {cols: map.cols, rows: map.rows, bytes, revision: 0}, settings: fogSettings(battle)}};
+  return screenSight.fog;
+}
+const displayVision = () => playersScreen() ? screenFog()?.visible ?? new Set() : viewerVision(battle, map, table ? controller : null).visible;
 /** Fog-off is an admin test switch only — players always see fog on expedition maps. */
 const canToggleFog = () => Boolean(accountState().betaAdmin);
 const fogActive = () => {
+  if (playersScreen()) return battle.tracker.fog !== "all";
   // The tavern is a lit, friendly room: nobody in it hides from anybody. The vale is open country under
   // the sky, to be seen as far as the eye goes, by night as well.
-  if (wallEditor.active || isDriftwood(map) || isVale(map) || amDm()) return false;
+  if (wallEditor.active || isDriftwood(map) || isWild(map) || amDm()) return false;
   // Admin can toggle fog off for testing; everyone else always sees fog (hub included).
   if (!canToggleFog()) return true;
   return battle.fogEnabled ?? fogOfWarEnabled;
@@ -1466,7 +1500,7 @@ function onViewerFloor(actor) {
 function visibleTokens(sight = context?.game ? displayVision() : null, { includeDefeated = false } = {}) {
   if (!sight) return null;
   const myParty = viewerParty();
-  const dmView = !table || table.role === "dm" || amDm();
+  const dmView = !spectating && (!table || table.role === "dm" || amDm());
   const specialViewers=visionActors(battle,table ? controller : null,map).filter(viewer=>
     creatureSense(viewer,'blindsight') || creatureSense(viewer,'truesight') || creatureSense(viewer,'tremorsense') ||
     viewer.conditions?.some(entry=>entry.seeInvisible));
@@ -1498,8 +1532,14 @@ function sceneFeatures(state=battle,entry=map) {
 }
 
 function boardFeatureMarkers(sight = context?.game ? displayVision() : null) {
-  const dm = !table || table.role === "dm" || amDm() || !fogActive();
-  const pips = visibleFeaturePips({features:sceneFeatures()}, { dm, sight, fogOn: fogActive() });
+  const dm = !spectating && (!table || table.role === "dm" || amDm() || !fogActive());
+  // Whoever runs a painted dungeon sees the traps they laid before anyone finds them.
+  // In table mode the DM can put a trap on the players' screen.
+  const laid = map.module !== CUSTOM ? [] : amDm() ? unfoundTraps(battle, map) :
+    tableOn(battle) ? unfoundTraps(battle, map).filter(trap => battle.tracker.shownTraps?.includes(trap.id))
+      // Shown to the players, it is simply a trap: the note about nobody having found it is the DM's.
+      .map(trap => ({...trap, unfound: false, surfaceText: trap.name, truthText: trap.name})) : [];
+  const pips = [...visibleFeaturePips({features:sceneFeatures()}, { dm, sight, fogOn: fogActive() }), ...laid];
   return pips.map((feature) => {
     const kind = feature.kind || "object";
     const type = feature.state === "hinted" ? "hint"
@@ -1512,6 +1552,7 @@ function boardFeatureMarkers(sight = context?.game ? displayVision() : null) {
       kind,
       adventureKind: feature.adventureKind,
       state: feature.state,
+      unfound: feature.unfound,
       name: feature.name,
       detail: feature.surfaceText || feature.truthText || feature.name,
       surfaceText: feature.surfaceText,
@@ -1888,7 +1929,7 @@ function collectArtwork(visible) {
     if (visible && !visible.has(actor.id)) continue;
     if (isSpectralSummon(actor)) continue;
     const personalArt = !actor.wildShape && characterTokenArtwork(partyTokenImage(actor), table?.id, repaintCreatureArt);
-    const art = personalArt || drawnTokenArtwork(actor) || monsterArtwork(actor, map, repaintCreatureArt);
+    const art = personalArt || drawnTokenArtwork(actor) || spriteTokenArtwork(actor, repaintCreatureArt) || monsterArtwork(actor, map, repaintCreatureArt);
     if (art) result.set(actor.id, art);
   }
   return result;
@@ -2006,6 +2047,7 @@ function wallAimRule() {
 }
 
 function sampleBoardFog() {
+  if (context?.game && playersScreen()) return fogActive() ? screenFog() : null;
   if (context?.game && fogActive()) return movingFog.sample(healthPresentation.visionBoard(battle,displayedActor),
     map, table ? controller : null, table?.id, tokenMotion);
   movingFog.reset();
@@ -2132,6 +2174,7 @@ function sendTacticalPing(kind,point) {
 }
 
 function currentTacticalSight(viewer=tacticalViewer(), fog) {
+  if (playersScreen()) return displayVision();
   const vision=viewerVision(battle,map,table ? controller : null,viewer?.partyId).visible;
   // Animated fog can lag behind committed LOS during a token slide.
   if (!fog || fog.visible===vision) return vision;
@@ -2163,7 +2206,7 @@ function spellAimFootprint(actor,effect,square,end,rank) {
 }
 
 function evaluateBoardAim(visible,sight) {
-  if (wallEditor.active || !context?.game) return null;
+  if (wallEditor.active || !context?.game || dmAiming()) return null;
   const point=tacticalPoint ?? touchAim, actor=selectedActor();
   const hover=tacticalTarget(point,visible,sight);
   const enemy=hover && isCombatFoe(actor,hover) ? hover : null;
@@ -2278,6 +2321,7 @@ function paintBoard(fog) {
   const endPaint = perfBegin("paint");
   prepareHealth();
   if(fog===undefined)fog=sampleBoardFog();
+  const placement = dmPlacement(), placing = dmAiming();
   const actor = selectedActor();
   const choice = combatChoice === "" ? null : choices(actor)[Number(combatChoice)];
   const effect = choice?.usable && choice.mode === "spell" ? supportedSpell(choice.data.reference || choice.data.key) : null;
@@ -2288,7 +2332,7 @@ function paintBoard(fog) {
   const aimEnd = spellEnd ?? (aimingWall && cursor && Number.isFinite(cursor.x) ? {x: cursor.x, y: cursor.y} : undefined);
   const flaskAim=category==='flask'&&spellSquare&&actor ?
     new Set(flaskCells(battle,flasksHeld(actor,battle).find(flask=>flask.kind===flaskChoice)?.kind??flasksHeld(actor,battle)[0]?.kind,spellSquare,map)) : null;
-  const footprint=flaskAim??meteorFootprint(actor,cursor)??spellAimFootprint(actor,effect,spellSquare,aimEnd,
+  const footprint=placing?null:flaskAim??meteorFootprint(actor,cursor)??spellAimFootprint(actor,effect,spellSquare,aimEnd,
     slotRank(castSlot || firstRank || actor?.resources?.pactMagic?.slotLevel || effect?.level))
     ?? (spellSquare && !aimingWall ? new Set([keyAt(spellSquare.x,spellSquare.y)]) : null);
   const vision = fog ?? (context?.game ? viewerVision(battle, map, table ? controller : null) : null);
@@ -2300,17 +2344,21 @@ function paintBoard(fog) {
     refreshMovementPreview(cursor,tacticalSight);
   }
   if (context.game) { updateMovementPreviewMessage(); updateBoardTactics(visible,tacticalSight); }
-  const selectedTarget = context?.game && category === "weapon" && canControl(actor)
+  const selectedTarget = placing ? undefined : context?.game && category === "weapon" && canControl(actor)
     ? combatSelection(actor, visible).target?.id : targetId;
   const tokenImages = collectArtwork(visible);
+  if (placement?.figure) {
+    const picture = tokenImages.get(placement.of) || drawnTokenArtwork(placement.figure) || monsterArtwork(placement.figure, map, repaintCreatureArt);
+    if (picture) tokenImages.set(placement.figure.id, picture);
+  }
   paintTokenPreviews(tokenImages);
   const alignmentOpen = element.querySelector("#grid-settings")?.open;
   const liveAlignment = alignmentOpen ? (gridDraft ?? map.printedGrid) : null;
   const drawingMap = liveAlignment ? { ...map, ...gridGeometry(map, liveAlignment) } : map;
   const liveArtFit = alignmentOpen ? (artFitDraft ?? battle.artworkFit) : battle.artworkFit;
-  const leapCells=context.game && category==='jump' && canControl(actor)
+  const leapCells=context.game && !placing && category==='jump' && canControl(actor)
     ? moveCache.read([battle,map,tacticalSight],JSON.stringify(['leap',actor.id,actor.x,actor.y]),()=>jumpLandingCells(battle,actor,map)) : null;
-  const previewCursor=cursor?.movement && (tool!=="move" || !["move","interact","jump"].includes(category) || bodyPlacement) ? null : cursor;
+  const previewCursor=placing || cursor?.movement && (tool!=="move" || !["move","interact","jump"].includes(category) || bodyPlacement) ? null : cursor;
   const coneParty=context.game && usesAdventureStealth(map) ? viewer?.partyId : null;
   const options = {
     room: context.game && tool !== "room" ? null : room, selected: actor?.id, target: selectedTarget, hovered: context.game ? tokenHover.hovered : undefined, cursor:previewCursor, art,
@@ -2330,7 +2378,7 @@ function paintBoard(fog) {
     openFootlocker: lockerOpen ? 'locker:'+lockerOpen : null,
     ownFootlocker: context.game && canControl(actor) ? 'locker:'+actor.id : null,
     // Hide 5etools room outlines while artwork is loading — show a loader instead of the schematic.
-    footprint:tacticalAim?.footprint ?? footprint, committedFootprint:footprint, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
+    footprint:tacticalAim?.footprint ?? footprint, committedFootprint:footprint, placement, showRegions: !artworkLoading && (alignmentOpen || !context.game || !art || tool === "room"),
     markers: (() => {
       const shown = visibleMarkers(sight).filter((marker) => marker.type !== "spawn");
       const ids = new Set(shown.map((marker) => marker.id));
@@ -2401,7 +2449,9 @@ function paintBoard(fog) {
   const paintState = {
     ...battle,
     artworkFit: liveArtFit,
-    actors: battle.actors.filter(onViewerFloor).map(entry=>displayedActor(entry,{snapshot:true})),
+    actors: battle.actors.filter(onViewerFloor).map(entry=>displayedActor(entry,{snapshot:true}))
+      // At the table nobody but the DM reads a monster's numbers.
+      .map(entry=>tableOn(battle) && !amDm() && entry.side!=="party" ? {...entry,healthHidden:true} : entry),
   };
   animatedBoard = { camera, drawingMap, state: paintState, options };
   if (context.game) combatCues.zoneView(sight, visible);
@@ -2435,7 +2485,7 @@ function paintBoard(fog) {
         !onViewerFloor(actor) || !tacticalSight || !touchesArea(actor,tacticalSight))) return null;
       return {chance:foe ? targetChance(actor.id) : '',conditions:activeConditionNames(actor)};
     },
-    revealSecret: table?.role === "dm",
+    revealSecret: hostRole(),
     strikeHint: (gx, gy) => {
       const hit = structureClick(gx, gy);
       if (!hit) return null;
@@ -2480,6 +2530,7 @@ function paintBoard(fog) {
     cells: footprint ? [...footprint] : [],
   } : null);
   syncAimCursor(element.querySelector("#play-grid"));
+  tableScreen.place();
   endPaint();
 }
 
@@ -3129,8 +3180,12 @@ function selectedActor() {
   return active ?? selected;
 }
 /** Whether this screen holds the DM's seat: it runs the monsters and sees everything. */
-function amDm() { return isDm(battle, controller, Boolean(table)); }
+/** A window opened to show the players the board: it sees what they may see and can change nothing. */
+const spectating = new URLSearchParams(globalThis.location?.search ?? "").get("screen") === "players";
+const hostRole = () => !spectating && table?.role === "dm";
+function amDm() { return !spectating && isDm(battle, controller, Boolean(table)); }
 function canControl(actor) {
+  if (spectating) return false;
   if (actor && actor.side !== "party" && amDm()) return !actor.surrendered && !actor.escaped;
   if (actor?.side !== "party") return false;
   // Befriended kennel wolves are AI allies — never player-controllable.
@@ -3603,7 +3658,7 @@ function levelOfferFor(actor){
  const record=importedCharacter(actor);
  const rested=actor.campRecovery?.sceneKey===map.key && actor.campRecovery?.partyId===actorPartyId(actor);
  return Boolean(record && actorIsUp(actor) && canControl(actor) && !battle.round &&
-  levelUpOffered(record,{tavern:isYpHub(map)&&!isVale(map),rested}));
+  levelUpOffered(record,{tavern:isYpHub(map)&&!isWild(map),rested}));
 }
 function restTimeLabel(seconds) {
   const minutes=Math.ceil(seconds/60),hours=Math.floor(minutes/60),remainder=minutes%60;
@@ -4219,7 +4274,7 @@ function flightState(actor) {
 
 /** The DM can lift a creature that has no way to fly: thrown, carried, or standing on something. */
 function altitudeControls(actor) {
-  if (table?.role !== "dm" || !actor || !occupies(actor) || canFly(actor) || !canControl(actor)) return "";
+  if (!hostRole() || !actor || !occupies(actor) || canFly(actor) || !canControl(actor)) return "";
   const label = elevationLabel(battle, actor), ground = groundUnder(battle, actor);
   return `<div class="altitude-controls" role="group" aria-label="Altitude">
     <p class="party-help">${label ? escape(label) : "On the ground"}${ground ? ` · ledge ${ground} ft` : ""}</p>
@@ -4232,7 +4287,7 @@ function altitudeControls(actor) {
 }
 
 function tokenPanel() {
-  const ordered = battle.round ? battle.order.map((id) => battle.actors.find((record) => record.id === id)).filter(Boolean) : battle.actors;
+  const ordered = battle.round ? battle.order.map((id) => battle.actors.find((record) => record.id === id)).filter(listedInOrder) : battle.actors;
   const actor = selectedActor();
   const canStart = !sceneJobs.has(battle) && canRollInitiative();
   return `<section class="play-panel token-panel">
@@ -4357,44 +4412,141 @@ function readAlignment() {
   return gridFields.every((field) => Number.isFinite(alignment[field])) && alignment.width > 0 && alignment.height > 0 ? alignment : null;
 }
 
-/** The creatures a DM can place without an archive, then their own homebrew. */
+/** The creatures a DM can place: the built-in ones, every book's when an archive is attached, then their own homebrew. */
 async function loadBestiary() {
-  if (dmBestiary) return dmBestiary;
-  dmBestiary = monsterStats().then(monsters => {
-    const named = new Map();
-    for (const data of Object.values(monsters)) if (data.source === "MM") named.set(data.name, {name:data.name, source:data.source, data});
-    for (const data of Object.values(monsters)) if (data.source !== "MM") named.set(data.name + " (" + data.source + ")", {name:data.name, source:data.source, data});
+  const archived = hasArchive();
+  if (dmBestiary && dmBestiaryArchived === archived) return dmBestiary;
+  dmBestiaryArchived = archived;
+  const everyBook = archived ? fetch(new URL("./monster-search.json", import.meta.url)).then(response => {
+    if (!response.ok) throw new Error("The creature list could not be read.");
+    return response.json();
+  }) : Promise.resolve([]);
+  dmBestiary = Promise.all([monsterStats(), everyBook]).then(([monsters, books]) => {
+    const named = new Map(), add = (name, source, data) => named.set(source === "MM" ? name : name + " (" + source + ")", {name, source, data});
+    for (const {name, source} of books) add(name, source);
+    // A built-in stat block stands in for its archive entry.
+    for (const data of Object.values(monsters)) add(data.name, data.source, data);
+    // The DM's own creatures go by their names alone.
+    for (const data of DM_CREATURES) named.set(data.name, {name:data.name, source:data.source, data});
     for (const entry of listHomebrew("monsters")) named.set(entry.name + " (homebrew)", {name:entry.name, source:"HB", data:monsterStatBlock(entry)});
     dmNames = [...named.keys()].sort();
+    dmStarters = [...named].filter(([, entry]) => entry.data).map(([label]) => label).sort();
     return named;
   }).catch(error => { dmBestiary = null; throw error; });
   return dmBestiary;
 }
 
-async function dmPlace(x, y) {
+/** A crystal sanctuary offers its own dragons first, when the archive that holds them is attached. */
+const CRYSTAL_DRAGONS = ["Crystal Dragon Wyrmling", "Young Crystal Dragon", "Adult Crystal Dragon", "Ancient Crystal Dragon", "Crystal Greatwyrm"];
+/** What the creature box suggests: a short list to begin with, then whatever matches what has been typed. */
+function dmMonsterNames() {
   const typed = dmPick.trim().toLowerCase();
+  if (typed) {
+    const matches = dmNames.filter(label => label.toLowerCase().includes(typed));
+    const starts = label => label.toLowerCase().startsWith(typed);
+    return [...matches.filter(starts), ...matches.filter(label => !starts(label))].slice(0, 60);
+  }
+  return map.pixel?.theme === "crystal" && hasArchive() ? [...CRYSTAL_DRAGONS.map(name => name + " (FTD)"), ...dmStarters] : dmStarters;
+}
+
+/** The creature a typed name means. Without a book named, the Monster Manual's, then the newest reprint. */
+function namedCreature(bestiary, typed) {
+  const wanted = typed.toLowerCase(), all = [...bestiary];
+  const exact = all.find(([label]) => label.toLowerCase() === wanted);
+  if (exact) return exact[1];
+  const same = all.map(([, entry]) => entry).filter(entry => entry.name.toLowerCase() === wanted);
+  return same.find(entry => entry.source === "MM") ?? same.find(entry => entry.source === "MPMM") ?? same[0];
+}
+
+/** An archive's stat block. One written as a copy of another takes that one's numbers, under its own. */
+async function archiveStats(name, source, depth = 0) {
+  const record = await monsterRecord(name, source);
+  if (!record?._copy || depth > 4) return record;
+  const original = await archiveStats(record._copy.name, record._copy.source, depth + 1);
+  if (!original) return record;
+  // The original's token art goes by its name, so it is found from the copy later instead.
+  const {hasToken, token, tokenHref, ...inherited} = original;
+  return {...inherited, ...record};
+}
+
+async function dmPlace(x, y) {
+  const typed = dmPick.trim();
   if (!typed) throw new Error("Choose a creature to place first.");
-  const bestiary = await loadBestiary();
-  const found = [...bestiary].find(([label]) => label.toLowerCase() === typed)?.[1];
-  if (!found && !(hasArchive() && await monsterRecord(dmPick.trim(), "MM"))) throw new Error("No creature called " + dmPick.trim() + ". Pick one from the list.");
-  const {name, source, data} = found ?? {name:dmPick.trim(), source:"MM"};
+  const actor = await spawnCreature(x, y, typed, dmSide, dmUnseen);
+  selectedId = actor.id;
+  // The square is taken now: nothing is shown until the pointer moves on.
+  cursor = null;
+  status = actor.name + " placed" + (actor.unrevealed ? ", hidden from players." : ".");
+}
+
+/** The creatures stood on the map in the dungeon builder take their places as the room opens. */
+/** What the builder laid out, set up in a new room: the height of the ground, the chests, the creatures. */
+async function furnishBuilderRoom(characters) {
+  // Heights are read from the room's own walls, so it needs them before anything is stood on the ground.
+  Object.assign(battle, {wallData:structuredClone(map.wallData), wallRevision:1, worldLootVersion:1});
+  if (map.pixel.chests.length) {
+    // A fresh roll for every room: the same map run again holds different finds.
+    const chests = chestMarkers({...map.pixel, seed:Math.floor(Math.random()*1e9)}, characters);
+    for (const [i, marker] of chests.entries()) {
+      if (map.pixel.chests[i].mimic) {
+        try { marker.mimic = await builderMimic(marker.id); }
+        catch (error) { log(battle, "A mimic was left as a plain chest: " + error.message); }
+      }
+      battle.markers.push(marker);
+    }
+  }
+  await placeBuilderCreatures();
+  settleHeights(battle);
+}
+
+async function builderMimic(chestId) {
+  const found = namedCreature(await loadBestiary(), "Mimic");
+  if (!found) throw new Error("No mimic in the bestiary.");
+  const {name, source} = found;
+  const actor = await creatureActor({name, source, data:found.data ?? await archiveStats(name, source), side:"hostile"});
+  return Object.assign(actor, {id:"mimic-" + chestId, sceneKey:map.key});
+}
+
+async function placeBuilderCreatures() {
+  const painted = savedDungeons().find(entry => "custom-" + entry.id === map.key);
+  for (const { name, x, z, side, hidden } of painted?.monsters ?? []) {
+    try { await spawnCreature(x, z, name, side, hidden && Boolean(battle.dm)); }
+    catch (error) { log(battle, name + " was left off the map: " + error.message); }
+  }
+}
+
+async function spawnCreature(x, y, typed, side, unseen) {
+  const found = namedCreature(await loadBestiary(), typed);
+  if (!found) throw new Error("No creature called " + typed + ". Pick one from the list." + (hasArchive() ? "" : " Other books’ creatures need your 5etools archive attached."));
+  const {name, source} = found, data = found.data ?? await archiveStats(name, source);
   const count = battle.actors.filter(entry => entry.statName?.toLowerCase() === name.toLowerCase()).length;
-  const actor = await creatureActor({name, source, data, side:dmSide, ...(count && {nickname:name + " " + (count + 1)})});
-  actor.side = dmSide;
-  if (dmUnseen && dmSide !== "party") actor.unrevealed = true;
+  const actor = await creatureActor({name, source, data, side, ...(count && {nickname:name + " " + (count + 1)})});
+  actor.side = side;
+  if (unseen && side !== "party") actor.unrevealed = true;
   if (!canStand(battle, actor, x, y, map)) throw new Error("There isn’t room for " + actor.name + " on that square.");
   placeToken(battle, actor, x, y, map);
   actor.sceneKey = map.key;
   battle.actors.push(actor);
   if (battle.round && !actor.unrevealed && actor.side !== "neutral") joinInitiative(battle, actor);
-  selectedId = actor.id;
-  status = actor.name + " placed" + (actor.unrevealed ? ", hidden from players." : ".");
+  return actor;
 }
+
+// The DM can still pick out a defeated creature, to give it hit points again.
+const fallenAt = (x, y) => battle.actors.find(actor => actor.dead && !actor.id.startsWith("party:") && actor.x != null &&
+  onViewerFloor(actor) && containsCell(actor, x, y));
+
+const MARKING = ["note", "reveal", "cover"];
 
 function dmClick(x, y) {
   if (dmTool === "place") return interact(() => dmPlace(x, y));
-  const here = tokenAt(x, y, pickedAt(x, y), false);
-  if (here && here.id !== dmMoving) { dmMoving = selectedId = here.id; redraw(); return; }
+  if (dmTool === "note") return tableScreen.newNote({x, y});
+  if (dmTool === "reveal" || dmTool === "cover") {
+    const open = dmTool === "reveal";
+    return tableAct(() => reveal(battle, map, {x, y}, open), message => { status = message; redraw({soft:true}); })
+      .then(ok => { if (ok) { status = open ? "Uncovered for the players." : "Covered again."; redraw({soft:true}); } });
+  }
+  const here = tokenAt(x, y, pickedAt(x, y), false) ?? (dmMoving ? undefined : fallenAt(x, y));
+  if (here && here.id !== dmMoving) { dmMoving = selectedId = here.id; dmPicked = {id:here.id, turn:turnMark()}; redraw(); return; }
   if (!dmMoving) return;
   const id = dmMoving;
   return interact(() => {
@@ -4403,20 +4555,188 @@ function dmClick(x, y) {
     if (!canStand(battle, actor, x, y, map)) throw new Error("There isn’t room for " + actor.name + " on that square.");
     placeToken(battle, actor, x, y, map);
     dmMoving = "";
+    cursor = null;
     status = actor.name + " moved.";
   });
+}
+
+/** While a DM tool is out, the pointer shows where a creature would go, not what the last action would do. */
+const dmAiming = () => Boolean(dmTool && context?.game && !wallEditor.active && amDm());
+
+/** The creature the pointer is carrying: the one being moved, or the one named in the Add box. */
+function dmCarried() {
+  if (dmTool === "move") return battle.actors.find(actor => actor.id === dmMoving) ?? null;
+  const typed = dmPick.trim();
+  if (!typed) return null;
+  if (dmGhost?.typed !== typed) void buildGhost(dmGhost = {typed, actor:null});
+  return dmGhost.actor;
+}
+
+async function buildGhost(wanted) {
+  try {
+    const found = namedCreature(await loadBestiary(), wanted.typed);
+    if (!found) return;
+    const {name, source} = found;
+    wanted.actor = await creatureActor({name, source, data:found.data ?? await archiveStats(name, source), side:dmSide});
+    if (dmGhost === wanted && cursor?.placing) paintBoard();
+  } catch { /* The click that follows says what is wrong with it. */ }
+}
+
+/** The squares under the pointer, and a see-through figure where there is room for one. */
+function dmPlacement() {
+  if (!dmAiming() || MARKING.includes(dmTool)) {
+    if (cursor?.placing) { cursor = null; previewMessage = ""; }
+    return null;
+  }
+  // Whatever walk or spell was being previewed is put away.
+  clearTimeout(explorationPreview);
+  if (cursor && !cursor.placing) cursor = null;
+  pathPreview = tacticalMove = null;
+  previewMessage = "";
+  if (!cursor || (dmTool === "move" && !dmMoving)) return null;
+  const {x, y} = cursor, carried = dmCarried();
+  const stood = {...(carried ?? {}), x, y};
+  const cells = actorCells(stood).filter(cell => cell.x >= 0 && cell.y >= 0 && cell.x < map.cols && cell.y < map.rows);
+  if (!carried) {
+    previewMessage = "Choose a creature to place.";
+    return {cells};
+  }
+  const fits = canStand(battle, carried, x, y, map);
+  previewMessage = fits ? (dmTool === "move" ? "Move " : "Place ") + carried.name + " here" : "No room for " + carried.name + " here";
+  const figure = fits ? {...stood, id:"dm-ghost", side:dmTool === "move" ? carried.side : dmSide, placing:true, unrevealed:false} : null;
+  return {cells, fits, figure, of:carried.id};
+}
+
+const turnMark = () => battle.round + ":" + battle.order?.[battle.turn];
+
+/** Saves a change from the score sheet, waiting its turn so that quick taps are never lost. */
+let tableQueue = Promise.resolve();
+function tableAct(run, onError) {
+  const room = table;
+  const job = async () => {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      while (room === table && room?.writing) await new Promise(resolve => setTimeout(resolve, 40));
+      if (room !== table) return false;
+      let failure;
+      const ok = await interact(() => run(battle), {cosmetic: true, quietError: true, onError: error => { failure = error; }});
+      if (failure) { onError?.(failure.message); return false; }
+      if (ok) return true;
+    }
+    onError?.("That could not be saved. Check the connection and try again.");
+    return false;
+  };
+  return tableQueue = tableQueue.then(job, job);
+}
+
+function showOnBoard(id) {
+  const actor = battle.actors.find(entry => entry.id === id);
+  const trap = !actor && boardFeatureMarkers().find(marker => marker.id === id);
+  if (actor && Number.isInteger(actor.x)) { selectedId = actor.id; dmMoving = ""; camera?.reveal(cameraActorPoint(actor)); redraw({soft:true}); }
+  else if (trap) camera?.reveal(mapPoint({x: trap.x + .5, y: trap.y + .5}));
+}
+
+const tableScreen = createTableScreen({
+  act: tableAct,
+  find: showOnBoard,
+  move(id) {
+    showOnBoard(id);
+    resetActionSelection();
+    dmTool = category = "move"; tool = "move"; dmMoving = id;
+    redraw({soft:true});
+  },
+  // Cancelling a move leaves the move tool out; finishing with any other tool goes back to it.
+  cancel() { dmTool = "move"; dmMoving = ""; redraw({soft:true}); },
+  async tool(name) {
+    dmTool = dmTool === name ? "" : name; dmMoving = ""; tacticalPoint = touchAim = null;
+    if (dmTool) { resetActionSelection(); category = tool = "move"; }
+    redraw({soft:true});
+    if (dmTool === "place") {
+      try { await loadBestiary(); } catch (error) { status = error.message; }
+      redraw({soft:true});
+    }
+  },
+  openScreen() {
+    if (!table) return;
+    const url = location.pathname + "?screen=players" + sessionHash(table.id);
+    if (!window.open(url, "wayfarer-players")) status = "Allow pop-ups, or open this address on the other screen: " + location.origin + url;
+    redraw({soft:true});
+  },
+  traps: () => map.module === CUSTOM ? unfoundTraps(battle, map).map((trap, i) => ({id: trap.id, label: trap.name + " " + (i + 1),
+    shown: Boolean(battle.tracker.shownTraps?.includes(trap.id))})) : [],
+  toggleTrap: id => tableAct(state => {
+    const shown = state.tracker.shownTraps ?? [];
+    state.tracker.shownTraps = shown.includes(id) ? shown.filter(entry => entry !== id) : [...shown, id];
+    const trap = !shown.includes(id) && unfoundTraps(state, map).find(entry => entry.id === id);
+    if (trap) uncoverSquare(state, map, {x: Math.floor(trap.x), y: Math.floor(trap.y)});
+  }),
+  addHero: (details, onError) => tableAct(state => {
+    const actor = paperHero(details);
+    const from = state.markers?.find(marker => marker.kind === "spawn") ?? (map.pixel?.start?.[0] ? {x: map.pixel.start[0][0], y: map.pixel.start[0][1]} : {x: 0, y: 0});
+    // The nearest free square to where the party arrives.
+    const free = Array.from({length: map.cols * map.rows}, (_, i) => ({x: i % map.cols, y: Math.floor(i / map.cols)}))
+      .sort((a, b) => Math.hypot(a.x - from.x, a.y - from.y) - Math.hypot(b.x - from.x, b.y - from.y))
+      .find(square => canStand(state, actor, square.x, square.y, map));
+    if (!free) throw new Error("There is nowhere to stand.");
+    placeToken(state, actor, free.x, free.y, map);
+    actor.sceneKey = map.key;
+    state.actors.push(actor);
+    if (state.tracker.round) joinOrder(state, actor.id, tableRoll(actor));
+  }, onError),
+});
+
+let followed = "", tableRoom = "", enlarged = null, waiting = 0;
+const later = () => { waiting ||= setTimeout(() => { waiting = 0; syncTable(); }, 500); };
+/** The players' screen opens close enough to read from across the table; it can still be zoomed by hand. */
+function enlargePlayersView() {
+  if (enlarged === camera) return;
+  const surface = root()?.querySelector("#play-grid"), bounds = surface?.getBoundingClientRect();
+  if (!bounds?.width || camera.waiting?.()) return void later();
+  enlarged = camera;
+  const across = () => boardProjection(surface, map).scaleX * (map.cellWidth ?? map.size);
+  for (let step = 0; step < 12 && across() < 44; step++) camera.control("in");
+  followed = "";
+}
+/** Brings the sheet, the names and the players' camera up to date with the board. */
+function syncTable() {
+  if (!context?.game || !battle || !map || !tableOn(battle)) {
+    document.body.classList.remove("tm-players");
+    followed = "";
+    return tableScreen.sync(null);
+  }
+  const role = spectating ? "screen" : amDm() ? "dm" : "player";
+  // At the table the DM's click moves a creature, as a hand moves a miniature.
+  if (role === "dm" && tableRoom !== (table?.id ?? "local")) { tableRoom = table?.id ?? "local"; dmTool = "move"; }
+  tableScreen.sync({battle, map, role, selectedId: role === "dm" ? selectedId : "", dmTool, moving: role === "dm" ? dmMoving : "",
+    visible: role === "dm" ? null : visibleTokens(), shared: Boolean(table)});
+  if (role !== "screen") return;
+  // The board may still be drawing itself the first time round.
+  if (!camera) return void later();
+  enlargePlayersView();
+  // The players' screen follows whoever is up, and otherwise the party as it walks.
+  const turn = currentEntry(battle)?.id, party = battle.actors.filter(actor => actor.side === "party" && Number.isInteger(actor.x));
+  const stamp = JSON.stringify([turn, ...party.map(actor => [actor.id, actor.x, actor.y])]);
+  if (stamp === followed) return;
+  const before = followed ? JSON.parse(followed) : [null];
+  followed = stamp;
+  const actor = battle.actors.find(entry => entry.id === turn && visibleTokens()?.has(entry.id));
+  if (turn !== before[0] && actor) return void camera.control("token", cameraActorPoint(actor));
+  const moved = party.find(member => !before.some(entry => entry?.[0] === member.id && entry[1] === member.x && entry[2] === member.y));
+  if (moved) camera.reveal(cameraActorPoint(moved));
 }
 
 function dmPanelHtml() {
   if (!context?.game || !dmRun(battle)) return "";
   const turn = battle.round ? currentActor(battle) : null;
+  if (tableOn(battle) && !amDm()) return "";
   if (!amDm()) return turn && turn.side !== "party" ? renderDmNotice(visibleTokens()?.has(turn.id) ? turn.name : "a creature you can’t see") : "";
   const mine = turn && turn.side !== "party" && !battle.movement && !battle.classReaction ? turn : null;
-  const chosen = battle.actors.find(entry => entry.id === selectedId);
+  // In a fight the selection follows whoever's turn it is; a creature picked out stays on the panel until that turn passes.
+  const picked = battle.round && dmPicked?.turn === turnMark() ? battle.actors.find(entry => entry.id === dmPicked.id) : null;
+  const chosen = picked ?? battle.actors.find(entry => entry.id === selectedId);
   return renderDmPanel({open:dmPanelOpen, turn:turn && canControl(turn) && !battle.controllers?.[turn.id] ? turn.name : "",
-    abilities:mine ? dmAbilities(battle, map, mine) : [], tool:dmTool, monsters:dmNames, pick:dmPick, side:dmSide, unseen:dmUnseen,
+    abilities:mine ? dmAbilities(battle, map, mine) : [], tool:dmTool, monsters:dmMonsterNames(), pick:dmPick, side:dmSide, unseen:dmUnseen,
     moving:battle.actors.find(entry => entry.id === dmMoving)?.name ?? "",
-    selected:chosen && !chosen.id.startsWith("party:") ? chosen : null,
+    selected:chosen && !chosen.id.startsWith("party:") ? chosen : null, amount:dmAmount, typing:manualDice, paced:pacedRolls(), table:tableOn(battle),
     fighting:Boolean(battle.round), canStart:canRollInitiative(), busy:Boolean(table?.writing || battle.movement || battle.classReaction)});
 }
 
@@ -4513,6 +4833,45 @@ function talkableAt(x, y) {
   const talk = npc && conversationWith(npc);
   const visible = talk && visibleTokens();
   return talk && (!visible || visible.has(npc.id)) ? talk : null;
+}
+
+/** Through a character's eyes a click does things and never just walks: the feet are on the keys. */
+const clicksAct = () => Boolean(context?.game && tool === 'move' && ['move', 'interact'].includes(category) && !bodyPlacement && !dmTool &&
+  !wallEditor.active && hotbarSelection !== 'common:move' && matchMedia('(pointer: fine)').matches && root()?.querySelector('.board-frame.eyes'));
+
+/** What a click through the eyes is for. True when it is seen to here; false leaves it to the board. */
+function eyesClick(x, y) {
+  if (!clicksAct()) return false;
+  const actor = selectedActor();
+  if (!actor || !canControl(actor) || !occupies(actor) || !actorIsUp(actor)) return false;
+  const token = tokenAt(x, y, pickedAt(x, y), true);
+  if (token && token.id !== actor.id) {
+    // Strangers are talked to, fought or aimed at as ever. A companion is someone to deal with, not to walk to.
+    if (token.side !== 'party' || battle.round) return false;
+    void talkTo({ name: token.name, inReach: who => distanceFt(who, token) <= TRADE_REACH_FT, start: () => pressPlay('hotbar-select', 'common:interact') });
+    return true;
+  }
+  if (token) return false;
+  if (castClick(x, y) || !boatOf(battle, actor) && boatClick(x, y) || valeThingClick(x, y)) return true;
+  if (chestClick(x, y) || smashClick(x, y) || kindleClick(x, y)) return false;
+  const lying = visibleMarkers().some(marker => marker.type === 'treasure' && !marker.looted && marker.x === x && marker.y === y) ||
+    battle.actors.some(body => (body.dead || body.hp === 0) && !body.carriedBy && !body.draggedBy && body.x != null &&
+      body.id !== actor.id && !occupies(body) && containsCell(body, x, y));
+  if (lying) { resetActionSelection(); category = 'interact'; return false; }
+  // A door or a place is meant by its own square or the ones round it.
+  const near = square => square && Math.max(Math.abs(square.x - x), Math.abs(square.y - y)) <= 1;
+  if (!battle.round) {
+    const mark = talkMarks.find(mark => !mark.actor && near(mark.square));
+    if (mark) { pickTalkMark(mark); return true; }
+    const place = hubPlaces(battle, map).find(place => near(place.square) && !place.actions.includes('sit:' + actor.hubSitting));
+    if (place) {
+      const offered = who => hubActions(battle, map, who, { hubSessionId: table?.id, parties: hubPartyIds() }).find(entry => place.actions.includes(entry.id));
+      void talkTo({ name: place.name, inReach: who => Boolean(offered(who)), start: () => pressPlay('hub-action', offered(selectedActor()).id) });
+      return true;
+    }
+  }
+  playHint('eyes-click', 'First person', 'Walk with W A S D. A click talks, opens and uses things.');
+  return true;
 }
 
 /** Walk over if needed, the same way a map click would, then start talking. */
@@ -4645,7 +5004,7 @@ function leaveDelve(cancel) {
       return;
     }
     const current=delveExitView();
-    const result=current.ended ? {travelExpedition:driftwoodMap} : runHubAction("delve-withdraw",battle,map,current.actor,{
+    const result=current.ended ? {travelExpedition:delveHome(map)} : runHubAction("delve-withdraw",battle,map,current.actor,{
       online:table ? delvePresentPlayers(table.players) : undefined,
     });
     if (result.status) status=result.status;
@@ -4987,7 +5346,7 @@ function redraw({ soft = false } = {}) {
   }
   const listener=battle.actors.find(entry=>entry.id===selectedId&&canControl(entry)&&
     (entry.sceneKey??map.key)===map.key);
-  setSoundtrack(context.game?sceneSoundtrack(map,battle,listener,{onWater:Boolean(angling.actorId||listener&&isVale(map)&&boatOf(battle,listener))}):null,table?.id??null);
+  setSoundtrack(context.game?sceneSoundtrack(map,battle,listener,{onWater:Boolean(angling.actorId||listener&&isWild(map)&&boatOf(battle,listener))}):null,table?.id??null);
   const hotbarActorNow = selectedActor();
   if (context.game && hotbarActor !== hotbarActorNow?.id) {
     hotbarActor = hotbarActorNow?.id ?? ''; hotbarTab = 'all'; hotbarFilter = ''; hotbarSearch = ''; hotbarSelection = ''; hotbarTools = false;
@@ -5023,7 +5382,7 @@ function redraw({ soft = false } = {}) {
     dismissed: defeatedDismissed, freeResurrection,
   } : null;
   // Out in the vale there are no tavern staff: a whole party down waits for Perrin, on the card above.
-  const stranded = context.game && map.module !== "training" && !battle.boutId && !battle.round && !recovery && !(isVale(map) && valeWiped(battle))
+  const stranded = context.game && map.module !== "training" && !battle.boutId && !battle.round && !recovery && !(isWild(map) && valeWiped(battle))
     ? presentedParty.find(actor => canControl(actor) &&
       (!table || battle.controllers?.[actor.id] === controller) && !actor.dead && actor.resolveDeath && actor.hp===0 &&
       !partyHasRecoveryTurn(presentedPartyState,actorPartyId(actor))) : null;
@@ -5051,7 +5410,7 @@ function redraw({ soft = false } = {}) {
     id:'parley:'+id,label:'Speak with '+parleyGraphs[id].npc,
   }));
   // Out in the vale the marker over somebody is the way to speak to them; it needs no second prompt.
-  const marked = action => isVale(map) && action.id.startsWith('talk-patron:') && !hasTavernConversation(action.id.slice(12));
+  const marked = action => isWild(map) && action.id.startsWith('talk-patron:') && !hasTavernConversation(action.id.slice(12));
   const nearbyStoryActions = canControl(hudActor)
     ? [...hubActions(battle,map,hudActor,{hubSessionId:table?.id,parties:hubPartyIds(),roster:table?.state?.battle.actors ?? battle.actors,online:parleyOnline}), ...authoredActions.filter(action=>action.id!=='rescue-sildar'), ...parleyActions, ...ambushActions(battle,map,hudActor)].filter(action => !marked(action))
     : [];
@@ -5073,7 +5432,7 @@ function redraw({ soft = false } = {}) {
   talkMarks = marksOff ? [] :
     [...storyPrompts(battle, map, parleyViewParty), ...(battle.round || !parleyViewParty ? [] : tavernDoors(map))]
       // Out in the country a door is marked where it stands, not followed about.
-      .map(mark => ({...mark, stays: isVale(map) && Boolean(mark.door), key: map.key + '|' + mark.action}));
+      .map(mark => ({...mark, stays: isWild(map) && Boolean(mark.door), key: map.key + '|' + mark.action}));
   // Out in the vale a thing to hand only raises a quiet marker; a story marker over the same head comes first.
   for (const mark of marksOff ? [] : valeMarks())
     if (!talkMarks.some(other => other.actor && other.actor === mark.actor)) talkMarks.push({...mark, key: map.key + '|' + mark.action});
@@ -5082,13 +5441,13 @@ function redraw({ soft = false } = {}) {
   const nearbyPromptsOpen = nearbyPromptCount > 0 && !hubActionsHiddenSignature && !flyoutOpen && !tavernConversation;
   const rescuePrompt = nearbyPromptsOpen && rescueNow;
   const screenHtml = context.game ? gameScreen({
-    dmPanel: dmPanelHtml(), dmTurns: dmRun(battle) ? amDm() ? "mine" : "theirs" : "",
+    manualDice, dmPanel: dmPanelHtml(), dmTurns: dmRun(battle) ? amDm() ? "mine" : "theirs" : "",
     map, battle, roomName: headerName(), saveStatus: table?.writing ? 'Saving…' : table?.online ? 'Saved' : 'Offline', selected: displayedActor(hudActor), party:presentedParty,
     visibleInitiative: visibleTokens(),
     tavernConversation,
     parleyContent:renderParley(battle,map,parleyViewParty,table ? controller : 'local',hudActor),
-    category, flight: flightState(hudActor), actions: roomInspirationPanel() || altitudeControls(hudActor) + gameOptions(hudActor), tacticalTools: showTools ? tableTools() : "", status:healthPresentation.message(status,table?.writing ? battle.actionEvents : undefined),
-    hotbar: hotbarActorNow ? renderActionBar(barEntries, hotbarActorNow, { tab: hotbarTab, filter: hotbarFilter, query: hotbarSearch, selected: hotbarSelection, expanded: hotbarExpanded || (compact && showActionsSheet), utilitiesOpen: hotbarTools }) : '',
+    category, flight: tableOn(battle) ? null : flightState(hudActor), actions: roomInspirationPanel() || altitudeControls(hudActor) + gameOptions(hudActor), tacticalTools: showTools ? tableTools() : "", status:healthPresentation.message(status,table?.writing ? battle.actionEvents : undefined),
+    hotbar: hotbarActorNow && !tableOn(battle) ? renderActionBar(barEntries, hotbarActorNow, { tab: hotbarTab, filter: hotbarFilter, query: hotbarSearch, selected: hotbarSelection, expanded: hotbarExpanded || (compact && showActionsSheet), utilitiesOpen: hotbarTools }) : '',
     hubActions: nearbyPromptsOpen ? nearbyStoryActions : [], nearbyActions: tavernConversation ? 0 : nearbyPromptCount, hubActionsOpen: nearbyPromptsOpen,
     actionPanelOpen: Boolean(hotbarTools || selectedEntry && selectedEntry.mode !== 'move' || pendingSquare || pendingRoomInspiration() || battle.classReaction || battle.movement || ['investigate','use-feature','interact'].includes(category) || hotbarActorNow && (!actorIsUp(hotbarActorNow) || incapacitated(hotbarActorNow)) || altitudeControls(hudActor) || canControl(hudActor) && nearbyPromptsOpen),
     resourceControls: renderActionResources(hotbarActorNow, battle, hotbarFilter),
@@ -5116,7 +5475,8 @@ function redraw({ soft = false } = {}) {
     darkness: context.game ? darknessCard() : null,
     stuck: context.game ? stuckCard() : null,
     fixture: context.game ? (map.pixel ? delveCard() : shownEggCard()) : null,
-    vale: Boolean(context.game && isVale(map)),
+    vale: Boolean(context.game && isWild(map)),
+    worldMap: Boolean(context.game && (isWild(map) || isDriftwood(map))),
     quest: context.game && isDelve(map) && !delveResult(battle) ? questView(battle,map,selectedActor()) : null,
     delveCall: context.game ? delveCallCard() : null,
     bout: boutNotice(), boutContent: context.game && boutDraft ? boutPanel() : "",
@@ -5178,6 +5538,7 @@ function redraw({ soft = false } = {}) {
     table.voice.sync({battle, map, players: table.players ?? [], tokenPositions: tokenMotion.positions, selected: selectedId});
   }
   floatingPanels.mount(element.querySelector(".game-screen"));
+  syncTable();
   syncDelveSummary();
   if (chatSlot && activeChat) {
     activeChat.restoreScroll();
@@ -5269,7 +5630,9 @@ function redraw({ soft = false } = {}) {
         if (root() && context?.game) redraw({ soft: true });
       }, 160);
     },
-    canOfferReaction: event => canOfferManualReaction(committedBattle, event, {canControl, map}),
+    // Rolls the DM held were offered their reactions then, before anything landed.
+    canOfferReaction: event => !(event.partyEvents ?? [event]).some(entry => entry.rolls?.some(roll => roll.shown)) &&
+      canOfferManualReaction(committedBattle, event, {canControl, map}),
     onReactionPause: (event, {resume, showChoices}) => openReactionPause(event, resume, showChoices),
     layer: cueLayer, frame, grid: frame.querySelector("#play-grid"), map, battle: committedBattle,
     sight: shownSight,
@@ -5299,7 +5662,7 @@ function redraw({ soft = false } = {}) {
     const eyesBoard = frame?.querySelector("#play-grid");
     if (eyesBoard) eyesBoard.ownsActor = id => !table || battle.controllers?.[battle.actors.find(actor => actor.id === id)?.summoner ?? id] === controller;
     if (!frame || makeCamera === createCamera) releasePixelBoard();
-    camera = frame ? makeCamera(frame, element.querySelector(".map-controls"), painted ? {...map, artworkFit: battle.artworkFit, picture: paintingOf(map)} : map, cameraState, () => { combatCues.place(); speechBubbles.place(); talkMarkers.place(); tokenHover.refresh(); }, undefined, () => {
+    camera = frame ? makeCamera(frame, element.querySelector(".map-controls"), painted ? {...map, artworkFit: battle.artworkFit, picture: paintingOf(map)} : map, cameraState, () => { combatCues.place(); speechBubbles.place(); talkMarkers.place(); tokenHover.refresh(); tableScreen.place(); }, undefined, () => {
       if (!table) return;
       if (!flushPendingTableState(table)) renderDeferredChrome(table);
     }) : null;
@@ -5308,7 +5671,10 @@ function redraw({ soft = false } = {}) {
   syncTurnTimer();
   if (context.game && isYpHub(map)) scheduleHubAmbience();
   if (active) element.querySelector("#" + CSS.escape(active))?.focus({ preventScroll: true });
-  if (!context.game) paintCharacterPortraits(element);
+  if (!context.game) {
+    paintCharacterPortraits(element);
+    paintSpritePortraits(element);
+  }
   scheduleRoomInspirationTimeout();
   if (!battle.pausedAt && enemyResolution?.battle !== battle && !pendingRoomInspiration() && enemyTurnPending(battle) && scheduledEnemyBattle !== battle && (!table || table.online && !table.writing) && drivesAutoCombat()) {
     const queued = battle;
@@ -5592,7 +5958,7 @@ function presentCombatVictory(committed) {
 async function resolveEnemySweep(options) {
   const pending=battle.enemyInspiration;
   const waiting=pending && options?.answer===undefined && pending.deadline>Date.now();
-  const simulation=context?.game && !waiting && (pending || enemyTurnPending(battle)) && simulateEnemyTurns(battle,map,options);
+  const simulation=context?.game && !waiting && !pacedRolls() && (pending || enemyTurnPending(battle)) && simulateEnemyTurns(battle,map,options);
   if (!simulation) return advanceEnemyInspiration(battle,map,options);
 
   const job={battle,map,connection:table};
@@ -5955,7 +6321,7 @@ function checkGameCell(x, y, region, token, step = false, pick = null) {
     if (!outsideCombat) rememberVision(battle, map);
     discoverStory(battle, map, moving);
     if(isDelve(map))tellDelveRoom(battle,map,moving);
-    const sprung = triggerFeaturesAt(battle, moving, map);
+    const sprung = tableOn(battle) ? [] : triggerFeaturesAt(battle, moving, map);
     if (sprung.length) {
       log(battle, moving.name + " triggers " + sprung.map((feature) => feature.name).join(", ") + "!");
       return true;
@@ -6321,7 +6687,9 @@ function checkCell(x, y, region, { step = false, pick = null } = {}) {
     status = `Spawn “${marker.name}” set at ${x + 1}, ${y + 1}.`;
     return;
   }
-  const token = tokenAt(x, y, pick, onlyMoving());
+  let token = tokenAt(x, y, pick, onlyMoving());
+  // A big body's next square is often one it already covers: a step or a leap there is a move, not a click on itself.
+  if ((step || category === 'jump') && token && token.id === selectedActor()?.id) token = undefined;
   if (tool === "move" && context.game) return checkGameCell(x, y, region, token, step, pick);
   if (tool === "move") {
     if (token) {
@@ -6415,7 +6783,7 @@ async function completeYpFloorTravel(climber, {travelActor: nextMap, landing, to
   const board = ypFloorGeometry(destination, active);
   discoverStory(active, board, arrived);
   rememberVision(active, board);
-  if (isVale(board)) for (const actor of active.actors) if (actor.side === 'party' && actor.sceneKey === board.key) noteVale(active, actor);
+  if (isWild(board)) for (const actor of active.actors) if (actor.side === 'party' && actor.sceneKey === board.key) noteVale(active, actor);
   status = message;
   return {floorTravel: commitHubFloorState(moved, board, active, moved.world.maps[board.key]?.alignment)};
 }
@@ -6424,7 +6792,7 @@ async function completeYpFloorTravel(climber, {travelActor: nextMap, landing, to
 function headerName() {
   const name = table?.state?.room?.name;
   if (!isYpHub(map) || !["Driftwood Tavern", "Yawning Portal"].includes(name)) return name;
-  return isVale(map) ? map.title : hubName(map);
+  return isWild(map) ? map.title : hubName(map);
 }
 
 async function hostTable({ roomName, username, roomKind, hubSession, tavern } = {}) {
@@ -7037,6 +7405,11 @@ function startSessionLive(connection) {
         if (message.by!==controller && viewer && tacticalScopeKey(message)===tacticalScopeKey(viewer)) showEmote(message.actorId,message.emote);
         return;
       }
+      if (message.type==='pet') {
+        const viewer=tacticalViewer();
+        if (message.by!==controller && viewer && tacticalScopeKey(message)===tacticalScopeKey(viewer)) showPet(message.actorId,message.herd,message.n);
+        return;
+      }
       if (tacticalOverlays.receive(message)) scheduleTacticalPaint();
     },
     onStatus(value) {
@@ -7274,6 +7647,7 @@ export function showPlay(data) {
   if (data?.game && combatCues.diceEnabled) warmDiceRenderer();
   if (!data?.game) {syncRecoveryPolicy(null);clearTimeout(lightTimer);lightTimer=null;boardEffects.sync(null,null);setSoundtrack(null);} document.title = defaultPageTitle;
   if (!data?.game) turnNudge.update(null);
+  if (!data?.game) tableScreen.sync(null);
   if (!data?.game) { pendingCombatVictory=null; tokenMotion.reset(); queuedMove = null; wallEditor.setMode(""); }
   if (!data?.game) focusedGameMap = null;
   if (!data?.sessionRoute) leaveTable();
@@ -7381,7 +7755,180 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-async function interact(run, { cosmetic = false, retryMove, remaining = 6, quietError = false, onError, command, resolveRoll = false } = {}) {
+// A DM's table goes a roll at a time: each one waits for the DM's say before the game moves on.
+let rollHold="",sharedRoll=null;
+const pacedRolls = () => dmRun(battle) && battle.dmPace!==false;
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/** Write the held roll into the room, waiting out any save that is already on its way. */
+async function shareHold(connection, change) {
+  for (let tries = 0; tries < 40 && table === connection;) {
+    // A paused room takes no writes; this one goes in when play resumes.
+    if (!battle.pausedAt) {
+      if (!connection.writing && await interact(change, {cosmetic:true, quietError:true})) return true;
+      tries++;
+    }
+    await pause(200);
+  }
+  return false;
+}
+
+/** The held roll's dice as they stand, for the 3D dice on the board. */
+function heldDice(hold, now) {
+  const d20 = hold.kind === 'd20', roller = hold.roller ?? hold.by;
+  let dice, total, kept;
+  if (d20) {
+    const values = now.mode === 'normal' ? [now.dice[0]] : now.dice;
+    kept = now.mode === 'advantage' ? Math.max(...values) : Math.min(...values);
+    total = kept + (hold.modifier ?? 0);
+    const used = values.indexOf(kept);
+    dice = values.map((value, index) => ({faces:20, value, sign:1, discarded:index !== used}));
+  } else {
+    // A number the DM chose by hand leaves the dice lying as they fell.
+    dice = hold.dice.map((die, index) => ({faces:die.faces, sign:die.sign, value:now.values?.[index] ?? die.value}));
+    total = now.total;
+  }
+  return {name:hold.who, action:hold.action || hold.label, actor:roller,
+    side:battle.actors.find(actor => actor.id === roller)?.side,
+    rolls:[{label:hold.label, dice, total, kept, breakdown:'', diceActor:roller}]};
+}
+
+/**
+ * A held roll on this screen: its dice land on the board, then the card comes up with whatever anyone can do about
+ * it. `current` reads the shared copy of the hold, and `write` changes it.
+ */
+function presentHold(hold, {dm, current, write, onGiveUp}) {
+  let now = current().now ?? asRolled(hold), dice = combatCues.showDice(heldDice(hold, now)), card = null, closed = false, done;
+  const answer = new Promise(resolve => { done = resolve; });
+  const show = next => {
+    const faces = value => JSON.stringify(heldDice(hold, value).rolls[0].dice);
+    const same = faces(next) === faces(now);
+    now = next;
+    if (same) return;
+    dice?.release();
+    dice = combatCues.showDice(heldDice(hold, now));
+  };
+  const view = {
+    answer,
+    update() {
+      const state = current();
+      // The DM is where changes come from; everyone else follows the shared copy.
+      if (!dm && state.now && JSON.stringify(state.now) !== JSON.stringify(now)) { show(state.now); card?.setNow(now); }
+      if (!card) return;
+      card.paused(Boolean(battle.pausedAt));
+      const chosen = state.react ?? [], passed = state.passed ?? [];
+      const offers = heldReactions(battle, {...hold, now}, {map, now:hold.kind === 'd20' ? now : undefined}).map(offer => ({...offer,
+        chosen:chosen.some(choice => choiceKey(choice) === choiceKey(offer)), passed:passed.includes(offer.actor)}));
+      const mine = offers.filter(offer => canControl(battle.actors.find(actor => actor.id === offer.actor)));
+      const armed = hold.kind === 'd20' ? armedShields(battle, hold) : [];
+      const others = dm ? [...new Set(offers.filter(offer => !mine.includes(offer)).map(offer => offer.actor))].map(id => {
+        const theirs = offers.filter(offer => offer.actor === id), used = theirs.filter(offer => offer.chosen);
+        const name = theirs[0].actorName;
+        return {name, waiting:!used.length && !theirs[0].passed, text:used.length ? name + ' uses ' + used.map(offer => offer.name).join(' and ') + '.' :
+          theirs[0].passed ? name + ' passes.' : name + ' can react: ' + theirs.map(offer => offer.name).join(', ') + '.'};
+      }) : [];
+      for (const shield of armed) if (dm) others.push({name:shield.actorName, text:shield.actorName + ' has ' + shield.name + ' armed.'});
+      // Offers go when a change of mind makes the roll miss, so a choice already made goes with them.
+      const ac = Math.max(0, ...offers.filter(offer => offer.chosen).map(offer => offer.ac ?? 0), ...armed.map(shield => shield.ac));
+      card.react({mine, others, ac, target:canControl(battle.actors.find(actor => actor.id === hold.target))});
+    },
+    close() {
+      closed = true;
+      card?.close();
+      dice?.release();
+      done(null);
+    },
+  };
+  // The dice land before the number is given away, unless they are slow about it.
+  void Promise.race([dice?.settled ?? Promise.resolve(), pause(4500)]).then(() => {
+    if (closed) return;
+    card = rollCard(hold, {dm, now, onGiveUp,
+      onChange:next => { show(next); write(shared => { shared.now = next; }); view.update(); },
+      onReact:({pick, pass:passing}) => {
+        write(shared => {
+          const actor = pick?.actor ?? passing;
+          const had = (shared.react ?? []).some(choice => pick && choiceKey(choice) === choiceKey(pick));
+          shared.react = (shared.react ?? []).filter(choice => choice.actor !== actor || pick?.inspiration !== choice.inspiration && passing === undefined);
+          shared.passed = (shared.passed ?? []).filter(id => id !== actor);
+          if (pick && !had) {
+            const {actorName, chosen, passed, ...choice} = pick;
+            shared.react.push(choice);
+          } else if (passing) shared.passed.push(actor);
+        });
+        view.update();
+      }});
+    void card.answer.then(done);
+    view.update();
+  });
+  return view;
+}
+
+/** The DM's ruling on a roll from an action on this screen, with any reactions picked while it was held. */
+async function decideRoll(need, connection) {
+  const hold = {id:crypto.randomUUID(), seat:controller, ...need, react:[], passed:[]};
+  const dm = !connection || amDm();
+  // Players see the number while the DM thinks, unless it belongs to a creature still hidden from them.
+  const publish = Boolean(connection) && !battle.actors.some(actor => actor.id === hold.by && unrevealed(actor));
+  const latest = () => publish && battle.dmHold?.id === hold.id ? battle.dmHold : hold;
+  let writing = Promise.resolve();
+  const write = change => {
+    change(hold);
+    if (publish) writing = writing.then(() => shareHold(connection, () => { if (battle.dmHold?.id === hold.id) change(battle.dmHold); }));
+  };
+  const post = () => shareHold(connection, () => { battle.dmHold = structuredClone(hold); });
+  let gaveUp = false, ruling = null, stale = 0, view = null;
+  rollHold = hold.id;
+  try {
+    if (publish) await post();
+    view = presentHold(hold, {dm, current:latest, write, onGiveUp:dm ? undefined : () => { gaveUp = true; }});
+    if (dm) void view.answer.then(answer => { ruling = answer ?? {cancel:true}; });
+    while (!ruling) {
+      if (connection && (table !== connection || !context?.game)) return {cancel:true};
+      if (!dm) {
+        const shared = battle.dmHold;
+        if (gaveUp || !pacedRolls()) ruling = {...(latest().now ?? asRolled(hold)), skip:true};
+        else if (shared?.id === hold.id && shared.ruling) ruling = structuredClone(shared.ruling);
+        // A ruled roll nobody has collected for a few seconds was left by a screen that has gone.
+        else if (!shared || shared.id !== hold.id && shared.ruling && ++stale > 12) await post();
+      }
+      if (!ruling) { view.update(); await pause(250); }
+    }
+    // A choice clicked just before Next is still on its way into the room.
+    await writing;
+    const react = latest().react ?? [];
+    if (publish) await shareHold(connection, () => { if (battle.dmHold?.id === hold.id) delete battle.dmHold; });
+    return {...ruling, react:react.filter(choice => choice.when !== 'first'), first:react.filter(choice => choice.when === 'first'),
+      shown:publish || !connection};
+  } finally {
+    view?.close();
+    rollHold = "";
+  }
+}
+
+/** Show a roll held on someone else's screen: the DM rules on it, everyone else watches, and anyone able may react. */
+function syncHeldRoll() {
+  const connection = table, hold = context?.game && connection && dmRun(battle) ? battle.dmHold : null;
+  const id = hold && !hold.ruling && hold.seat !== controller ? hold.id : null;
+  if ((sharedRoll?.id ?? null) === id) { sharedRoll?.view.update(); return; }
+  sharedRoll?.view.close();
+  sharedRoll = null;
+  if (!id) return;
+  const dm = amDm();
+  let kept = structuredClone(hold);
+  const current = () => battle.dmHold?.id === id ? kept = battle.dmHold : kept;
+  const write = change => { void shareHold(connection, () => { if (battle.dmHold?.id === id) change(battle.dmHold); }); };
+  const view = presentHold(kept, {dm, current, write});
+  const shown = sharedRoll = {id, view};
+  if (dm) void view.answer.then(async ruling => {
+    if (!ruling) return;
+    const sent = await shareHold(connection, () => { if (battle.dmHold?.id === id) battle.dmHold.ruling = ruling; });
+    if (!sent && sharedRoll === shown) sharedRoll = null;
+  });
+}
+if (typeof window !== "undefined") setInterval(syncHeldRoll, 300);
+
+async function interact(run, { cosmetic = false, retryMove, remaining = 6, quietError = false, onError, command, resolveRoll = false, rolls } = {}) {
+  if (spectating) return false;
   const connection = table;
   if (battle.pausedAt) {
     if (!quietError) { status="The game is paused."; redraw({soft:true}); }
@@ -7395,6 +7942,10 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
     return false;
   }
   if (battle.playerInspiration && !cosmetic && !resolveRoll) return;
+  if (rollHold && !cosmetic && !rolls) {
+    if (!quietError) { status="Finish the roll on screen first."; redraw({soft:true}); }
+    return false;
+  }
   clearTacticalInput();
   updateTacticalReadout();
   bindAdventureBoard(battle,map);
@@ -7406,6 +7957,14 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
   const commandSelection = { category, tool, combatChoice, castSlot, metamagic, maneuver, targetId, spellSquare, controlledZone, featureChoice, hotbarSelection, hotbarTools, pendingSquare, extraTargets: new Map(extraTargets) };
   const commandActor = selectedActor(), actorBefore = JSON.stringify(commandActor), budgetBefore = commandActor && turnBudgetStamp(battle, commandActor);
   const clockBefore=battle.turnClock?.id;
+  // Typing your own dice, or a DM going roll by roll: a copy of the board is kept, to start over from when asked.
+  if (!cosmetic && context?.game && (manualDice || pacedRolls()))
+    rolls ??= Object.assign(createRolls(), {typing:manualDice, paced:pacedRolls(), fight:Boolean(battle.round)});
+  const actingId = selectedId;
+  if (rolls) beginAttempt(rolls);
+  const rolled = step => rolls ? withRolls(rolls, step) : step();
+  const askIfNeeded = () => { if (rolls?.need) throw new RollNeeded(); };
+  let board, saved, strikeBefore, interactBefore;
   const retrySharedAction = () => {
     const actor = selectedActor();
     // A 409 means the server did not commit our action, so re-running it against
@@ -7438,9 +7997,12 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
       await prepareMonsterRewards(battle);
     }
     const movementCursor = battle.actionEvents?.at(-1)?.id ?? 0;
-    const result=await run();
+    if (rolls) { board = battle; saved = structuredClone(battle); strikeBefore = pendingStrike; interactBefore = pendingInteract; }
+    const result=await rolled(run);
+    askIfNeeded();
     // Whatever the action put down, raised or spawned says how high it is before anyone reaches for it.
     settleHeights(battle);
+    if (tableOn(battle)) rememberParty(battle, map);
     if (result?.enemyResolutionCanceled) return finishCanceledAction();
     if(!cosmetic&&clockBefore&&battle.turnClock?.id===clockBefore&&canTakeTurn(battle,commandActor)&&
         turnBudgetStamp(battle,commandActor)!==budgetBefore)extendTurnClock(battle.turnClock,commandActor.id);
@@ -7489,7 +8051,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
         if (road?.ambush) beginCombat(road.ambush.hero, road.ambush.foe, true);
         tellScenes();
       }
-      if (!cosmetic && context?.game && isVale(map)) tendVale(movementCursor);
+      if (!cosmetic && context?.game && isWild(map)) tendVale(movementCursor);
       syncRewardSheets(battle);
       if (connection !== table) return;
       if (!cosmetic && context?.game && battle.round) {
@@ -7499,10 +8061,17 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
         }
       }
       if (!cosmetic && context) {
-        if (await advanceCombat() === false) return finishCanceledAction();
+        if (await rolled(advanceCombat) === false) return finishCanceledAction();
+        askIfNeeded();
         // Hostile OA (or walk finish after a player OA) may clear movement for a queued move-then-attack/interact.
-        if (resumePendingStrike() && await advanceCombat() === false) return finishCanceledAction();
-        if (resumePendingInteract() && await advanceCombat() === false) return finishCanceledAction();
+        const struck = await rolled(resumePendingStrike);
+        askIfNeeded();
+        if (struck && await rolled(advanceCombat) === false) return finishCanceledAction();
+        askIfNeeded();
+        const handled = await rolled(resumePendingInteract);
+        askIfNeeded();
+        if (handled && await rolled(advanceCombat) === false) return finishCanceledAction();
+        askIfNeeded();
         if (turnBefore !== selectedActor()?.id || roundBefore !== battle.round) {
           resetActionSelection();
           category = "move";
@@ -7529,6 +8098,51 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
       saveBattle();
     }
   } catch (failure) {
+    if (rolls?.need && saved) {
+      // Undo the half-finished action, ask, and run it again with the answer.
+      rewind(board, saved);
+      battle = board;
+      pendingStrike = strikeBefore; pendingInteract = interactBefore;
+      ({ category, tool, combatChoice, castSlot, metamagic, maneuver, targetId, spellSquare, controlledZone, featureChoice, hotbarSelection, hotbarTools, pendingSquare } = commandSelection);
+      extraTargets.clear(); for (const [key, value] of commandSelection.extraTargets) extraTargets.set(key, value);
+      tokenMotion.revert(commandActor?.id);
+      status = "";
+      if (connection) { connection.writing = false; connection.pendingCommand = null; }
+      if (!connection || connection !== table || !flushPendingTableState(connection)) redraw({ soft: true });
+      // Rolling takes real time, so the turn clock is held: nobody's turn should end while they find their dice.
+      const timed = commandActor?.id, asked = Date.now(), deadline = battle.turnClock?.deadlines?.[timed];
+      const holdClock = until => () => { if (battle.turnClock?.deadlines?.[timed] !== undefined) battle.turnClock.deadlines[timed] = until(); };
+      if (deadline && connection) await interact(holdClock(() => asked + ROLLING_TIME_MS), { cosmetic: true, quietError: true });
+      const held = rolls.need.hold;
+      const pauseButton = () => root()?.querySelector('[data-play="game-pause"]');
+      let answer = held ? await decideRoll(rolls.need, connection) : await askRoll(rolls.need,
+        pauseButton() && {paused:() => Boolean(battle.pausedAt), toggle:() => pauseButton()?.click()});
+      if (answer?.cancel) answer = null;
+      // Paused meanwhile: the answer waits for play to resume, or the action would be thrown away.
+      while (connection?.writing || battle.pausedAt && connection === table && context?.game) await pause(150);
+      pendingStrike = strikeBefore; pendingInteract = interactBefore;
+      const resume = holdClock(() => deadline + Date.now() - asked);
+      if (deadline) { if (!answer && connection) await interact(resume, { cosmetic: true, quietError: true }); else resume(); }
+      if (!answer || connection !== table) {
+        pendingStrike = pendingInteract = null;
+        status = "Action cancelled. Nothing happened.";
+        redraw({ soft: true });
+        return false;
+      }
+      // Whatever was clicked while waiting, the action runs again as it was chosen.
+      selectedId = actingId;
+      ({ category, tool, combatChoice, castSlot, metamagic, maneuver, targetId, spellSquare, controlledZone, featureChoice, hotbarSelection, hotbarTools, pendingSquare } = commandSelection);
+      extraTargets.clear(); for (const [key, value] of commandSelection.extraTargets) extraTargets.set(key, value);
+      if (held) {
+        const {skip, first = [], ...ruling} = answer;
+        rolls.first.push(...first);
+        ruleRoll(rolls, ruling);
+        if (skip) rolls.skip = true;
+      }
+      else if (answer.rest) { rolls.auto = true; rolls.need = null; }
+      else try { answerRoll(rolls, answer.total); } catch (problem) { status = problem.message; }
+      return interact(run, { cosmetic, retryMove, remaining, quietError, onError, command, resolveRoll, rolls });
+    }
     onError?.(failure, connection);
     if (!quietError) {
       status = failure instanceof Error ? failure.message : "The action could not be completed.";
@@ -7575,7 +8189,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
             connection.writing = false;
             tokenMotion.unpin(walkers);
             // Keep the same immutable command id/intent across rebase retries.
-            return await interact(run, { cosmetic, retryMove, remaining: remaining - 1, quietError, onError, command, resolveRoll });
+            return await interact(run, { cosmetic, retryMove, remaining: remaining - 1, quietError, onError, command, resolveRoll, rolls });
           }
           if (!quietError) status = result.message || "Another player acted first. Review the board and try again.";
         } else if (Number.isSafeInteger(result.revision)) {
@@ -7770,7 +8384,7 @@ function updateTurnTimer(auto=true) {
       meter.dataset.low=String(seconds<=20);
     }
   }
-  if(!auto||battle.pausedAt||table&&(table.writing||!table.online)||enemyResolution||battle.classReaction||battle.movement||
+  if(!auto||battle.pausedAt||document.querySelector("dialog.roll-prompt")||table&&(table.writing||!table.online)||enemyResolution||battle.classReaction||battle.movement||
      pendingRoomInspiration()||combatCues.monsterActionsPending)return;
   const ready=sharedTurnGroup(battle).filter(actor=>canTakeTurn(battle,actor));
   if(!ready.length)return;
@@ -7806,6 +8420,12 @@ function updateTurnTimer(auto=true) {
 
 function interactCell(x, y, region, { step = false } = {}) {
   if (dmTool && !step && amDm()) return dmClick(x, y);
+  // Outside a fight a click on a body selects it; in one, that square is somewhere a monster may walk.
+  if (!step && amDm() && !battle.round && fallenAt(x, y) && !tokenAt(x, y, pickedAt(x, y), false)) {
+    selectedId = fallenAt(x, y).id; redraw(); return;
+  }
+  // Mid leap, a click has nowhere to set off from yet.
+  if (!step && roam?.leap) return;
   // A click takes over from the walking keys: what has been walked is saved first, so it sets off from there.
   if (!step && roam) { roamKeys.clear(); flushRoam(); endRoam(); }
   if (!step && (castClick(x, y) || boatClick(x, y) || valeThingClick(x, y))) return;
@@ -7842,7 +8462,7 @@ function interactCell(x, y, region, { step = false } = {}) {
   }
   const { round } = battle;
   let goal = { x, y };
-  const destinationFree = () => !tokenAt(goal.x, goal.y, pick, true);
+  const destinationFree = () => { const there = tokenAt(goal.x, goal.y, pick, true); return !there || step && there.id === mover.id; };
   const retryMove = mover && destinationFree() ? () => {
     const current = selectedActor();
     if (!(battle.round === round && current?.id === mover.id && current.x === originX && current.y === originY &&
@@ -8174,7 +8794,7 @@ document.addEventListener("click", async (event) => {
     }
     const clickedDoor = !wallEditor.active
       ? interactableDoorAt(wallData, gx, gy, undefined, {
-        fog: fogOn, fogOn, revealSecret: table?.role === "dm", sight,
+        fog: fogOn, fogOn, revealSecret: hostRole(), sight,
       })
       : null;
     if (clickedDoor && (tool === "move" || tool === "room" || tool === "door" || category === "use-feature")) {
@@ -8240,6 +8860,7 @@ document.addEventListener("click", async (event) => {
         return;
       }
     }
+    if (eyesClick(x, y)) return;
     if (context.game && battle.round && ["move", "interact"].includes(category) && tool === "move" && matchMedia("(pointer: coarse)").matches &&
       !tokenAt(x, y, pickedAt(x, y), true)) {
       pendingSquare = movePreview(x, y) ? { x, y, region } : null;
@@ -8345,7 +8966,10 @@ document.addEventListener("click", async (event) => {
   if (play === 'end') { requestEndTurn(button); return; }
   if (play === 'dm-panel') { dmPanelOpen = !dmPanelOpen; if (!dmPanelOpen) dmTool = dmMoving = ""; redraw({soft:true}); return; }
   if (play === 'dm-tool') {
-    dmTool = dmTool === id ? "" : id; dmMoving = ""; redraw({soft:true});
+    dmTool = dmTool === id ? "" : id; dmMoving = ""; tacticalPoint = touchAim = null;
+    // Picking a tool up puts away whatever attack or spell was being aimed.
+    if (dmTool) { resetActionSelection(); category = tool = "move"; }
+    redraw({soft:true});
     if (dmTool === "place") void loadBestiary().then(() => redraw({soft:true}), error => { status = error.message; redraw({soft:true}); });
     return;
   }
@@ -8480,6 +9104,13 @@ document.addEventListener("click", async (event) => {
       actions: actor && canControl(actor) ? hotbarEntries(actor).map(entry => ({id: 'action:' + entry.id, name: entry.name})) : []});
     return;
   }
+  if (play === 'manual-dice') {
+    const menu = root()?.querySelector('.game-top-menu'); if (menu) menu.open = false;
+    manualDice = !manualDice;
+    try { localStorage.setItem("wayfarer-manual-dice", manualDice ? "1" : "0"); } catch { /* storage unavailable */ }
+    status = manualDice ? "Typing your own rolls. Actions will ask for each die." : "The game rolls the dice.";
+    redraw(); return;
+  }
   if (play === 'hotbar-expand') { hotbarExpanded = !hotbarExpanded; redraw(); return; }
   if (play === 'actions-open') { actionsSheetOpen = true; redraw(); return; }
   if (play === 'actions-close') { actionsSheetOpen = false; redraw(); return; }
@@ -8503,7 +9134,7 @@ document.addEventListener("click", async (event) => {
     }
     if (play === 'hotbar-tab' && id === 'weapon') {
       const first = hotbarEntries().find(entry => entry.mode === 'weapon' && entry.usable);
-      if (first) { hotbarSelection = first.id; combatChoice = String(first.index); category = 'weapon'; }
+      if (first) { dmTool = dmMoving = ""; hotbarSelection = first.id; combatChoice = String(first.index); category = 'weapon'; }
     }
     redraw(); return;
   }
@@ -8528,6 +9159,8 @@ document.addEventListener("click", async (event) => {
         })
       })); return;
     }
+    // Choosing an action puts a DM tool away, so the next click on the map is the action’s.
+    dmTool = dmMoving = "";
     if (entry.reason) {
       status = entry.reason;
       const actor = selectedActor();
@@ -8741,7 +9374,7 @@ document.addEventListener("click", async (event) => {
   if (play === "altitude-up" || play === "altitude-down" || play === "altitude-land") {
     const actor = battle.actors.find(one => one.id === button.dataset.id) ?? selectedActor();
     if (!actor || !canControl(actor)) return;
-    const force = table?.role === "dm" && !canFly(actor);
+    const force = hostRole() && !canFly(actor);
     void interact(() => {
       syncAbsoluteAltitude(battle, actor);
       const current = altitudeOf(actor);
@@ -9061,6 +9694,7 @@ document.addEventListener("click", async (event) => {
     return useVale(verb, arg, event);
   }
   if (play === "vale-journal") return openValeJournal();
+  if (play === "world-map") return openWorldSheet();
   if (play === "field-journal") return openRecords();
   if (play.startsWith("bout-")) return useBout(play, button.dataset);
   if (play === "fixture-use") {
@@ -9505,6 +10139,17 @@ document.addEventListener("click", async (event) => {
         status = entry.name + " placed.";
         break;
       }
+      case "table-mode":
+        if (!amDm() || battle.round) break;
+        setTableMode(battle, true);
+        dmTool = "move"; dmMoving = "";
+        break;
+      case "dm-pace":
+        if (!amDm()) break;
+        if (battle.dmPace === false) delete battle.dmPace;
+        else { battle.dmPace = false; delete battle.dmHold; }
+        status = pacedRolls() ? "The game stops on each roll for you." : "Rolls run straight through.";
+        break;
       case "dm-seat":
         if (dmRun(battle)) { if (amDm()) delete battle.dm; dmTool = dmMoving = ""; }
         else if (!table || table.canKick) battle.dm = table ? controller : "solo";
@@ -9523,14 +10168,28 @@ document.addEventListener("click", async (event) => {
         if (!unrevealed(actor) && battle.round && actor.side === "hostile") joinInitiative(battle, actor);
         break;
       }
-      case "dm-remove":
-        if (!amDm()) break;
-        if (battle.round && currentActor(battle)?.id === id) endTurn(battle, Math.random, currentActor(battle));
-        battle.order = (battle.order ?? []).filter(entry => entry !== id);
-        if (battle.round) battle.turn = Math.min(battle.turn, Math.max(0, battle.order.length - 1));
-        battle.actors = battle.actors.filter(actor => actor.id !== id);
-        selectedId = dmMoving = "";
+      case "dm-damage":
+      case "dm-heal":
+      case "dm-set-hp":
+      case "dm-max-hp": {
+        const actor = battle.actors.find(entry => entry.id === id);
+        if (!amDm() || !actor || battle.movement || battle.classReaction) break;
+        const kind = {"dm-damage":"damage", "dm-heal":"heal", "dm-set-hp":"set", "dm-max-hp":"max"}[play];
+        dmChangeHp(battle, actor, kind, dmAmount.trim() ? Number(dmAmount) : NaN, {map});
+        // A creature that drops on its own turn has nothing left to do with it.
+        if (actor.dead && battle.round && currentActor(battle) === actor) endTurn(battle, Math.random, actor);
+        status = actor.name + " · " + actor.hp + " / " + actor.maxHp + " HP" + (actor.dead ? " · defeated" : "");
         break;
+      }
+      case "dm-remove": {
+        const actor = battle.actors.find(entry => entry.id === id);
+        if (!amDm() || !actor) break;
+        dropFromInitiative(battle, actor);
+        battle.actors = battle.actors.filter(entry => entry !== actor);
+        selectedId = dmMoving = "";
+        dmPicked = null;
+        break;
+      }
       case "remove-token":
         if (!battle.round) battle.actors = battle.actors.filter((actor) => actor.id !== selectedId);
         selectedId = "";
@@ -9720,7 +10379,7 @@ function walkStep([dx, dy]) {
   const from = lined ?? actor;
   const x = from.x + dx, y = from.y + dy;
   // In a boat the same keys pull the oars, and a key toward the shore gets you out.
-  if (isVale(map) && boatOf(battle, actor)) {
+  if (isWild(map) && boatOf(battle, actor)) {
     if (battle.round) return false;
     selectedId = actor.id;
     if (boatable(x, y) || walkable(x, y)) { camera?.reveal(mapPoint({ x, y })); rowTo(x, y); }
@@ -9747,6 +10406,8 @@ function walkStep([dx, dy]) {
 // each square it reaches is handed to the rules, which save behind it without holding it up.
 /** How far a walk may run ahead of what the rules have been told while a save is slow. */
 const ROAM_AHEAD = 8;
+/** Through a character's eyes, how fast a sidestep is beside a walk ahead. */
+const SIDESTEP = .55;
 const roamKeys = new Map();
 // Two keys are seldom let go on the same instant. One let go while the other is still down counts for this
 // long yet, so a diagonal does not hook sideways as it ends.
@@ -9754,12 +10415,15 @@ const ROAM_LINGER = 90;
 // The last key that walked freely, remembered until it is let go: if a fight cuts the walk short, its
 // repeats must not go on to spend movement in the fight.
 let roam = null, roamKey = '';
+/** The shortest a leap takes, the same as a hop; and until when whoever is played is off the ground. */
+const LEAP_MS = 420;
+let airUntil = 0;
 
 function roamActor() {
   const actor = battle.actors.find(actor => actor.id === selectedId) ?? selectedActor();
   return context?.game && !battle.round && !battle.pausedAt && !dmTool && actor && canControl(actor) && actorIsUp(actor) && occupies(actor) &&
     !incapacitated(actor) && !battle.movement && !battle.classReaction && !enemyResolution && !pendingRoomInspiration() &&
-    canMoveThisTurn(battle,actor) && !(isVale(map) && boatOf(battle, actor)) ? actor : null;
+    canMoveThisTurn(battle,actor) && !(isWild(map) && boatOf(battle, actor)) ? actor : null;
 }
 
 function startRoam() {
@@ -9804,14 +10468,105 @@ function endRoam() {
 function roamOpen(actor, from, to) {
   const key = from.x + ',' + from.y + '>' + to.x + ',' + to.y;
   let open = roam.ways.get(key);
-  if (open === undefined) {
-    const at = { ...actor, x: from.x, y: from.y };
-    open = canUseMapSquare(to.x, to.y) && (canStand(battle, at, to.x, to.y, map)
-      ? previewMovement(battle, at, to.x, to.y, map)?.path.length === 1
-      : !crossesMapWall(map, from, to, battle) && canStand({ ...battle, actors: battle.actors.filter(other => other.id === actor.id || !ownsForTravel(other)) }, at, to.x, to.y, map));
-    roam.ways.set(key, open);
-  }
+  if (open === undefined) roam.ways.set(key, open = stepOpen(actor, from, to));
   return open;
+}
+
+/** Whether one square can be walked to from the next, out of a fight. */
+function stepOpen(actor, from, to) {
+  const at = { ...actor, x: from.x, y: from.y }, held = stuckCells(battle, at, map);
+  if (!canUseMapSquare(to.x, to.y)) return false;
+  if (canStand(battle, at, to.x, to.y, map, held)) return previewMovement(battle, at, to.x, to.y, map)?.path.length === 1;
+  // Somebody there who can be slipped past: your own side, or a creature far bigger or smaller than you.
+  const others = battle.actors.filter(other => other.id === actor.id ||
+    !(ownsForTravel(other) || other.side === actor.side || Math.abs(sizeRank(other) - sizeRank(actor)) >= 2));
+  if (others.length === battle.actors.length || !canStand({ ...battle, actors: others }, at, to.x, to.y, map, held)) return false;
+  return previewMovement({ ...battle, actors: others }, at, to.x, to.y, map)?.path.length === 1;
+}
+
+/** Space through a character's eyes: a hop, or a true leap where the way ahead cannot be walked. */
+function jumpKey() {
+  const actor = roamActor(), grid = root()?.querySelector('#play-grid');
+  // Still in the air from the last leap, or the rules have yet to hear of it.
+  if (!actor || !grid?.walkVector || roam?.leap) return;
+  selectedId = actor.id;
+  const walking = roam?.id === actor.id;
+  const from = walking ? roam.walk.square : actor;
+  const [dx, dy] = grid.walkVector([0, -1]).map(part => Math.abs(part) > .38 ? Math.sign(part) : 0);
+  const at = far => ({ x: from.x + dx * far, y: from.y + dy * far });
+  // At a run the gap is seen one square sooner.
+  const blocked = !stepOpen(actor, from, at(1)) ? 1 : walking && !atRest(roam.walk) && !stepOpen(actor, at(1), at(2)) ? 2 : 0;
+  if (blocked) for (let far = blocked + 1; far * 5 <= jumpReachFt(actor); far++) {
+    if (previewMovement(battle, { ...actor, x: from.x, y: from.y }, at(far).x, at(far).y, map, { jump: true })) return leapTo(actor.id, at(far));
+  }
+  const lands = grid.hop?.();
+  if (!lands) return;
+  airUntil = performance.now() + lands;
+  // Heard where they come down, which on the run is further on.
+  setTimeout(() => playFootsteps([{ actor: actor.id, point: tokenMotion.positions.get(actor.id) ?? { x: from.x, y: from.y } }]), lands);
+}
+
+/** A leap onto a square. The body goes at once, run-up and all; the Jump is told to the rules as they land. */
+function leapTo(id, land) {
+  if (!startRoam() || roam?.id !== id) return;
+  const { walk } = roam, far = Math.hypot(land.x - walk.x, land.y - walk.y);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ms = still ? 0 : Math.min(900, Math.max(LEAP_MS, far / TOP_SPEED * 1000));
+  // `behind`: squares walked before take off, which the rules hear of first.
+  roam.leap = { land, from: { x: walk.x, y: walk.y }, started: performance.now(), ms, landed: false, behind: roam.path.length };
+  airUntil = roam.leap.started + ms;
+  root()?.querySelector('#play-grid')?.hop?.(ms);
+}
+
+/** Carry a leaping body along; coming down, a key still held keeps its pace and with none held they stop dead.
+ *  Returns how much of this frame is left to walk. */
+function leapFrame(walking, input, now, dt) {
+  const { leap, walk } = walking;
+  const along = leap.ms ? Math.max(0, Math.min(1, (now - leap.started) / leap.ms)) : 1;
+  walk.x = leap.from.x + (leap.land.x - leap.from.x) * along;
+  walk.y = leap.from.y + (leap.land.y - leap.from.y) * along;
+  if (along < 1) return 0;
+  leap.landed = true;
+  walk.square = { x: leap.land.x, y: leap.land.y };
+  const length = Math.max(1, Math.hypot(input.x, input.y));
+  walk.vx = input.x / length * TOP_SPEED;
+  walk.vy = input.y / length * TOP_SPEED;
+  walking.strode = 0;
+  playFootsteps([{ actor: walking.id, point: { x: walk.x, y: walk.y } }]);
+  return Math.max(0, Math.min(dt, (now - leap.started - leap.ms) / 1000));
+}
+
+/** Tell the rules about a leap already taken on screen, once the walk up to it is saved. */
+function flushLeap() {
+  const walking = roam, leap = walking?.leap;
+  if (!leap?.landed || walking.sending || table?.writing || table && !table.state || enemyResolution || battle.playerInspiration) return;
+  const actor = battle.actors.find(actor => actor.id === walking.id);
+  if (!actor || roamActor() !== actor) return;
+  const held = stuckCells(battle, actor, map);
+  if (walking.path.slice(0, leap.behind).some(square => canStand(battle, actor, square.x, square.y, map, held))) return;
+  walking.path.splice(0, leap.behind);
+  leap.behind = 0;
+  const { land } = leap, region = regionAt(map, ...cellCenter(map, land));
+  const asJump = step => {
+    const kept = [category, tool];
+    selectedId = walking.id; category = 'jump'; tool = 'move';
+    try { return step(); } finally { [category, tool] = kept; }
+  };
+  const command = table ? asJump(() => commandForBoardClick(null, land.x, land.y)) : undefined;
+  walking.sending = true;
+  void interact(() => asJump(() => checkCell(land.x, land.y, region)), { command, remaining: 6 }).finally(() => {
+    walking.sending = false;
+    walking.leap = null;
+    walking.ways.clear();
+    if (roam !== walking) return;
+    const landed = battle.actors.find(entry => entry.id === walking.id);
+    if (landed?.x === land.x && landed.y === land.y) { walking.saved = { x: land.x, y: land.y }; return; }
+    // The rules would not have it (a fight broke out first, somebody in the way): back to where they say.
+    if (landed) tokenMotion.steer(walking.id, { x: landed.x, y: landed.y });
+    roamKeys.clear();
+    endRoam();
+    paintBoard();
+  });
 }
 
 function roamFrame(now) {
@@ -9823,6 +10578,8 @@ function roamFrame(now) {
   // While a save is out, its own retries may step them back and forward again.
   if (map.key !== walking.mapKey || !actor || roamActor() !== actor ||
       !walking.sending && (actor.x !== walking.saved.x || actor.y !== walking.saved.y)) {
+    // Caught in mid air: down where the rules have them.
+    if (walking.leap && actor) tokenMotion.steer(walking.id, { x: actor.x, y: actor.y });
     endRoam();
     if (context?.game && root()) {
       if (battle.round) tokenMotion.sync(table?.id ?? map.key, battle);
@@ -9842,11 +10599,20 @@ function roamFrame(now) {
     const [dx, dy] = heading?.(step) ?? step;
     input.x += dx; input.y += dy;
   }
+  // Through their eyes the keys are ahead, back and aside: the sidestep is taken down before turning.
+  if (root()?.querySelector('.board-frame.eyes')) {
+    const aside = [0, 0];
+    for (const { step } of roamKeys.values()) { aside[0] += step[0] * SIDESTEP; aside[1] += step[1]; }
+    [input.x, input.y] = heading?.(aside) ?? aside;
+  }
   const { walk } = walking, was = { x: walk.x, y: walk.y };
-  const entered = walkFrame(walk, input, dt, (from, to) => walking.path.length < ROAM_AHEAD && roamOpen(actor, from, to));
+  // The frame that lands a leap walks on with whatever is left of it, so the pace does not dip.
+  const step = walking.leap && !walking.leap.landed ? leapFrame(walking, input, now, dt) : dt;
+  const entered = step ? walkFrame(walk, input, step, (from, to) => walking.path.length < ROAM_AHEAD && roamOpen(actor, from, to),
+    tokenSize(actor) > 1 ? tokenSize(actor) : 0) : [];
   walking.path.push(...entered);
   // Stopped on top of a friend: step back off them.
-  if (atRest(walk) && !roamKeys.size && !canStand(battle, actor, walk.square.x, walk.square.y, map)) {
+  if (!walking.leap && atRest(walk) && !roamKeys.size && !canStand(battle, actor, walk.square.x, walk.square.y, map, stuckCells(battle, actor, map))) {
     walking.path.length = 0;
     walk.square = { ...walking.saved };
     const back = Math.min(1, dt * 12);
@@ -9857,12 +10623,14 @@ function roamFrame(now) {
   if (moved) {
     tokenMotion.steer(walking.id, walk);
     walking.strode += moved;
-    if (walking.strode > .62) { walking.strode = 0; playFootsteps([{ actor: walking.id, point: { x: walk.x, y: walk.y } }]); }
+    // No footfalls off the ground.
+    if (walking.strode > .62) { walking.strode = 0; if (now >= airUntil) playFootsteps([{ actor: walking.id, point: { x: walk.x, y: walk.y } }]); }
   }
   if (entered.length && !map.pixel) camera?.reveal(mapPoint(walk.square));
   flushRoam();
+  flushLeap();
   if (roam !== walking) return;
-  if (roamKeys.size || !atRest(walk) || moved || walking.path.length || walking.sending) walking.frame = requestAnimationFrame(roamFrame);
+  if (roamKeys.size || !atRest(walk) || moved || walking.path.length || walking.sending || walking.leap) walking.frame = requestAnimationFrame(roamFrame);
   else endRoam();
 }
 
@@ -9872,9 +10640,12 @@ function flushRoam() {
   if (!walking?.path.length || walking.sending || table?.writing || table && !table.state || enemyResolution || battle.playerInspiration) return;
   const actor = battle.actors.find(actor => actor.id === walking.id);
   if (!actor || roamActor() !== actor) return;
-  let end = walking.path.length;
-  while (end && !canStand(battle, actor, walking.path[end - 1].x, walking.path[end - 1].y, map)) end--;
+  // With a leap to tell of, what was walked after landing waits its turn.
+  let end = walking.leap ? walking.leap.behind : walking.path.length;
+  const held = stuckCells(battle, actor, map);
+  while (end && !canStand(battle, actor, walking.path[end - 1].x, walking.path[end - 1].y, map, held)) end--;
   if (!end) return;
+  if (walking.leap) walking.leap.behind -= end;
   const path = walking.path.splice(0, end), from = { ...walking.saved }, goal = path.at(-1);
   const command = table ? createMoveCommand(actor.id, goal.x, goal.y, { step: true }) : undefined;
   const run = () => {
@@ -9884,7 +10655,7 @@ function flushRoam() {
       for (const square of path) {
         const mover = selectedActor();
         if (battle.round || mover?.id !== walking.id) break;
-        if (mover.x === square.x && mover.y === square.y || !canStand(battle, mover, square.x, square.y, map)) continue;
+        if (mover.x === square.x && mover.y === square.y || !canStand(battle, mover, square.x, square.y, map, stuckCells(battle, mover, map))) continue;
         const travel = checkCell(square.x, square.y, regionAt(map, ...cellCenter(map, square)), { step: true });
         if (travel) return travel;
         const now = battle.actors.find(entry => entry.id === walking.id);
@@ -9947,6 +10718,105 @@ function stopKeyWalk() {
   // A step already on screen is seen through; one only waiting in line is dropped.
   if (queuedMove?.held && (battle.round || !queuedMove.keys)) queuedMove = null;
 }
+// For a flyer a held key climbs or comes down. The view moves evenly for as long as it is held,
+// and the rules are told five feet at a time as the line allows.
+const CLIMB_FT_PER_SECOND = 20, TAKE_OFF_AFTER = 240;
+let soar = null, spaceHeld = null;
+
+/** Whoever is being moved by hand, if they can fly and may move now. */
+function flyer() {
+  if (!context?.game || battle.pausedAt || dmTool || !root()?.querySelector('#play-grid')) return null;
+  const actor = battle.round ? selectedActor() : roamActor();
+  return actor && canControl(actor) && canFly(actor) && actorIsUp(actor) && occupies(actor) && !incapacitated(actor) &&
+    !battle.movement && !battle.classReaction && canMoveThisTurn(battle, actor) ? actor : null;
+}
+
+function startSoar(actor, way, key) {
+  if (soar && soar.id !== actor.id) endSoar();
+  const from = soar ? soar.feet : altitudeOf(actor);
+  const ground = groundUnder(battle, actor), ceiling = ceilingOverActor(battle, map, actor);
+  const top = Number.isFinite(ceiling) ? Math.max(altitudeOf(actor), Math.floor((ceiling - ground) / 5) * 5) : 500;
+  if (soar) return Object.assign(soar, { way, key, from, top, final: null });
+  soar = { id: actor.id, way, key, from, feet: from, top, final: null, sending: false, refused: false,
+    last: performance.now(), frame: requestAnimationFrame(soarFrame) };
+}
+
+/** Let go: level off at the next five feet, and at least one step for a tap. */
+function releaseSoar(key) {
+  if (!soar || soar.key !== key || soar.final !== null) return;
+  const { way, feet, from, top } = soar;
+  soar.final = way > 0 ? Math.min(top, Math.max(Math.floor(from / 5) * 5 + 5, Math.ceil(feet / 5 - .2) * 5))
+    : Math.max(0, Math.min(Math.ceil(from / 5) * 5 - 5, Math.floor(feet / 5 + .2) * 5));
+}
+
+function soarFrame(now) {
+  const flight = soar, actor = flight && battle.actors.find(actor => actor.id === flight.id);
+  if (!flight) return;
+  if (!actor || !root() || flight.refused) return endSoar();
+  const dt = Math.max(0, Math.min(.1, (now - flight.last) / 1000));
+  flight.last = now;
+  const goal = flight.final ?? (flight.way > 0 ? flight.top : 0);
+  flight.feet += Math.sign(goal - flight.feet) * Math.min(Math.abs(goal - flight.feet), CLIMB_FT_PER_SECOND * dt);
+  root().querySelector('#play-grid')?.soar?.(flight.feet);
+  const want = flight.final ?? (flight.way > 0 ? Math.floor(flight.feet / 5) * 5 : Math.ceil(flight.feet / 5) * 5);
+  const have = altitudeOf(actor);
+  const behind = flight.way > 0 ? want > have : want < have;
+  if (!flight.sending && behind && !table?.writing) sendAltitude(flight, want);
+  else if (!flight.sending && !behind && flight.final !== null && flight.feet === flight.final) return endSoar();
+  flight.frame = requestAnimationFrame(soarFrame);
+}
+
+function sendAltitude(flight, want) {
+  flight.sending = true;
+  void interact(() => {
+    const actor = battle.actors.find(actor => actor.id === flight.id);
+    if (!actor) return;
+    syncAbsoluteAltitude(battle, actor);
+    changeAltitude(battle, actor, want, map);
+    clampAltitude(battle, map, actor);
+  }, { remaining: 3 }).finally(() => {
+    flight.sending = false;
+    const actor = battle.actors.find(actor => actor.id === flight.id);
+    // No room, or no movement left: stay where the rules have them.
+    if (!actor || altitudeOf(actor) !== want) flight.refused = true;
+  });
+}
+
+function endSoar() {
+  if (!soar) return;
+  cancelAnimationFrame(soar.frame);
+  soar = null;
+  root()?.querySelector('#play-grid')?.soar?.(null);
+}
+
+/** Space for a flyer: a tap is the hop (or, in a fight, ends the turn as before); held, it takes off. */
+function takeOff(actor) {
+  const fighting = Boolean(battle.round), up = altitudeOf(actor) > 0;
+  clearTimeout(spaceHeld?.timer);
+  if (!fighting && !up && root()?.querySelector('.board-frame.eyes')) jumpKey();
+  const press = spaceHeld = { fighting, flew: false, timer: setTimeout(() => {
+    press.flew = true;
+    if (flyer()?.id === actor.id) startSoar(actor, 1, ' ');
+  }, !fighting && up ? 90 : TAKE_OFF_AFTER) };
+}
+
+function landSpace() {
+  const press = spaceHeld;
+  if (!press) return;
+  spaceHeld = null;
+  clearTimeout(press.timer);
+  if (press.flew) releaseSoar(' ');
+  else if (press.fighting && battle.round) root()?.querySelector('.game-hud [data-play="end"]:enabled')?.click();
+}
+
+/** The fly keys: held for a flyer, otherwise a press of the board's button. */
+function flyKey(command, key) {
+  const actor = flyer();
+  if (!actor) return pressFlight(command);
+  startSoar(actor, command === 'fly-up' ? 1 : -1, key);
+  return true;
+}
+
 /** Presses the board's fly button, if it is there to be pressed. */
 function pressFlight(command) {
   const button = root()?.querySelector(`.game-flight [data-play="${command === 'fly-up' ? 'altitude-up' : 'altitude-down'}"]:enabled`);
@@ -9967,17 +10837,21 @@ addEventListener('keydown', event => {
   event.stopImmediatePropagation();
   if (command === 'hide-ui') setCleanView(!cleanView());
   else if (command === 'end-turn') root().querySelector('.game-hud [data-play="end"]:enabled')?.click();
-  else if (command === 'fly-up' || command === 'fly-down') pressFlight(command);
+  else if (command === 'fly-up' || command === 'fly-down') flyKey(command, walkName(event));
   else pressPlay('hotbar-select', action.slice('action:'.length));
 }, true);
 document.addEventListener('keyup', event => {
   const key = walkName(event);
+  releaseSoar(key);
   const held = roamKeys.get(key);
   if (held) held.up = performance.now();
   if (key === roamKey) roamKey = '';
   if (key === walkKey) stopKeyWalk();
 });
-addEventListener('blur', () => { roamKeys.clear(); roamKey = ''; stopKeyWalk(); });
+addEventListener('blur', () => {
+  roamKeys.clear(); roamKey = ''; stopKeyWalk();
+  clearTimeout(spaceHeld?.timer); spaceHeld = null; releaseSoar(soar?.key);
+});
 // The pixel board's own keys pan its camera, which would slide a stale preview about with it.
 document.addEventListener('board-pan', dropHoverPreview);
 
@@ -9998,6 +10872,8 @@ document.addEventListener("keydown", (event) => {
   }
   if (moveWithKey(event)) return;
   if (event.defaultPrevented || event.target.id !== "play-grid") return;
+  // With the mouse looking about there is no board cursor to act on: Enter is for chat.
+  if (event.key === "Enter" && document.pointerLockElement) return;
   const keys = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   const viewKey = { "+": "in", "=": "in", "-": "out", "0": "fit" }[event.key];
   if (viewKey && !event.ctrlKey && !event.metaKey) {
@@ -10015,9 +10891,10 @@ document.addEventListener("keydown", (event) => {
     cursor.x = Math.max(0, Math.min(map.cols - 1, cursor.x + dx));
     cursor.y = Math.max(0, Math.min(map.rows - 1, cursor.y + dy));
     camera?.reveal(mapPoint(cursor));
-    if (context.game && ["move", "interact", "jump"].includes(category) && tool === "move") movePreview(cursor.x, cursor.y);
+    if (dmAiming()) { cursor={x:cursor.x,y:cursor.y,placing:true}; paintBoard(); }
+    else if (context.game && ["move", "interact", "jump"].includes(category) && tool === "move") movePreview(cursor.x, cursor.y);
     else { tacticalPoint={x:cursor.x,y:cursor.y}; paintBoard(); }
-    event.target.setAttribute("aria-label", "Square " + (cursor.x + 1) + ", " + (cursor.y + 1) + (cursor.movement && previewMessage ? ". " + previewMessage : ""));
+    event.target.setAttribute("aria-label", "Square " + (cursor.x + 1) + ", " + (cursor.y + 1) + ((cursor.movement || cursor.placing) && previewMessage ? ". " + previewMessage : ""));
   } else if (event.altKey && context?.game && tool==='move') {
     const target=tacticalTarget(cursor,visibleTokens(),currentTacticalSight());
     sendTacticalPing(event.shiftKey ? 'alert' : target ? 'target' : 'move',cursor);
@@ -10077,9 +10954,9 @@ function refreshMovementPreview(request,sight) {
 function movePreview(x,y,{pointer=false}={}){
   clearTimeout(explorationPreview);
   const actor=selectedActor();
-  if(!canControl(actor))return null;
+  if(!canControl(actor) || dmAiming())return null;
   // Feet have no say in a boat, so no route is drawn from one.
-  if(isVale(map)&&boatOf(battle,actor)){cursor=null;pathPreview=tacticalMove=null;previewMessage='';updateMovementPreviewMessage();paintBoardPreview();return null;}
+  if(isWild(map)&&boatOf(battle,actor)){cursor=null;pathPreview=tacticalMove=null;previewMessage='';updateMovementPreviewMessage();paintBoardPreview();return null;}
   const sight=animatedBoard?.options.tacticalSight ?? currentTacticalSight();
   const request={x,y,creatureSize:creatureSize(actor),movement:true,jump:category==='jump',known:true,blocked:false,pointer,label:'',
     previewBattle:battle,tacticalSight:sight};
@@ -10126,6 +11003,15 @@ document.addEventListener('pointermove', event => {
     return;
   }
   if (tool!=='move' || event.pointerType==='touch' || event.buttons) return;
+  if (dmAiming()) {
+    const {x,y}=gridPosition(map,event.target,event);
+    if (tacticalPoint?.x===x && tacticalPoint.y===y) return;
+    tacticalPoint={x,y};
+    touchAim=null;
+    cursor={x,y,placing:true};
+    paintBoard();
+    return;
+  }
   if (tokenHover.holdingCard) return;
   if (tokenHover.hovered?.startsWith('door:') && ['move','interact'].includes(category)) {
     clearTimeout(explorationPreview);
@@ -10144,7 +11030,15 @@ document.addEventListener('pointermove', event => {
   const measure=perfBegin('tacticalHover');
   tacticalPoint={x,y};
   touchAim=null;
-  if (['move','interact','jump'].includes(category) && !bodyPlacement) {
+  // Where a click does not walk, no walk is drawn under it; what it would break or light still is.
+  if (clicksAct() && !smashClick(x,y) && !kindleClick(x,y)) {
+    clearTimeout(explorationPreview);
+    cursor=null;
+    pathPreview=tacticalMove=null;
+    previewMessage='';
+    updateMovementPreviewMessage();
+    paintBoardPreview();
+  } else if (['move','interact','jump'].includes(category) && !bodyPlacement) {
     movePreview(x,y,{pointer:true});
   } else if (wallAimRule()) {
     cursor={x,y,aim:true};
@@ -10158,6 +11052,7 @@ document.addEventListener('pointerout',event=>{
   if ((!leavingCard && event.target.id!=='play-grid') || !tacticalPoint || tokenHover.contains(event.relatedTarget) ||
       leavingCard && event.relatedTarget?.id==='play-grid') return;
   tacticalPoint=null;
+  if (cursor?.placing) { cursor=null; paintBoard(); return; }
   if (cursor?.pointer && !pendingSquare) {
     clearTimeout(explorationPreview);
     cursor=null;
@@ -10243,6 +11138,41 @@ function openHotbarDetail(entry) {
   document.dispatchEvent(new CustomEvent('wayfarer:hotbar-detail', { detail: model }));
 }
 
+/** What F reaches for through a character's eyes: the first button of the card on screen. Nothing else, so a
+ *  stray press never walks anyone off somewhere. */
+const EYES_REACH = ['.game-notices [data-play="fixture-use"]', '.game-notices .game-darkness [data-play="manage-light"]',
+  '.game-notices .game-stuck [data-play="hotbar-select"]'];
+
+/** Keys for what would otherwise want the cursor, while the mouse is busy looking about. */
+function eyesKey(event) {
+  if (!root().querySelector('.board-frame.eyes')) return false;
+  const key = event.key.toLowerCase(), press = selector => {
+    const button = root().querySelector(selector);
+    button?.click();
+    return Boolean(button);
+  };
+  if (key === 'f') {
+    if (battle.pausedAt) return false;
+    // Off the ground, F is still the way down.
+    const wings = flyer();
+    return !(wings && altitudeOf(wings) > 0) && EYES_REACH.some(selector => press(selector + ':enabled'));
+  }
+  if (key === 'p') return press('[data-play="game-pause"]:enabled');
+  if (key === 'j') return press('[data-play="vale-journal"]') || press('[data-play="field-journal"]');
+  if (key === 'c') {
+    const actor = selectedActor();
+    if (actor) inspectActor(actor.id);
+    return Boolean(actor);
+  }
+  // Without the mouse captured, whatever has focus keeps its Enter.
+  if (event.key !== 'Enter' || !document.pointerLockElement && event.target.closest?.('button,a,summary,[role="button"],#play-grid')) return false;
+  const chat = table?.chat ?? localChat;
+  if (!chat) return false;
+  if (!chat.isOpen) press('[data-play="game-chat"]');
+  root().querySelector('.game-chat-slot textarea')?.focus({preventScroll: true});
+  return true;
+}
+
 document.addEventListener('contextmenu', event => {
   const tile = event.target.closest?.('.hotbar-tile');
   if (!tile || !root()?.contains(tile)) return;
@@ -10275,8 +11205,9 @@ document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && tavernTalk) { event.preventDefault(); stopSound("wheel"); tavernTalk = null; redraw(); return; }
   if (event.key === 'Escape' && (hotbarSelection || hotbarTools || pendingSquare || touchAim || pingPoint)) { event.preventDefault(); resetActionSelection(); category = 'move'; tool = 'move'; redraw(); return; }
   if (event.key.toLowerCase() === 'h' && root().querySelector('[data-play="hide-ui"]')) { event.preventDefault(); setCleanView(true); return; }
+  if (!event.shiftKey && eyesKey(event)) { event.preventDefault(); return; }
   const fly = {r: 'fly-up', f: 'fly-down'}[event.key.toLowerCase()];
-  if (fly && !event.shiftKey && pressFlight(fly)) { event.preventDefault(); return; }
+  if (fly && !event.shiftKey && flyKey(fly, walkName(event))) { event.preventDefault(); return; }
   if (!/^\d$/.test(event.key)) return;
   const tile = root().querySelector('[data-hotbar-shortcut="' + event.key + '"]');
   if (tile && tile.getAttribute('aria-disabled') !== 'true') { event.preventDefault(); tile.click(); }
@@ -10306,6 +11237,7 @@ document.addEventListener("input", (event) => {
   if (event.target.id === 'new-room-name') { roomDraft.name = event.target.value; return; }
   if (event.target.id === 'new-room-username' || event.target.id === "hub-username") { roomDraft.username = event.target.value; return; }
   if (event.target.id === 'new-room-dm') { roomDraft.dm = event.target.checked; redraw(); return; }
+  if (event.target.id === 'new-room-table') { roomDraft.atTable = event.target.checked; return; }
   if (event.target.id === 'new-room-dm') { roomDraft.dm = event.target.checked; redraw(); return; }
   if (event.target.id === 'new-room-prepared') { roomDraft.prepared = event.target.checked; redraw(); return; }
   if (event.target.id === 'spawn-point-name') { spawnNameDraft = event.target.value; return; }
@@ -10787,7 +11719,7 @@ function openHatch(actor, eggId) {
 /** What the selected character can do with the shrine, spring, peddler or guarded chest beside them. */
 function delveCard() {
   const actor = selectedActor();
-  if (isVale(map)) return valeHud();
+  if (isWild(map)) return valeHud();
   if (!isDelve(map)) return shownEggCard();
   // Something on the road waits on the whole party, so it shows with nobody picked.
   const road = roadHero() ? roadCard(battle, map, roadHero()) : null, near = road?.actions.some(action => !action.disabled);
@@ -10854,7 +11786,7 @@ function openTownShop(actor, id) {
 
 /** The marker over whatever the selected hero could do something with, while its card is put away. */
 function valeMarks() {
-  if (!isVale(map) || battle.round || looking || angling.actorId) return [];
+  if (!isWild(map) || battle.round || looking || angling.actorId) return [];
   const actor = selectedActor();
   if (!inVale(actor) || !canControl(actor)) return [];
   const card = valeCard(battle, map, actor);
@@ -10868,7 +11800,7 @@ function openValeCard(seat) {
 }
 /** A click on the thing itself, when it is not ground to walk on, asks for its card too. */
 function valeThingClick(x, y) {
-  if (!context?.game || !['move', 'interact'].includes(category) || tool !== 'move' || walkable(x, y)) return false;
+  if (!context?.game || !['move', 'interact'].includes(category) || tool !== 'move' || areaOf(map)?.walkable(x, y)) return false;
   const [mark] = valeMarks();
   if (mark?.square?.x !== x || mark.square.y !== y) return false;
   dropHoverPreview();
@@ -10898,6 +11830,23 @@ function tendVale(cursor) {
     playNotice('vale-camp:' + name + ':' + Date.now(), name, 'The camp is quiet. Whatever they kept is yours for the taking.');
 }
 
+let lastPet = 0;
+/** A hand out to an animal near the chosen hero: everyone beside them sees it come over, hearts and all. */
+document.addEventListener('pet-wanted', event => {
+  const animal = event.detail, actor = selectedActor();
+  if (!context?.game || battle.round || !inVale(actor) || !canControl(actor) || !actorIsUp(actor)) return;
+  if (Math.hypot(animal.x - actor.x - .5, animal.z - actor.y - .5) > PET_REACH + .3) return;
+  event.preventDefault();
+  if (performance.now() - lastPet < 900) return;
+  lastPet = performance.now();
+  showPet(actor.id, animal.herd, animal.n, petLine(animal.kind));
+  const viewer = table ? syncTacticalScope() : null;
+  if (viewer) table.live?.send({type: 'pet', herd: animal.herd, n: animal.n, actorId: viewer.actorId, revision: table.revision});
+});
+function showPet(actorId, herd, n, line = '') {
+  document.dispatchEvent(new CustomEvent('wayfarer:pet', {detail: {actorId, herd, n, line}}));
+}
+
 /** One thing chosen from a vale card. The rod and the looks around are this player's screen only. */
 function useVale(verb, arg, event) {
   if (verb === 'rescue') return interact(() => { status = valeUse(battle, map, null, 'rescue').status; });
@@ -10907,6 +11856,7 @@ function useVale(verb, arg, event) {
   const actor = selectedActor();
   if (!inVale(actor) || !canControl(actor)) return;
   if (verb === 'home') return void walkHome(actor);
+  if (verb === 'delve') return askSite(actor, arg);
   if (verb === 'shop') return openTownShop(actor, arg);
   if (verb === 'bouts') { boutDraft = null; return openBout(); }
   if (verb === 'fish') {
@@ -10914,6 +11864,8 @@ function useVale(verb, arg, event) {
     return spot && startFishing(actor, spot);
   }
   angling.stop();
+  // A signpost in another area of the country: the table moves the party once the walk is called.
+  let onward = null;
   return interact(() => {
     const hero = selectedActor();
     requireControl(hero);
@@ -10921,29 +11873,52 @@ function useVale(verb, arg, event) {
       {owns: ownsForTravel, staying: other => stayingHeroes().has(other.id)}) : [];
     const result = valeUse(battle, map, hero, verb, arg, {followers});
     status = result.status;
+    if (result.go) { onward = {travelActor: structuredClone(result.go.map), landing: result.go.landing, together: true, status: result.status}; return; }
     if (result.memory) valeTelling = {...result.memory, arg, seat: valeCard(battle, map, hero)?.seat};
     else if (result.speech) speechBubbles.say(result.speech.actorId, result.speech.lines, {name: result.speech.name});
     // Getting in and out shows for itself.
-    else if (!result.moved) playNotice('vale:' + verb + ':' + Date.now(), 'Glasswater Vale', result.status);
+    else if (!result.moved) playNotice('vale:' + verb + ':' + Date.now(), result.title ?? 'Glasswater Vale', result.status);
     if (result.fight) beginCombat(hero, battle.actors.find(entry => entry.origin === 'vale-camp-owlbear'), true);
   }).then(() => {
+    if (onward) return void interact(() => completeYpFloorTravel(selectedActor(), onward));
     // A signpost carries a hero a long way at once: take the view with them.
     const there = verb === 'travel' && selectedActor();
     if (there) camera?.control('token', cameraActorPoint(there));
   });
 }
 
+/**
+ * A hero at a way down asks to go in. Everyone in the party is asked, as at the delve board, and the floor
+ * opens when the last of them says yes.
+ */
+function askSite(actor, site) {
+  return interact(async () => {
+    const hero = battle.actors.find(entry => entry.id === actor.id);
+    requireControl(hero);
+    setDelveSite(battle, hero, site);
+    const plan = setDelveReady(battle, hero, true, Math.random, delveBoardScope());
+    if (!plan) { status = "Waiting for the rest of the party to agree."; scheduleSoftRedraw(); return; }
+    status = "The way down opens.";
+    const destinationMap = delveDeparture(battle, hero, plan);
+    if (table) pendingHubDepart = {destinationMap, plan, fresh: true};
+    else {
+      await sendParty(plan);
+      await completeExpeditionTravel({travelExpedition: destinationMap});
+    }
+  }, {remaining: 6, cosmetic: true});
+}
+
 function startFishing(actor, spot) {
-  const near = watersAt(spot.x, spot.y);
+  const near = watersAt(spot.x, spot.y, actor.sceneKey), ground = areaOfActor(actor, map);
   angling.start({actorId: actor.id, spot, at: {x: actor.x, y: actor.y}, phase: () => skyAt(Date.now()).phase,
     // Out in a boat you are over the deeps.
     waters: near === 'shore' && boatOf(battle, actor) ? 'deep' : near,
-    cells: castCells(actor), isWater: (x, z) => waterAt(x, z) && !walkable(x, z)});
+    cells: castCells(actor), isWater: (x, z) => ground.waterAt(x, z) && !ground.walkable(x, z)});
 }
 
 /** A click on water within reach is a cast there: again, or to take the rod out. */
 function castClick(x, y) {
-  if (!context?.game || !isVale(map) || battle.round || looking || !['move', 'interact'].includes(category) || tool !== 'move') return false;
+  if (!context?.game || !isWild(map) || battle.round || looking || !['move', 'interact'].includes(category) || tool !== 'move') return false;
   const actor = selectedActor();
   if (!actor || !canControl(actor) || !actorIsUp(actor) || !canCast(actor, {x, y})) return false;
   // In a boat a click rows, until the rod is out.
@@ -10968,7 +11943,7 @@ function rowTo(x, y) {
 
 /** A click on the board that is meant for a boat rather than for feet. True when it has been dealt with. */
 function boatClick(x, y) {
-  if (!context?.game || !isVale(map) || battle.round || !['move', 'interact'].includes(category) || tool !== 'move') return false;
+  if (!context?.game || !isWild(map) || battle.round || !['move', 'interact'].includes(category) || tool !== 'move') return false;
   const actor = selectedActor();
   if (!actor || !canControl(actor) || !actorIsUp(actor)) return false;
   const boat = boatOf(battle, actor);
@@ -11017,7 +11992,7 @@ function leaveValeScreens() {
 }
 // At a viewpoint, V (or the eye button) shows that view rather than only the hero's own eyes.
 document.addEventListener('view-wanted', event => {
-  const actor = isVale(map) && !looking && !battle.round && !angling.actorId ? selectedActor() : null;
+  const actor = isWild(map) && !looking && !battle.round && !angling.actorId ? selectedActor() : null;
   const view = actor && inVale(actor) && canControl(actor) && valeCard(battle, map, actor)?.view;
   if (!view) return;
   event.preventDefault();
@@ -11035,7 +12010,30 @@ document.addEventListener('keydown', event => {
   event.preventDefault();
   event.stopImmediatePropagation();
 }, true);
-document.addEventListener('keyup', event => { if (event.key === ' ') angling.release(); }, true);
+document.addEventListener('keyup', event => { if (event.key === ' ') { angling.release(); landSpace(); } }, true);
+
+// Through a character's eyes Space jumps, and held it takes a flyer up from either view. It never presses whatever the mouse last left focus on; a
+// control reached with Tab is being worked from the keyboard, and keeps its Space.
+const SPACE_KEPT = '[role="dialog"],[role="alertdialog"],[role="listbox"],aside.tavern-conversation,aside.game-parley,aside.equipment-panel,.delve-summary,.chest-reveal,.trade-panel,.rest-panel-body';
+let tabbedTo = false;
+document.addEventListener('keydown', event => { if (event.key === 'Tab') tabbedTo = true; }, true);
+document.addEventListener('pointerdown', () => { tabbedTo = false; }, true);
+document.addEventListener('keydown', event => {
+  if (event.key !== ' ' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      !context?.game || angling.actorId || looking || walkShut(event.target) || event.target.closest?.(SPACE_KEPT)) return;
+  const eyes = root()?.querySelector('.board-frame.eyes'), wings = flyer();
+  if (!eyes && !wings) return;
+  const control = event.target.closest?.('button,a,summary,[role="button"]');
+  // In a fight Space still ends the turn, from anywhere but a focused control; a flyer's waits for the
+  // key to come up, since holding it takes off.
+  if (control ? tabbedTo : battle.round && !wings) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  control?.blur();
+  if (event.repeat) return;
+  if (wings) takeOff(wings);
+  else if (!battle.round) jumpKey();
+}, true);
 
 /** Home by the signpost or the journal: out of the boat first. */
 async function walkHome(actor) {
@@ -11287,6 +12285,13 @@ function openRecords() {
   }));
 }
 
+/** The world map for the party you are playing: what it has walked, and where its heroes are. */
+function openWorldSheet() {
+  const party = adventureViewerParty() ?? actorPartyId(selectedActor() ?? battle.actors.find(actor => actor.side === 'party' && canControl(actor)));
+  const heroes = battle.actors.filter(actor => actor.side === 'party' && actor.hubId === undefined && !actor.dead && actorPartyId(actor) === party);
+  openWorldMap(worldMapView({places: valeState(battle).places, heroes, map,
+    cleared: PLACE_IDS.filter(place => clearsOf(battle, party, place) > 0)}));
+}
 function openValeJournal() {
   const state = valeState(battle), picked = selectedActor();
   const actor = inVale(picked) ? picked : battle.actors.find(entry => inVale(entry) && canControl(entry));
@@ -11297,7 +12302,7 @@ function openValeJournal() {
     intro: state.quiet ? 'The trails are peaceful: nothing comes looking for you.' : 'Away from the fires, the trails can bring trouble.',
     sections: [
       {title: 'Places (' + state.places.length + ' of ' + PLACE_COUNT + ')', items:
-        known(valeFloor.rooms, room => state.places.includes(room.name), room => ({name: room.name}), 'Not yet found')},
+        known(ALL_PLACES, room => state.places.includes(room.name), room => ({name: room.name}), 'Not yet found')},
       {title: 'Animals', items: known(ANIMALS, animal => state.animals.includes(animal.id), animal => ({name: animal.name}), 'Not yet seen')},
       {title: 'Biggest catch', items: known(Object.entries(FISH).filter(([, fish]) => !fish.junk), ([key]) => state.fish[key],
         ([key, fish]) => ({name: fish.name, detail: state.fish[key] + ' cm'}), 'Not yet caught')},
@@ -11312,7 +12317,7 @@ function openValeJournal() {
         {name: 'Mother Sorrel wants a moonberry', detail: state.errands.sorrel ? 'done' : ''},
         {name: 'Hob wants the goblins gone', detail: state.errands.hob ? 'done' : ''},
       ]},
-      {title: 'Camps and lairs', items: CAMPS.map(camp => ({name: camp.name, detail: state.camps[camp.id]?.cleared ? 'quiet' : 'held'}))},
+      {title: 'Camps and lairs', items: ALL_CAMPS.map(camp => ({name: camp.name, detail: state.camps[camp.id]?.cleared ? 'quiet' : 'held'}))},
     ],
     actions: actor && canControl(actor) ? [
       {label: 'Your Field Journal', press: openRecords},
@@ -11484,7 +12489,7 @@ function applyDoorToggle(doorId, actor, previousState, {quiet=false}={}) {
     throw new Error('Hide beside a closed, unlocked door to open it quietly.');
   }
   if (target.broken) throw new Error("It hangs in pieces; there is nothing left to close.");
-  if (target.warded) throw new Error("The Rime Gate is sealed. It wants rime shards, not force.");
+  if (target.warded) throw new Error(map.pixel?.quest?.words?.sealed ?? "The Rime Gate is sealed. It wants rime shards, not force.");
   if (barredAgainst(target,actor)) {
     playHint('barred-door','Barred door','Approach from the other side to unbar it, or select an attack and aim at the door to break it.');
     throw new Error("It is barred from the other side. Attack it with a weapon or a spell to break it down.");
@@ -11598,7 +12603,7 @@ function performDoorToggle(doorId, knownDoor = null, {quiet=false}={}) {
     redraw();
     return;
   }
-  if (!quiet && amDm() && !target.id.startsWith("adventure:") && !walksToDoor(selectedActor())) return dmDoor(doorId);
+  if (!quiet && amDm() && !target.id.startsWith("adventure:") && (tableOn(battle) || !walksToDoor(selectedActor()))) return dmDoor(doorId);
   const actorId = selectedActor()?.id;
   const previousState = target.state;
   void interact(() => {
@@ -11777,6 +12782,10 @@ function executeClassSelection(form, targetOverride, square) {
 let pendingInspirationAction;
 
 function resolveInspiredAction(actor,execute,after = () => {},{damageChoice=false,recipe}={}) {
+  if (pacedRolls() && !damageChoice) {
+    after(execute(battle,Math.random));
+    return true;
+  }
   if (recipe && table && hasRemoteInspiration(battle,actor)) {
     const committed = startPlayerInspiration(battle,map,recipe);
     if (committed) after();
@@ -12144,7 +13153,7 @@ function nearbyInteractableDoors(actor) {
   if (!actor || actor.x == null) return [];
   const wallData = getWallData(map, battle);
   if (!wallData?.doors?.length) return [];
-  const revealSecret = table?.role === "dm";
+  const revealSecret = hostRole();
   const fog = fogActive();
   const sight = fog ? displayVision() : null;
   return wallData.doors.filter((door) => {
@@ -12196,7 +13205,7 @@ function featureExplorationPanel(actor, mode) {
   const check = card.check ? `DC ${card.check.dc} ${card.check.skill}` : '';
   return `${list}<div class="feature-card"><div class="world-object-heading"><strong>${escape(card.name)}</strong><small>${escape(card.kind)}${check ? ' · ' + escape(check) : ''}${card.requiresItem ? ' · needs ' + escape(card.requiresItem) : ''}</small></div>
     <p>${escape(card.text)}</p>
-    <div class="item-action-choices">${mode === 'investigate' && card.canInvestigate ? actionButton('Investigate', 'feature-investigate', { primary: true }) : ''}${mode === 'use-feature' && card.canUse ? actionButton('Use', 'feature-use', { primary: true }) : ''}</div></div>
+    <div class="item-action-choices">${mode === 'investigate' && card.canInvestigate ? actionButton('Investigate', 'feature-investigate', { primary: true }) : ''}${mode === 'use-feature' && card.canUse ? actionButton(card.kind === 'trap' && card.state === 'revealed' ? 'Disarm' : 'Use', 'feature-use', { primary: true }) : ''}</div></div>
     ${doors.length && battle.round ? '<p class="play-hint">Opening or closing a door does not cost an action.</p>' : ''}`;
 }
 function selectUnderfootObject(actor) {
@@ -12448,7 +13457,11 @@ export function syncAccountCharacters(characters){
 
 // The DM's placing form keeps what was typed across redraws.
 document.addEventListener("input", event => {
-  if (event.target.id === "dm-monster") dmPick = event.target.value;
+  if (event.target.id === "dm-hp") dmAmount = event.target.value;
+  if (event.target.id === "dm-monster") {
+    dmPick = event.target.value;
+    document.getElementById("dm-monsters")?.replaceChildren(...dmMonsterNames().map(name => new Option("", name)));
+  }
 });
 document.addEventListener("change", event => {
   if (event.target.id === "dm-side") dmSide = event.target.value;

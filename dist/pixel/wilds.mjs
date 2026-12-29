@@ -5,6 +5,7 @@ import * as THREE from './vendor/three.module.js';
 import {mergeGeometries} from './vendor/BufferGeometryUtils.js';
 import {atlas,drawSprite,spriteSize,wildsSheet} from './wilds-art.mjs';
 import {currentSeason,dressSprites} from './seasons.mjs';
+import {kindOf,shyness} from '../petting.mjs';
 import {NOISE} from './sky.mjs';
 import {layCity} from './city.mjs';
 import {colosseumArt,COLOSSEUM_CELLS} from './colosseum-art.mjs';
@@ -144,6 +145,45 @@ const SEASON_GROUND={
   },
 };
 
+// ---------- other kinds of country ----------
+/** Frozen water that can be walked on: pale, with long cracks and a little drifted snow. */
+const icy=snowed(c=>{
+  speckle('#a9cbe4',[['#98bcda',120,7,3],['#c4def0',110,5,2]])(c);
+  for(let i=0;i<9;i++){
+    let x=Math.floor(hash(i,1,91)*96),y=Math.floor(hash(i,2,91)*96);
+    c.fillStyle='#e6f4fc';
+    for(let step=0;step<22;step++){c.fillRect(x,y,2,1);x=(x+(hash(i,step,92)<.7?2:0))%96;y=(y+(hash(i,step,93)<.5?1:95))%96;}
+  }
+},9,5,94);
+const rocky=(tones,crack,lit,count,seed)=>c=>cracked(c,tones,crack,lit,count,seed);
+/**
+ * What makes a region look like itself: its own ground over the usual, one season whatever the calendar says,
+ * what hangs in the air, and how its rock and unbuilt distance are coloured.
+ */
+const BIOMES={
+  cave:{season:'summer',weather:null,rockTone:'#201c24',groundTone:'#4a4448',ground:{
+    grass:rocky(['#5c555c','#554e55','#645c62','#4e4850'],'#3a343c','#736a70',40,101),
+    path:speckle('#7a6a58',[['#6a5b4c',120,4,2],['#8a7964',100,3,2]]),
+    cliff:rocky(['#4a434c','#423c45','#524a54','#3a343d'],'#221e26','#655c68',30,103)}},
+  underdark:{season:'summer',weather:{count:70,colours:[0x7fe0d0,0xb08ae0],speed:-.1,sway:.5,drift:.15,size:[2,3]},rockTone:'#221d2e',groundTone:'#4d4760',ground:{
+    grass:strewn(rocky(['#5a536c','#534c65','#625a74','#4c465e'],'#383248','#6f668a',38,111),['#3f8a80','#56a89a'],26,2,1,112),
+    path:speckle('#80758c',[['#6f657c',120,4,2],['#91869c',100,3,2]]),
+    cliff:rocky(['#463d58','#3d354e','#4f4563','#353045'],'#1f1a2c','#665a80',30,113)}},
+  ash:{season:'summer',weather:{count:110,colours:[0xff8a2a,0xffc04a,0x9a9088],speed:-.35,sway:.6,drift:.4,size:[2,3.2]},rockTone:'#241c1e',groundTone:'#4c4446',ground:{
+    grass:strewn(speckle('#564e50',[['#4a4346',150,4,3],['#625a5a',120,3,2]]),['#2e282a','#8a4a2a','#6e6664'],60,2,2,121),
+    path:speckle('#857066',[['#746158',120,4,2],['#968078',100,3,2]]),
+    cobble:rocky(['#6a5e62','#62565a','#72666a'],'#3a3032','#8a7a7e',30,122),
+    cliff:rocky(['#3e3438','#362e32','#483c40','#2e282c'],'#171214','#5e4c4e',30,123),
+    bed:speckle('#3a1a10',[['#52220e',110,5,3]]),deep:speckle('#2a100a',[['#3c160c',100,6,4]])}},
+  ruin:{ground:{
+    grass:speckle('#6f7a4a',[['#65703f',150,3,2],['#7c8654',140,2,2],['#8a7c52',60,4,2]])}},
+  frost:{season:'winter'},
+  crown:{season:'summer',weather:{count:60,colours:[0xbfa8e8,0x8a90b0],speed:-.14,sway:.4,drift:.2,size:[2,3]},rockTone:'#1c1a24',groundTone:'#43424e',ground:{
+    grass:speckle('#4a4a58',[['#40404e',150,3,2],['#545264',130,2,2],['#5a5a52',50,3,2]]),
+    path:rocky(['#2c2a34','#26242e','#34323e'],'#121018','#4a4658',44,132),
+    cliff:rocky(['#343240','#2c2a36','#3e3c4c'],'#16141e','#55506a',30,133)}},
+};
+
 // ---------- camera-facing sprites ----------
 /**
  * A flat sprite stood on a point and turned to face the eye, many merged into one. `centre` is where it
@@ -238,15 +278,23 @@ function quads(list){
 function waterMaterial(){
   return new THREE.ShaderMaterial({
     transparent:true,depthWrite:false,
-    uniforms:{clock:{value:0},light:{value:1},sheen:{value:new THREE.Color(0xb4c8e4)},glow:{value:0},frozen:{value:0}},
+    uniforms:{clock:{value:0},light:{value:1},sheen:{value:new THREE.Color(0xb4c8e4)},glow:{value:0},frozen:{value:0},molten:{value:0}},
     vertexShader:`attribute float deep;attribute vec4 shore;varying float vDeep;varying vec4 vShore;varying vec3 spot;
       void main(){vDeep=deep;vShore=shore;spot=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(spot,1.);}`,
-    fragmentShader:`uniform float clock,light,glow,frozen;uniform vec3 sheen;varying float vDeep;varying vec4 vShore;varying vec3 spot;
+    fragmentShader:`uniform float clock,light,glow,frozen,molten;uniform vec3 sheen;varying float vDeep;varying vec4 vShore;varying vec3 spot;
       ${NOISE}
       void main(){
         // Worked out dot by dot, so the water is as blocky as everything on it.
         vec2 p=floor(spot.xz*12.)/12.;
         float far=floor(vDeep*4.+.5)/4.;
+        // Rock that runs: it gives its own light, with a dark skin drifting on it.
+        if(molten>.5){
+          float flow=noise(vec2(p.x*.9-clock*.11,p.y*.9+clock*.07)),skin=noise(p*1.9+vec2(clock*.05,-clock*.08));
+          vec3 melt=mix(vec3(.82,.2,.03),vec3(1.,.64,.1),step(.52,flow));
+          melt=mix(melt,vec3(1.,.9,.45),step(.78,flow));
+          gl_FragColor=vec4(mix(melt,vec3(.2,.07,.05),step(.62,skin)),1.);
+          return;
+        }
         vec3 colour=mix(vec3(.13,.42,.45),vec3(.02,.09,.22),far);
         // The sky lies on it in broad slow bands.
         float band=noise(vec2(p.x*.35+clock*.05,p.y*.9-clock*.08));
@@ -287,8 +335,7 @@ const WEATHER={
   autumn:{count:150,colours:[0xd2772c,0xb0481f,0xdca33a],speed:.6,sway:1,drift:.55,size:[3,4.4]},
   spring:{count:130,colours:[0xf7c9da,0xffffff,0xf0a9c4],speed:.45,sway:.9,drift:.45,size:[2.4,3.4]},
 };
-function layWeather(season){
-  const kind=WEATHER[season];
+function layWeather(kind){
   if(!kind)return null;
   const span=34,tall=9,seed=new Float32Array(kind.count*3),colour=new Float32Array(kind.count*3),tone=new THREE.Color();
   for(let i=0;i<kind.count;i++){
@@ -335,8 +382,13 @@ function layWeather(season){
  */
 export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,raised,flame,lamp,glow}){
   const country=floor.wilds,{cols,rows}=floor;
-  const season=currentSeason(),winter=season==='winter';
-  const sets=Object.fromEntries(['water','shallow','planks','path','sand','stone','cobble','field','built','bridges'].map(name=>[name,new Set(country[name])]));
+  const biome=BIOMES[country.biome]??{},under=Boolean(country.underground);
+  const season=biome.season??currentSeason(),winter=season==='winter';
+  // Nothing green grows underground, on burnt ground or by the Black Tarn.
+  const verdant=!under&&country.biome!=='ash'&&country.biome!=='crown';
+  // Glasswater has land of its own kind, and the only Colosseum.
+  const vale=floor.id==='glasswater-vale';
+  const sets=Object.fromEntries(['water','shallow','planks','path','sand','stone','cobble','field','built','bridges','pit','ice'].map(name=>[name,new Set(country[name]??[])]));
   const key=(x,z)=>x+':'+z;
   const rock=(x,z)=>(floor.grid[z]?.[x]??null)==='#'&&!sets.built.has(key(x,z));
   const size=country.chunk??16,across=Math.ceil(cols/size);
@@ -351,7 +403,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
     map.wrapS=map.wrapT=THREE.RepeatWrapping;
     return new THREE.MeshLambertMaterial({map,vertexColors:true,userData:{squares}});
   };
-  const ground=Object.fromEntries(Object.entries({...GROUND,...SEASON_GROUND[season]}).map(([name,draw])=>[name,tiled(draw)]));
+  const ground=Object.fromEntries(Object.entries({...GROUND,ice:icy,void:speckle('#0b0a10',[['#14121c',60,6,4]]),...SEASON_GROUND[season],...biome.ground}).map(([name,draw])=>[name,tiled(draw)]));
 
   const sheet=atlas();
   dressSprites(sheet.canvas.getContext('2d'),sheet.places,season);
@@ -364,6 +416,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
   const grid=new THREE.LineBasicMaterial({color:0x000000,transparent:true,opacity:.09,depthWrite:false});
   const water=waterMaterial();
   water.uniforms.frozen.value=winter?1:0;
+  water.uniforms.molten.value=country.molten?1:0;
   const at=name=>sheet.places.get(name);
 
   /** Texture by where a point is in the world, so neighbouring squares carry on from each other. */
@@ -386,6 +439,15 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
     const broad=soft(x,z,9,3),fine=soft(x,z,3,4),shadeBy=.9+broad*.22+fine*.08;
     // Snow takes no colour from the land under it, only a little shade from the drifts and the pines.
     if(winter){const lie=.93+broad*.1+fine*.03;return [lie*.98,lie,lie*1.02];}
+    if(!vale){
+      // Country under a bad sky goes grey toward whatever is spoiling it.
+      let red=shadeBy,green=shadeBy,blue=shadeBy*.96;
+      for(const spot of country.gloom??[]){
+        const near=Math.max(0,1-Math.hypot(x-spot.x,z-spot.z)/spot.r);
+        red*=1-near*.34;green*=1-near*.36;blue*=1-near*.14;
+      }
+      return [red,green,blue];
+    }
     const pines=Math.max(0,1-Math.hypot(x-16,z-42)/18),meadow=Math.max(0,1-Math.hypot(x-66,z-40)/17);
     let red=shadeBy*(1-pines*.24+meadow*.16),green=shadeBy*(1-pines*.14+meadow*.06),blue=shadeBy*(1-pines*.06-meadow*.14);
     if(x>=80&&z<80){
@@ -405,9 +467,9 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
   const rockHeight=(x,z)=>{
     const id=key(x,z);
     if(heights.has(id))return heights.get(id);
-    const north=Math.max(0,(22-z)/22),west=Math.max(0,(30-x)/30);
+    const north=vale?Math.max(0,(22-z)/22):0,west=vale?Math.max(0,(30-x)/30):0;
     let h=1.3+soft(x,z,3,8)*1.5+north*west*4.2+(z<4?1:0);
-    if(x>=80&&z<10)h+=(10-z)/10*soft(x,z,9,60)*4.6;
+    if(vale&&x>=80&&z<10)h+=(10-z)/10*soft(x,z,9,60)*4.6;
     for(let k=1;k<=6;k++)for(const [dx,dz] of [[k,k],[k-1,k],[k,k-1]]){
       const u=x-dx,v=z-dz;
       if(u>=0&&v>=0&&!rock(u,v))h=Math.min(h,rise(u+.5,v+.5)+.35+(k-1)*1.15);
@@ -423,6 +485,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
   function column(x,z,h,parts){
     const snowy=h>4.4,tall=(u,v)=>rock(u,v)?rockHeight(u,v):u<0||v<0||u>=cols||v>=rows?0:rise(u+.5,v+.5);
     const points=[corner(x,z),corner(x+1,z),corner(x+1,z+1),corner(x,z+1)];
+    if(under)h=Math.min(h,2.1);
     const face=(vertices,into,shadeBy)=>{
       const geometry=new THREE.BufferGeometry();
       geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices.flat(),3));
@@ -430,7 +493,8 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
       geometry.setIndex([0,2,1,0,3,2]);geometry.computeVertexNormals();
       parts[into].push(tint(worldUV(geometry,3),shadeBy));
     };
-    face(points.map(([px,pz],i)=>[px,h+(hash(x+(i===1||i===2),z+(i>1),33)-.5)*.3,pz]),snowy?'snow':h>2.2?'stone':'grass',.9+hash(x,z,34)*.2);
+    face(points.map(([px,pz],i)=>[px,h+(hash(x+(i===1||i===2),z+(i>1),33)-.5)*.3,pz]),under||country.biome==='ash'||country.biome==='crown'?'cliff':snowy||winter&&!vale?'snow':h>2.2?'stone':'grass',
+      (under?.52:.9)+hash(x,z,34)*.2);
     // Each side that stands above its neighbour.
     [[0,1,0,-1],[1,2,1,0],[2,3,0,1],[3,0,-1,0]].forEach(([i,j,dx,dz])=>{
       const low=tall(x+dx,z+dz)-.3;
@@ -451,7 +515,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
   for(const item of country.scenery)things[areaAt(item.x,item.z)]?.push(item);
   for(const entry of country.buildings)houses[areaAt(entry.x,entry.z)]?.push(entry);
   const stands=groups.map(()=>[]),colosseum=colosseumArt(season);
-  for(const cell of COLOSSEUM_CELLS)stands[areaAt(cell.x,cell.z)]?.push(cell);
+  if(vale)for(const cell of COLOSSEUM_CELLS)stands[areaAt(cell.x,cell.z)]?.push(cell);
   const forage=new Map(),boats=[],flows=[],fires=[],live=new Map();
   let stripped=new Set();
   const shown=(id,{full,bare})=>{const gone=stripped.has(id);full.visible=!gone;if(bare)bare.visible=gone;};
@@ -469,18 +533,27 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
       flame(hearth,x+.5,y+.14,z+.5,.7,0xff8a2a,undefined,1.7);flame(hearth,x+.34,y+.08,z+.62,.34);flame(hearth,x+.68,y+.08,z+.56,.3);
       lamp(area,x+.5,y+.9,z+.5,{color:0xff8a30,power:11,reach:8});
       fires.push({area,x:x+.5,y,z:z+.5});
-    }else if(kind==='lantern')lamp(area,cx,y+1.3,cz+.3,{color:0xffc46b,power:6,reach:6});
+    }else if(kind==='brazier')lamp(area,x+.5,y+1.2,z+.5,{color:0xff8a30,power:9,reach:7});
+    else if(kind==='lantern')lamp(area,cx,y+1.3,cz+.3,{color:0xffc46b,power:6,reach:6});
+    else if(kind==='glowcap')lamp(area,cx,y+1.1,cz,{color:hash(x,z,61)<.6?0x62e0d0:0xa884ff,power:under?6:3,reach:6});
+    else if(kind==='crystal')lamp(area,cx,y+1,cz,{color:0x8ab8ff,power:5,reach:5});
+    else if(kind==='vent')lamp(area,cx,y+.7,cz,{color:0xff6a20,power:6,reach:5});
     else if(kind==='streetlamp')lamp(area,cx,y+1.8,cz,{color:0xffc46b,power:6,reach:6});
     else if(kind==='shack')lamp(area,x+1.5,.9,z+2.4,{color:0xffa652,power:5,reach:5});
     else if(kind==='hut')lamp(area,x+.5,.9,z+1.6,{color:0xffa652,power:5,reach:5});
     else if(kind==='boat')boats.push({area,x:x+.5,z:z+.5,id:item.id,phase:hash(x,z,40)*6});
+  }
+  // Running rock lights its own banks, here and there along its length.
+  if(country.molten)for(const id of country.water){
+    const [x,z]=id.split(':').map(Number);
+    if(hash(x,z,71)<.045)lamp(areaAt(x,z),x+.5,.6,z+.5,{color:0xff6a1a,power:8,reach:7});
   }
   for(const entry of country.buildings)if(entry.kind==='tavern')
     lamp(areaAt(entry.x,entry.z),entry.x+3.5,1.5,entry.z+entry.d+.5,{color:0xffb052,power:8,reach:7});
 
   function build(area){
     const group=new THREE.Group(),list=squares[area],patch_=patch(),town=city.piece();
-    const parts=Object.fromEntries(['cliff',...Object.keys(GROUND)].map(name=>[name,[]])),lines=[],faces=[],hills=[],wave={position:[],deep:[],shore:[]};
+    const parts=Object.fromEntries(['cliff','ice','void',...Object.keys(GROUND)].map(name=>[name,[]])),lines=[],faces=[],hills=[],wave={position:[],deep:[],shore:[]};
     const flags=[],bushes=[],tops=[];
     for(const [x,z] of list){
       const id=key(x,z);
@@ -489,12 +562,23 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
         parts.grass.push(tint(worldUV(new THREE.BoxGeometry(1,.2,1).translate(x+.5,-.11,z+.5)),...wash(x,z)));
         // Something growing on the tops, so the mountain is not bare stone.
         const h=rockHeight(x,z),roll=hash(x,z,37);
-        if(h<4.4&&roll<.16)patch_.stand(at(roll<.04?'pine':'tuft'),x+.5,h-.05,z+.6,{scale:roll<.04?.62:.55,sway:.4});
+        if(verdant&&h<4.4&&roll<.16)patch_.stand(at(roll<.04?'pine':'tuft'),x+.5,h-.05,z+.6,{scale:roll<.04?.62:.55,sway:.4});
         else if(roll>.95)patch_.stand(at('boulder'),x+.5,h-.1,z+.6,{scale:.4});
         continue;
       }
       // Under a house there is only the earth it stands on.
       if(sets.built.has(id)){parts.grass.push(tint(worldUV(new THREE.BoxGeometry(1,.2,1).translate(x+.5,-.11,z+.5)),...wash(x,z)));continue;}
+      // A crack in the world: far down, dark, with rock sides.
+      if(sets.pit.has(id)){
+        if(sets.planks.has(id)){
+          parts.boards.push(tint(worldUV(new THREE.BoxGeometry(1,.09,1).translate(x+.5,.005,z+.5)),1.05));
+          lines.push(x,.055,z,x+1,.055,z, x,.055,z,x,.055,z+1);
+        }
+        parts.void.push(tint(worldUV(new THREE.BoxGeometry(1,.05,1).translate(x+.5,-.76,z+.5)),1));
+        for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])if(!sets.pit.has(key(x+dx,z+dz))&&!rock(x+dx,z+dz))
+          parts.cliff.push(tint(worldUV(new THREE.BoxGeometry(dx?.08:1,.74,dz?.08:1).translate(x+.5+dx*.46,-.38,z+.5+dz*.46),3),.62));
+        continue;
+      }
       const cell=wet(x,z),height=rise(x+.5,z+.5);
       if(cell){
         // The bed under the water, lower the deeper it is.
@@ -528,9 +612,9 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
         lines.push(x,.055,z,x+1,.055,z, x,.055,z,x,.055,z+1);
         continue;
       }
-      const type=sets.stone.has(id)?height>2.6?'snow':'stone':sets.cobble.has(id)?'cobble':sets.path.has(id)?'path':sets.sand.has(id)?'sand':
+      const type=sets.ice.has(id)?'ice':sets.stone.has(id)?height>2.6?'snow':'stone':sets.cobble.has(id)?'cobble':sets.path.has(id)?'path':sets.sand.has(id)?'sand':
         sets.field.has(id)?'field':'grass';
-      const colour=type==='grass'?wash(x,z):type==='path'?[.94+soft(x,z,4,6)*.14]:type==='cobble'?[.95+soft(x,z,3,6)*.1]:[.92+hash(x,z,2)*.14];
+      const colour=type==='grass'?wash(x,z):type==='ice'?[.94+soft(x,z,5,7)*.1]:type==='path'?[.94+soft(x,z,4,6)*.14]:type==='cobble'?[.95+soft(x,z,3,6)*.1]:[.92+hash(x,z,2)*.14];
       parts[type==='snow'?'stone':type].push(tint(worldUV(new THREE.BoxGeometry(1,.2,1).translate(x+.5,-.1,z+.5)),...colour));
       // The city's edge along the water is faced with stone.
       if(type==='cobble')for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])if(wet(x+dx,z+dz)&&!sets.planks.has(key(x+dx,z+dz)))town.edge(x,z,dx,dz,.14,-.06);
@@ -544,7 +628,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
         if(type==='snow')parts.snow.push(...into.splice(-piece.up.length));
       }else lines.push(x,.008,z,x+1,.008,z, x,.008,z,x,.008,z+1);
       // Grass creeps over the edge of a trail, so it does not end in a ruler's line.
-      if(!winter&&(type==='path'||type==='sand'))for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
+      if(verdant&&!winter&&(type==='path'||type==='sand'))for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
         const next=key(x+dx,z+dz);
         if(sets.path.has(next)||sets.sand.has(next)||sets.stone.has(next)||sets.cobble.has(next)||sets.built.has(next)||wet(x+dx,z+dz)||rock(x+dx,z+dz))continue;
         for(let i=0;i<3;i++){
@@ -634,6 +718,17 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
         case 'stump':prop('stump',.6,{width:.4,flip});break;
         case 'log':prop('log',1,{width:.5,flip});break;
         case 'whitestone':prop('whitestone',.9,{width:.35});break;
+        case 'beehive':prop('beehive',1,{width:.4});break;
+        // What a find changes shows as it does for a bush: the apples go, the heap becomes a snowman.
+        case 'appletree':case 'snowpile':{
+          const tree=kind==='appletree';
+          const full=loose(tree?'appletree':'snowpile',x+.5,y,z+.6,{scale:tree?1.05:1.35,sway:tree?.3:0});
+          const bare=loose(tree?'oak':'snowman',x+.5,y,z+.6,{scale:tree?1.05:1.15,sway:tree?.3:0});
+          bare.visible=false;
+          into.shadow(x+.5,y+.02,z+.6,tree?.75:.5);
+          const entry={full,bare,x:x+.5,y,z:z+.6};
+          forage.set(item.id,entry);bushes.push(item.id);shown(item.id,entry);break;
+        }
         case 'garden':
           into.lie({uv:at('stump').uv,w:16,h:16},x+.5,.014,z+.5,{scale:1.05});
           tufts(r<.5?'herbs':'tuft',3,.55,.7);break;
@@ -647,6 +742,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
           forage.set(item.id,entry);bushes.push(item.id);shown(item.id,entry);break;
         }
         case 'signpost':prop('signpost',1,{width:.4});break;
+        case 'well':prop('well',1.15,{width:.8,dx:x+.5,dz:z+.6});break;
         case 'lantern':prop('lantern',1,{width:.25});break;
         case 'shack':into.shadow(x+1.5,.02,z+1.7,2.1);into.stand(at('shack'),x+1.5,y,z+1.75,{scale:.95,dot:17});break;
         case 'hut':into.shadow(x+.5,.02,z+.8,1.6);into.stand(at('domehut'),x+.5,y,z+.95,{scale:1,dot:17});break;
@@ -725,7 +821,8 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
     for(let z=0;z<rows;z++)for(let x=0;x<cols;x++){
       const id=key(x,z),[r,g,b]=wash(x,z);
       const open=season==='autumn'?[124,116,52]:[96,140,66];
-      c.fillStyle=rock(x,z)?z<5||winter?'#c4d0e4':'#77756a':sets.built.has(id)?winter?'#c3b0ae':'#9a4a36':sets.water.has(id)?'#2f5f8c':sets.shallow.has(id)?winter?'#a9c3da':'#4d86a8':
+      c.fillStyle=sets.pit.has(id)?'#0b0a10':sets.ice.has(id)?'#a9cbe4':country.molten&&(sets.water.has(id)||sets.shallow.has(id))?'#d2561a':
+        rock(x,z)?biome.rockTone??(z<5||winter?'#c4d0e4':'#77756a'):biome.groundTone&&!sets.built.has(id)&&!sets.water.has(id)&&!sets.shallow.has(id)?biome.groundTone:sets.built.has(id)?winter?'#c3b0ae':'#9a4a36':sets.water.has(id)?'#2f5f8c':sets.shallow.has(id)?winter?'#a9c3da':'#4d86a8':
         sets.cobble.has(id)?winter?'#c3c3c8':'#a89c85':sets.path.has(id)?winter?'#a39a94':'#94744c':sets.field.has(id)?winter?'#c9d2e2':'#b39a52':
         green.has(id)?winter?'#8ea0b0':season==='autumn'?'#8a5a2c':'#3f6436':
         winter?'rgb('+Math.round(213*r)+','+Math.round(222*g)+','+Math.round(236*b)+')':'rgb('+Math.round(open[0]*r)+','+Math.round(open[1]*g)+','+Math.round(open[2]*b)+')';
@@ -795,20 +892,27 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
   {
     const around=patch(),parts={grass:[],cliff:[],stone:[],snow:[]};
     const mass=(x0,z0,x1,z1,[r,g,b])=>parts.grass.push(tint(worldUV(new THREE.BoxGeometry(x1-x0,.2,z1-z0).translate((x0+x1)/2,-.1,(z0+z1)/2)),r,g,b));
-    mass(-APRON,-APRON,0,rows+APRON,[.8,.86,.9]);mass(cols,-APRON,cols+APRON,rows+APRON,[.95,.93,.85]);
-    mass(0,rows,cols,rows+APRON,[.9,.9,.88]);mass(0,-APRON,cols,0,[.8,.86,.9]);
-    for(let z=-APRON+1;z<rows+APRON;z+=2)for(let x=-APRON+1;x<cols+APRON;x+=2){
+    // Underground there is only more rock: high behind, low in front so it never hides the floor.
+    const solid=(x0,z0,x1,z1,h)=>parts.cliff.push(tint(worldUV(new THREE.BoxGeometry(x1-x0,h,z1-z0).translate((x0+x1)/2,h/2-.1,(z0+z1)/2),3),.4));
+    if(under){
+      solid(-APRON,-APRON,0,rows+APRON,2.1);solid(0,-APRON,cols,0,2.1);
+      solid(cols,-APRON,cols+APRON,rows+APRON,.7);solid(0,rows,cols,rows+APRON,.7);
+    }else{
+      mass(-APRON,-APRON,0,rows+APRON,[.8,.86,.9]);mass(cols,-APRON,cols+APRON,rows+APRON,[.95,.93,.85]);
+      mass(0,rows,cols,rows+APRON,[.9,.9,.88]);mass(0,-APRON,cols,0,[.8,.86,.9]);
+    }
+    for(let z=-APRON+1;!under&&z<rows+APRON;z+=2)for(let x=-APRON+1;x<cols+APRON;x+=2){
       if(x>=0&&x<cols&&z>=0&&z<rows||z<-1||hash(x,z,71)<.12)continue;
       const px=x+hash(x,z,72)*1.2,pz=z+hash(x,z,73)*1.2;
       if(px>-.6&&px<cols+.6&&pz>-.6&&pz<rows+.6)continue;
       // Low in front, so they never stand between the eye and the vale.
       const front=x>=cols||z>=rows;
-      around.stand(at(hash(x,z,74)<.75?'pine':'oak'),px,0,pz,{scale:(front?.66:1)+hash(x,z,75)*(front?.2:.35),flip:hash(x,z,76)<.5,sway:.2});
+      around.stand(at(!verdant?'dead':hash(x,z,74)<.75?'pine':'oak'),px,0,pz,{scale:(front?.66:1)+hash(x,z,75)*(front?.2:.35),flip:hash(x,z,76)<.5,sway:.2});
     }
     // The hills beyond the north rim, higher behind the mountain.
-    for(let z=-9;z<0;z+=1)for(let x=-APRON;x<cols+APRON;x+=1){
+    for(let z=-9;!under&&z<0;z+=1)for(let x=-APRON;x<cols+APRON;x+=1){
       const h=1.6+soft(x,z,5,81)*2.6+Math.max(0,(34-x)/34)*3.4-z*.28;
-      const [x0,z0]=corner(x,z),[x1,z1]=corner(x+1,z+1),top=h>4.6?'snow':'stone';
+      const [x0,z0]=corner(x,z),[x1,z1]=corner(x+1,z+1),top=verdant&&h>4.6?'snow':'stone';
       parts[top].push(tint(worldUV(new THREE.BoxGeometry(x1-x0,.2,z1-z0).translate((x0+x1)/2,h-.1,(z0+z1)/2),3),.9+hash(x,z,82)*.2));
       const front=new THREE.PlaneGeometry(x1-x0,h).translate((x0+x1)/2,h/2,z1);
       parts.cliff.push(tint(worldUV(front,3),.8+hash(x,z,83)*.2));
@@ -840,7 +944,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
       [52,-18,14,20,103],[96,-22,20,30,107],[132,-16,13,19,111],[176,-24,22,33,115],[216,-8,15,22,119]]){
       const body=new THREE.Mesh(jagged(radius,height,11,6,seed),rock_);body.position.set(x,height/2-.6,z);
       const top=height*.36,hat=new THREE.Mesh(jagged(radius*.37,top,11,3,seed,1),snow);hat.position.set(x,height-top/2-.55,z);
-      peaks.add(body,hat);
+      peaks.add(body);if(verdant)peaks.add(hat);
     }
   }
 
@@ -861,8 +965,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
     for(let i=0;i<normal.count;i++)normal.setXYZ(i,0,1,0);
     return geometry;
   };
-  const DRAWN_AT={deer:17,rabbit:21,fox:19,duck:20,heron:18,frog:28,raccoon:21,cub:19,cat:22,dog:21,chickenwhite:23,chickenbrown:23};
-  const SKITTISH={deer:4,rabbit:3,fox:4,duck:2.2,heron:2,frog:1.3};
+  const DRAWN_AT={deer:17,rabbit:21,fox:19,duck:20,heron:18,frog:28,raccoon:21,cub:19,cat:34,dog:28,chickenwhite:23,chickenbrown:23};
   const dryLand=(x,z)=>{
     const u=Math.floor(x),v=Math.floor(z);
     return u>=0&&v>=0&&u<cols&&v<rows&&!rock(u,v)&&!wet(u,v);
@@ -877,9 +980,48 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
       const spot={x:home.x+(hash(h,i,101)-.5)*herd.range,z:home.z+(hash(h,i,102)-.5)*herd.range};
       const mesh=new THREE.Mesh(quad(),new THREE.MeshLambertMaterial({map:skin(kind+'0').map,alphaTest:.5,side:THREE.DoubleSide}));
       groups[areaAt(herd.x,herd.z)].add(mesh);
-      animals.push({area:areaAt(herd.x,herd.z),kind,mesh,home,range:herd.range,swims:Boolean(herd.swims),...spot,to:null,wait:hash(h,i,103)*4,face:1,clock:hash(h,i,104)*3});
+      animals.push({herd:h,n:i,held:0,area:areaAt(herd.x,herd.z),kind,mesh,home,range:herd.range,swims:Boolean(herd.swims),...spot,to:null,wait:hash(h,i,103)*4,face:1,clock:hash(h,i,104)*3});
     }
   });
+  // Fuss made of them: they come to the hand, hearts go up, and a dog tags along for a while.
+  const hearts=[];
+  let bait=new Set();
+  const seen=animal=>live.has(animal.area)&&animal.mesh.visible&&animal.mesh.parent?.visible;
+  const told=animal=>({herd:animal.herd,n:animal.n,kind:animal.kind,x:animal.x,z:animal.z,y:animal.mesh.position.y,held:animal.held>0});
+  function pet(herd,n,from,gap=.75){
+    const animal=animals.find(entry=>entry.herd===herd&&entry.n===n);
+    if(!animal)return false;
+    const at=from();
+    if(!at)return false;
+    // Another player's copy of it may be anywhere in its patch: bring it to whoever has a hand out.
+    const dx=animal.x-at.x,dz=animal.z-at.z,long=Math.hypot(dx,dz)||1;
+    if(long>3)Object.assign(animal,{x:at.x+dx/long*gap,z:at.z+dz/long*gap,to:null});
+    else if(Math.abs(long-gap)>.25&&!animal.swims){
+      const to={x:at.x+dx/long*gap,z:at.z+dz/long*gap};
+      animal.to=fits(animal,to.x,to.z)?{...to,speed:2.4}:null;
+    }else animal.to=null;
+    animal.held=4;animal.heading={x:-dx/long,z:-dz/long};
+    animal.tag=kindOf(animal.kind)==='dog'?{from,left:30}:null;
+    for(let i=0;i<3;i++){
+      const mesh=new THREE.Mesh(quad(),new THREE.MeshBasicMaterial({map:skin('heart').map,alphaTest:.3,transparent:true,side:THREE.DoubleSide}));
+      mesh.visible=false;world.add(mesh);
+      hearts.push({mesh,animal,age:-i*.28,drift:(i-1)*.16});
+    }
+    return true;
+  }
+  function tickHearts(dt,facing){
+    for(let i=hearts.length-1;i>=0;i--){
+      const heart=hearts[i];
+      heart.age+=dt;
+      const u=heart.age/1.3,{animal,mesh}=heart;
+      if(u>=1){mesh.removeFromParent();mesh.geometry.dispose();mesh.material.dispose();hearts.splice(i,1);continue;}
+      mesh.visible=u>0;
+      if(u<=0)continue;
+      mesh.position.set(animal.x+heart.drift+Math.sin(u*6+i)*.05,animal.mesh.position.y+.55+u*.7,animal.z);
+      mesh.rotation.y=facing(mesh.position);
+      mesh.scale.set(.17,.155,1);mesh.material.opacity=u<.7?1:(1-u)/.3;
+    }
+  }
   /** Where an animal may go: swimmers on water, the rest on dry ground. */
   const fits=(animal,x,z)=>animal.swims?sets.water.has(key(Math.floor(x),Math.floor(z)))||sets.shallow.has(key(Math.floor(x),Math.floor(z)))
     :animal.kind==='heron'||animal.kind==='frog'?dryLand(x,z)||sets.shallow.has(key(Math.floor(x),Math.floor(z))):dryLand(x,z);
@@ -900,7 +1042,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
   };
   const fireflies=motes(90,0xd8ff7a,3),butterflies=motes(36,0xfff2a8,3),smoke=motes(60,0xb8bcc4,4);
   butterflies.material.vertexColors=false;
-  const weather=layWeather(season);
+  const weather=layWeather(biome.weather!==undefined?biome.weather:WEATHER[season]);
   if(weather)world.add(weather.points);
 
   // ---------- the fishing floats of whoever has a line out ----------
@@ -1063,6 +1205,28 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
       for(const [id,bush] of forage)shown(id,bush);
     },
     /** Lines out on the water: {from:{x,z},to:{x,z},bite}. */
+    setBait(squares){bait=squares;},
+    pet,
+    animalAt(herd,n){
+      const animal=animals.find(entry=>entry.herd===herd&&entry.n===n);
+      return animal&&seen(animal)?told(animal):null;
+    },
+    /** The animal a ray from the eye lands on, or null. */
+    animalUnder(raycaster){
+      const [hit]=raycaster.intersectObjects(animals.filter(seen).map(animal=>animal.mesh),false);
+      const animal=hit&&animals.find(entry=>entry.mesh===hit.object);
+      return animal?told(animal):null;
+    },
+    /** The nearest animal within `reach` squares of a square's middle, or null. */
+    animalNear(x,z,reach){
+      let best=null,near=reach;
+      for(const animal of animals){
+        if(!seen(animal))continue;
+        const far=Math.hypot(animal.x-x-.5,animal.z-z-.5);
+        if(far<=near){near=far;best=animal;}
+      }
+      return best&&told(best);
+    },
     setLines(list){
       if(JSON.stringify(list)===JSON.stringify(lines))return;
       lines=list;
@@ -1093,7 +1257,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
       const changed=stream(first?eye:target,reach);
       city.tick(daylight);
       if(!still)for(const {movers} of live.values())for(const mover of movers)mover.tick(clock);
-      peaks.visible=first;
+      peaks.visible=first&&!under;
       uniforms.azimuth.value=azimuth;uniforms.firstPerson.value=first?1:0;uniforms.clock.value=clock;
       water.uniforms.clock.value=clock;water.uniforms.light.value=daylight;
       if(sky){
@@ -1152,8 +1316,18 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
         animal.mesh.visible=live.has(animal.area);
         if(!animal.mesh.visible||!animal.mesh.parent.visible)continue;
         animal.clock+=dt;
-        const shy=SKITTISH[animal.kind];
-        const near=shy&&feet.find(([x,z])=>Math.hypot(animal.x-x-.5,animal.z-z-.5)<shy);
+        if(animal.held>0)animal.held-=dt;
+        // A dog that has been made a friend trots at its friend's heel until it loses interest.
+        const tag=animal.held<=0&&animal.tag;
+        if(tag){
+          const at=tag.from(),far=at&&Math.hypot(at.x-animal.x,at.z-animal.z);
+          if(!at||(tag.left-=dt)<=0||far>12)animal.tag=null;
+          else if(far>1.6){
+            const to={x:at.x+(animal.x-at.x)/far*1.1,z:at.z+(animal.z-at.z)/far*1.1};
+            if(fits(animal,to.x,to.z))animal.to={...to,speed:3.6};
+          }
+        }
+        const near=animal.held<=0&&!animal.tag&&feet.find(([x,z])=>Math.hypot(animal.x-x-.5,animal.z-z-.5)<shyness(animal.kind,bait.has(x+':'+z)));
         if(near&&!still){
           const dx=animal.x-near[0]-.5,dz=animal.z-near[1]-.5,long=Math.hypot(dx,dz)||1;
           for(const turn of [0,.8,-.8,1.6,-1.6]){
@@ -1162,7 +1336,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
             if(fits(animal,to.x,to.z)){animal.to={...to,speed:animal.swims?2:3.4};animal.wait=0;break;}
           }
         }
-        if(!animal.to&&!still&&(animal.wait-=dt)<=0){
+        if(!animal.to&&!still&&animal.held<=0&&!animal.tag&&(animal.wait-=dt)<=0){
           const to={x:animal.home.x+(Math.random()-.5)*animal.range*1.6,z:animal.home.z+(Math.random()-.5)*animal.range*1.6};
           if(fits(animal,to.x,to.z))animal.to={...to,speed:animal.swims?.45:animal.kind==='frog'?1.6:.8};
           animal.wait=1.5+Math.random()*5;
@@ -1196,6 +1370,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
         // All of them are drawn looking right but the heron.
         animal.mesh.scale.set(w/dot*animal.face*(animal.kind==='heron'?-1:1),h/dot*TALL,1);
       }
+      tickHearts(dt,facing);
       // A leaping fish.
       if(!still&&open.length){
         if(!leap&&(nextLeap-=dt)<=0){
@@ -1234,7 +1409,7 @@ export function layWilds({floor,world,groups,areaAt,rise,ledge,raisedSquare,rais
         }
         position.needsUpdate=true;
       };
-      fireflies.visible=daylight<.45&&!winter;butterflies.visible=daylight>.55&&!still&&(season==='summer'||season==='spring');
+      fireflies.visible=verdant&&daylight<.45&&!winter;butterflies.visible=verdant&&daylight>.55&&!still&&(season==='summer'||season==='spring');
       weather?.tick(clock,first?eye:target,daylight,!still,rise);
       if(fireflies.visible){
         fireflies.material.opacity=Math.min(1,(.45-daylight)*3)*(.6+.4*Math.sin(t*2.6));

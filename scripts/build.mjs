@@ -115,7 +115,7 @@ const localOnly = new Set([
 for (const name of await readdir(dist)) {
   // Copy the client assets and the data packages the engines import at runtime.
   if (localOnly.has(name)) continue;
-  if (name === "assets" || name === "spell-library" || name === "adventure-library" || name === "compiled-features" || name === "pixel" || name === "icons" || /\.(html|css|mjs|json|webmanifest)$/.test(name)) {
+  if (name === "assets" || name === "spell-library" || name === "adventure-library" || name === "compiled-features" || name === "pixel" || name === "icons" || name === "one-in-a-dungeon" || /\.(html|css|mjs|json|webmanifest)$/.test(name)) {
     await cp(new URL(name,dist),new URL(name,client),{
       recursive:true,
       filter: path => {
@@ -138,6 +138,7 @@ const playerAuthCode = await readFile(new URL("../worker/player-auth.mjs",import
 const spellRuleSchemaCode = await readFile(new URL("../worker/spell-rule-schema.mjs",import.meta.url),"utf8");
 const accountsCode=await readFile(new URL("../worker/accounts.mjs",import.meta.url),"utf8");
 const ledgerCode=await readFile(new URL("../worker/ledger.mjs",import.meta.url),"utf8");
+const friendsCode=await readFile(new URL("../worker/friends.mjs",import.meta.url),"utf8");
 const progressionCode = await readFile(new URL("../dist/campaign-progression.mjs",import.meta.url),"utf8");
 const shopAuthorityCode = await readFile(new URL("../dist/shop-authority.mjs",import.meta.url),"utf8");
 const loadoutStateCode = await readFile(new URL("../dist/loadout-state.mjs",import.meta.url),"utf8");
@@ -177,6 +178,7 @@ const bundledWorker = sessionCode
     // The Ledger's coin maths is already in the bundle; its two other imports are served from the client files.
     .replace("import {ledgerRoute,ledgerSummary} from './ledger.mjs';",
       ledgerCode.replace("import {coinsFromCopper,copperBalance} from '../dist/coin-purse.mjs';",''))
+    .replace("import {friendsRoute,scoresRoute} from './friends.mjs';",friendsCode)
     .replace(/export /g,''))
   .replace("import {creationLevelCap,levelFromEarnedXp} from '../dist/campaign-progression.mjs';",progressionCode.replace(/export /g,''))
   .replace(
@@ -209,6 +211,7 @@ await writeFile(new URL("wrangler.json",server),JSON.stringify({
 await writeFile(new URL("accounts.mjs",server),accountsCode.replace("../dist/campaign-progression.mjs","../campaign-progression.mjs")
   .replace("../dist/pixel-art-schema.mjs","../pixel-art-schema.mjs"));
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",server));
+await writeFile(new URL("friends.mjs",server),friendsCode);
 await writeFile(new URL("ledger.mjs",server),ledgerCode.replaceAll("'../dist/","'../"));
 
 await cp(new URL("../worker/spell-rule-schema.mjs",import.meta.url),new URL("spell-rule-schema.mjs",client));

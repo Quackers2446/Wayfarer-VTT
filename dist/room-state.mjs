@@ -1,10 +1,10 @@
-import {valeMap} from './wilds-map.mjs';
+import {isWild} from './delve-sites.mjs';
 import {driftwoodMap,hubName} from './driftwood-tavern.mjs';
 import {bindAdventureBoard} from './adventure-triggers.mjs';
 import {cellAt, gridGeometry} from './map-grid.mjs';
 import {canStand, placeToken} from './combat.mjs';
 import {companionInitiativeOwner} from './class-companions.mjs';
-import {startingRegion,regionCells} from './encounters.mjs';
+import {startingRegion,regionCells,ypHubMaps} from './encounters.mjs';
 import {cellsNearSpawn, defaultSpawn} from './spawn-points.mjs';
 import {alignUndermountainGrid,isDungeonOpening,validUndermountainAlignment} from './adventure-library/wdmm/dungeon-level.mjs';
 
@@ -32,7 +32,7 @@ const scenery=battle=>Object.fromEntries(sceneFields.filter(key=>battle[key]!==u
  * is looking at does not carry them: they are a large part of what a room may weigh.
  */
 const shelved=(environment,key)=>{
-  if(key!==valeMap.key)return environment;
+  if(!isWild(key))return environment;
   const {terrain,wallData,...rest}=environment;
   return {...rest,terrain:{}};
 };
@@ -67,6 +67,19 @@ function ensureWorldMap(state,map,alignment=null){
   return state.world.maps[map.key];
 }
 
+/**
+ * An area of the open country with nobody in it need not carry its plan at all: it is the same in every room,
+ * and is put back when somebody walks there. Its chests and what was done there stay.
+ */
+const unload=state=>{
+  for(const [key,scene] of Object.entries(state.world?.maps??{})){
+    if(!scene.map||!isWild(key)||key===state.currentMap?.key)continue;
+    if(state.battle.actors.some(actor=>actor.side==='party'&&(actor.sceneKey??state.currentMap?.key)===key))continue;
+    const {map:_plan,...rest}=scene;
+    state.world.maps[key]=rest;
+  }
+  return state;
+};
 /** Actors present on a floor. Party members use sceneKey (defaulting to the floor key). */
 export function actorsOnFloor(actors,mapKey,fallbackKey=mapKey){
   return actors.filter(actor=>(actor.sceneKey ?? (actor.side==='party' ? fallbackKey : mapKey))===mapKey);
@@ -101,7 +114,7 @@ export function commitRoomState(previous,map,battle,alignment=null){
  scene.alignment=alignment;
  scene.environment=scenery(battle);
  state.world={version:1,maps:{...previous?.world?.maps,...state.world.maps,[map.key]:scene}};
- return state;
+ return unload(state);
 }
 /** Save a viewed hub floor without changing the room's default map. */
 export function commitHubFloorState(previous,map,battle,alignment=null){
@@ -136,10 +149,12 @@ function refreshTavern(state){
   const stale=entry=>entry?.key===driftwoodMap.key && entry.pixel?.revision!==driftwoodMap.pixel.revision;
   if(stale(state.currentMap))state.currentMap=clone(driftwoodMap);
   for(const scene of Object.values(state.world?.maps??{}))if(stale(scene.map))scene.map=savedMap(clone(driftwoodMap));
-  // The same for the vale.
-  const old=entry=>entry?.key===valeMap.key && entry.pixel?.revision!==valeMap.pixel.revision;
-  if(old(state.currentMap))state.currentMap=clone(valeMap);
-  for(const scene of Object.values(state.world?.maps??{}))if(old(scene.map))scene.map=savedMap(clone(valeMap));
+  // The same for every area of the open country.
+  for(const map of ypHubMaps.filter(isWild)){
+    const old=entry=>entry?.key===map.key && entry.pixel?.revision!==map.pixel.revision;
+    if(old(state.currentMap))state.currentMap=clone(map);
+    for(const scene of Object.values(state.world?.maps??{}))if(old(scene.map))scene.map=savedMap(clone(map));
+  }
 }
 export function normalizeRoomState(state,map){
  refreshTavern(state);
@@ -302,7 +317,7 @@ export function travelActorFloor(state,actor,nextMap,landing=null){
  destScene.partyPositions={...destScene.partyPositions,[body.id]:{x:body.x,y:body.y}};
  // Keep room default/focus map; clients resolve scene UI from actor.sceneKey.
  focusScene.partyPositions=positions(next.battle,focusKey);
- return next;
+ return unload(next);
 }
 
 export function travelRoom(state,nextMap){

@@ -9,6 +9,8 @@ import {cleanLoadout} from "./loadout-state.mjs";
 import {prepareAccountWorkspace,startAccounts,accountLibraryChanged,accountRequest,accountSettled,accountState,beginDashboardSheetShare,captureBetaInvite,commitCampaignLevel,syncAccount} from './account-client.mjs';
 import {ledgerButton} from './login-ledger.mjs';
 import {accountBadge,mountAccountProfile,mountClosedBetaGate} from './account-view.mjs';
+import {mountFriends} from './friends-view.mjs';
+import {deskTabs,rememberTab,sectionLinks,sectionOf,sectionTabs} from './desk-nav.mjs';
 import {applyTheme} from './theme.mjs';
 import {startSkin} from './ui-skin.mjs';
 applyTheme();
@@ -31,7 +33,8 @@ import {mountPixelTokenEditor,pixelTokenEditorMarkup} from "./pixel-token-editor
 import {archiveName, attachArchive, formatEntries, fullSpell, hasArchive, loadRules, restoreArchive, spellByKey, spellFacts} from "./rules-library.mjs";
 import {characterPage, characterProfile, dashboardSheetPath, fillSheetResults, initials, sheetPath} from "./character-view.mjs?v=sheet-layout";
 import {sheetEffectsPanel} from "./sheet-effects.mjs";
-import {localTokenBlob, paintCharacterPortraits, saveTokenImage, tokenPortrait} from "./character-token.mjs";
+import {localTokenBlob, paintCharacterPortraits, saveTokenImage} from "./character-token.mjs";
+import {characterPortrait, paintSpritePortraits} from "./pixel-art-token.mjs";
 import {openTokenMaker} from "./token-maker.mjs";
 import {
   openAttackEditor,
@@ -67,6 +70,7 @@ const navItems = [
   ["map-studio", "Map Studio", "map"],
   ["dungeon-builder", "Dungeon builder", "map"],
   ["play", "Rooms", "dice"],
+  ["friends", "Friends", "heart"],
 ];
 const featured = [
   {id:"LMoP", image:"lmop-cover.webp", detail:"Follow the trail from Phandalin into the wilds of the Sword Coast."},
@@ -234,7 +238,7 @@ let spellRequest = 0;
 let gameSheet;
 dismissOnBackdrop(dialog,()=>Boolean(gameSheet));
 let builderOpen=false;
-let catalogKind = "adventures";
+let catalogKind = deskTabs().kind === "books" ? "books" : "adventures";
 let search = "";
 let sort = "featured";
 let startLevel = "";
@@ -377,7 +381,7 @@ function partyCards(characters) {
     const isDefault = preferred === character.id;
     return `<article class="character-card${isDefault ? " is-default" : ""}">
       <div class="character-card-header"><a class="character-open" href="${sheetPath(character)}" aria-label="Open character sheet for ${escape(character.name)}">
-        <span class="avatar${character.tokenImage ? " has-photo" : ` tone-${index % 4}`}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage)}</span>
+        <span class="avatar${character.tokenImage ? " has-photo" : ` tone-${index % 4}`}" aria-hidden="true">${characterPortrait(initials(character.name),character)}</span>
         <span class="character-info"><strong>${escape(character.name)}</strong>${profile ? '<small>' + profile + '</small>' : ""}${isDefault ? '<small class="character-default-tag">Default</small>' : ""}</span>
       </a>
       <button class="icon-button-small character-share-button" type="button" data-action="share-dashboard-sheet"
@@ -446,6 +450,7 @@ function archiveDeskPanel() {
     <div class="archive-desk-actions">
       <button type="button" class="button ${ready ? "outline" : "primary"} small" data-action="desk-archive">${ready ? "Change ZIP" : "Choose 5etools ZIP"}</button>
       ${ready ? '<a class="text-link" href="#play">Open Rooms</a>' : ""}
+      <button type="button" class="text-link about-catalog" data-action="source">About the catalog${catalog.version ? " · version " + escape(catalog.version) : ""}</button>
     </div>
     <input type="file" id="desk-archive-file" accept=".zip,application/zip" hidden>
   </section>`;
@@ -463,6 +468,11 @@ function overview() {
       </div>
     </div>
   </section>
+  <a class="daily-card" href="one-in-a-dungeon/index.html">
+    ${icon("award", 24)}
+    <span><strong>One in a Dungeon</strong><small>Today’s word game: name things, and rarer answers kill more monsters.</small></span>
+    <span class="button outline small">Play</span>
+  </a>
   <div class="dashboard-grid">
     <section aria-labelledby="party-heading" class="panel dashboard-party">
       <div class="panel-heading">
@@ -533,10 +543,6 @@ function libraryPage() {
   return `<header class="page-heading"><div><h1>Adventure library</h1>
     <p>Browse the 5etools archive and choose the next module for your party.</p></div></header>
     <section class="library-section" aria-label="5etools catalog">
-      <div class="library-tabs" aria-label="Collection">
-        <button type="button" data-action="kind" data-id="adventures" aria-pressed="${catalogKind === "adventures"}">${icon("compass", 18)} Adventures <span>${catalog.adventures.length}</span></button>
-        <button type="button" data-action="kind" data-id="books" aria-pressed="${catalogKind === "books"}">${icon("book", 17)} Sourcebooks <span>${catalog.books.length}</span></button>
-      </div>
       <div class="library-toolbar">
         <label class="search-field">${icon("search", 19)}<span class="sr-only">Search the catalog</span>
           <input type="search" id="catalog-search" value="${escape(search)}" placeholder="Search by title, source, or series…"></label>
@@ -635,30 +641,27 @@ function render() {
     mountMapStudio(document.querySelector("#map-studio-mount"));
     return;
   }
-  const visibleNav = navItems.filter(([id]) => id !== "map-studio" || account.betaAdmin);
-  const pageLabel = hubEntry ? "Taverns" : newRoom ? "New room" : page === "profile" ? "Profile" : (visibleNav.find(([id]) => id === page) ?? navItems.find(([id]) => id === page))[1];
+  const section_ = sectionOf(page);
+  const pageLabel = hubEntry ? "Taverns" : newRoom ? "New room" : page === "profile" ? "Profile" : page === "friends" ? "Friends" : section_?.label ?? "Home";
+  if (section_) rememberTab(section_.id, page);
+  const tabs = character || shareId || replacementReturn() || (page === "characters" && builderOpen) ? ""
+    : sectionTabs(page, {kind:catalogKind, counts:{adventures:catalog.adventures.length, books:catalog.books.length}, admin:account.betaAdmin, local});
   const crumbSep = icon("chevron", 13);
   const crumbPart = (label, target, { current = false } = {}) => current
     ? `<span class="crumb-current" aria-current="page">${escape(label)}</span>`
     : `<button type="button" class="crumb-part" data-action="crumb" data-id="${escape(target)}">${escape(label)}</button>`;
   const breadcrumb = character
-    ? `${crumbPart("Workspace", "overview")} ${crumbSep} ${crumbPart("Character sheets", "characters")} ${crumbSep} ${crumbPart(character.name, "", { current: true })}`
+    ? `${crumbPart("Home", "overview")} ${crumbSep} ${crumbPart("Characters", "characters")} ${crumbSep} ${crumbPart(character.name, "", { current: true })}`
     : page === "overview"
-      ? crumbPart("Workspace", "overview", { current: true })
-      : `${crumbPart("Workspace", "overview")} ${crumbSep} ${crumbPart(pageLabel, hubEntry || newRoom ? "play" : page, { current: true })}`;
+      ? crumbPart("Home", "overview", { current: true })
+      : `${crumbPart("Home", "overview")} ${crumbSep} ${crumbPart(pageLabel, hubEntry || newRoom ? "play" : page, { current: true })}`;
   app.innerHTML = `<div class="shell">
     <aside class="sidebar">
       <a class="brand" href="#overview">
         <img src="assets/wayfarer.svg" width="43" height="43" alt="">
         <div><strong>Wayfarer</strong><span>5E CAMPAIGN DESK</span></div>
       </a>
-      <span class="nav-label">WORKSPACE</span>
-      <nav aria-label="Workspace">${visibleNav.map(([id, label, art]) =>
-        '<a class="nav-link' + (id === page ? ' nav-current" aria-current="page"' : '"') + ' href="#' + id + '">' +
-        icon(art, 19) + '<span>' + label + '</span></a>').join("")}
-        ${local ? '<a class="nav-link" href="arena.html">'+icon("sword",19)+'<span>Arena</span></a>' : ''}
-        <button class="nav-link nav-button" type="button" data-action="field-journal">${icon("book",19)}<span>Field Journal</span></button>
-      </nav>
+      <nav class="desk-nav" aria-label="Workspace">${sectionLinks(page)}</nav>
       <div class="sidebar-bottom">
         <a class="source-status download-app" href="download.html">
           <span class="source-icon">${icon("down", 18)}</span>
@@ -668,10 +671,6 @@ function render() {
           <span class="source-icon">${icon("down", 18)}</span>
           <span><strong>Install app</strong><small>Its own window and icon</small></span>
         </button>
-        <button class="source-status" type="button" data-action="source">
-          <span class="source-icon">${icon("database", 18)}</span>
-          <span><strong>5etools archive</strong><small>${catalog.version ? "Version " + escape(catalog.version) : "Data source"}</small></span>
-        </button>
       </div>
     </aside>
     <div class="work-area">
@@ -679,14 +678,15 @@ function render() {
         <nav class="crumb" aria-label="Breadcrumb">${breadcrumb}</nav>
         <div class="account-topbar-actions">${character || shareId ? '<a class="button outline" href="#characters">Back to character sheets</a>' :
           page === "play" ? '<a class="button outline" href="#characters">Manage party</a>'
-          : page==='spell-library'||page==='homebrew'||page==='map-studio'||page==='dungeon-builder'||page==='profile' ? ''
+          : page==='spell-library'||page==='homebrew'||page==='map-studio'||page==='dungeon-builder'||page==='profile'||page==='friends' ? ''
           : page === "characters" && builderOpen ? button("Import character", "upload", "upload", "outline")
-          : button("Create character", "build-character", "plus")} <span class="ledger-slot">${ledgerButton()}</span> ${accountBadge()}</div>
+          : button("Create character", "build-character", "plus")} <a class="button outline friends-open" href="#friends"${page === "friends" ? ' aria-current="page"' : ""}>${icon("heart", 16)}<span>Friends</span></a> <span class="ledger-slot">${ledgerButton()}</span> ${accountBadge()}</div>
       </div>
-      <main id="main" tabindex="-1" class="content">${character ? characterPage(character, section,{shareable:!shareId||sharedSheet.owner,tokenEditable:!shareId||sharedSheet.owner}) : shareId ? dashboardSheetPlaceholder(shareId) : page === "overview" ? overview() : page === "characters" ? charactersPage() : page === "library" ? libraryPage() : page === "profile" ? '<div id="account-profile-mount"></div>' : page === "spell-library" ? '<div id="spell-library-mount"></div>' : page === "homebrew" ? '<div id="homebrew-mount"></div>' : page === "dungeon-builder" ? '<div id="dungeon-builder-mount"></div>' : '<div id="play-mount"></div>'}</main>
+      <main id="main" tabindex="-1" class="content">${tabs}${character ? characterPage(character, section,{shareable:!shareId||sharedSheet.owner,tokenEditable:!shareId||sharedSheet.owner}) : shareId ? dashboardSheetPlaceholder(shareId) : page === "overview" ? overview() : page === "characters" ? charactersPage() : page === "library" ? libraryPage() : page === "profile" ? '<div id="account-profile-mount"></div>' : page === "friends" ? '<div id="friends-mount"></div>' : page === "spell-library" ? '<div id="spell-library-mount"></div>' : page === "homebrew" ? '<div id="homebrew-mount"></div>' : page === "dungeon-builder" ? '<div id="dungeon-builder-mount"></div>' : '<div id="play-mount"></div>'}</main>
     </div>
   </div>`;
   if(page==='profile')mountAccountProfile(document.querySelector('#account-profile-mount'));
+  if(page==='friends')mountFriends(document.querySelector('#friends-mount'));
   if (page === "library") renderResults();
   if(page==='spell-library')void mountSpellRuleEditor(document.querySelector('#spell-library-mount'));
   if(page==='homebrew')mountHomebrewDesk(document.querySelector('#homebrew-mount'));
@@ -737,6 +737,7 @@ function render() {
   if (restoreSpells) restoreSpells(character);
   else if (character) fillSheetResults(character, section);
   paintCharacterPortraits(app);
+  paintSpritePortraits(app);
   if (character) paintBoardPreviews(app,character);
 }
 
@@ -857,7 +858,7 @@ function showGameSheet(character, section = "overview") {
   const subtitle = [character.species,character.characterClass,character.level == null ? "" : "Level " + character.level].filter(Boolean).join(" · ");
   const summary=character.tacticalDetails?.length ? '<p class="tactical-inspect-summary">'+character.tacticalDetails.map(value=>escape(value)).join(' · ')+'</p>' : '';
   openDialog(character.name, subtitle, summary+characterPage(character,section,{embedded:true,tokenEditable:character.roomSheetEditable,levelEditable:false}), "users", true, "game-sheet-dialog", {
-    portrait:tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession),
+    portrait:characterPortrait(initials(character.name),character,character.tokenSession),
   });
   const appearance=dialog.querySelector('.sheet-appearance');
   if (appearanceOpen && appearance) appearance.open=true;
@@ -865,6 +866,7 @@ function showGameSheet(character, section = "overview") {
   else fillSheetResults(character,section);
   showReadOnlySheet(character);
   paintCharacterPortraits(dialog);
+  paintSpritePortraits(dialog);
   paintBoardPreviews(dialog,character);
   if(!restoreSpells) dialog.querySelector('.dialog-content').scrollTop=scrollTop;
   if (focusedGear) focusGearSlot(dialog,focusedGear.dataset.equipmentSlot);
@@ -1977,7 +1979,7 @@ async function handleSheetClick(event) {
     case "clear-token": changeCharacterToken(control); break;
     case "samples": if (localSamples.length) fetchLocalSamples(); break;
     case "crumb": {
-      const target = id === "overview" || id === "characters" || id === "play" || id === "library" || id === "profile" || id === "spell-library" || id === "homebrew"
+      const target = id === "overview" || id === "characters" || id === "play" || id === "library" || id === "profile" || id === "spell-library" || id === "homebrew" || id === "dungeon-builder" || id === "friends"
         ? "#" + id
         : id?.startsWith("characters/") ? "#" + id : null;
       if (target) location.hash = target;
@@ -1986,6 +1988,9 @@ async function handleSheetClick(event) {
     case "close": dialog.close(); break;
     case "kind": {
       catalogKind = id;
+      rememberTab("kind", id);
+      // Asked for from the Spells tab, the collection is a page away; the route change draws it.
+      if (currentRoute().page !== "library") { location.hash = "#library"; break; }
       render();
       document.querySelector('[data-action="kind"][aria-pressed="true"]').focus();
       break;
@@ -2226,7 +2231,7 @@ document.addEventListener('wayfarer:account-status',()=>{
  if(account.ready&&account.closedBeta&&!account.user){render();return;}
  const gate=document.querySelector('#beta-gate-mount');
  if(gate){render();return;}
- const host=document.querySelector('#account-profile-mount');if(host)mountAccountProfile(host);for(const badge of document.querySelectorAll('.account-badge')){
+ const host=document.querySelector('#account-profile-mount');if(host)mountAccountProfile(host);const friends=document.querySelector('#friends-mount');if(friends)mountFriends(friends);for(const badge of document.querySelectorAll('.account-badge')){
  const markup=accountBadge();
  if(badge.outerHTML===markup)continue;
  const focused=document.activeElement===badge,parent=badge.parentElement;

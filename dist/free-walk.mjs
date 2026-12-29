@@ -19,22 +19,35 @@ export function freeWalk(position,square={x:Math.round(position.x),y:Math.round(
 const along=(square,axis,side)=>({...square,[axis]:square[axis]+side});
 
 /**
- * Move `walk` on by `dt` seconds toward `input`, any length of direction. `open(from,to)` says whether
- * one square leads to the next. Returns the squares entered, in order.
+ * Move `walk` on by `dt` seconds toward `input`, a direction: one shorter than 1 asks for a slower pace.
+ * `open(from,to)` says whether one square leads to the next. `around` is how many squares aside a body
+ * walking straight into something will look for a way past it. Returns the squares entered, in order.
  */
-export function walkFrame(walk,input,dt,open){
+export function walkFrame(walk,input,dt,open,around=0){
   const entered=[];
   // A slow frame is walked in short strides, so the pace does not depend on how fast the board draws.
   // After a long stall, only the last of it counts: nobody is flung across the room.
-  for(let left=Math.min(dt,.25);left>1e-9;left-=STRIDE)entered.push(...stride(walk,input,Math.min(left,STRIDE),open));
+  for(let left=Math.min(dt,.25);left>1e-9;left-=STRIDE)entered.push(...stride(walk,input,Math.min(left,STRIDE),open,around));
   return entered;
 }
 
-function stride(walk,input,dt,open){
+/** Which way, -1 or 1, leads round what stands ahead with the fewest steps aside; 0 when neither does. */
+function wayRound(walk,axis,other,way,open,around,leaning){
+  const sides=leaning<0?[-1,1]:[1,-1],at=[...sides.map(side=>({side,square:walk.square}))];
+  for(let far=1;far<=around;far++)for(const trail of at){
+    if(!trail.square)continue;
+    const next=along(trail.square,other,trail.side);
+    trail.square=open(trail.square,next)?next:null;
+    if(trail.square&&open(next,along(next,axis,way)))return trail.side;
+  }
+  return 0;
+}
+
+function stride(walk,input,dt,open,around){
   const length=Math.hypot(input.x,input.y),pushing=length>1e-6;
   const keen=1-Math.exp(-(pushing?START:STOP)*dt);
-  walk.vx+=((pushing?input.x/length*TOP_SPEED:0)-walk.vx)*keen;
-  walk.vy+=((pushing?input.y/length*TOP_SPEED:0)-walk.vy)*keen;
+  walk.vx+=((pushing?input.x/Math.max(1,length)*TOP_SPEED:0)-walk.vx)*keen;
+  walk.vy+=((pushing?input.y/Math.max(1,length)*TOP_SPEED:0)-walk.vy)*keen;
   if(!pushing&&Math.hypot(walk.vx,walk.vy)<STILL)walk.vx=walk.vy=0;
   const entered=[];
   for(const [axis,other,speed] of [['x','y','vx'],['y','x','vy']]){
@@ -47,13 +60,14 @@ function stride(walk,input,dt,open){
       next=way>0?Math.max(walk[axis],limit):Math.min(walk[axis],limit);
       // Clipping the edge of a doorway or a corner: ease round it instead of standing against it. Only
       // while walking into it: a body coasting to a stop is never pushed off its line.
-      const off=walk[other]-walk.square[other],side=Math.sign(off);
-      if(pushing&&Math.abs(off)>.08){
-        const beside=along(walk.square,other,side);
-        if(open(walk.square,beside)&&open(beside,along(beside,axis,way))){
-          walk[other]+=side*TOP_SPEED*.6*dt;
-          cross(walk,other,open,entered);
-        }
+      // A big body snags on every pillar, so walking squarely into one it feels its way past.
+      const off=walk[other]-walk.square[other];
+      const straight=Math.abs(input[other])<.35*Math.abs(input[axis]);
+      const side=!pushing?0:around&&straight?wayRound(walk,axis,other,way,open,around,off)
+        :Math.abs(off)>.08&&wayRound(walk,axis,other,way,open,1,off)===Math.sign(off)?Math.sign(off):0;
+      if(side){
+        walk[other]+=side*TOP_SPEED*.6*dt;
+        cross(walk,other,open,entered);
       }
       walk[speed]=0;
     }

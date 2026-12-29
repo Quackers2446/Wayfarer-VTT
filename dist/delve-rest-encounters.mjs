@@ -3,10 +3,11 @@ import {keep} from './dungeon-rooms-keep.mjs';
 import {underdark} from './dungeon-rooms-underdark.mjs';
 import {forge} from './dungeon-rooms-forge.mjs';
 import {frost} from './dungeon-frost.mjs';
+import {crystal} from './dungeon-crystal.mjs';
 import {hold} from './dungeon-hold.mjs';
 import {delveLevel} from './hub-expeditions.mjs';
 
-const themes = {keep, underdark, forge, frost, ...Object.fromEntries(hold.storeys.map(storey => [storey.storey, storey]))};
+const themes = {keep, underdark, forge, frost, crystal, ...Object.fromEntries(hold.storeys.map(storey => [storey.storey, storey]))};
 /** A floor with its own tenants keeps its own wanderers; otherwise they go by the look of the place. */
 const placeOf = map => map.pixel?.storey ?? map.pixel?.theme;
 const lightWandererCR = {'Giant Rat':.125, Stirge:.125};
@@ -37,6 +38,14 @@ const tables = {
     interruption('A squall tears at the camp. The party hunches down until it blows over.'),
     passing('Far off, something howls, and something else answers from farther still.'),
     passing('The ice booms underfoot, settles, and is quiet.'),
+  ],
+  crystal: [
+    patrol('Claws click on stone, coming toward the light.', [['Kobold'], ['Darkmantle'], ['Cockatrice','Kobold'], ['Basilisk'], ['Xorn','Darkmantle']], true),
+    patrol('Claim-jumpers have found your camp.', [['Kobold'], ['Kobold','Winged Kobold'], ['Duergar','Kobold'], ['Duergar','Duergar'], ['Gargoyle','Duergar']]),
+    passing('A flight of tiny crystal dragons passes far overhead, chiming to one another.'),
+    interruption('A shelf of crystal breaks loose nearby. The party waits for the ringing to stop.'),
+    passing('Somewhere a single crystal sounds a long note, and another answers it.'),
+    passing('The light in the walls dims, holds, and comes back.'),
   ],
   forge: [
     patrol('Kobold scouts follow the light from camp.', [['Kobold'], ['Kobold','Winged Kobold'], ['Duergar','Winged Kobold'], ['Azer','Duergar']], true),

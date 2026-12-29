@@ -1,0 +1,112 @@
+/* Table mode: the DM's score sheet at the side, names and notes over the board, and the players' screen. */
+.tm-open { --tm-wide: 360px; }
+.tm-open.tm-players { --tm-wide: min(26vw, 460px); }
+.tm-open.tm-folded { --tm-wide: 64px; }
+.tm-open .game-screen:not(.game-compact) { width: calc(100% - var(--tm-wide)); }
+.tm-open .game-compact.game-screen { right: var(--tm-wide); }
+.tm-open .game-hotbar, .tm-open .game-hud { display: none; }
+
+.tm-panel {
+  position: fixed; inset: 0 0 0 auto; width: var(--tm-wide); z-index: 60; display: flex; flex-direction: column;
+  background: #16231d; color: #f4efe2; border-left: 1px solid #3d5347; font: 15px/1.35 'DM Sans', system-ui, sans-serif;
+}
+.tm-panel header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid #3d5347; }
+.tm-panel h2 { margin: 0 auto 0 0; font: 700 22px 'Playfair Display', Georgia, serif; color: inherit; }
+.tm-panel h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: #b9c9bd; }
+.tm-body { flex: 1; overflow: auto; padding: 10px 12px 24px; }
+.tm-folded .tm-body, .tm-folded .tm-panel h2, .tm-folded .tm-panel [data-tm="screen"] { display: none; }
+.tm-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.tm-tags:empty { display: none; }
+.tm-button, .tm-panel select, .tm-panel input:not([type=checkbox]), .tm-card input, .tm-card textarea {
+  font: inherit; color: #f4efe2; background: #23372d; border: 1px solid #51705f; border-radius: 8px; padding: 6px 10px; min-height: 34px;
+}
+.tm-button { cursor: pointer; }
+.tm-button:hover:not(:disabled) { background: #2e4a3b; }
+.tm-button:disabled { opacity: .45; cursor: default; }
+.tm-button[aria-pressed="true"] { background: #e9c46a; border-color: #e9c46a; color: #1c1a12; }
+.tm-primary { background: #2f7d55; border-color: #4aa878; font-weight: 700; }
+.tm-primary:hover:not(:disabled) { background: #379264 !important; }
+.tm-harm { border-color: #c25b4e; }
+.tm-help { border-color: #4aa878; }
+.tm-chip { font-size: 13px; padding: 2px 8px; min-height: 26px; border-radius: 999px; background: #5b3d6e; border: 1px solid #8d68a5; }
+.tm-turns { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+.tm-turns .tm-button { min-height: 48px; font-size: 17px; }
+.tm-hint { margin: 8px 0 0; font-size: 13px; color: #b9c9bd; }
+.tm-error { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: #6d2d26; }
+.tm-check { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+.tm-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.tm-entry { border-radius: 10px; background: #1f3128; border: 2px solid transparent; border-left: 6px solid #4aa878; padding: 6px 8px; }
+.tm-foe { border-left-color: #c25b4e; }
+.tm-current { border-color: #e9c46a; background: #34452b; }
+.tm-out { opacity: .5; }
+.tm-out strong { text-decoration: line-through; }
+.tm-line { display: flex; gap: 8px; align-items: center; }
+.tm-panel .tm-line input.tm-init, .tm-panel .tm-join input.tm-init { width: 62px; padding: 4px; text-align: center; font-size: 18px; font-weight: 700; flex: none; }
+b.tm-init { width: 40px; flex: none; text-align: center; font-size: 22px; }
+.tm-who { flex: 1; min-width: 0; display: block; text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 2px 0; }
+button.tm-who { cursor: pointer; }
+.tm-who strong { display: block; overflow-wrap: anywhere; font-size: 17px; }
+.tm-who em { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #51705f; vertical-align: 2px; }
+.tm-who span { font-size: 13px; color: #c8d6cc; }
+.tm-sheet { border-top: 1px solid #3d5347; margin-top: 6px; }
+.tm-panel .tm-hp input { width: 76px; }
+.tm-deaths .tm-pip { min-width: 34px; padding: 4px; }
+.tm-deaths .tm-success { border-color: #4aa878; }
+.tm-deaths .tm-failure { border-color: #c25b4e; }
+.tm-picked { margin-bottom: 10px; border-color: #7f9c8b; }
+.tm-section { margin-top: 18px; border-top: 1px solid #3d5347; padding-top: 10px; }
+.tm-panel details { background: none; box-shadow: none; border-radius: 0; border-width: 1px 0 0; padding: 10px 0 0; color: inherit; }
+.tm-panel summary { cursor: pointer; font-weight: 700; color: inherit; padding: 0; min-height: 0; }
+.tm-panel .tm-section select { width: 100%; }
+.tm-traps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.tm-traps li { display: flex; gap: 6px; align-items: center; }
+.tm-traps span { flex: 1; }
+.tm-form { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-top: 8px; }
+.tm-form input { min-width: 0; width: 100%; box-sizing: border-box; }
+.tm-form input[data-key="hero-name"], .tm-form .tm-button { grid-column: 1 / -1; }
+
+.tm-labels { position: fixed; inset: 0; pointer-events: none; z-index: 40; }
+.tm-labels > * { position: fixed; transform: translate(-50%, -100%); white-space: nowrap; }
+.tm-name { display: flex; gap: 5px; align-items: baseline; padding: 2px 7px; border-radius: 6px; background: #101a15e6; color: #fff;
+  border-bottom: 3px solid #4aa878; font: 600 12px 'DM Sans', system-ui, sans-serif; }
+.tm-name.tm-foe { border-bottom-color: #c25b4e; }
+.tm-name small { font-weight: 500; color: #d8e3dc; }
+.tm-name.tm-current { background: #e9c46a; color: #1c1a12; font-size: 14px; z-index: 2; }
+.tm-name.tm-current small { color: #1c1a12; }
+.tm-players .tm-name { font-size: 16px; }
+.tm-players .tm-name.tm-current { font-size: 19px; }
+.tm-pin { pointer-events: auto; cursor: pointer; display: flex; gap: 4px; align-items: center; padding: 2px 6px; border-radius: 999px;
+  background: #e9c46a; color: #1c1a12; border: 1px solid #1c1a12; font: 700 12px 'DM Sans', system-ui, sans-serif; }
+.tm-pin i { font-style: normal; min-width: 14px; text-align: center; }
+.tm-pin span { display: none; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.tm-pin:hover, .tm-pin:focus-visible { z-index: 3; }
+.tm-pin:hover span, .tm-pin:focus-visible span { display: inline; }
+
+.tm-card-host { position: fixed; top: 70px; left: 0; right: var(--tm-wide, 0); z-index: 70; display: flex; justify-content: center; pointer-events: none; }
+.tm-card-host > * { pointer-events: auto; }
+.tm-card { width: min(460px, 90%); box-sizing: border-box; padding: 14px 16px; border-radius: 12px; background: #16231d; color: #f4efe2;
+  border: 2px solid #e9c46a; box-shadow: 0 12px 40px #0008; font: 15px/1.4 'DM Sans', system-ui, sans-serif; }
+.tm-card p { margin: 0; }
+.tm-card.tm-note { width: min(640px, 92%); }
+.tm-note input, .tm-note textarea { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+.tm-note textarea { resize: vertical; max-height: 60vh; font-size: 16px; line-height: 1.5; }
+.tm-prompt { display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 18px; border-radius: 999px; background: #16231d; color: #f4efe2;
+  border: 2px solid #e9c46a; box-shadow: 0 8px 30px #0007; font: 15px 'DM Sans', system-ui, sans-serif; }
+.tm-banner { padding: 8px 28px; border-radius: 999px; background: #e9c46a; color: #1c1a12; font: 700 28px 'Playfair Display', Georgia, serif;
+  box-shadow: 0 8px 30px #0007; }
+
+/* The players' screen is the board and the order, nothing to press. */
+.tm-players .game-screen { grid-template-rows: minmax(0, 1fr); }
+.tm-players .game-top, .tm-players .game-party, .tm-players .game-social-dock, .tm-players .game-board-meta > div:first-child, .tm-players .dm-panel,
+.tm-players .game-initiative, .tm-players .game-flyout, .tm-players .emote-button, .tm-players .talk-marker-layer,
+.tm-players .game-notices, .tm-players dialog.roll-prompt { display: none !important; }
+.tm-players .tm-panel header [data-tm] { display: none; }
+.tm-players .tm-panel { font-size: clamp(16px, 1.15vw, 22px); }
+.tm-players .tm-who strong { font-size: 1.2em; }
+.tm-players .tm-who span { font-size: .95em; }
+
+@media (max-width: 760px) {
+  .tm-open { --tm-wide: 0px; }
+  .tm-panel { inset: auto 0 0 0; width: auto; height: 46vh; border-left: 0; border-top: 1px solid #3d5347; }
+  .tm-open .game-screen { bottom: 46vh; }
+}

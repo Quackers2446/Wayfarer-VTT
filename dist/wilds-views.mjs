@@ -14,6 +14,7 @@ const CSS=`
 .vale-journal li{padding:3px 0;border-bottom:1px solid #ffffff14;display:flex;justify-content:space-between;gap:8px}
 .vale-journal li.unknown{opacity:.45}
 .vale-journal p{margin:0;opacity:.85}
+.world-map{width:min(96vw,860px);height:calc(100vh - 130px);border-radius:14px;background:#e3d4ab;touch-action:none;cursor:grab}
 `;
 let styled=false;
 function frameOf(label){
@@ -37,6 +38,44 @@ function holdKeys(){
   const up=event=>event.stopPropagation();
   window.addEventListener('keydown',down,true);window.addEventListener('keyup',up,true);
   return ()=>{window.removeEventListener('keydown',down,true);window.removeEventListener('keyup',up,true);};
+}
+
+// ---------- the world map ----------
+/** The map as a sheet over the board: scroll to zoom, drag to move about. `view` is from world-map-view.mjs. */
+export function openWorldMap(view){
+  openView?.close();
+  const root=frameOf('World map');
+  make(root,'p','',view.line);
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+  svg.setAttribute('class','world-map');svg.setAttribute('font-family','Georgia, serif');svg.setAttribute('role','img');
+  svg.setAttribute('aria-label',view.line);
+  // Our own drawing from world-map-art.js; every name in it is escaped there.
+  svg.innerHTML=view.markup;
+  root.append(svg);
+  let box={...view.box};
+  const show=()=>svg.setAttribute('viewBox',`${box.x} ${box.y} ${box.w} ${box.h}`);
+  show();
+  const at=event=>new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  svg.addEventListener('wheel',event=>{
+    event.preventDefault();
+    const point=at(event),k=Math.min(Math.max(Math.exp(event.deltaY*.0015),300/box.w),view.box.w*1.2/box.w);
+    box={x:point.x-(point.x-box.x)*k,y:point.y-(point.y-box.y)*k,w:box.w*k,h:box.h*k};show();
+  },{passive:false});
+  let drag=null;
+  svg.addEventListener('pointerdown',event=>{drag={x:event.clientX,y:event.clientY,box:{...box},scale:svg.getScreenCTM().a};svg.setPointerCapture(event.pointerId);});
+  svg.addEventListener('pointermove',event=>{
+    if(!drag)return;
+    box={...drag.box,x:drag.box.x-(event.clientX-drag.x)/drag.scale,y:drag.box.y-(event.clientY-drag.y)/drag.scale};show();
+  });
+  for(const type of ['pointerup','pointercancel'])svg.addEventListener(type,()=>{drag=null;});
+  const bar=make(root,'div','vale-bar');
+  const back=make(bar,'button','','Close');back.type='button';back.addEventListener('click',()=>close());
+  const unhook=holdKeys();
+  function close(){if(openView!==sheet)return;unhook();root.remove();openView=null;}
+  const sheet={close};
+  openView=sheet;
+  back.focus();
+  return sheet;
 }
 
 // ---------- the field journal ----------

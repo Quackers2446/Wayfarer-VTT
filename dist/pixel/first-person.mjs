@@ -1,7 +1,7 @@
 // The first-person view of a pixel floor: whose eyes, where they look, what a click lands on, and the
 // little map and edge arrows that say what is behind you. Nothing here decides anything: walking,
 // fighting and opening still go through the game, which is told the same squares as on the board.
-import {CELL,areaShown,castSolid,ceilingAt,doors,footing,lens,setFirstPerson,shutDoorways,underSky,view} from './scene.mjs';
+import {CELL,areaShown,castSolid,ceilingAt,doors,footing,lens,setFirstPerson,shutDoorways,rockRoof,underSky,view} from './scene.mjs';
 import {figureUnder,figures} from './figures.mjs';
 import {chooseFirstPerson,firstPersonChosen} from './eyes-choice.mjs';
 import {QUARTER,bearing,forward,lineClear,openFacing,turnedStep,turnedWalk,walkEye} from './eyes-math.mjs';
@@ -9,7 +9,12 @@ import {figureScale} from '../actor-space.mjs';
 import {altitudeOf} from '../elevation.mjs';
 import {FOOT} from './relief.mjs';
 import {subscribeActionEvents} from '../action-events.mjs';
+import {paintMinimap,sheetSize} from './minimap.mjs';
 
+/** A jump seen from inside: how long it lasts and how high the eyes go, in squares. */
+const HOP_MS=420,HOP_HIGH=.4;
+/** How long before landing the next jump may be asked for. */
+const HOP_EARLY=150;
 /** How far off a name can be read, in squares. */
 const NAMES=10;
 const reducedMotion=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -22,11 +27,11 @@ const element=(parent,tag,className,text='')=>{const made=document.createElement
 /** `battle` and `selected` say how the fight stands now; `changed` hears the view being switched. */
 export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
   const hud=element(frame,'div','eyes-hud');
-  const map=element(hud,'canvas','eyes-map');map.width=map.height=176;map.tabIndex=0;map.setAttribute('role','button');
+  const map=element(hud,'canvas','eyes-map');map.width=map.height=208;map.tabIndex=0;map.setAttribute('role','button');
   const close=element(hud,'button','eyes-map-close','✕');close.type='button';close.setAttribute('aria-label','Close the big map');
-  const help=element(hud,'p','eyes-help','Mouse or drag to look · W A S D walk · Q E turn · click to act · M big map · V board view');
+  const help=element(hud,'p','eyes-help','Mouse or drag to look · W A S D walk · Q E turn · Space jump (hold to fly) · click to act · F use · C sheet · J journal · Enter chat · M map · V board view');
   const arrows=element(hud,'div','eyes-arrows');
-  let drawnAt=0,arrowsShown='';
+  let drawnAt=0,arrowsShown='',mapSide=208,mapTall=208,mapRatio=1;
 
   function apply(){
     // A visit is a look around from where you stand, without changing how you like to play.
@@ -41,11 +46,15 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
   /** The little map in the corner, or the whole of what has been seen across the middle of the screen. */
   function size(){
     const big=memory.big&&!map.hidden;
-    const side=big?Math.max(200,Math.floor(Math.min(hud.clientWidth-24,hud.clientHeight-24,720))):176;
-    if(map.width!==side)map.width=map.height=side;
-    map.style.width=map.style.height=big?side+'px':'';
-    if(big)hud.style.setProperty('--map-size',side+'px');
-    map.classList.toggle('big',big);close.hidden=!big;
+    map.classList.toggle('big',big);
+    const [wide,high]=big?sheetSize(floor,Math.min(hud.clientWidth-24,900),hud.clientHeight-24):[0,0];
+    map.style.width=big?wide+'px':'';map.style.height=big?high+'px':'';
+    if(big){hud.style.setProperty('--map-width',wide+'px');hud.style.setProperty('--map-height',high+'px');}
+    const side=big?wide:map.clientWidth||208,tall=big?high:side,ratio=Math.min(2,globalThis.devicePixelRatio||1);
+    mapSide=side;mapTall=tall;mapRatio=ratio;
+    // Drawn at the screen's own sharpness, so the names can be read.
+    if(map.width!==Math.round(side*ratio)||map.height!==Math.round(tall*ratio)){map.width=Math.round(side*ratio);map.height=Math.round(tall*ratio);}
+    close.hidden=!big;
     const label=big?'Close the big map (M)':'Open the big map (M)';
     if(map.title!==label){map.title=label;map.setAttribute('aria-label','Map of what your party has seen. '+label);}
   }
@@ -102,14 +111,21 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
     lens.yaw+=snap?off:off*Math.min(1,dt*14);
     // Eye height goes by size; the fallen see from the floor. No head bob: the walking hop is left out.
     const tall=figure?.down?.2:Math.min(1.45,.84*(actor?figureScale(actor):1)*span);
-    const ground=footing(x,z)+(actor?altitudeOf(actor)*FOOT:0);
+    // Climbing on a held key, the eyes follow the key, a step ahead of what has been saved.
+    const aloft=memory.soar??(actor?altitudeOf(actor):0),ground=footing(x,z)+aloft*FOOT;
+    // Up in the air you may rise past a room's lid and see over its walls.
+    const roofed=!underSky()&&(rockRoof()||!aloft);
     // A look from a high place may be taken from a little higher still, clear of what crowds it.
-    const eye=memory.visit&&memory.lift?ground+tall+memory.lift:Math.min(ground+tall,underSky()?Infinity:ceilingAt(x,z)-.25);
-    memory.y=snap?eye:memory.y+(eye-memory.y)*Math.min(1,dt*10);
+    const eye=memory.visit&&memory.lift?ground+tall+memory.lift:Math.min(ground+tall,roofed?ceilingAt(x,z)-.25:Infinity);
+    memory.y=snap||memory.soar!=null?eye:memory.y+(eye-memory.y)*Math.min(1,dt*10);
     // Set a little back in the square, so a neighbour is not pressed against the glass. Not where the
     // ground behind stands higher: the eyes would be inside the rock.
     const ahead=forward(lens.yaw),back=footing(x-ahead.x*.6,z-ahead.z*.6)>ground+.3?0:.32;
-    Object.assign(lens,{x:x-ahead.x*back,z:z-ahead.z*back,y:memory.y,pitch:memory.pitch,fov:memory.fov});
+    const air=memory.hop?(performance.now()-memory.hop)/memory.hopFor:1;
+    // A jump asked for just before landing goes off as the feet touch.
+    if(air>=1){memory.hop=memory.again?performance.now():0;memory.hopFor=HOP_MS;memory.again=false;}
+    const high=memory.y+(air<1?4*HOP_HIGH*air*(1-air):0);
+    Object.assign(lens,{x:x-ahead.x*back,z:z-ahead.z*back,y:!roofed||air>=1?high:Math.min(high,ceilingAt(x,z)-.12),pitch:memory.pitch,fov:memory.fov});
     memory.x=x;memory.z=z;
   }
 
@@ -118,65 +134,12 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
 
   function drawMap(){
     size();
-    const big=memory.big,ink=map.getContext('2d'),width=map.width,half=width/2;
-    const seen=(x,z)=>(floor.grid[z]?.[x]??'#')!=='#'&&areaShown(x,z);
-    // The corner map stays around you; the big one is fitted to everything found so far.
-    let dot=8,cx=memory.x,cz=memory.z;
-    let x0=Math.floor(cx-12),x1=cx+12,z0=Math.floor(cz-12),z1=cz+12;
-    if(big){
-      x0=x1=Math.floor(cx);z0=z1=Math.floor(cz);
-      for(let z=0;z<floor.rows;z++)for(let x=0;x<floor.cols;x++)if(seen(x,z)){
-        x0=Math.min(x0,x);x1=Math.max(x1,x);z0=Math.min(z0,z);z1=Math.max(z1,z);
-      }
-      // Room for the wall drawn round the outside.
-      x0-=1;z0-=1;x1+=2;z1+=2;
-      cx=(x0+x1)/2;cz=(z0+z1)/2;
-      dot=Math.max(3,Math.min(26,Math.floor((width-56)/Math.max(x1-x0,z1-z0,10))));
-    }
-    const at=(value,middle)=>Math.round(half+(value-middle)*dot),px=x=>at(x,cx),pz=z=>at(z,cz),mark=big?Math.max(1,dot/8):1;
-    ink.clearRect(0,0,width,width);
-    for(let z=z0;z<z1;z++)for(let x=x0;x<x1;x++){
-      const open=seen(x,z),edge=!open&&[[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dz])=>seen(x+dx,z+dz));
-      if(!open&&!edge)continue;
-      // Raised ground is paler the higher it stands.
-      const high=Math.round(Math.min(2.5,footing(x+.5,z+.5))*26);
-      ink.fillStyle=edge?'#9a8f9f':floor.grid[z][x]==='~'?'#1b3448':'rgb('+(74+high)+','+(65+high)+','+(82+high)+')';
-      ink.fillRect(px(x),pz(z),dot,dot);
-    }
-    ink.fillStyle='#ff9d3c';
-    for(const {x1:left,y1:top,x2,y2,id} of shutDoorways()){
-      if(!doors.find(door=>door.id===id)?.group.visible)continue;
-      ink.fillRect(px(left)-2,pz(top)-2,(x2-left)*dot+4,(y2-top)*dot+4);
-    }
-    const looted=new Set((battle()?.markers??[]).filter(marker=>marker.looted).map(marker=>marker.id));
-    ink.fillStyle='#ffd75e';
-    for(const chest of floor.chests)if(areaShown(chest.x,chest.z)&&!looted.has(chest.id))
-      ink.fillRect(px(chest.x+.25),pz(chest.z+.25),Math.max(4,dot/2),Math.max(4,dot/2));
-    ink.textAlign='center';
-    const names=[];
-    for(const figure of figures.values()){
-      if(figure.id===lens.self||figure.actor.decor||figure.defeated&&figure.actor.side!=='party')continue;
-      const x=px(figure.group.position.x),z=pz(figure.group.position.z);
-      ink.fillStyle={party:'#6fb4ff',neutral:'#e8c06a'}[figure.actor.side]??'#ff5a46';
-      ink.beginPath();ink.arc(x,z,3.4*mark,0,Math.PI*2);ink.fill();
-      // There is room to say who is who.
-      if(big&&figure.group.visible)names.push([figure.actor.name,x,z-3.4*mark-4,ink.fillStyle]);
-    }
-    // Which way you face.
-    ink.save();ink.translate(big?px(memory.x):half,big?pz(memory.z):half);ink.rotate(lens.yaw);ink.scale(mark,mark);
-    ink.fillStyle='#fff7dc';ink.strokeStyle='#000';ink.lineWidth=1.5/mark;
-    ink.beginPath();ink.moveTo(0,-8);ink.lineTo(5.5,6);ink.lineTo(0,3);ink.lineTo(-5.5,6);ink.closePath();ink.fill();ink.stroke();
-    ink.restore();
-    // Names go on last, so your own arrow never hides one.
-    ink.font='bold 12px serif';ink.lineWidth=3;ink.strokeStyle='#000c';
-    for(const [name,x,z,tone] of names){ink.fillStyle=tone;ink.strokeText(name,x,z);ink.fillText(name,x,z);}
-    ink.fillStyle='#cfc4a8';ink.font=(big?'bold 15px':'10px')+' serif';ink.fillText('N',half,big?20:11);
-    // A corner arrow says the little map opens up.
-    if(!big){
-      ink.strokeStyle='#e8ddc3';ink.lineWidth=1.5;ink.beginPath();
-      ink.moveTo(width-18,width-8);ink.lineTo(width-8,width-8);ink.lineTo(width-8,width-18);
-      ink.moveTo(width-8,width-8);ink.lineTo(width-17,width-17);ink.stroke();
-    }
+    const seen=(x,z)=>areaShown(x,z);
+    const others=[...figures.values()].filter(figure=>figure.id!==lens.self&&!figure.actor.decor&&!(figure.defeated&&figure.actor.side!=='party'))
+      .map(figure=>({x:figure.group.position.x,z:figure.group.position.z,side:figure.actor.side,name:figure.actor.name,shown:figure.group.visible}));
+    paintMinimap(map,{floor,battle:battle(),big:memory.big,side:mapSide,tall:mapTall,ratio:mapRatio,figures:others,seen,
+      me:{x:memory.x,z:memory.z,yaw:lens.yaw,fov:lens.fov},
+      doors:shutDoorways().filter(({id})=>doors.find(door=>door.id===id)?.group.visible)});
   }
 
   /** Name the foes you are not looking at, on the side to turn to. */
@@ -232,7 +195,8 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
     look(dx,dy){
       // Drag the world, as on the board.
       memory.yaw=lens.yaw=lens.yaw-dx*.0052;
-      memory.pitch=lens.pitch=clamp(memory.pitch+dy*.0042,-.75,.55);
+      // Under a high roof there is more above to look at.
+      memory.pitch=lens.pitch=clamp(memory.pitch+dy*.0042,-.75,ceilingAt(lens.x,lens.z)>5?1:.55);
     },
     turn(direction){memory.yaw=(Math.round(memory.yaw/QUARTER)+direction)*QUARTER;},
     /** Turn to watch a spot on the floor, such as a float out on the water. */
@@ -242,6 +206,17 @@ export function createEyes({floor,frame,battle,selected,changed,mine=()=>true}){
       memory.pitch=clamp(-Math.atan2(memory.y,Math.hypot(dx,dz))*.7,-.6,.05);
     },
     zoom(factor){memory.fov=clamp(memory.fov*factor,44,86);},
+    /** Leave the ground for `ms`; how long until the feet are down, or 0 if nothing came of it (already
+     *  well off it, or motion turned down). */
+    hop(ms=HOP_MS){
+      if(!lens.first||reducedMotion?.matches)return 0;
+      if(!memory.hop){memory.hop=performance.now();memory.hopFor=ms;return ms;}
+      const left=memory.hop+memory.hopFor-performance.now();
+      if(memory.again||left>HOP_EARLY)return 0;
+      memory.again=true;return left+HOP_MS;
+    },
+    /** How high the eyes are held in feet while climbing by hand; null to go by the rules again. */
+    soar(feet){memory.soar=feet;},
     /** A walk as seen by the walker, as a walk on the grid. */
     step:direction=>turnedStep(direction,memory.yaw),
     heading:direction=>turnedWalk(direction,memory.yaw),

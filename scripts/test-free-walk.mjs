@@ -28,6 +28,14 @@ assert.ok(atRest(walk)&&walk.x-released>.3&&walk.x-released<1,'glided '+(walk.x-
 // It comes to rest wherever it got to, not on the middle of a square.
 assert.ok(Math.abs(walk.x-Math.round(walk.x))>1e-3);
 
+// A shorter push walks slower, as a sidestep through the eyes does; a diagonal is no faster than straight.
+walk=freeWalk({x:0,y:1});
+hall(walk,{x:.55,y:0},1);
+assert.ok(Math.abs(walk.vx-TOP_SPEED*.55)<.05,'sidestep at '+walk.vx);
+walk=freeWalk({x:0,y:0});
+hall(walk,{x:1,y:1},.3);
+assert.ok(Math.hypot(walk.vx,walk.vy)<=TOP_SPEED);
+
 // Every square is told of once, in order, with none skipped.
 walk=freeWalk({x:0,y:1});
 entered=hall(walk,{x:1,y:0},1.5);
@@ -109,4 +117,30 @@ assert.ok(!motion.moving('a'));
 // A fight puts it back on its square.
 battle.round=1;motion.sync('room',battle);
 assert.ok(motion.moving('a'));
+// A big body walking squarely into a pillar feels its way round it; a small one stops against it.
+{
+  const rows=['..........','..........','....#.....','..........','..........'];
+  const open=(from,to)=>rows[to.y]?.[to.x]==='.';
+  const go=around=>{
+    const body=freeWalk({x:0,y:2});
+    for(let t=0;t<3;t+=FRAME)walkFrame(body,{x:1,y:0},FRAME,open,around);
+    return body;
+  };
+  assert.ok(go(0).x<4);
+  assert.ok(go(2).x>8);
+}
+
+// A creature that finds itself over a pillar can still walk out, and cannot walk back in.
+{
+  const {makeActor,newBattle,previewMovement,canStand,stuckCells}=await import('../dist/combat.mjs');
+  const board={key:'test',cols:12,rows:8};
+  const big=makeActor({id:'big',name:'Big',side:'party',hp:10,maxHp:10,speed:30,creatureSize:'L',x:4,y:3});
+  const room=newBattle();room.actors=[big];room.terrain={'4:3':'wall'};
+  assert.ok(stuckCells(room,big,board));
+  assert.ok(!canStand(room,big,3,3,board));
+  assert.equal(previewMovement(room,big,3,3,board)?.path.length,1);
+  big.x=5;
+  assert.equal(stuckCells(room,big,board),null);
+  assert.equal(previewMovement(room,big,4,3,board),null);
+}
 console.log('Free walk checks passed.');

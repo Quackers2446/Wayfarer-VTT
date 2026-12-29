@@ -7,6 +7,7 @@ import {delveHeadline} from './delve-result.mjs';
 import {FINALES,bossNamed} from './delve-finale-data.mjs';
 import {difficultyName,pendingPrizes,placeName,prizeOptions} from './delve-records.mjs';
 import {actorPartyId} from './parties.mjs';
+import {SITES} from './delve-sites.mjs';
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const clamp=value=>Math.max(0,Math.min(1,value));
@@ -61,14 +62,15 @@ export function summaryModel(battle,result,{where,partyId,mine=()=>true,canLevel
           kind:item.weapon?'+'+item.enhancement+' '+item.baseWeapon:(item.wondrous?'Wondrous':'Protection')+(item.attunement?' · needs attunement':''),
           text:item.description??''}))}:null};
   });
-  return {id:result.id,where,status:result.status,eyebrow:EYEBROW[result.status]??'Delve ended',headline:delveHeadline(result),
+  const site=SITES[result.site],side=Boolean(site?.side);
+  return {id:result.id,home:site?.home??'Driftwood Tavern',where,status:result.status,eyebrow:EYEBROW[result.status]??'Delve ended',headline:delveHeadline(result),
     detail:[difficultyName(result.step??0),result.floors>1?'floor '+result.depth+' of '+result.floors:'',
       result.status==='spoils'?'the boss below still waits':''].filter(Boolean).join(' · '),
     lords:(result.lords??[]).map(lord=>({name:lord.name,finale:lord.finale})),
-    epitaph:result.status==='cleared'?bossNamed((result.lords??[]).find(lord=>lord.finale)?.name)?.fallen??FINALES[result.theme]?.fallen??'':'',moments:delveMoments(result),
+    epitaph:result.status==='cleared'?side?site.done:bossNamed((result.lords??[]).find(lord=>lord.finale)?.name)?.fallen??FINALES[result.theme]?.fallen??'':'',moments:delveMoments(result),
     opened:result.opened==='crown',heroes,error,
     // Said before the walk home, when the tavern has not yet counted it.
-    promise:where==='delve'&&result.status==='cleared'};
+    promise:where==='delve'&&result.status==='cleared'&&!side};
 }
 
 function heroCard(hero,index,busy){
@@ -118,11 +120,11 @@ export function summaryMarkup(model,busy=false){
     ${model.moments.length?`<dl class="delve-summary-moments">${model.moments.map(([name,text])=>`<div><dt>${escape(name)}</dt><dd>${escape(text)}</dd></div>`).join('')}</dl>`:''}
     <div class="delve-summary-heroes">${model.heroes.map((hero,i)=>heroCard(hero,i,busy)).join('')}</div>
     ${model.error?'<p class="delve-summary-error" role="alert">'+escape(model.error)+'</p>':''}
-    ${model.promise?'<p class="delve-summary-promise">Walk home to the Driftwood: the boss’s hoard may hold something for each of you.</p>':''}
+    ${model.promise?'<p class="delve-summary-promise">Head back out: the boss’s hoard may hold something for each of you.</p>':''}
     <footer>
-      ${model.where==='delve'?`<button type="button" class="delve-summary-button is-primary" data-summary="home"${busy?' disabled':''}>Return to Driftwood Tavern</button>
+      ${model.where==='delve'?`<button type="button" class="delve-summary-button is-primary" data-summary="home"${busy?' disabled':''}>Return to ${escape(model.home)}</button>
         <button type="button" class="delve-summary-button" data-summary="close">Look around first</button>`
-      :`<button type="button" class="delve-summary-button is-primary" data-summary="close">${waiting?'Choose later':'Back to the tavern'}</button>`}
+      :`<button type="button" class="delve-summary-button is-primary" data-summary="close">${waiting?'Choose later':model.home==='Driftwood Tavern'?'Back to the tavern':'Carry on'}</button>`}
     </footer>
   </div>`;
 }

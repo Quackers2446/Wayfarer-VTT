@@ -292,6 +292,21 @@
       "file": "assets/pixel/holosprite.png",
       "sha256": "e95366480fad6bb567289822ab7662bb25ae7d6dc30428e82b343f5e9a22196a",
       "credit": "Holo. Animation frames extracted from the player-provided video."
+    },
+    {
+      "file": "assets/pixel/kaira.png",
+      "sha256": "825e203f2e69dd8e7602e3c0c7865dc1cb234cb76a192b638c89ff2a51b0700e",
+      "credit": "Kaira. Animation frames made for Wayfarer from the picture the DM provided."
+    },
+    {
+      "file": "assets/pixel/holifer.png",
+      "sha256": "13ab09c4624efd2ec884f69e91ec91cb3ca8c2f9d89fa1713997b61b7f47cb58",
+      "credit": "Holifer. Animation frames made for Wayfarer from the picture the DM provided."
+    },
+    {
+      "file": "assets/pixel/akoya.png",
+      "sha256": "a2a8dd2b37b0a7ae3bd497df76019488623f6f0afdc9aae97cfefec2204ca2b6",
+      "credit": "Akoya. Animation frames made for Wayfarer from the picture the DM provided."
     }
   ]
 }

@@ -74,11 +74,23 @@ const PAINTED={
   mushrooms:art(['................','................','......kkkk......','....kkrrrrkk....','...krrwrrrwrk...','..krrrrrwrrrrk..',
     '..kkkkTTTTkkkk..','.....kTTTTk.....','..kkkkTTTTk.....','.keewekTTk......','keeeeeekTkkk....','.kkTTkkkkeekk...',
     '...kTk..kTTk....','....k....kk.....']),
+  // Coiled straw on a short stand, with its own bees about it.
+  beehive:art(['.......y......','..y...........','.....kkkk.....','...kkyyyykk...','..kyooooooyk..','..kkkkkkkkkk..','.kyyyyyyyyyyk.','.kooooooooook.',
+    '.kkkkkkkkkkkk.','.kyyyknnkyyyk.','.koooknnkoook.','..kkkkkkkkkk.y','...kB....Bk...','...kk....kk...']),
+  snowpile:art(['......kkkk......','....kkwwwwkk....','...kwwwwwwwwk...','..kwwwwwwwwWWk..','.kwwwwwwwWWWWWk.','kwwwWwwwwwWWWWWk',
+    'kWWWWWWWWWWWWWWk','.kkkkkkkkkkkkkk.']),
+  snowman:art(['.....kkkk.....','.....knnk.....','...kknnnnkk...','....kwwwwk....','...kwkwwkwk...','...kwwooowk...','....kwwwwk....',
+    '...krrrrrrk...','kk.kwwwrwwk.kk','.kkwwwwrwwwkk.','..kwwkwrwwwk..','..kwwwwwwwWk..','.kwwwwwwwwWWk.','.kwwwkwwwwWWk.','kwwwwwwwwwWWWk',
+    'kwwwkwwwwwWWWk','kWWWWWWWWWWWWk','.kkkkkkkkkkkk.']),
+  heart:art(['.kk...kk.','keek.keek','keeeeeeek','keweeeeek','.keeeeek.','..keeek..','...kek...','....k....']),
   herbs:art(['....w......w....','...wyw....wyw...','....w..P...w....','..l.g.PyP..g.l..','...lg..P..lg.l..','.l..gl.g..g.l...',
     '..llgl.gl.glll..','...gGlgGlgGlg...','....GGGGGGGG....','.....GGGGGG.....']),
   signpost:art(['.....kk.........','kkkkkTTkkkkkkk..','ktttttttttttttk.','ktBtBBtBtBtttk..','kkkkkbbkkkkkkk..','..kkkbbkkkkkkk..',
     '.ktttttttttttk..','ktttBtBBtBtBtk..','.kkkkbbkkkkkkk..','.....bb.........','.....bb.........','.....bb.........',
     '.....BB.........','....gBBg........','..ggGGGGgg......']),
+  well:art(['.....kkkkkk.....','...kkrrrrrrkk...','..krrrRrrRrrrk..','.krRrrrrrrrrRrk.','.kkkkkkkkkkkkkk.','...kb...k..bk...',
+    '...kb...k..bk...','...kb..ktk.bk...','...kb..kbk.bk...','..kkkkkkkkkkkk..','.kdsdsdsdsdsdsk.','.ksSssSssSssSsk.',
+    '.kssdssdssdssdk.','.kSssSssSssSssk.','..kkkkkkkkkkkk..']),
   lantern:art(['...kkk....','...k.k....','..kkkkk...','.kyyyyyk..','.kywyyyk..','.kyyyyyk..','..kkkkk...','...kBk....',
     '....B.....','....B.....','....B.....','....B.....','....B.....','...BBB....','..GGGGG...']),
   cauldron:art(['..w.....w.....','....w..w......','...w..........','..kkkkkkkkkk..','.kSggglgggggSk','..kSSSSSSSSk..',
@@ -106,12 +118,22 @@ const PAINTED={
 const FRUIT={berries:['r','R'],moonberries:['U','u']};
 
 export const spriteSize=name=>{
+  // An apple tree is the oak with fruit on it.
+  if(name==='appletree')return [32,32];
   if(CUT[name])return [CUT[name][3],CUT[name][4]];
   if(FRUIT[name]||name==='pickedbush')return [16,16];
   return [PAINTED[name].width,PAINTED[name].height];
 };
 /** Draw one sprite with its top left at (x,y). */
 export function drawSprite(c,name,x,y){
+  if(name==='appletree'){
+    drawSprite(c,'oak',x,y);
+    for(const [ax,ay] of [[9,8],[18,5],[22,11],[13,13],[7,16],[19,17],[24,18],[12,20]]){
+      c.fillStyle=INK.r;c.fillRect(x+ax,y+ay,3,3);c.fillStyle=INK.R;c.fillRect(x+ax+2,y+ay+2,1,1);
+      c.fillStyle=INK.w;c.fillRect(x+ax,y+ay,1,1);
+    }
+    return;
+  }
   if(CUT[name]){
     const [sheet,sx,sy,w,h]=CUT[name];
     c.drawImage(sheets[sheet],sx,sy,w,h,x,y,w,h);return;
@@ -128,7 +150,7 @@ export function drawSprite(c,name,x,y){
   }
   PAINTED[name].rows.forEach((line,row)=>{for(let i=0;i<line.length;i++)if(INK[line[i]]){c.fillStyle=INK[line[i]];c.fillRect(x+i,y+row,1,1);}});
 }
-export const spriteNames=()=>[...Object.keys(CUT),...Object.keys(PAINTED),...Object.keys(FRUIT),'pickedbush'];
+export const spriteNames=()=>[...Object.keys(CUT),...Object.keys(PAINTED),...Object.keys(FRUIT),'pickedbush','appletree'];
 
 /** Every sprite on one canvas, so a patch of country is drawn in one go. */
 export function atlas(){

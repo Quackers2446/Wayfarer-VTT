@@ -17,7 +17,7 @@ const SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
 const footprint=size=>size==='H'?3:size==='L'?2:1;
 
 /** Smooth noise from 0 to 1, for the lie of the rock. */
-function noise(seed,scale){
+export function noise(seed,scale){
   const at=(x,z)=>{const n=Math.sin(x*127.1+z*311.7+seed%9973*74.7)*43758.5453;return n-Math.floor(n);};
   const ease=t=>t*t*(3-2*t);
   return (x,z)=>{
@@ -27,7 +27,7 @@ function noise(seed,scale){
 }
 
 /** The cheapest way between two squares, going round rock where it can and through it where it must. */
-function route(grid,from,to,rough,blocked){
+export function route(grid,from,to,rough,blocked){
   const cols=grid[0].length,rows=grid.length,id=(x,z)=>z*cols+x,cost=new Float64Array(cols*rows).fill(Infinity),back=new Int32Array(cols*rows).fill(-1);
   const heap=[[0,id(from.x,from.z)]];
   const push=entry=>{heap.push(entry);for(let i=heap.length-1;i>0;){const up=(i-1)>>1;if(heap[up][0]<=heap[i][0])break;[heap[up],heap[i]]=[heap[i],heap[up]];i=up;}};
@@ -48,6 +48,80 @@ function route(grid,from,to,rough,blocked){
   const path=[];
   for(let at=id(to.x,to.z);at>=0;at=back[at])path.push({x:at%cols,z:Math.floor(at/cols)});
   return path;
+}
+
+/** How a floor out in the open is filled: things set down clear of the trails, and bands to guard them. */
+export function furnishing({grid,trail,theme,rng,levels,step,depth}){
+  const props=[],fixtures=[],guards=[],chests=[],goals=[],foes=[],fights=[],scenes={},taken=new Set();
+  const key=(x,z)=>x+','+z;
+  const openAt=(x,z)=>grid[z]?.[x]==='.'&&!taken.has(key(x,z));
+  /** A free square near a place, as close to the wished-for offset as there is, with room round it to walk. */
+  const spot=(site,dx=0,dz=0,{size=1,clear=true}={})=>{
+    const goal={x:site.x+dx,z:site.z+dz};
+    const fits=(x,z)=>{
+      for(let ox=0;ox<size;ox++)for(let oz=0;oz<size;oz++)if(!openAt(x+ox,z+oz)||trail.has(key(x+ox,z+oz))&&clear)return false;
+      return !clear||SIDES.every(([sx,sz])=>!'#~D'.includes(grid[z+sz]?.[x+sx]??'#'));
+    };
+    for(let reach=0;reach<=10;reach++){
+      const ring=[];
+      for(let oz=-reach;oz<=reach;oz++)for(let ox=-reach;ox<=reach;ox++)
+        if(Math.max(Math.abs(ox),Math.abs(oz))===reach&&fits(goal.x+ox,goal.z+oz))ring.push({x:goal.x+ox,z:goal.z+oz});
+      if(ring.length)return rng.pick(ring);
+    }
+    return clear?spot(site,dx,dz,{size,clear:false}):null;
+  };
+  const prop=(site,kind,at,mark,extra)=>{
+    if(!at)return null;
+    const made={kind,x:at.x,z:at.z,room:site.index,...extra};
+    props.push(made);taken.add(key(at.x,at.z));
+    if(mark)grid[at.z][at.x]=mark;
+    return made;
+  };
+  const fixture=(site,kind,at,extra)=>{
+    const made={id:'fx-'+fixtures.length,kind,x:at.x,z:at.z,room:site.index,...extra};
+    fixtures.push(made);return made;
+  };
+  const chest=(site,at,extra)=>{
+    grid[at.z][at.x]='C';taken.add(key(at.x,at.z));
+    const made={room:site.index,x:at.x,z:at.z,...extra};
+    chests.push(made);return made;
+  };
+
+  const seen=new Map(),count=new Map();
+  const deploy=(site,group,{from,leader=false,scene,within:room})=>{
+    const far=cell=>Math.abs(cell.x-from.x)+Math.abs(cell.z-from.z);
+    // In a band of three or more, now and then one has nodded off.
+    const dozer=scene&&group.length>=3&&rng.next()<.35?group.length-1:-1;
+    group.forEach((monster,i)=>{
+      const size=footprint(monster.size),open=[];
+      for(let z=site.z-5;z<=site.z+5;z++)for(let x=site.x-5;x<=site.x+5;x++){
+        let fits=true;
+        for(let ox=0;ox<size;ox++)for(let oz=0;oz<size;oz++)if(!openAt(x+ox,z+oz)||room&&!room(x+ox,z+oz))fits=false;
+        if(fits)open.push({x,z});
+      }
+      if(!open.length)return;
+      // The front line waits by the middle; those who shoot keep to the far side.
+      const middle=cell=>Math.abs(cell.x-site.x)+Math.abs(cell.z-site.z);
+      const order=rng.shuffle(open).sort((a,b)=>monster.ranged?far(b)-far(a):middle(a)-middle(b));
+      const at=order[Math.min(order.length-1,monster.ranged?0:rng.int(5))];
+      for(let ox=0;ox<size;ox++)for(let oz=0;oz<size;oz++)taken.add(key(at.x+ox,at.z+oz));
+      const lord=leader&&i===0&&Boolean(monster.boss),number=lord?0:(count.get(monster.name)??0)+1;
+      if(number)count.set(monster.name,number);
+      foes.push({id:'foe-'+foes.length,name:monster.name,cr:monster.cr,nickname:lord?monster.boss:monster.name+' '+number,room:site.index,x:at.x,z:at.z,leader:lord,
+        ...(monster.size&&{size:monster.size}),...(i===dozer?{asleep:true,dozing:true}:scene&&{offGuard:true})});
+    });
+    for(const name of new Set(group.map(monster=>monster.name)))seen.set(name,(seen.get(name)??0)+1);
+  };
+  /** A band for this place, from the kinds named if any of them are weak enough to be met here. */
+  const band=(site,type,names)=>{
+    const cap=Math.max(.25,depth+(type==='boss'?2:1));
+    const some=names&&theme.monsters.filter(monster=>names.includes(monster.name)&&monster.cr<=cap);
+    const fight=muster({type},some?.length?{...theme,monsters:some}:theme,rng,{levels,step,seen});
+    fights.push({room:site.index,target:fight.target,worth:fight.worth});
+    // A first-level party meets the lord alone: with anyone beside it, half of them were going down.
+    return type==='boss'&&depth<=1?fight.group.slice(0,1):fight.group;
+  };
+  return {props,fixtures,guards,chests,goals,foes,fights,scenes,taken,key,openAt,spot,prop,fixture,chest,deploy,band};
 }
 
 function attempt({theme,seed,levels,step}){
@@ -187,40 +261,8 @@ function attempt({theme,seed,levels,step}){
   for(let z=0;z<rows;z++)for(let x=0;x<cols;x++)if(!'#~'.includes(grid[z][x])&&!reached.has(x+','+z))grid[z][x]='#';
 
   // ---- what stands there ----
-  const props=[],fixtures=[],guards=[],chests=[],goals=[],foes=[],fights=[],scenes={},taken=new Set();
-  const key=(x,z)=>x+','+z;
-  const openAt=(x,z)=>grid[z]?.[x]==='.'&&!taken.has(key(x,z));
-  /** A free square near a place, as close to the wished-for offset as there is, with room round it to walk. */
-  const spot=(site,dx=0,dz=0,{size=1,clear=true}={})=>{
-    const goal={x:site.x+dx,z:site.z+dz};
-    const fits=(x,z)=>{
-      for(let ox=0;ox<size;ox++)for(let oz=0;oz<size;oz++)if(!openAt(x+ox,z+oz)||trail.has(key(x+ox,z+oz))&&clear)return false;
-      return !clear||SIDES.every(([sx,sz])=>!'#~D'.includes(grid[z+sz]?.[x+sx]??'#'));
-    };
-    for(let reach=0;reach<=10;reach++){
-      const ring=[];
-      for(let oz=-reach;oz<=reach;oz++)for(let ox=-reach;ox<=reach;ox++)
-        if(Math.max(Math.abs(ox),Math.abs(oz))===reach&&fits(goal.x+ox,goal.z+oz))ring.push({x:goal.x+ox,z:goal.z+oz});
-      if(ring.length)return rng.pick(ring);
-    }
-    return clear?spot(site,dx,dz,{size,clear:false}):null;
-  };
-  const prop=(site,kind,at,mark,extra)=>{
-    if(!at)return null;
-    const made={kind,x:at.x,z:at.z,room:site.index,...extra};
-    props.push(made);taken.add(key(at.x,at.z));
-    if(mark)grid[at.z][at.x]=mark;
-    return made;
-  };
-  const fixture=(site,kind,at,extra)=>{
-    const made={id:'fx-'+fixtures.length,kind,x:at.x,z:at.z,room:site.index,...extra};
-    fixtures.push(made);return made;
-  };
-  const chest=(site,at,extra)=>{
-    grid[at.z][at.x]='C';taken.add(key(at.x,at.z));
-    const made={room:site.index,x:at.x,z:at.z,...extra};
-    chests.push(made);return made;
-  };
+  const {props,fixtures,guards,chests,goals,foes,fights,scenes,taken,key,openAt,spot,prop,fixture,chest,deploy,band}=
+    furnishing({grid,trail,theme,rng,levels,step,depth});
 
   // The camp: a fire, tents, and the scout who knows where to look.
   const way=flip?-1:1;
@@ -313,41 +355,6 @@ function attempt({theme,seed,levels,step}){
   }
   describe(lair,'The Rime Hall','Pillars of black ice hold up the dark. The cold here has a heartbeat.','boss');
 
-  // ---- who is waiting ----
-  const seen=new Map(),count=new Map();
-  const deploy=(site,group,{from,leader=false,scene,within:room})=>{
-    const far=cell=>Math.abs(cell.x-from.x)+Math.abs(cell.z-from.z);
-    // In a band of three or more, now and then one has nodded off.
-    const dozer=scene&&group.length>=3&&rng.next()<.35?group.length-1:-1;
-    group.forEach((monster,i)=>{
-      const size=footprint(monster.size),open=[];
-      for(let z=site.z-5;z<=site.z+5;z++)for(let x=site.x-5;x<=site.x+5;x++){
-        let fits=true;
-        for(let ox=0;ox<size;ox++)for(let oz=0;oz<size;oz++)if(!openAt(x+ox,z+oz)||room&&!room(x+ox,z+oz))fits=false;
-        if(fits)open.push({x,z});
-      }
-      if(!open.length)return;
-      // The front line waits by the middle; those who shoot keep to the far side.
-      const middle=cell=>Math.abs(cell.x-site.x)+Math.abs(cell.z-site.z);
-      const order=rng.shuffle(open).sort((a,b)=>monster.ranged?far(b)-far(a):middle(a)-middle(b));
-      const at=order[Math.min(order.length-1,monster.ranged?0:rng.int(5))];
-      for(let ox=0;ox<size;ox++)for(let oz=0;oz<size;oz++)taken.add(key(at.x+ox,at.z+oz));
-      const lord=leader&&i===0&&Boolean(monster.boss),number=lord?0:(count.get(monster.name)??0)+1;
-      if(number)count.set(monster.name,number);
-      foes.push({id:'foe-'+foes.length,name:monster.name,cr:monster.cr,nickname:lord?monster.boss:monster.name+' '+number,room:site.index,x:at.x,z:at.z,leader:lord,
-        ...(monster.size&&{size:monster.size}),...(i===dozer?{asleep:true,dozing:true}:scene&&{offGuard:true})});
-    });
-    for(const name of new Set(group.map(monster=>monster.name)))seen.set(name,(seen.get(name)??0)+1);
-  };
-  /** A band for this place, from the kinds named if any of them are weak enough to be met here. */
-  const band=(site,type,names)=>{
-    const cap=Math.max(.25,depth+(type==='boss'?2:1));
-    const some=names&&theme.monsters.filter(monster=>names.includes(monster.name)&&monster.cr<=cap);
-    const fight=muster({type},some?.length?{...theme,monsters:some}:theme,rng,{levels,step,seen});
-    fights.push({room:site.index,target:fight.target,worth:fight.worth});
-    // A first-level party meets the lord alone: with anyone beside it, half of them were going down.
-    return type==='boss'&&depth<=1?fight.group.slice(0,1):fight.group;
-  };
   for(const site of sites){
     if(site.type==='wild'){
       deploy(site,band(site,'fight'),{from:camp});

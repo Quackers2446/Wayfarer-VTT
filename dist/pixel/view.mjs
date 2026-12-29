@@ -7,7 +7,7 @@ import {placeName} from '../delve-records.mjs';
 import {authoredFloor,forgetPaintedFloor,paintedFloor} from './authored-floor.mjs';
 import {tavernPlans} from './tavern-plans.mjs';
 import {mapPlans} from './map-plans.mjs';
-import {VALE_ID,boardFloor} from '../wilds-map.mjs';
+import {AREAS} from '../wild-areas.mjs';
 
 let onShow=null,made=null,queue=Promise.resolve(),request=null,disposeFloor=null;
 const sceneIdentity=(map,floor)=>floor.authored?floor:map.key;
@@ -39,10 +39,10 @@ function load(map,floor){
 export function releasePixelBoard(){
   request=null;onShow=null;
   forgetPaintedFloor();
-  if(!disposeFloor)return;
+  if(!disposeFloor)return queue;
   const dispose=disposeFloor;
   disposeFloor=null;
-  queue=queue.then(dispose).catch(error=>console.error('The pixel board could not be released.',error));
+  return queue=queue.then(dispose).catch(error=>console.error('The pixel board could not be released.',error));
 }
 
 /** The boss is down: say where to go next, over the board. */
@@ -89,7 +89,7 @@ export function warmPixelBoard(){
 
 export function createPixelCamera(frame,controls,map,...rest){
   // The open country is too big to travel with the room: every browser lays it out for itself.
-  return pixelCamera(map.pixel.world===VALE_ID?boardFloor:map.pixel,frame,controls,map,...rest);
+  return pixelCamera(AREAS.find(area=>area.world===map.pixel.world)?.board??map.pixel,frame,controls,map,...rest);
 }
 
 export function createAuthoredPixelCamera(frame,controls,map,...rest){

@@ -689,7 +689,7 @@ function drawCarriedLight(c,map,battle,actor,light,fog,mask) {
   c.restore();
 }
 
-export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, hasSummonAnimation, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, doorPicking = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false,leapCells}) {
+export function drawGrid(canvas, view, map, battle, {room, selected, target, hovered, cursor, art, path, visible, fog, footprint, movementTactics, tacticalOverlay, tacticalSight, partyId, placement, sightCones = [], showRegions = true, markers = [], tokenImages, tokenPositions, movementLabels, hasSummonAnimation, overlay = "artwork", wallEditor, wallPreview, showWalls = false, showDoorHints = false, doorPicking = false, backgroundKey,boardEffects,veil=0,roofArt=null,roofOpacity=0.45,roofCutaway=false,leapCells}) {
   // Match the display density while keeping the backing buffer bounded by the visible area.
   const ratio = rasterPixelRatio(view.width,view.height,view.ratio);
   const pixelsWide = Math.max(1,Math.floor(view.width*ratio));
@@ -950,6 +950,17 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
       c.fillRect(...cellBounds(map,{x,y}));
     }
   }
+  if (placement?.cells.length) {
+    // Where the DM is about to set a creature down: green with room, red without, plain before one is chosen.
+    const [fill,line]=placement.fits===undefined ? ['rgba(255,237,170,.24)','#ffedaa'] :
+      placement.fits ? ['rgba(120,214,150,.36)','#c9ffd8'] : ['rgba(224,92,72,.45)','#ffab97'];
+    c.save();c.fillStyle=fill;c.strokeStyle=line;c.lineWidth=map.size*.045;
+    for (const cell of placement.cells) {
+      const [x,y,width,height]=cellBounds(map,cell);
+      c.fillRect(x,y,width,height);c.strokeRect(x,y,width,height);
+    }
+    c.restore();
+  }
   const scale=Math.min(mapScaleX,mapScaleY);
   const overToken=cursor&&tokens.some(actor=>(occupies(actor)||defeatedCreature(actor))&&containsCell(actor,cursor.x,cursor.y));
   for (const cone of sightCones) {
@@ -989,6 +1000,11 @@ export function drawGrid(canvas, view, map, battle, {room, selected, target, hov
     drawToken(c,map,shown,tokenImages?.get(actor.id),highlight(actor),scale,hasSummonAnimation);
   }
   drawPets(c,map,battle,visible);
+  if (placement?.figure) {
+    c.save();c.globalAlpha=.55;
+    drawToken(c,map,placement.figure,tokenImages?.get(placement.figure.id),'',scale,hasSummonAnimation);
+    c.restore();
+  }
   for (const actor of tokens.filter(defeatedCreature)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:slumbers(actor)?'Zzz… asleep':elevationLabel(battle,actor)});
   for (const actor of tokens.filter(occupies)) drawTokenHealth(c,map,actor,mapScaleX,mapScaleY,{selected:actor.id===selected,altitudeLabel:slumbers(actor)?'Zzz… asleep':elevationLabel(battle,actor)});
   }

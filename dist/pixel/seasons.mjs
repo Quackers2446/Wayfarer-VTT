@@ -17,13 +17,14 @@ const dot=(x,y,n=0)=>{
 };
 
 // What the sprites are, for dressing. Anything not named here or among the living takes a cap of snow.
-const EVERGREEN=new Set(['pine','pineclump']);
+// The apple tree keeps its leaves, so that its fruit still shows against something in the snow.
+const EVERGREEN=new Set(['pine','pineclump','appletree']);
 const BROADLEAF=new Set(['oak','oakclump','biggreen','willow','blossom','bigpink']);
 const PINK=new Set(['blossom','bigpink']);
 const ROOFED=new Set(['shack','hidetent','strawhut','domehut','watchtower']);
 const LOW=new Set(['bush','tuft','fern','tallgrass','reeds','pickedbush']);
 const GATHERED=new Set(['berries','moonberries','herbs','mushrooms']);
-const LIVING=/^(deer|rabbit|fox|duck|heron|frog|fish|raccoon|cub|cat|dog|chicken)|flower$|^wheat$/;
+const LIVING=/^(deer|rabbit|fox|duck|heron|frog|fish|raccoon|cub|cat|dog|chicken)|flower$|^wheat$|^snow(man|pile)$|^heart$/;
 // Where autumn turns each kind of leaf, as a hue.
 const TURNED={oak:28,oakclump:18,biggreen:42,willow:49,blossom:8,bigpink:14,bush:12,tuft:44,fern:24,tallgrass:46,pickedbush:12};
 

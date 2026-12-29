@@ -1,4 +1,4 @@
-import {VALE,valeLootBlock} from './wilds-map.mjs';
+import {SITES,isWild,wildLootBlock} from './delve-sites.mjs';
 import {recordTale} from './action-events.mjs';
 import {actorPartyId,isPlayerCharacter} from './parties.mjs';
 import {economyOf,healingItems} from './character-sync.mjs';
@@ -49,7 +49,7 @@ export function recordDelveArrival(battle,actor){
 export const delveResult = battle => battle.story?.delveRun?.result;
 
 export function delveLootBlock(battle,map,source){
-  if(map?.key===VALE)return valeLootBlock(battle,source);
+  if(isWild(map))return wildLootBlock(battle,source);
   if(map?.module!=='Delve')return '';
   if(delveResult(battle))return 'This delve has ended.';
   if(source?.lock&&!battle.delveFixtures?.[source.lock]?.solved)return 'It is locked.';
@@ -68,11 +68,12 @@ export function finishDelve(battle,map,status){
     const lord=foe.leader&&battle.actors.find(actor=>actor.id===map.pixel.id+':'+foe.id);
     if(lord&&(lord.dead||lord.hp<=0)&&!lords.some(entry=>entry.name===lord.name))lords.push({name:lord.name,stat:lord.statName,finale:Boolean(map.pixel.finale)});
   }
-  run.result={id:run.id,status,theme:map?.delveTheme??map?.pixel?.theme??'keep',step:map?.pixel?.step??0,
+  const side=Boolean(SITES[map?.delveSite]?.side);
+  run.result={id:run.id,status,theme:map?.delveTheme??map?.pixel?.theme??'keep',...(map?.delveSite&&{site:map.delveSite}),step:map?.pixel?.step??0,
     depth:map?.delveDepth??1,floors:map?.delveFloors??1,lords,
     members:battle.actors.filter(actor=>isPlayerCharacter(actor)&&!actor.removedByHost).map(actor=>{
     endBoons(actor);
-    noteExpedition(actor,map?.delveTheme??map?.pixel?.theme??'keep',status==='cleared');
+    noteExpedition(actor,map?.delveTheme??map?.pixel?.theme??'keep',status==='cleared'&&!side);
     for(const lord of lords)noteLord(actor,lord.name);
     const before=Object.hasOwn(run.start??{},actor.id)?run.start[actor.id]:null;
     const tally=run.tally?.[actor.id];
@@ -218,7 +219,7 @@ export function saveDelveResult(battle,partyId,id,result,payout){
 
 /** The one line that says how it went. */
 export function delveHeadline(result){
-  const place=placeName(result.theme),Place=place[0].toUpperCase()+place.slice(1);
+  const place=SITES[result.site]?.side?SITES[result.site].name.replace(/^The /,'the '):placeName(result.theme),Place=place[0].toUpperCase()+place.slice(1);
   if(result.status==='spoils')return 'The party got out of '+place+' with the spoils.';
   return {cleared:Place+' was cleared.',withdrawn:'The party withdrew from '+place+'.',defeated:'The party fell in '+place+'.'}[result.status];
 }

@@ -4,6 +4,11 @@ import {isSpectralSummon} from './combat.mjs';
 const amount=value=>Number.isFinite(value)?Math.max(0,Math.floor(value)):0;
 export function tokenHealth(actor){
   const current=actor.dead?0:amount(actor.hp),maximum=amount(actor.maxHp),temporary=amount(actor.tempHp);
+  // Players who may only guess how a monster is doing get a word and a whole or half bar.
+  if(actor.healthHidden){
+    const bloodied=current*2<=maximum;
+    return {current:0,maximum:0,temporary:0,fraction:!current?0:bloodied?.5:1,label:!current?'Dead':bloodied?'Bloodied':current<maximum?'Hurt':'Healthy'};
+  }
   return {current,maximum,temporary,fraction:maximum?Math.min(1,current/maximum):0,label:`${current} / ${maximum}${temporary?' +'+temporary:''}`};
 }
 export function drawTokenHealth(c,map,actor,scaleX,scaleY,{selected=false,altitudeLabel=''}={}){

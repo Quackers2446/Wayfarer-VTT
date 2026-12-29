@@ -121,7 +121,7 @@ export async function mountPixelSpritePicker(form,actor,onSave,onDraw) {
     const frame=art.frame(base,form.elements.walking.checked,reduced?0:performance.now()/1000);
     if(!force&&lastFrame===frame)return;
     lastFrame=frame;
-    const size=32+(art.isDrawing(base) ? TOKEN_WALK_LIFT : 0);
+    const size=Math.max(32+(art.isDrawing(base) ? TOKEN_WALK_LIFT : 0),art.size(frame).w,art.size(frame).h);
     if(preview.width!==size)preview.width=preview.height=size;
     drawFrame(preview,frame,look,art.anchorsFor(base,frame).lift);
   }
@@ -160,7 +160,12 @@ export async function mountPixelSpritePicker(form,actor,onSave,onDraw) {
         card.hidden=true;
         input.disabled=true;
         delete card.dataset.choiceName;
-      }else drawFrame(card.querySelector('canvas'),art.frame(base,false,0));
+      }else{
+        const canvas=card.querySelector('canvas'),name=art.frame(base,false,0),{w,h}=art.size(name);
+        // Most sprites are small; the DM's creatures are whole pictures, shrunk smoothly into the same box.
+        if(Math.max(w,h)>canvas.width){canvas.width=canvas.height=Math.max(w,h);canvas.style.imageRendering='auto';}
+        drawFrame(canvas,name);
+      }
     }
     if(!art.availableSprite(baseFor(selected())))form.elements.sprite.value='portrait';
     refresh();

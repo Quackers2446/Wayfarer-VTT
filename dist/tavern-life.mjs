@@ -381,6 +381,7 @@ function delveBoard(battle,actor,scope) {
     underdark:"Three floors of caverns black but for the fungus. A torch shows the way — and shows you. Something at the bottom is listening.",
     forge:"Three floors of dwarf-cut halls, lava and fire vents. Whoever holds the last hoard is not sharing it.",
     frost:"One great frozen cavern, yours to roam. Win three rime shards from whatever you find out there, and the lord’s gate opens.",
+    crystal:"Caves of living crystal round one vast shaft. Win three singing shards from the side caves, and the seal on the heart of it opens.",
     hold:"Three floors of the old stories: goblin warrens, an orc war forge, and the vaults beneath. A warlord, a watching eye or a green dragon waits at the bottom.",
     crown:"Three floors through the places you have cleared, with their masters sent back, and the Hollow King beneath them all.",
   }[theme];
@@ -429,6 +430,7 @@ function delveBoard(battle,actor,scope) {
       underdark:"Dark caverns, spores, and chasms.",
       forge:"Lava, fire vents, and old fires.",
       frost:"Open snowfields. Roam, then storm the gate.",
+      crystal:"Crystal caves and dragons. Roam, then break the seal.",
       hold:"Goblins, orcs, cubes and dragons.",
     }[id],selected:id===theme})),
     difficulties: DIFFICULTIES.map(entry=>({step:entry.step,name:entry.name,selected:entry.step===step,

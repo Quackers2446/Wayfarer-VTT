@@ -1,16 +1,22 @@
 // First person out of a fight: the mouse turns your head, a crosshair says what a click means, and Tab
 // gives the cursor back for the hotbar. The capture is held by the page itself, so it outlives the
 // board being rebuilt. A click while captured is passed on as a click on the middle of the view.
+// Anything that needs the cursor borrows it, and the view takes the mouse back once that is gone.
 
 /** Radians per pixel are the drag rate times this: a looking hand moves further than a dragging one. */
 const EASE=.5;
 /** Anything that needs the cursor: while one of these is up, the mouse is let go. */
-const NEEDS_CURSOR=['dialog[open]','[role="dialog"]','[role="alertdialog"]','.game-top-menu[open]',
+const NEEDS_CURSOR=['dialog[open]','[role="dialog"]:not(.dm-roll)',
+  // A held roll only wants the cursor from someone with something to press on it.
+  '.dm-roll:has(.dm-roll-next,.dm-roll-react)','.game-boons','[role="alertdialog"]','.game-top-menu[open]',
   'aside.tavern-conversation','aside.game-parley','aside.game-flyout','aside.equipment-panel','.delve-board-layout','.delve-summary',
   '.game-delve-call','.game-loot-roll:not(.game-loot-awarded)','.dice-reaction-panel','.trade-panel','.rest-panel-body',
   '.chest-reveal','.game-defeated-card'].join();
 
-let board=null,freed=false,watching=false,note=null,watchTimer=0;
+/** Quiet this long before the mouse is taken back, so one card following another does not flicker. */
+const SETTLE_MS=350;
+// `lent`: the cursor went to something on screen, not by the player's choice, so it is owed back.
+let board=null,freed=false,lent=false,clearAt=0,watching=false,note=null,watchTimer=0;
 
 const captured=()=>document.pointerLockElement===document.body;
 const fine=()=>globalThis.matchMedia?.('(pointer: fine)').matches;
@@ -70,17 +76,30 @@ function watch(){
   },true);
   addEventListener('keydown',event=>{
     if(event.key!=='Tab'||event.ctrlKey||event.metaKey||event.altKey||event.shiftKey||typing(event.target))return;
-    if(captured()){event.preventDefault();freed=true;release();}
-    else if(freed&&allowed()){event.preventDefault();freed=false;capture();}
+    if(captured()){event.preventDefault();freed=true;lent=false;release();}
+    else if((freed||lent)&&allowed()){event.preventDefault();freed=lent=false;capture();}
   },true);
   document.addEventListener('pointerlockchange',describe);
 }
 
-/** Cards and fights take the cursor back without being told to. */
+/** Cards and fights take the cursor without being told to, and hand it back the same way. */
 function tend(){
-  if(captured()&&!allowed())release();
+  const free=allowed();
+  if(captured()){
+    lent=false;
+    if(!free){lent=true;release();}
+  }else if(board?.frame.isConnected&&!free&&freed&&blocked()){
+    // Tab, then something opened with the cursor: closing that goes back to looking.
+    freed=false;lent=true;
+  }
+  if(!free||captured())clearAt=0;
+  else if(lent){
+    clearAt||=Date.now();
+    // A browser that wants a click first says no; the next click on the view takes the mouse as ever.
+    if(Date.now()-clearAt>=SETTLE_MS){lent=false;capture();}
+  }
   describe();
-  if(!board?.frame.isConnected){clearInterval(watchTimer);watchTimer=0;freed=false;release();}
+  if(!board?.frame.isConnected){clearInterval(watchTimer);watchTimer=0;freed=lent=false;release();}
 }
 
 /**

@@ -5,7 +5,7 @@ import {figureScale,tokenSize} from '../actor-space.mjs';
 import {defeatedCreature} from '../grid-view.mjs';
 import {altitudeOf} from '../elevation.mjs';
 import {FOOT} from './relief.mjs';
-import {stockPixelPalette,raisedPortrait} from '../character-sprites.mjs';
+import {beastSprite,stockPixelPalette,raisedPortrait} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
 import {gearFor,composeToken,paintSpectre} from '../pixel-gear.mjs';
 import {isSpectralSummon} from '../combat.mjs';
@@ -100,7 +100,7 @@ function tokenArt(actor,picture){
   if(VISITORS[actor.hubId]||actor.petKind||actor.delveAnchor)return null;
   // Conjured helpers and disguises have a standing sprite of their own.
   if(actor.summoner&&SUMMON_ART[actor.name]||disguiseSprite(actor))return null;
-  if(monster(actor))return picture??null;
+  if(monster(actor))return beastSprite(actor)?null:picture??null;
   // A patron nobody has drawn is a raised token, not one more copy of the same stock figure.
   if((actor.hubPatron||actor.hubId)&&!art.person(actor))return picture??{path:'initial:'+actor.name};
   if(actor.side!=='party'||actor.hubId||actor.hubPatron||!raisedPortrait(actor))return null;
@@ -135,6 +135,15 @@ function setToken(figure,picture){
   figure.card.visible=figure.ghost.visible=!shown;
   if(figure.token)figure.token.group.visible=shown;
   redrawShadows();
+}
+
+/** A creature not yet set down: its own materials, so fading them fades nobody else. */
+function seeThrough(figure){
+  for(const material of [figure.material,figure.token?.face,figure.token?.side]){
+    if(!material||material.opacity===.55)continue;
+    Object.assign(material,{transparent:true,opacity:.55,alphaTest:material===figure.material?.25:0});
+    material.needsUpdate=true;
+  }
 }
 
 /** A summoned weapon has nobody holding it: it hangs in the air, swinging, for as long as it lasts. */
@@ -176,13 +185,15 @@ function animate(figure,t){
   if(figure.visitor)return animateVisitor(figure,t);
   const worn=disguiseSprite(figure.actor),base=(worn?null:figure.tile)??art.spriteFor(figure.actor), palette=figure.actor.wildShape?undefined:figure.actor.pixelPalette;
   // A player's drawing has its own swing; it shows while the token lunges.
-  const strike=figure.striking&&!figure.down&&art.isDrawing(base);
+  const strike=figure.striking&&!figure.down&&(art.isDrawing(base)||art.isBeast(base));
   figure.drawn=art.isDrawing(base);
+  figure.beast=art.isBeast(base);
+  figure.hoverLift=art.beastShape(base)?.hover??0;
   figure.fine=art.isFine(base);
-  const name=strike?base+'_hit_anim_f0':art.frame(base,figure.walk>0,figure.down?0:t+figure.id.length*.37);
+  const name=strike?(art.isBeast(base)?art.beastStrike(base):base+'_hit_anim_f0'):art.frame(base,figure.walk>0,figure.down?0:t+figure.id.length*.37);
   const paletteKey=base+':'+(palette?.main??'')+':'+(palette?.accent??'');
   // Weapons are in hand in a fight and put away otherwise; the fallen drop them out of sight.
-  const gear=figure.down||base.startsWith('hero_')?null:figure.gear, inHand=Boolean(state?.battle.round||state?.options.armed);
+  const gear=figure.down||base.startsWith('hero_')||figure.beast?null:figure.gear, inHand=Boolean(state?.battle.round||state?.options.armed);
   const carried=gear?JSON.stringify(gear)+inHand+Boolean(figure.striking):'';
   figure.holds=Boolean(gear);
   const share=figure.drawnPet?PET_SHARE:figureScale(figure.actor),grown=growth(figure.actor);
@@ -204,7 +215,7 @@ function animate(figure,t){
   if(figure.canvas.width!==width||figure.canvas.height!==height)figure.texture.dispose();
   figure.texture.needsUpdate=true;
   // Drawings are bigger pictures than the tileset's: a whole one spans a square, so small folk stay small.
-  const unit=isMonsterAtlasSprite(base)?TILE:base==='holo'?art.HOLO_TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
+  const unit=figure.beast?art.beastShape(base).unit:isMonsterAtlasSprite(base)?TILE:base==='holo'?art.HOLO_TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
   const scale=(share<1?Math.min(1,MEDIUM_TALL*share*unit/inkHeight(figure,base)):1)*grown;
   const wide=figure.canvas.width/unit*scale,tall=figure.canvas.height/unit*scale;
   figure.frameLift=(anchors.lift ?? 0)*scale/unit*UPRIGHT;
@@ -239,7 +250,7 @@ function hatFor(figure){
   return figure.hat;
 }
 function wearHat(figure,token){
-  const bare=!isFestive()||figure.down||figure.spectre||figure.visitor||figure.actor.petKind||figure.flat||figure.actor.summoner&&SUMMON_ART[figure.actor.name];
+  const bare=!isFestive()||figure.down||figure.beast||figure.spectre||figure.visitor||figure.actor.petKind||figure.flat||figure.actor.summoner&&SUMMON_ART[figure.actor.name];
   if(bare){if(figure.hat)figure.hat.visible=false;return;}
   const hat=hatFor(figure),share=figureScale(figure.actor)*growth(figure.actor),wide=.4*Math.max(.7,share);
   hat.visible=true;
@@ -387,7 +398,7 @@ export function syncFigures(next){
     const tile=!figure.spectre&&monsterSprites()?monsterTile(actor):null;
     // A pet hatched from an egg is its owner's drawing, and moves like any drawn token.
     figure.visitor=actor.petKind?actor.pixelArt?null:'pet:'+actor.petKind:VISITORS[actor.hubId]??null;
-    figure.tile=!figure.visitor&&tile&&art.availableSprite(tile)?tile:null;
+    figure.tile=!figure.visitor&&!beastSprite(actor)&&tile&&art.availableSprite(tile)?tile:null;
     figure.gear=figure.tile||figure.spectre||figure.visitor||actor.petKind?null:gearFor(actor);
     const kind=String(actor.statName??actor.name);
     figure.tint=!figure.tile&&TINTS.find(([pattern])=>pattern.test(kind))?.[1]||[1,1,1];
@@ -400,6 +411,7 @@ export function syncFigures(next){
     figure.hp=actor.hp;
     setToken(figure,figure.tile||figure.spectre?null:tokenArt(actor,options.tokenImages?.get(actor.id)));
     if(!figure.painted)animate(figure,0);
+    if(actor.placing)seeThrough(figure);
     setFlair(figure,actor.side==='party'&&!actor.wildShape&&!figure.down&&!figure.visitor&&!cleanView()?boardFlair(actor):null);
     const ring=options.selected===actor.id?selectedRing:options.target===actor.id?targetRing:options.hovered===actor.id?hoverRing:null;
     figure.ring.visible=Boolean(ring)&&!cleanView();if(ring)figure.ring.material=ring;
@@ -477,7 +489,8 @@ export function moveFigures(dt,t){
     figure.blob.visible=!swims;
     const under=figure.sunk*(SWIM_DEPTH-(animateLift&&swims?Math.sin(t*3+figure.id.length)*.04:0));
     position.set(at.x+(seat?.x??0),seat?seat.y:hop*(1-figure.sunk)+figure.foot+figure.rise+bob-under,at.z+(seat?.z??0));
-    const hover=figure.lift && figure.lift+Math.sin(t*3+figure.id.length)*.08;
+    const lift=figure.lift||figure.hoverLift||0;
+    const hover=lift && lift+Math.sin(t*3+figure.id.length)*.08;
     figure.body.position.y=figure.down||token?0:hover+(animateLift ? figure.frameLift : 0);
     // A pet underfoot would fill the view from the eyes, so it draws in as it gets close.
     const underfoot=lens.first&&figure.actor.petKind?THREE.MathUtils.clamp(Math.hypot(position.x-lens.x,position.z-lens.z)/2.4,.4,1):1;

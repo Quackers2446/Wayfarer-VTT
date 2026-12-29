@@ -96,6 +96,7 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
   let viewportInsets={};
   let enabled=true;
   let reactionPaused=false;
+  let held=null;
   let reactionOffer=null;
   let onReactionRequest=null;
   try {enabled=localStorage.getItem('wayfarer-dice-fx')!=='off';} catch {}
@@ -120,7 +121,7 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
   }
 
   function stop() {
-    hasMorePending=false;
+    hasMorePending=false;held=null;
     clearReactionUi();
     generation++;cancelAnimationFrame(frame);panel.remove();scene?.clear();
     stage=null;badges?.replaceChildren();panel.classList?.remove('in-world');
@@ -223,6 +224,12 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
     const modifierWait=party ? 250 : 180;
     const totalWait=(hasMorePending ? (party ? 350 : 250) : (party ? 650 : 450))+(stage ? 800 : 0);
     const quietWait=hasMorePending ? (party ? 1200 : 900) : (party ? 1700 : 1200);
+    // Held dice stay where they land until whoever asked for them lets go.
+    if(held) {
+      if(quiet || elapsed>=duration) {tally('total');held();}
+      frame=requestAnimationFrame(animate);
+      return;
+    }
     if(quiet) tally('total');
     else if(phase==='rolling' && elapsed>=duration) {tally('natural');phaseStarted=now;}
     else if(phase==='natural' && now-phaseStarted>=naturalWait) {tally('modifier');phaseStarted=now;}
@@ -286,8 +293,15 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
     get isPlaying() {return Boolean(active);},
     get isReactionPaused() {return reactionPaused;},
     toggle() {enabled=!enabled;try {localStorage.setItem('wayfarer-dice-fx',enabled ? 'on' : 'off');}catch{}return enabled;},
+    /** Roll these and leave them lying: `settled` says when they have landed, `release` takes them away. */
+    show(event) {
+      let landed;const settled=new Promise(resolve=>landed=resolve);
+      this.play(event,()=>landed(),false,{hold:landed});
+      const token=generation;
+      return {settled,release:()=>{if(token===generation) stop();}};
+    },
     expedite() {
-      if(!active || reactionPaused) return;
+      if(!active || reactionPaused || held) return;
       hasMorePending=true;
       if(panel.dataset.phase==='total') finishNow();
       else if(panel.dataset.phase) {
@@ -296,8 +310,8 @@ export function createDiceTheatre(host = document.body, {actorForStyle} = {}) {
         phaseStarted=performance.now();
       }
     },
-    play(event,done,hasMore=false,{reaction=null,onReaction=null,preview=false}={}) {
-      stop();active=event;finish=done;hasMorePending=Boolean(hasMore);duration=0;
+    play(event,done,hasMore=false,{reaction=null,onReaction=null,preview=false,hold=null}={}) {
+      stop();active=event;finish=done;held=hold;panel.classList?.toggle('held',Boolean(hold));hasMorePending=Boolean(hasMore);duration=0;
       panel.querySelector('.dice-heading small').textContent=event.name;panel.querySelector('.dice-heading strong').textContent=event.action;
       const skipLabel=preview ? 'Close dice preview' : 'Skip animation';
       skipButton.textContent=preview ? 'Close' : 'Skip';

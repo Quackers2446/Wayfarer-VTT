@@ -1,4 +1,5 @@
 // A preview executes synchronously on a detached battle. Only a validated replay mutates the live room.
+import {markRolls,rewindRolls} from './manual-dice.mjs';
 let policy;
 let replayRandom;
 export const scopedRollRandom = () => replayRandom ?? Math.random;
@@ -49,7 +50,9 @@ export function createInspirationReplay(actorId,execute,source = Math.random,dec
   function inspect(battle) {
     const copy = structuredClone(battle);
     previews.add(copy);
-    return run(copy,true);
+    const mark = markRolls();
+    try { return run(copy,true); }
+    finally { rewindRolls(mark); }
   }
   return {
     inspect,

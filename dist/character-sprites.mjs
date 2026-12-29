@@ -6,6 +6,9 @@ export const PIXEL_SPRITES = Object.freeze({
   meelit: "Meelit",
   azuros: "Azuros",
   holo: "Holo",
+  kaira: "Kaira",
+  holifer: "Holifer",
+  akoya: "Akoya",
   ...Object.fromEntries(HEROES.map(({base,label})=>[base,label])),
 });
 
@@ -78,8 +81,11 @@ export function partyPixelSprite(actor) {
   if (actor.pixelSprite === "class") return;
   if (actor.pixelSprite === "custom" && cleanPixelArt(actor.pixelArt)) return "custom";
   if (Object.hasOwn(PIXEL_SPRITES,actor.pixelSprite) || Object.hasOwn(STOCK_PIXEL_SPRITES,actor.pixelSprite)) return actor.pixelSprite;
-  return String(actor.name ?? "").toLowerCase().match(/\b(pebbly|meelit|azuros|holo)\b/)?.[1];
+  return String(actor.name ?? "").toLowerCase().match(/\b(pebbly|meelit|azuros|holo|kaira|holifer|akoya)\b/)?.[1];
 }
+
+/** The DM's own creatures wear their sprite on either side of a fight, when called by exactly their name. */
+export const beastSprite = actor => String(actor?.name ?? "").toLowerCase().match(/^(kaira|holifer|akoya)(?: \d+)?$/)?.[1];
 
 export const needsPixelSprite = actor => (!actor.pixelSprite || actor.pixelSprite === "auto") && !partyPixelSprite(actor);
 

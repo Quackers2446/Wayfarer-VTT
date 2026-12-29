@@ -7,6 +7,7 @@ import {BREAKABLE} from '../delve-objects.mjs';
 import {pixelSettings} from '../pvfx-settings.mjs';
 import {forgetWalls,growth,roughWalls,terrainMaterials} from './terrain.mjs';
 import {layWinter,winterMaterials} from './winter.mjs';
+import {crystalKeeps,crystalMaterials,crystalProp,layCrystal} from './crystal.mjs';
 import {layWilds} from './wilds.mjs';
 import {loadWildsArt} from './wilds-art.mjs';
 import {boardLight,lightFrom,skyAt} from './sky-cycle.mjs';
@@ -96,7 +97,8 @@ export function setFirstPerson(on){
   if(on===lens.first)return on;
   lens.first=on;ratio=0;sorted=0;
   // Under the open sky the finish pass fades the distance instead, into the very colour of the horizon.
-  scene.fog=on&&!heavens?new THREE.Fog(scene.background.getHex(),5,22):null;
+  // A great cavern is seen across, where a passage closes in.
+  scene.fog=on&&!heavens?new THREE.Fog(scene.background.getHex(),...crystal?[14,62]:[5,22]):null;
   finish.uniforms.persp.value=on?1:0;
   // Cut-down walls go back up, and the ceiling goes on.
   buildWalls();
@@ -227,7 +229,7 @@ const moon=new THREE.DirectionalLight(0x93a6da,1.1);
 moon.position.set(-8,20,6);
 scene.add(sky,moon);
 // Cold stone underground; a warm room upstairs.
-const DAYLIGHT={painted:[0xfff4e4,0xb89878,2.7,0xffe8c8,.8],authored:[0xb4bfe4,0x6a5442,3.3,0xd2d8f0,1.6],keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],frost:[0xb8ccf0,0x3a4660,1.7,0xcfdcff,1.1],forge:[0x8c8290,0x7a3416,1.6,0xd0a08a,.9],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9]};
+const DAYLIGHT={cave:[0x8a96bc,0x2e2630,1.55,0x98a8cc,.6],painted:[0xfff4e4,0xb89878,2.7,0xffe8c8,.8],authored:[0xb4bfe4,0x6a5442,3.3,0xd2d8f0,1.6],keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],frost:[0xb8ccf0,0x3a4660,1.7,0xcfdcff,1.1],forge:[0x8c8290,0x7a3416,1.6,0xd0a08a,.9],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9],crystal:[0xb4d0dc,0x1e2e36,1.5,0xdceef4,.85]};
 // ---------- the open sky ----------
 /** The sky as it stands, on a floor that has one over it. */
 let heavens=null,skyWindow=null;
@@ -253,6 +255,9 @@ function drawSkyWindow(){
   renderer.setScissorTest(false);renderer.setViewport(0,0,view.width,view.height);renderer.autoClear=true;
   if(skyWindow.dataset.phase!==heavens.phase)skyWindow.dataset.phase=heavens.phase;
 }
+// Burnt and blighted ground is too dark to read by moonlight: these places keep a glow of their own.
+const NIGHT_GLOW={ash:[0xe0a890,0x6a3420,3.4],crown:[0xbab0e8,0x46405c,3.6],ruin:[0x9aa8dc,0x46402e,2.4]};
+const glowTint=new THREE.Color();
 /** Move the sun and moon on and set the light by them. `still` holds the cloud and the lights. */
 function tendSky(t,still){
   heavens=skyAt(skyClock?skyClock():Date.now());
@@ -264,6 +269,11 @@ function tendSky(t,still){
   sky.color.setHex(heavens.above);sky.groundColor.setHex(heavens.below);sky.intensity=heavens.fill;
   moon.color.setHex(heavens.direct);moon.intensity=heavens.strength;
   moon.position.set(...lightFrom(heavens)).multiplyScalar(22);
+  const lit=floor?.wilds&&NIGHT_GLOW[floor.wilds.biome],dark=1-heavens.daylight;
+  if(lit&&dark>0){
+    sky.color.lerp(glowTint.setHex(lit[0]),dark);sky.groundColor.lerp(glowTint.setHex(lit[1]),dark);
+    sky.intensity=Math.max(sky.intensity,lit[2]*dark);
+  }
   scene.background.setHex(heavens.horizon);
   const u=finish.uniforms;
   u.drift.value=drift;u.haze.value.setHex(heavens.horizon);
@@ -366,6 +376,13 @@ function materials(style){
     shard:new THREE.MeshBasicMaterial({color:0x9fe8ff}),
     block:new THREE.MeshLambertMaterial({color:0xa8dcf8,emissive:0x17405c,transparent:true,opacity:.5,depthWrite:false}),
   };
+  if(style==='crystal')return {...made,...crystalMaterials(painted),
+    // The camp, the sealed warden and the offering pile are built as the Frozen Reach's are, in cave colours.
+    hide:plain(0x8a6a4e),snow:plain(0xb08d66),
+    ice:new THREE.MeshLambertMaterial({color:0x7fb8b4,emissive:0x123a3c}),
+    shard:new THREE.MeshBasicMaterial({color:0xbff6ee}),
+    block:new THREE.MeshLambertMaterial({color:0x8cd0c6,emissive:0x0c2a2c,transparent:true,opacity:.34,depthWrite:false}),
+  };
   if(style!=='tavern')return made;
   return {...made,
     floor:stone(floorboards('#9a6b42','#b98a5a','#4a2e1b'),32,1,{color:0xfff0dc,vertexColors:true}),
@@ -413,7 +430,7 @@ function shared(){
     cloth:plain(0xece0c4),wine:plain(0x5a1634),cheese:plain(0xe8c24a),ham:plain(0xa4503a),glass:new THREE.MeshLambertMaterial({color:0x4fa59a,emissive:0x12403c}),
     felt:plain(0x1f6a48),chipWhite:plain(0xe9e1cf),chipRed:plain(0xb73a42),chipGreen:plain(0x2a8a5d),chipBlack:plain(0x2a2827),
     foam:plain(0xf4eedc),ale:new THREE.MeshLambertMaterial({color:0xc98a2c,emissive:0x2a1804}),
-    ember:new THREE.MeshBasicMaterial({color:0xd8480c}),copper:plain(0xa86a38),steel:plain(0x9aa0a8),water:plain(0x2f5a78),coal:plain(0x1b1619),
+    ember:new THREE.MeshBasicMaterial({color:0xd8480c}),copper:plain(0xa86a38),steel:plain(0x9aa0a8),water:plain(0x2f5a78),ripple:plain(0x6fa8c4),coal:plain(0x1b1619),
     deep:plain(0x221c1f),abyss:new THREE.MeshBasicMaterial({color:0x03030a}),stem:plain(0xc9c0ac),root:plain(0x6d5a62),
     capTeal:new THREE.MeshLambertMaterial({color:0x5fd0c0,emissive:0x1d6a60}),capViolet:new THREE.MeshLambertMaterial({color:0xa77ad8,emissive:0x3c2468}),
     crystal:new THREE.MeshLambertMaterial({color:0x8fd8ff,emissive:0x2b6c8c}),puff:new THREE.MeshLambertMaterial({color:0xa8c860,emissive:0x2c4412}),
@@ -587,10 +604,18 @@ function raisedSquare(x,z,cell){
 let painting=null,paintedOutline=[],paintedWalls=null;
 /** Set on a floor under a winter sky (see winter.mjs), with the squares of those standing on it. */
 let winter=null,occupied=new Set(),occupiedStamp='';
+/** Set on a crystal sanctuary (see crystal.mjs). */
+let crystal=null;
 /** Set on the open country (see wilds.mjs); what has been picked there and who has a line in the water. */
 let wild=null,picked=new Set(),fishing=[];
 export function setForage(ids){picked=new Set(ids);wild?.setForage(picked);}
 export function setFishingLines(list){fishing=list;wild?.setLines(list);}
+/** The animals out there: who carries food, which is under the pointer or to hand, and a fuss made of one. */
+export function setBait(squares){wild?.setBait(squares);}
+export function animalUnder(raycaster){return wild?.animalUnder(raycaster)??null;}
+export function animalNear(x,z,reach){return wild?.animalNear(x,z,reach)??null;}
+export function petAnimal(herd,n,from,gap){return wild?.pet(herd,n,from,gap)??false;}
+export function animalAt(herd,n){return wild?.animalAt(herd,n)??null;}
 /** The boats of the vale, where this player's rod is, and where in a boat somebody sits. */
 export function setBoats(list,find){wild?.setBoats(list,find);}
 export function setRod(rod){wild?.setRod(rod);}
@@ -625,12 +650,18 @@ function buildWalls(){
   // The open country's rock stands where it is, however the view is turned.
   if(floor.wilds){shadowsDirty=true;return;}
   for(const child of [...walls.children]){
-    // Pine, boulder and log shapes are shared by every square that has one; only their placings go.
+    // Pine, boulder, log and crystal shapes are shared by every square that has one; only their placings go.
     if(child.userData.shared)child.dispose();else child.geometry.dispose();
     walls.remove(child);
   }
   cut.clear();
   const sx=Math.sign(Math.round(Math.sin(view.goal)*10)),sz=Math.sign(Math.round(Math.cos(view.goal)*10));
+  if(crystal){
+    crystal.walls({into:walls,shownAt,first:lens.first,sx,sz});
+    fitDoors();
+    shadowsDirty=true;
+    return;
+  }
   if(winter){
     for(const id of winter.walls({into:walls,shownAt,first:lens.first,sx,sz,occupied,worldUV}))cut.add(id);
     // A cabin that stands has its door in it, whether or not anyone has been that side.
@@ -707,6 +738,7 @@ function ceilingHeights(){
 let lid;
 export function ceilingAt(x,z){
   if(!floor)return WALL;
+  if(crystal)return crystal.ceiling(Math.floor(x),Math.floor(z));
   if(lid?.floor!==floor||lid.heights!==heights)lid={floor,heights,over:ceilingHeights()};
   return lid.over(Math.floor(x),Math.floor(z))||WALL;
 }
@@ -875,7 +907,7 @@ function layFloor(){
       continue;
     }
     mesh(mergeGeometries(tiles),floor.outdoors&&mat.snowfield||mat.floor,groups[id],{cast:false});
-    if(ledges.length)raised.push(mesh(mergeGeometries(ledges),mat.floor,groups[id]));
+    if(ledges.length)raised.push(mesh(mergeGeometries(ledges),mat.ledge??mat.floor,groups[id]));
     if(cliffs.length)raised.push(mesh(mergeGeometries(cliffs),mat.wall??mat.floor,groups[id]));
     for(const item of [...tiles,...ledges,...cliffs])item.dispose();
     groups[id].add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute(lines,3)),gridLines));
@@ -1205,7 +1237,7 @@ function landmark({x,z,kind}){
 const beacons=new Map();
 // The tavern's back wall, one place to each trophy: the column, how far out from the wall and how high.
 // Each takes down what hung there (the net, the painting, the shield, the herbs); the crown goes over the fire.
-const TROPHY_SPOTS={keep:[2,0,.86],underdark:[4,0,.86],forge:[13,0,.86],frost:[6,0,.86],hold:[10,0,.86],crown:[8,.32,1.68]};
+const TROPHY_SPOTS={keep:[2,0,.86],underdark:[4,0,.86],forge:[13,0,.86],frost:[6,0,.86],hold:[10,0,.86],crystal:[12,0,.86],crown:[8,.32,1.68]};
 // What the floor hung on that wall, by column.
 const backWall=new Map();
 const trophyWall=new Map();
@@ -1494,7 +1526,9 @@ function wheelTexture(){
   },64);
 }
 
+const crystalPiece=kind=>(x,z)=>crystalProp(kind,groupAt(x,z),x,z,floor.heart?[floor.heart.x,floor.heart.z]:[floor.cols/2,floor.rows/2]);
 const FURNITURE={
+  nest:crystalPiece('nest'),wyrm:crystalPiece('wyrm'),elder:crystalPiece('elder'),shards:crystalPiece('shards'),obelisk:crystalPiece('obelisk'),
   brazier(x,z,area,prop){
     const g=groupAt(x,z);
     const legs=[0,1,2].map(i=>new THREE.CylinderGeometry(.03,.03,.74,5).rotateZ(.2).translate(.2,.34,0).rotateY(i*Math.PI*2/3));
@@ -1542,6 +1576,20 @@ const FURNITURE={
     }
   },
   bones(x,z){bones(x,z,9,2);},
+  statue(x,z){
+    const g=groupAt(x,z);
+    mesh(block(.7,.34,.7,x,0,z),mat.carved,g);
+    mesh(new THREE.CylinderGeometry(.14,.26,.7,7).translate(x,.69,z),mat.cap,g);
+    mesh(block(.5,.11,.16,x,.86,z),mat.cap,g);
+    mesh(new THREE.SphereGeometry(.16,8,6).translate(x,1.2,z),mat.cap,g);
+  },
+  // Standing water over the flagstones; an open drop is the floor itself left out.
+  water(x,z){
+    const g=groupAt(x,z);
+    mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2).translate(x,.03,z),mat.water,g,{cast:false,receive:false});
+    for(const [dx,dz,w] of [[-.18,-.22,.34],[.2,.06,.28],[-.08,.27,.22]])mesh(new THREE.BoxGeometry(w,.006,.035).translate(x+dx,.036,z+dz),mat.ripple,g,{cast:false,receive:false});
+  },
+  chasm(){},
   rubble(x,z){rubble(x,z,10,.36);},
   candles(x,z){candles(x,z,0,4,.24);},
   hazard(x,z){rubble(x,z,14,.45);},
@@ -2106,7 +2154,8 @@ const FURNITURE={
       new THREE.BoxGeometry(.08,1.6,.08).translate(x+.36,.96,z)]),mat.carved,g);
     mesh(new THREE.OctahedronGeometry(.13).scale(.8,1.5,.8).translate(x,1.16,z+.24),mat.shard,g,{cast:false});
     mesh(new THREE.BoxGeometry(.94,1.9,.7).translate(x,1.11,z),mat.block,g,{cast:false,receive:false});
-    lamp(area,x,1.6,z+.7,{color:0x8fd8ff,power:7,reach:7});
+    // The cave is already lit from every wall, so the warden needs less of a lamp there than on the open snow.
+    lamp(area,x,1.6,z+.7,{color:0x8fd8ff,power:floor.theme==='crystal'?2.5:7,reach:7});
   },
   relic(x,z,area){
     // Old coin and antler heaped round a shard stood on end.
@@ -2312,9 +2361,10 @@ function bake(group){
 
 // ---------- doors ----------
 export let doors=[];
-function hang({id,x1,y1,x2,y2,cell,room,side:wallSide,barred}){
-  // A door spans two squares; each leaf is one.
-  const flanks=x1===x2?[cell.x+','+(cell.z-1),cell.x+','+(cell.z+2)]:[(cell.x-1)+','+cell.z,(cell.x+2)+','+cell.z];
+function hang({id,x1,y1,x2,y2,cell,room,side:wallSide,barred,narrow,secret,window:glazed}){
+  // A door spans two squares, one leaf each; a narrow one is a single leaf.
+  const wide=narrow?1:2,half=wide/2;
+  const flanks=x1===x2?[cell.x+','+(cell.z-1),cell.x+','+(cell.z+wide)]:[(cell.x-1)+','+cell.z,(cell.x+wide)+','+cell.z];
   const g=new THREE.Group(),frame=new THREE.Group(),turned=x1===x2;
   // A door stands on the floor of its doorway, which may be up a flight.
   // A cabin's door hangs in the middle of its log wall, and is made of the same wood.
@@ -2322,14 +2372,30 @@ function hang({id,x1,y1,x2,y2,cell,room,side:wallSide,barred}){
   for(const item of [g,frame]){item.position.set(cabin&&turned?cell.x+.5:(x1+x2)/2,rise(cell.x+.5,cell.z+.5),cabin&&!turned?cell.z+.5:(y1+y2)/2);item.rotation.y=turned?Math.PI/2:0;world.add(item);}
   // The doorway square is part of the wall: this is which way into it the door's own edge looks.
   const into={north:-1,south:1,west:-1,east:1}[wallSide]??0;
-  const leaves=[-1,1].map(side=>{
-    const hinge=new THREE.Group();hinge.position.set(side*.88,0,into*.08);hinge.scale.x=.88;g.add(hinge);
-    if(floor.theme==='frost'&&!cabin){
+  const leaves=(narrow?[-1]:[-1,1]).map(side=>{
+    const hinge=new THREE.Group();hinge.position.set(side*(secret?half:.88*half),0,secret?0:into*.08);if(!secret)hinge.scale.x=.88;g.add(hinge);
+    if(secret){
+      // It passes for a stretch of the wall until it swings.
+      mesh(block(1,WALL-.2,.3,-side*.5,0,0,1.4),mat.wall,hinge);
+      mesh(block(1,.13,.33,-side*.5,WALL-.2,0,1.4),mat.cap,hinge);
+    }else if(glazed){
+      for(const at of [.17,.5,.83])mesh(new THREE.BoxGeometry(.07,1.45,.09).translate(-side*at,.725,0),mat.iron,hinge);
+      for(const y of [.25,1.2])mesh(new THREE.BoxGeometry(.98,.07,.11).translate(-side*.5,y,0),mat.iron,hinge);
+    }else if(floor.theme==='frost'&&!cabin){
       // Two slabs of clouded ice, ridged, with a rune burning in each.
       mesh(new THREE.BoxGeometry(.98,1.7,.22).translate(-side*.5,.85,0),mat.ice,hinge);
       for(const [at,tall] of [[.18,1.95],[.5,2.1],[.82,1.9]])
         mesh(new THREE.ConeGeometry(.11,tall-1.55,5).translate(-side*at,1.7+(tall-1.55)/2,0),mat.ice,hinge);
       mesh(new THREE.OctahedronGeometry(.14).scale(.8,1.5,.4).translate(-side*.55,.95,.13),mat.shard,hinge,{cast:false});
+    }else if(floor.theme==='crystal'){
+      // Grown shut: a palisade of crystal points, with a light held in the middle of each leaf.
+      [1.62,1.95,1.74,2.08].forEach((tall,i)=>{
+        const at=-side*(.13+i*.25),deep=(i%2)*.07;
+        mesh(mergeGeometries([new THREE.CylinderGeometry(.14,.15,tall-.24,6).translate(at,(tall-.24)/2,deep),
+          new THREE.ConeGeometry(.14,.24,6).translate(at,tall-.12,deep)]),i%2?mat.ice:mat.carved,hinge);
+      });
+      mesh(new THREE.OctahedronGeometry(.16).scale(.8,1.6,.5).translate(-side*.62,.95,.24),mat.shard,hinge,{cast:false});
+      mesh(new THREE.OctahedronGeometry(.16).scale(.8,1.6,.5).translate(-side*.62,.95,-.24),mat.shard,hinge,{cast:false});
     }else if(floor.theme==='underdark'){
       // A curtain of hanging roots, ragged at the hem, that parts when pushed.
       for(let i=0;i<8;i++){
@@ -2344,13 +2410,13 @@ function hang({id,x1,y1,x2,y2,cell,room,side:wallSide,barred}){
     }
     return {hinge,side};
   });
-  // Stone posts just inside the opening, and over it the wall carries straight on.
-  mesh(mergeGeometries([-1,1].map(side=>block(.12,1.45,.16,side*.94,0,into*.06,1.4))),cabin?mat.darkWood:mat.cap,frame);
+  // Stone posts just inside the opening, and over it the wall carries straight on. A secret door shows neither.
+  if(!secret)mesh(mergeGeometries([-1,1].map(side=>block(.12,1.45,.16,side*.94*half,0,into*.06,1.4))),cabin?mat.darkWood:mat.cap,frame);
   const lintel=new THREE.Group();frame.add(lintel);
   if(cabin)mesh(block(2.1,.18,.42,0,1.45,0,1),mat.bark,lintel);
-  else{
-    mesh(block(2,.1,1,0,WALL-.3,into*.5,1.4),mat.wall,lintel);
-    mesh(block(2,.13,1.03,0,WALL-.2,into*.5,1.4),mat.cap,lintel);
+  else if(!secret){
+    mesh(block(wide,.1,1,0,WALL-.3,into*.5,1.4),mat.wall,lintel);
+    mesh(block(wide,.13,1.03,0,WALL-.2,into*.5,1.4),mat.cap,lintel);
   }
   // The bar is on the room's side, where only someone in the room can lift it.
   const bar=barred?mesh(new THREE.BoxGeometry(1.9,.14,.1).translate(0,.78,-into*.2),floor.theme==='underdark'?mat.root:mat.iron,frame):null;
@@ -2718,6 +2784,7 @@ function frame(now){
   }
   for(const {item,speed} of spinners)item.rotation.y=t*speed;
   painting?.tick(t);
+  crystal?.tick(dt,t,view.target,{first:lens.first,still});
   winter?.tick(dt,t,view.target,still,at=>lens.first?Math.atan2(lens.x-at.x,lens.z-at.z):view.azimuth,heavens?.daylight);
   // How far from the middle of the view the ground can be seen, so no more of the country is built than that.
   const reach=lens.first?52:Math.hypot(view.span*view.width/view.height,view.span/Math.sin(ELEVATION))/(2*view.zoom)+7;
@@ -2760,7 +2827,7 @@ export function stop(){cancelAnimationFrame(running);running=0;tick=null;}
 
 /** Take down the floor on show. Shared art and materials stay. */
 function clear(){
-  const made=new Set([...Object.values(mat??{}).flat(),paleFloor,authoredGridLines]);
+  const made=new Set([...Object.values(mat??{}).flat(),...crystalKeeps(),paleFloor,authoredGridLines]);
   const shared=new Set([...licks,...[...tintedLicks.values()].flat(),...tileTextures.values(),glow,decalTexture]);
   world.traverse(node=>{
     if(node.isInstancedMesh)node.dispose();
@@ -2772,7 +2839,7 @@ function clear(){
   });
   wild?.dispose();wild=null;
   world.clear();walls.clear();forgetWalls();
-  winter=null;occupied=new Set();occupiedStamp='';closeSky();
+  winter=null;crystal=null;occupied=new Set();occupiedStamp='';closeSky();
   painting?.dispose();painting=null;paintedOutline=[];paintedWalls=null;finish.uniforms.natural.value=0;ratio=0;
   fixtureNodes.clear();fixtures=[];fixtureStamp='';
   authoredCells.clear();authoredFloors.clear();authoredGridLines?.dispose();authoredGridLines=null;fitted=null;
@@ -2830,6 +2897,8 @@ export function furnitureUnder(raycaster){
 export const isPainted=()=>Boolean(floor?.painted);
 /** Whether this floor has no roof at all. */
 export const underSky=()=>Boolean(floor?.outdoors);
+/** A roof of real rock, as high as it is drawn. Elsewhere the lid is only a lid, well under the rules' ceiling. */
+export const rockRoof=()=>Boolean(crystal);
 /** How far off the ground someone stands on a painted walkway or stage. */
 export function footing(x,z){
   if(!painting)return floor?aloft.has(Math.floor(x)+':'+Math.floor(z))?deckHeight(x,z):rise(x,z):0;
@@ -2854,21 +2923,21 @@ export async function build(next,{delveExit=false}={}){
   if(next.wilds)await loadWildsArt();
   // Indoors and under snow the distance closes in; out in the vale you can see the mountain across the lake.
   finish.uniforms.fade.value.set(...next.wilds?[24,110]:[8,34]);
-  eyesCamera.far=next.wilds?420:60;
+  eyesCamera.far=next.wilds?420:next.theme==='crystal'?140:60;
   if(floor)clear();
   floor=next;seed=(floor.seed%2147483000)+11;
   festiveFloor=isChristmas()&&!floor.authored&&!floor.painted&&!floor.wilds&&(floor.style==='tavern'||Boolean(floor.outdoors&&floor.shelters));
   heights=reliefOf(floor.platforms);decks=decksOf(floor.platforms);
-  const style=floor.style==='tavern'?'tavern':['underdark','forge','frost'].includes(floor.theme)?floor.theme:'keep';
+  const style=floor.style==='tavern'?'tavern':['underdark','forge','frost','crystal'].includes(floor.theme)?floor.theme:'keep';
   // The delve's floors are natural stone; taverns and drawn maps keep what they had.
-  const look=floor.authored||floor.painted||style==='tavern'?null:floor.look??({underdark:'cave',forge:'forge',frost:'ice'}[style]??'smooth');
+  const look=floor.authored||floor.painted||style==='tavern'||style==='crystal'?null:floor.look??({underdark:'cave',forge:'forge',frost:'ice'}[style]??'smooth');
   const key=look??style;
   if(!painted_.has(key))painted_.set(key,look?terrainMaterials(look,materials(style)):materials(style));
   mat=painted_.get(key);
   const outdoors=Boolean(floor.outdoors&&floor.shelters&&!floor.authored&&!floor.painted);
   const snowbound=outdoors&&!floor.wilds;
   if(snowbound&&!mat.roofSnow)Object.assign(mat,winterMaterials(painted));
-  scene.background.set(NIGHT);
+  scene.background.set(style==='crystal'?0x0c181e:NIGHT);
   if(outdoors){
     // A floor under the sky is lit by the hour (see tendSky); roofed squares are left out of the weather.
     finish.uniforms.open.value=1;tendSky(0,true);
@@ -2878,7 +2947,7 @@ export async function build(next,{delveExit=false}={}){
       else roof.set(0,0,0,0);
     });
   }else{
-    const [above,below,fill,colour,strength]=DAYLIGHT[floor.painted?'painted':floor.authored?'authored':style];
+    const [above,below,fill,colour,strength]=DAYLIGHT[floor.painted?'painted':floor.authored?'authored':floor.wilds?.underground?floor.wilds.biome:style];
     sky.color.set(above);sky.groundColor.set(below);sky.intensity=fill;moon.color.set(colour);moon.intensity=strength;
   }
   world.add(walls);
@@ -2959,9 +3028,10 @@ export async function build(next,{delveExit=false}={}){
   }
   (floor.rugs??[]).forEach((entry,i)=>raisedBy(rise(entry.x+entry.w/2,entry.z+entry.d/2),groupAt(entry.x,entry.z),()=>rug(entry,i)));
   for(const entry of floor.decor??[])raisedBy(rise(entry.x+.5,entry.z+.5),groups[areaAt(entry.x,entry.z)],()=>decor(entry));
-  if(festiveFloor&&floor.style==='tavern')deckHalls();
+  // The garlands hang where the Driftwood Tavern's walls are; a tavern drawn in the builder has its own.
+  if(festiveFloor&&floor.style==='tavern'&&!String(floor.id).startsWith('custom-'))deckHalls();
   // A soft fill over each room, so one whose lamps all hang on the near walls is not left black.
-  const soft={underdark:0xc9b8cc,forge:0xff9a62,frost:0xbcd4ff}[style]??0xffc596;
+  const soft={underdark:0xc9b8cc,forge:0xff9a62,frost:0xbcd4ff,crystal:0xc8b8ff}[style]??0xffc596;
   const glowing={underdark:14,forge:11,frost:6}[style]??9;
   // Each room with lava in it is lit from where the lava lies.
   if(mat.lava)for(const room of floor.rooms){
@@ -2971,7 +3041,7 @@ export async function build(next,{delveExit=false}={}){
   }
   // Under an open sky only the insides of cabins and caves need a fill of their own.
   const indoors=floor.outdoors&&new Set(floor.shelters.map(shelter=>shelter.room));
-  for(const room of floor.rooms)if(!floor.wilds&&(!indoors||indoors.has(room.index)))
+  for(const room of floor.rooms)if(!floor.wilds&&style!=='crystal'&&(!indoors||indoors.has(room.index)))
     lamp(room.index,room.x+room.w/2,(room.base??0)*FOOT+2.6,room.z+room.d/2,{color:soft,power:glowing,reach:Math.max(room.w,room.d)});
   for(const {group} of breakables.values())bake(group);
   for(const group of groups)bake(group);
@@ -2980,6 +3050,7 @@ export async function build(next,{delveExit=false}={}){
     wild=layWilds({floor,world,groups,areaAt,rise,ledge:(x,z)=>heights.get(x+':'+z),raisedSquare,raised,flame,lamp,glow});
     wild.setForage(picked);wild.setLines(fishing);
   }
+  if(style==='crystal')crystal=layCrystal({floor,mat,world,areaAt,rise,lamp,glow});
   if(snowbound){
     winter=layWinter({floor,mat,world,groups,puffMap:glow,areaAt,festive:festiveFloor});
     // A lantern's worth of warmth at each cabin door.
@@ -2988,7 +3059,9 @@ export async function build(next,{delveExit=false}={}){
       lamp(areaAt(Math.floor(x),Math.floor(z)),x,1.35,z,{color:0xffa652,power:5,reach:5});
     }
   }
-  view.azimuth=view.goal=Math.PI/4;view.zoom=floor.wilds?1.15:1.35;
+  view.azimuth=view.goal=Math.PI/4;view.zoom=floor.wilds?1.15:floor.theme==='crystal'?1:1.35;
+  // The sanctuary is seen looking up its great stair toward the ruby.
+  if(floor.theme==='crystal')view.azimuth=view.goal=0;
   // A lone room is shown whole; a floor opens on its party.
   const lone=floor.rooms.length===1&&floor.rooms[0];
   if(lone){view.target.set(lone.x+lone.w/2,0,lone.z+lone.d/2);view.zoom=Math.min(1.35,15/Math.max(lone.w,lone.d));}

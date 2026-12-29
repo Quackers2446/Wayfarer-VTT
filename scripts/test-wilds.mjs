@@ -43,7 +43,7 @@ const fixed=value=>()=>value;
 
 // ---------- the ground ----------
 {
-  assert.equal(valeFloor.cols,208);assert.equal(valeFloor.rows,160);
+  assert.equal(valeFloor.cols,208);assert.equal(valeFloor.rows,240);
   const reached=valeReach(),key=(x,z)=>x+','+z;
   const has=(x,z)=>reached.has(key(x,z))||reached.has(x+':'+z);
   assert.ok(has(ARRIVAL.x,ARRIVAL.z));
@@ -106,7 +106,7 @@ const fixed=value=>()=>value;
 // ---------- there and back ----------
 {
   assert.deepEqual(tavernDoors(driftwoodMap).map(door=>door.action),['walk-portal','walk-wilds']);
-  assert.deepEqual(tavernDoors(valeMap).map(door=>door.action),['walk-home']);
+  assert.deepEqual(tavernDoors(valeMap).map(door=>door.action),['walk-home','walk-march','walk-caves']);
   assert.equal(tavernDoor(valeMap).action,'walk-home');
   assert.deepEqual(hubPrompts(newBattle(),valeMap,'party-1'),[]);
 
@@ -487,7 +487,9 @@ const fixed=value=>()=>value;
   const beside=(actor,id)=>{const who=keeper(id);assert.ok(who,id+' is there');stand(actor,who.x,who.y+1);assert.ok(walkable(actor.x,actor.y),id+' can be walked up to');};
   stand(brom,ARRIVAL.x,ARRIVAL.z);
   const reached=valeReach();
-  for(const [id,shop] of Object.entries(TOWN_SHOPS)){
+  // The counters of the other regions are not in Bellwater (test-regions.mjs).
+  assert.ok(!valeFloor.wilds.buildings.some(entry=>TOWN_SHOPS[entry.shop]?.away),'no far shop is built in the vale');
+  for(const [id,shop] of Object.entries(TOWN_SHOPS).filter(([,shop])=>!shop.away)){
     const house=valeFloor.wilds.buildings.find(entry=>entry.shop===id);
     assert.ok(house,shop.name+' is built');
     assert.deepEqual([keeper(shop.keeper).x,keeper(shop.keeper).y],shop.post,shop.name+' is kept at its own door');
@@ -540,5 +542,22 @@ const fixed=value=>()=>value;
   assert.ok(leaves('oak','autumn')[0]>leaves('oak','autumn')[1],'turned');
   assert.deepEqual(leaves('pine','autumn'),[116,163,52,255],'pines keep their green');
   assert.deepEqual(leaves('deer0','winter'),[116,163,52,255]);
+}
+// ---------- the south road and Thistledown ----------
+{
+  const reached=valeReach(),battle=await vale(),[aria]=battle.actors;
+  assert.ok(reached.has('128:216'),'the town can be walked to from the Driftwood');
+  assert.equal(walkable(128,221),false,'the well is in the way, as a well should be');
+  stand(aria,128,217);
+  const news=valeMoved(battle,valeMap,aria,{random:fixed(0),squares:30,now:90_000_000});
+  assert.equal(news.meeting,undefined,'nothing comes hunting on the green');
+  assert.ok(news.places.some(place=>place.name==='Thistledown'),'the town is found by walking into it');
+  stand(aria,131,216);
+  assert.ok(ids(valeCard(battle,valeMap,aria)).includes('vale|travel|driftwood'),'its signpost points home');
+  const post=WAYPOSTS.find(entry=>entry.id==='driftwood');
+  stand(aria,post.x,post.z+1);
+  assert.ok(ids(valeCard(battle,valeMap,aria)).includes('vale|travel|thistledown'),'and home points back once you have been');
+  const fresh=await vale();stand(fresh.actors[0],post.x,post.z+1);
+  assert.ok(!ids(valeCard(fresh,valeMap,fresh.actors[0])).includes('vale|travel|thistledown'),'not before');
 }
 console.log('wilds ok');

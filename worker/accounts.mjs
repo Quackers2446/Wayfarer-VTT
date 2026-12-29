@@ -28,8 +28,9 @@ export async function campaignEarnedXp(env, controller, scope = null) {
   return result?.xp ?? 0;
 }
 
+import {friendsRoute,scoresRoute} from './friends.mjs';
 export const accounts=(()=>{
- const sessionCookie='__Host-wayfarer-account',nonceCookie='__Host-wayfarer-login',hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),random=()=>hex(crypto.getRandomValues(new Uint8Array(32))),sha=async value=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))),maxBytes=1536*1024;
+ const sessionCookie='__Host-wayfarer-account',playerCookie='__Host-wayfarer-player',nonceCookie='__Host-wayfarer-login',hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join(''),random=()=>hex(crypto.getRandomValues(new Uint8Array(32))),sha=async value=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))),maxBytes=1536*1024;
  const response=(data,status=200,extra={})=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',...extra}});
  const cookie=(name,value,seconds)=>`${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Strict`;
  const credential=(request,name)=>{const values=(request.headers.get('Cookie')??'').split(';').map(v=>v.trim()).filter(v=>v.startsWith(name+'='));const value=values.length===1?values[0].slice(name.length+1):'';return /^[a-f0-9]{64}$/.test(value)?value:null;};
@@ -79,6 +80,8 @@ export const accounts=(()=>{
   return {valid:true,label:row.label||null,remaining:row.max_uses>0?Math.max(0,row.max_uses-row.use_count):null};
  }
  async function identity(request,env){const token=credential(request,sessionCookie);if(!token)return null;return env.DB.prepare('SELECT u.*,p.image_id AS photo_id FROM account_users u LEFT JOIN account_photos p ON p.user_id=u.id JOIN account_sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?').bind(await sha(token),Date.now()).first();}
+ // A game pass signs someone in for One in a Dungeon and friends only. Its hash is prefixed, so identity() never accepts it.
+ async function playerIdentity(request,env){const token=credential(request,playerCookie);if(!token)return null;return env.DB.prepare('SELECT u.*,p.image_id AS photo_id FROM account_users u LEFT JOIN account_photos p ON p.user_id=u.id JOIN account_sessions s ON s.user_id=u.id WHERE s.token_hash=? AND s.expires_at>?').bind(await sha('player:'+token),Date.now()).first();}
  async function clearSession(request,env){const token=credential(request,sessionCookie);if(token)await env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(await sha(token)).run();return cookie(sessionCookie,'',0);}
  async function roomOwner(env,id){return env.DB.prepare("SELECT user_id FROM account_rooms WHERE room_id=? AND role='owner'").bind(id).first();}
  async function addRoom(env,user,id,owner=false){if(!user)return;await env.DB.prepare("INSERT INTO account_rooms (user_id,room_id,role) SELECT ?,id,? FROM game_sessions WHERE id=? ON CONFLICT(user_id,room_id) DO UPDATE SET role=CASE WHEN excluded.role='owner' THEN 'owner' ELSE account_rooms.role END").bind(user.id,owner?'owner':'member',id).run();}
@@ -284,6 +287,16 @@ export const accounts=(()=>{
     const payload={user:profile(user),googleClientId:env.GOOGLE_CLIENT_ID??null,closedBeta:beta,betaAdmin:Boolean(user&&isAdminEmail(env,user.email))};
     return clear?response(payload,200,{'Set-Cookie':clear}):response(payload);
    }
+   const gamePlayer=async()=>user&&(!closedBeta(env)||await isApproved(env,user.email))?user:await playerIdentity(request,env);
+   if(path==='/api/auth/player'&&request.method==='GET'){const player=await gamePlayer();return response({player:player?{id:player.id,name:player.display_name,photo:player.photo_id??null}:null,googleClientId:env.GOOGLE_CLIENT_ID??null});}
+   if(path==='/api/account/scores')return await scoresRoute(request,env,await gamePlayer(),{response,jsonBody});
+   if(path.startsWith('/api/account/friends')||path.startsWith('/api/account/daily')){
+    const player=await gamePlayer();
+    if(!player)return response({message:'Sign in to use your friends list.'},401);
+    const expected=request.headers.get('X-Wayfarer-Account');
+    if(expected&&expected!==player.id)return response({message:'The signed-in account changed. Reload and try again.'},403);
+    return await friendsRoute(request,env,player,path,{response,jsonBody});
+   }
    if(path==='/api/auth/nonce'&&request.method==='POST'){
     if(!env.GOOGLE_CLIENT_ID)return response({message:'Google sign-in is waiting for site configuration.'},503);
     const nonce=random(),expires=Date.now()+600000;await env.DB.batch([env.DB.prepare('DELETE FROM account_challenges WHERE expires_at<?').bind(Date.now()),env.DB.prepare('INSERT INTO account_challenges(nonce_hash,expires_at) VALUES (?,?)').bind(await sha(nonce),expires)]);return response({nonce},200,{'Set-Cookie':cookie(nonceCookie,nonce,600)});
@@ -293,19 +306,21 @@ export const accounts=(()=>{
     const input=await jsonBody(request,20000);let google;try{google=await verify(input.credential,env.GOOGLE_CLIENT_ID,nonce);}catch(error){return response({message:error.message},401);}
     const consumed=await env.DB.prepare('DELETE FROM account_challenges WHERE nonce_hash=? AND expires_at>? RETURNING nonce_hash').bind(hash,Date.now()).first();if(!consumed)return response({message:'This sign-in attempt was already used. Please try again.'},401);
     const email=normalizeEmail(google.email);
-    let inviteRedeemed=null;
+    let inviteRedeemed=null,gameOnly=false;
     if(closedBeta(env) && !(await isApproved(env,email))){
      const invite=typeof input.invite==='string'?input.invite:null;
      const redeemed=invite?await redeemInvite(env,invite,email):{ok:false};
-     if(!redeemed.ok){
+     if(!redeemed.ok&&input.game===true)gameOnly=true;
+     else if(!redeemed.ok){
       const denied=response({message:invite?(redeemed.message||'This invite could not be used.'):('Wayfarer is in closed beta. '+email+' is not on the invite list yet. Ask for an invite link.'),closedBeta:true},403);
       denied.headers.append('Set-Cookie',cookie(nonceCookie,'',0));
       return denied;
      }
-     inviteRedeemed=redeemed;
+     else inviteRedeemed=redeemed;
     }
     const now=Date.now(),id=crypto.randomUUID(),suggested=String(google.given_name||google.name||'Adventurer').normalize('NFKC').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,'').trim().slice(0,24)||'Adventurer';
-    await env.DB.prepare('INSERT INTO account_users(id,google_sub,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email,updated_at=excluded.updated_at').bind(id,google.sub,email,suggested,now,now).run();const row=await env.DB.prepare('SELECT u.*,p.image_id AS photo_id FROM account_users u LEFT JOIN account_photos p ON p.user_id=u.id WHERE u.google_sub=?').bind(google.sub).first(),session=random();await env.DB.batch([env.DB.prepare('DELETE FROM account_sessions WHERE expires_at<?').bind(now),env.DB.prepare('INSERT INTO account_sessions(token_hash,user_id,expires_at) VALUES (?,?,?)').bind(await sha(session),row.id,now+30*86400000)]);
+    await env.DB.prepare('INSERT INTO account_users(id,google_sub,email,display_name,created_at,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email,updated_at=excluded.updated_at').bind(id,google.sub,email,suggested,now,now).run();const row=await env.DB.prepare('SELECT u.*,p.image_id AS photo_id FROM account_users u LEFT JOIN account_photos p ON p.user_id=u.id WHERE u.google_sub=?').bind(google.sub).first(),session=random();await env.DB.batch([env.DB.prepare('DELETE FROM account_sessions WHERE expires_at<?').bind(now),env.DB.prepare('INSERT INTO account_sessions(token_hash,user_id,expires_at) VALUES (?,?,?)').bind(await sha(gameOnly?'player:'+session:session),row.id,now+30*86400000)]);
+    if(gameOnly){const pass=response({player:{id:row.id,name:row.display_name,photo:row.photo_id??null}},200,{'Set-Cookie':cookie(playerCookie,session,30*86400)});pass.headers.append('Set-Cookie',cookie(nonceCookie,'',0));return pass;}
     await ensureAdminListed(env,email);
     const result=response({user:profile(row),closedBeta:closedBeta(env),betaAdmin:isAdminEmail(env,email),inviteRedeemed:Boolean(inviteRedeemed)},200,{'Set-Cookie':cookie(sessionCookie,session,30*86400)});result.headers.append('Set-Cookie',cookie(nonceCookie,'',0));return result;
    }
@@ -329,7 +344,11 @@ export const accounts=(()=>{
      .bind(id,email,requesterName,message,'pending',Date.now()).run();
     return response({ok:true,id,status:'pending',message:'Request submitted. An admin will review it shortly.'});
    }
-   if(path==='/api/auth/logout'&&request.method==='POST'){const token=credential(request,sessionCookie);if(token)await env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(await sha(token)).run();return response({ok:true},200,{'Set-Cookie':cookie(sessionCookie,'',0)});}
+   if(path==='/api/auth/logout'&&request.method==='POST'){
+    const token=credential(request,sessionCookie),pass=credential(request,playerCookie);
+    for(const hash of [token&&await sha(token),pass&&await sha('player:'+pass)])if(hash)await env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(hash).run();
+    const out=response({ok:true},200,{'Set-Cookie':cookie(sessionCookie,'',0)});out.headers.append('Set-Cookie',cookie(playerCookie,'',0));return out;
+   }
    // The desktop app cannot show Google's button, so the player signs in with their own browser. Only the
    // app that started this holds the verifier, so the one-time code is useless to anyone else.
    if(path==='/api/auth/desktop-session'&&request.method==='POST'){

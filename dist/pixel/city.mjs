@@ -122,9 +122,11 @@ const SIGNS={
 };
 const shopSign=shop=>c=>{
   c.fillStyle='#5b3a20';c.fillRect(0,0,64,48);c.fillStyle=shop==='curios'?'#4a3670':'#e6d3a6';c.fillRect(3,3,58,42);
-  SIGNS[shop]?.(c);
+  SIGNS[SMITHS.has(shop)?'smithy':{village:'general',march:'apothecary',deeps:'general',glowhollow:'apothecary',cinder:'general',stonewatch:'general',hearth:'general'}[shop]??shop]?.(c);
 };
-const SHOP_AWNING={bakery:3,smithy:0,general:2,apothecary:1,curios:2};
+const SMITHS=new Set(['marchsmith','deepsmith','cindersmith','holdsmith','hearthsmith']);
+const SHOP_AWNING={bakery:3,smithy:0,general:2,apothecary:1,curios:2,village:0,march:1,marchsmith:0,
+  glowhollow:1,deepsmith:2,cinder:0,cindersmith:3,stonewatch:2,holdsmith:0,hearth:3,hearthsmith:0};
 
 /**
  * The city's materials. `uniforms` carries where the heroes stand, so whatever would hide one is thinned.
@@ -348,7 +350,126 @@ export function layCity(uniforms,season='summer'){
       movers.push({node:hub,tick:t=>{sails.rotation.z=t*.5;}});
     }
 
+    // ---------- the castle ----------
+    /** A block of dressed stone, its top paved, with teeth along every edge. */
+    function battlements(x0,z0,x1,z1,top,tone=1){
+      walls(wall('stone'),x0,z0,x1,z1,0,top,tone);
+      const u=(x1-x0)/1.5,v=(z1-z0)/1.5;
+      face(wall('stone'),[[x0,top,z1],[x1,top,z1],[x1,top,z0],[x0,top,z0]],[[0,0],[u,0],[u,v],[0,v]],.72);
+      box(stone(),x1-x0+.14,.14,z1-z0+.14,(x0+x1)/2,top-.14,(z0+z1)/2,.85);
+      const merlon=(mx,mz)=>{box(wall('stone'),.34,.34,.34,mx,top,mz,tone*1.05);capped(box,.36,.36,mx,top+.34,mz);};
+      for(let mx=x0+.2;mx<=x1-.15;mx+=.72)for(const mz of [z0+.18,z1-.18])merlon(mx,mz);
+      for(let mz=z0+.9;mz<=z1-.8;mz+=.72)for(const mx of [x0+.18,x1-.18])merlon(mx,mz);
+    }
+    function rampart({x,z,w,d}){battlements(x+.05,z+.05,x+w-.05,z+d-.05,2.3,.96);}
+    /** A tower under a sharp slate cap, with a slit of a window on each near face. */
+    function spire(x0,z0,x1,z1,top){
+      const mx=(x0+x1)/2,mz=(z0+z1)/2;
+      walls(wall('stone'),x0,z0,x1,z1,0,top,.94).forEach(({n,mid},side)=>{
+        if(side<2)for(const y of [1.1,2.5])if(y+.6<top)pane(mid,n,0,y,.16,.6);
+      });
+      box(stone(),x1-x0+.24,.18,z1-z0+.24,mx,top-.1,mz,1.05);
+      pyramid(roof('slate'),mx,top+.05,mz,(x1-x0)*.8,(x1-x0)*.95,4);
+      box(trim(),.07,.6,.07,mx,top+(x1-x0)*.95,mz);
+      if(winter)box(snow(),x1-x0+.26,.08,z1-z0+.26,mx,top+.08,mz);
+    }
+    function turret({x,z,w,d}){spire(x+.3,z+.3,x+w-.3,z+d-.3,3.6);}
+    /** The gatehouse: two towers, and between them a doorway with its iron half down. */
+    function gate({x,z,w,d}){
+      spire(x+.1,z+.1,x+2.9,z+d-.05,3.9);spire(x+w-2.9,z+.1,x+w-.1,z+d-.05,3.9);
+      battlements(x+2.9,z+.4,x+w-2.9,z+d-.55,3,.9);
+      const mid=[x+w/2,z+d-.55],south=[0,1];
+      panel(colour(0x0d0a12),mid,south,0,0,1.9,1.9,.03);
+      panel(colour(0x0d0a12),mid,south,0,1.9,1.4,.32,.031);
+      for(let u=-.8;u<=.8;u+=.32)panel(colour(0x4a4e5a),mid,south,u,.95,.07,1.2,.05);
+      for(const y of [1.15,1.6,2.05])panel(colour(0x4a4e5a),mid,south,0,y,1.8,.07,.055);
+      for(const u of [-1.15,1.15])panel(colour(0x7a1f2a),mid,south,u,1.2,.34,1.15,.04);
+    }
+    /** The great tower: rows of dark windows, and one of them lit. */
+    function donjon({x,z,w,d}){
+      const x0=x+.4,x1=x+w-.4,z0=z+.4,z1=z+d-.4,top=6.2;
+      const sides=walls(wall('stone'),x0,z0,x1,z1,0,top,.86);
+      sides.forEach(({n,mid,long},side)=>{
+        if(side>1)return;
+        const bays=Math.floor(long/2);
+        for(let bay=0;bay<bays;bay++)for(const y of [1.5,3.2,4.7]){
+          const u=(bay+.5)*long/bays-long/2;
+          if(side===0&&bay===Math.floor(bays/2)&&y===4.7){
+            panel(trim(),mid,n,u,y-.08,.66,1.16,.02);panel(glow(0xffb347),mid,n,u,y,.5,1,.035);
+            panel(trim(),mid,n,u,y,.05,1,.045);
+          }else pane(mid,n,u,y,.28,.7);
+        }
+      });
+      pitched('slate',wall('stone'),x0,z0,x1,z1,top,2.6,.9);
+      for(const [px,pz] of [[x0,z0],[x1,z0],[x1,z1],[x0,z1]]){
+        add(wall('stone'),new THREE.CylinderGeometry(.62,.66,top+1.1,8).translate(px,(top+1.1)/2,pz),.98);
+        pyramid(roof('slate'),px,top+1.1,pz,.86,2,8,1,0);
+      }
+    }
+    const CASTLE={rampart,turret,gate,donjon};
+
     const PROPS={
+      /** A tall fungus that gives off its own light. */
+      glowcap(x,z){
+        const mx=x+.5,mz=z+.55,teal=hash(x,z,61)<.6,cap=glow(teal?0x5ad8c8:0x9a78f0);
+        const stems=[[0,0,.95+hash(x,z,62)*.5,.5],[-.26,.16,.45+hash(x,z,63)*.2,.28],[.24,.2,.3+hash(x,z,64)*.2,.2]];
+        for(const [dx,dz,h,w] of stems){
+          box(colour(0xc8c0d8),w*.24,h,w*.24,mx+dx,0,mz+dz,.8);
+          box(cap,w,w*.28,w,mx+dx,h,mz+dz);box(cap,w*.6,w*.18,w*.6,mx+dx,h+w*.28,mz+dz);
+        }
+      },
+      stalagmite(x,z){
+        const mx=x+.5,mz=z+.5;
+        for(const [dx,dz,r,h] of [[0,0,.3,.9+hash(x,z,65)*.7],[.22,.2,.17,.4+hash(x,z,66)*.3],[-.24,.14,.14,.3+hash(x,z,67)*.3]])
+          add(stone(),new THREE.ConeGeometry(r,h,6).translate(mx+dx,h/2,mz+dz),.55);
+      },
+      crystal(x,z){
+        const mx=x+.5,mz=z+.55;
+        for(const [dx,dz,h,lean] of [[0,0,.95,0],[-.22,.08,.55,.35],[.22,.1,.45,-.4]]){
+          const shard=new THREE.ConeGeometry(.12,h,5).translate(0,h/2,0).rotateZ(lean);
+          add(glow(0x8fc4ff),shard.translate(mx+dx,0,mz+dz));
+        }
+      },
+      pillar(x,z){
+        const mx=x+.5,mz=z+.5;
+        box(stone(),.74,.18,.74,mx,0,mz,.8);box(stone(),.46,1.9,.46,mx,.18,mz,.95);box(stone(),.66,.2,.66,mx,2.08,mz,1.05);
+        capped(box,.7,.7,mx,2.28,mz);
+      },
+      brokenpillar(x,z){
+        const mx=x+.5,mz=z+.5,h=.4+hash(x,z,68)*.9;
+        box(stone(),.74,.16,.74,mx,0,mz,.75);box(stone(),.46,h,.46,mx,.16,mz,.9);
+        box(stone(),.3,.24,.3,mx+.34,0,mz+.26,.8);
+        capped(box,.42,.42,mx,h+.16,mz);
+      },
+      icespike(x,z){
+        const mx=x+.5,mz=z+.5;
+        for(const [dx,dz,r,h] of [[0,0,.24,1+hash(x,z,69)*.6],[.24,.16,.14,.5],[-.22,.18,.12,.4]])
+          add(glow(0x9fd0ee),new THREE.ConeGeometry(r,h,5).translate(mx+dx,h/2,mz+dz));
+      },
+      /** A crack in the ground with the fire showing through. */
+      vent(x,z){
+        const mx=x+.5,mz=z+.5;
+        for(const [dx,dz,w,d] of [[-.3,0,.3,.56],[.3,.04,.28,.5],[0,-.3,.34,.26],[0,.32,.36,.22]])box(colour(0x2c2426),w,.16+hash(x+dx,z,70)*.12,d,mx+dx,0,mz+dz);
+        box(glow(0xff6a1a),.3,.07,.34,mx,0,mz);box(glow(0xffc04a),.12,.1,.14,mx,0,mz);
+      },
+      /** A churchyard's low wall of stone, one square long. */
+      yardwall(x,z){
+        const mz=z+.5,h=.4+hash(x,z,19)*.14;
+        box(stone(),1,h,.26,x+.5,0,mz,.82);box(stone(),1,.08,.32,x+.5,h,mz,.95);
+        capped(box,1,.3,x+.5,h+.08,mz);
+      },
+      grave(x,z){
+        const mx=x+.5,mz=z+.55,tall=.42+hash(x,z,17)*.32,cross=hash(x,z,18)<.28;
+        if(cross){box(stone(),.12,tall+.3,.1,mx,0,mz,.85);box(stone(),.42,.1,.1,mx,tall,mz,.85);}
+        else{box(stone(),.42,tall,.14,mx,0,mz,.8);box(stone(),.28,.1,.14,mx,tall,mz,.9);}
+        box(colour(0x4c4038),.5,.04,.62,mx,0,mz+.34);
+        capped(box,.44,.16,mx,tall+.1,mz);
+      },
+      brazier(x,z){
+        const mx=x+.5,mz=z+.5;
+        box(trim(),.12,.6,.12,mx,0,mz);box(colour(0x4a5262),.5,.2,.5,mx,.6,mz);
+        box(glow(0xff8a2a),.36,.08,.36,mx,.8,mz);box(glow(0xffd25a),.18,.1,.18,mx,.84,mz);
+      },
       fountain(x,z){
         const mx=x+1.5,mz=z+1.5;
         add(stone(),new THREE.CylinderGeometry(1.45,1.55,.42,8,1,true).translate(mx,.21,mz),1.1);
@@ -436,7 +557,7 @@ export function layCity(uniforms,season='summer'){
 
     return {
       building(b){
-        if(b.kind==='tower')tower(b);else if(b.kind==='mill')mill(b);else house(b);
+        if(CASTLE[b.kind])CASTLE[b.kind](b);else if(b.kind==='tower')tower(b);else if(b.kind==='mill')mill(b);else house(b);
       },
       /** A piece of street furniture, if it is one of the city's. */
       prop(item){

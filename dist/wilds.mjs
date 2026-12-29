@@ -1,7 +1,10 @@
 // What can be done in Glasswater Vale: gathering, cooking, trading, errands, camps, the sleeping owlbear,
 // rowing, what is met on the trails, and the field journal. Everything kept lives in battle.story.wilds,
 // which belongs to the room, so it is the same for the whole table and survives walking back indoors.
-import {VALE,valeMap,valeFloor,valeTerrain,walkable,waterAt,PEOPLE,FOLK,TOWNSFOLK,WAYPOSTS,HILL,MERE_ISLE,onRiver,CAMPS,CHESTS,FIRES,ISLE,FORAGE,WILDLIFE,ARRIVAL} from './wilds-map.mjs';
+import {markSeen} from './explored.mjs';
+import {VALE,PEOPLE,HILL,MERE_ISLE,onRiver,ISLE,ARRIVAL} from './wilds-map.mjs';
+import {ALL_CAMPS,ALL_POSTS,AREAS,areaOf,areaOfActor} from './wild-areas.mjs';
+import {SITES,siteCleared} from './delve-sites.mjs';
 import {inColosseum,MASTER} from './colosseum.mjs';
 import {recordTale} from './action-events.mjs';
 import {noteAnimal,noteFish} from './journal.mjs';
@@ -16,20 +19,27 @@ import {grantInventoryItem,skillModifier,syncRewardSheets} from './world-interac
 import {coinValueText,copperBalance,creditCoins,rewardCoins,spendCopper} from './coin-purse.mjs';
 import {MEND_COPPER_PER_LEVEL,PIE_COPPER,TOWN_SHOPS} from './town-shops.mjs';
 import {chestMarkers,seeded} from './delve-loot.mjs';
+import {FINDS,findWords} from './wild-finds.mjs';
 import {CAST_RANGE,CREEL,FISH,cheapest,creelWorth,fishName,fishPrice} from './wilds-fishing.mjs';
 
-export const VALE_REVISION=4;
+export const VALE_REVISION=8;
 export const REGROW_MS=8*60*1000,CAMP_BACK_MS=30*60*1000,ENCOUNTER_GAP_MS=4*60*1000;
 const OWLBEAR_DC=12;
-export const FORAGE_NAMES={berries:'berries',mushrooms:'mushrooms',herbs:'herbs',moonberries:'moonberries'};
+export const FORAGE_NAMES={berries:'berries',mushrooms:'mushrooms',herbs:'herbs',moonberries:'moonberries',apples:'apples',honey:'honey'};
+/** How long a find stays searched, picked or chipped. */
+export const FIND_AGAIN_MS=30*60*1000;
 const ANIMAL_NAMES={deer:'Red deer',rabbit:'Rabbit',fox:'Fox',duck:'Mallard',heron:'Grey heron',frog:'Frog',raccoon:'Raccoon',cub:'Cub',cat:"Sorrel's cat",dog:"Perrin's dog",chicken:'Chickens'};
 export const ANIMALS=Object.entries(ANIMAL_NAMES).map(([id,name])=>({id,name}));
-export const PLACE_COUNT=valeFloor.rooms.length;
+export const PLACE_COUNT=AREAS.reduce((sum,area)=>sum+area.floor.rooms.length,0);
+/** Every place there is to find, in every area. */
+export const ALL_PLACES=AREAS.flatMap(area=>area.floor.rooms);
 
 const today=now=>new Date(now).toDateString();
 const heroes=battle=>battle.actors.filter(actor=>isPlayerCharacter(actor)&&!actor.dead);
-const onVale=(actor,map=valeMap)=>(actor.sceneKey??map.key)===VALE;
+/** Out in any area of the open country. */
+const onVale=(actor,map={key:VALE})=>Boolean(areaOfActor(actor,map));
 export const valeHeroes=battle=>heroes(battle).filter(actor=>onVale(actor)&&Number.isInteger(actor.x));
+const groundOf=actor=>areaOfActor(actor,{key:VALE})??AREAS[0];
 const near=(actor,spot,ft)=>Number.isInteger(actor?.x)&&distanceFt(actor,{x:spot.x,y:spot.y??spot.z})<=ft;
 /** Squares between two points, counting a diagonal as one. */
 const apart=(a,x,z)=>Math.max(Math.abs(a.x-x),Math.abs(a.y-z));
@@ -37,7 +47,7 @@ const apart=(a,x,z)=>Math.max(Math.abs(a.x-x),Math.abs(a.y-z));
 export function valeState(battle){
   battle.story??={visited:[],rescued:false};
   const state=battle.story.wilds??={};
-  state.picked??={};state.bags??={};state.places??=[];state.animals??=[];state.fish??={};state.daily??={};
+  state.picked??={};state.found??={};state.built??={};state.bags??={};state.places??=[];state.animals??=[];state.fish??={};state.daily??={};
   state.camps??={};state.errands??={};state.lines??={};state.met??={walked:0,next:0};
   return state;
 }
@@ -47,8 +57,10 @@ export function bagOf(battle,actor){
   bag.fish??=[];
   return bag;
 }
-/** Bushes not yet grown back. */
-export const picked=(battle,now=Date.now())=>Object.entries(battle.story?.wilds?.picked??{}).filter(([,at])=>now-at<REGROW_MS).map(([id])=>id);
+const fresh=(list,now,lasts)=>Object.entries(list??{}).filter(([,at])=>now-at<lasts).map(([id])=>id);
+/** What the board shows changed: bushes not yet grown back, finds stripped and snowmen standing. */
+export const picked=(battle,now=Date.now())=>[...fresh(battle.story?.wilds?.picked,now,REGROW_MS),...fresh(battle.story?.wilds?.found,now,FIND_AGAIN_MS),
+  ...Object.keys(battle.story?.wilds?.built??{})];
 export const fishingLines=battle=>Object.entries(battle.story?.wilds?.lines??{}).flatMap(([id,line])=>{
   const actor=battle.actors.find(entry=>entry.id===id);
   return actor&&onVale(actor)&&Number.isInteger(actor.x)?[{from:{x:actor.x+.5,z:actor.y+.5},to:{x:line.x+.5,z:line.y+.5},bite:false,actorId:id}]:[];
@@ -64,10 +76,9 @@ export function campRoll(camp,power){
     .concat(goblins.slice(0,Math.max(1,Math.min(3,1+Math.floor(power/2)))));
   if(camp.id==='tower')return camp.foes.filter(([name],i)=>name==='Bandit'?power>=4:i===0||power>=2);
   // One more turns out for each step the party is stronger.
-  if(camp.id==='thornwood')return camp.foes.slice(0,Math.max(1,Math.min(camp.foes.length,Math.ceil(power/2))));
+  if(camp.scales||['thornwood','gibbet','graves'].includes(camp.id))return camp.foes.slice(0,Math.max(1,Math.min(camp.foes.length,Math.ceil(power/2))));
   return camp.foes;
 }
-const RESERVE=['Wolf','Wolf','Boar','Boar','Bandit','Bandit'];
 
 let stats=null;
 /** Hand in the creatures' sheets where they cannot be fetched. */
@@ -79,24 +90,25 @@ const monsterStats=()=>stats??=fetch(new URL('./rest-encounters.json',import.met
 
 const creature=async(monsters,name,id,extra)=>Object.assign(
   await creatureActor({name,source:'MM',nickname:extra.nickname,side:extra.side??'hostile',data:monsters[name.toLowerCase()+'|mm']}),
-  extra,{id,sceneKey:VALE,origin:extra.origin});
+  extra,{id,sceneKey:extra.sceneKey??VALE,origin:extra.origin});
 
 /**
  * Lay out the ground: what blocks and slows, and the chests. Safe to run on every visit. `roster` is
  * everyone at the table, for those still on their way down the path.
  */
 export function seedValeGround(map,battle,{roster=battle.actors}={}){
+  const area=areaOf(map)??AREAS[0];
   valeState(battle);
   if(battle.valeRevision!==VALE_REVISION||!Object.keys(battle.terrain??{}).length){
     battle.wallData=structuredClone(map.wallData);
     battle.wallRevision=(battle.wallRevision??0)+1;
-    battle.terrain=valeTerrain();
+    battle.terrain=area.terrain();
     battle.valeRevision=VALE_REVISION;
     // Somebody standing where a house has since gone up steps out of it.
     for(const actor of battle.actors.filter(actor=>onVale(actor,map)&&Number.isInteger(actor.x)&&!actor.boat&&actor.side==='party')){
-      if(walkable(actor.x,actor.y))continue;
+      if(area.walkable(actor.x,actor.y))continue;
       for(let ring=1,spot=null;ring<8&&!spot;ring++)for(let dx=-ring;dx<=ring&&!spot;dx++)for(let dy=ring;dy>=-ring&&!spot;dy--)
-        if(walkable(actor.x+dx,actor.y+dy))Object.assign(actor,spot={x:actor.x+dx,y:actor.y+dy});
+        if(area.walkable(actor.x+dx,actor.y+dy))Object.assign(actor,spot={x:actor.x+dx,y:actor.y+dy});
     }
   }
   battle.features??=[];battle.markers??=[];
@@ -106,8 +118,8 @@ export function seedValeGround(map,battle,{roster=battle.actors}={}){
   battle.fogDefaultApplied=true;
   battle.sceneReady=true;
   const party=heroes({actors:roster});
-  for(const [i,chest] of chestMarkers(valeFloor,party).entries()){
-    const spot=CHESTS[i];
+  for(const [i,chest] of chestMarkers(area.floor,party).entries()){
+    const spot=area.chests[i];
     if(battle.markers.some(marker=>marker.id===chest.id))continue;
     battle.markers.push({...chest,...(spot.camp&&{camp:spot.camp})});
   }
@@ -118,10 +130,10 @@ export function seedValeGround(map,battle,{roster=battle.actors}={}){
  */
 export async function seedVale(map,battle,{monsters,now=Date.now(),roster=battle.actors}={}){
   seedValeGround(map,battle,{roster});
-  const state=valeState(battle),party=heroes({actors:roster});
+  const area=areaOf(map)??AREAS[0],state=valeState(battle),party=heroes({actors:roster});
   monsters??=await monsterStats();
   const power=strength(battle,roster);
-  for(const camp of CAMPS){
+  for(const camp of area.camps){
     const record=state.camps[camp.id];
     const present=battle.actors.filter(actor=>actor.origin==='vale-camp-'+camp.id);
     if(record?.cleared){
@@ -130,12 +142,12 @@ export async function seedVale(map,battle,{monsters,now=Date.now(),roster=battle
       battle.actors=battle.actors.filter(actor=>actor.origin!=='vale-camp-'+camp.id);
       delete state.camps[camp.id];
       battle.markers=battle.markers.filter(marker=>marker.id!=='chest-'+camp.id);
-      const index=CHESTS.findIndex(chest=>chest.camp===camp.id);
-      battle.markers.push({...chestMarkers(valeFloor,party)[index],camp:camp.id});
+      const index=area.chests.findIndex(chest=>chest.camp===camp.id);
+      battle.markers.push({...chestMarkers(area.floor,party)[index],camp:camp.id});
       if(camp.id==='owlbear')delete state.crept;
     }else if(present.length||battle.round)continue;
     const foes=await Promise.all(campRoll(camp,power).map(([name,nickname,x,z],i)=>creature(monsters,name,'vale:'+camp.id+':'+i,
-      {nickname,x,y:z,origin:'vale-camp-'+camp.id,
+      {nickname,x,y:z,sceneKey:area.key,origin:'vale-camp-'+camp.id,
         // The owlbear is asleep, and no enemy of anybody until it wakes.
         ...(camp.id==='owlbear'&&{side:'neutral',nickname:'Old Scratch (asleep)'})})));
     // Somebody else may have filled it while the sheets were being read.
@@ -143,11 +155,13 @@ export async function seedVale(map,battle,{monsters,now=Date.now(),roster=battle
   }
   // Creatures kept off the map until a trail meeting calls for them.
   if(!battle.round){
-    battle.actors=battle.actors.filter(actor=>actor.origin!=='vale-trail'||occupies(actor)&&actorIsUp(actor));
-    const have=battle.actors.filter(actor=>actor.origin==='vale-trail'||actor.origin==='vale-reserve').length;
+    const local=actor=>(actor.sceneKey??area.key)===area.key;
+    battle.actors=battle.actors.filter(actor=>!local(actor)||actor.origin!=='vale-trail'||occupies(actor)&&actorIsUp(actor));
+    const have=battle.actors.filter(actor=>local(actor)&&(actor.origin==='vale-trail'||actor.origin==='vale-reserve')).length;
     if(!have){
-      const spare=await Promise.all(RESERVE.map((name,i)=>creature(monsters,name,'vale:trail:'+i,{origin:'vale-reserve',nickname:name,x:null,y:null})));
-      if(!battle.actors.some(actor=>actor.id==='vale:trail:0'))battle.actors.push(...spare);
+      const spare=await Promise.all(area.reserve.map((name,i)=>creature(monsters,name,area.trail+i,
+        {origin:'vale-reserve',sceneKey:area.key,nickname:name,x:null,y:null})));
+      if(!battle.actors.some(actor=>actor.id===area.trail+0))battle.actors.push(...spare);
     }
   }
 }
@@ -157,7 +171,7 @@ const beaten=actor=>!actorIsUp(actor)||actor.surrendered||actor.escaped;
 /** Note any camp whose last defender has fallen. */
 export function settleCamps(battle,now=Date.now()){
   const state=valeState(battle),cleared=[];
-  for(const camp of CAMPS){
+  for(const camp of ALL_CAMPS){
     const foes=campFoes(battle,camp.id);
     if(!foes.length||state.camps[camp.id]?.cleared||!foes.every(beaten))continue;
     state.camps[camp.id]={cleared:now};
@@ -176,14 +190,10 @@ const PEACEFUL=[
   'A hawk hangs overhead, not moving at all, then drops like a stone.',
   'You find a child’s carved wooden fish. Perrin might know whose it is.',
 ];
-/** Where nothing comes looking for trouble. */
-const SAFE=[{x:71,z:56,r:12},{x:42,z:46,r:11},{x:17,z:47,r:9},{x:66,z:48,r:7},
-  // The whole of the city, and the roofs of the farms.
-  {x:133,z:110,r:48},{x:163,z:50,r:12}];
-const safeGround=actor=>SAFE.some(spot=>apart(actor,spot.x,spot.z)<=spot.r);
+const safeGround=actor=>groundOf(actor).safe.some(spot=>apart(actor,spot.x,spot.z)<=spot.r);
 /** Open squares some way off for whatever steps out of the trees. */
 function ambushSquares(battle,map,actor,foe,count,random){
-  const spots=[];
+  const spots=[],{walkable}=groundOf(actor);
   for(let ring=7;ring>=5&&spots.length<count;ring--)for(let tries=0;tries<40&&spots.length<count;tries++){
     const angle=random()*Math.PI*2,x=Math.round(actor.x+Math.cos(angle)*ring),y=Math.round(actor.y+Math.sin(angle)*ring);
     if(walkable(x,y)&&!spots.some(spot=>Math.abs(spot.x-x)+Math.abs(spot.y-y)<2)&&canStand(battle,foe,x,y,map))spots.push({x,y});
@@ -195,8 +205,11 @@ function ambushSquares(battle,map,actor,foe,count,random){
 export function noteVale(battle,actor,path=[]){
   const state=valeState(battle),found=[];
   if(!isPlayerCharacter(actor)||!Number.isInteger(actor.x))return found;
+  const area=groundOf(actor);
+  // What can be seen from the way walked goes on the map.
+  markSeen(state,area,[...path,{x:actor.x,y:actor.y}]);
   for(const at of [...path,{x:actor.x,y:actor.y}]){
-    for(const room of valeFloor.rooms){
+    for(const room of area.floor.rooms){
       if(state.places.includes(room.name))continue;
       // Within the heart of the place, not merely its edge.
       const cx=room.x+room.w/2,cz=room.z+room.d/2;
@@ -204,12 +217,12 @@ export function noteVale(battle,actor,path=[]){
       state.places.push(room.name);found.push({name:room.name,text:room.text});
       log(battle,room.name+'. '+room.text);
       recordTale(battle,actor,'Field journal',actor.name+' finds '+room.name+'.');
-      if(state.places.length===PLACE_COUNT){
-        const done='The field journal’s map of Glasswater Vale is complete.';
+      if(area.floor.rooms.every(entry=>state.places.includes(entry.name))){
+        const done='The field journal’s map of '+area.journal+' is complete.';
         log(battle,done);recordTale(battle,actor,'Field journal',done);
       }
     }
-    for(const herd of WILDLIFE)if(apart(at,herd.x,herd.z)<=6){
+    for(const herd of area.wildlife)if(apart(at,herd.x,herd.z)<=6){
       noteAnimal(actor,herd.kind);
       if(state.animals.includes(herd.kind))continue;
       state.animals.push(herd.kind);
@@ -241,15 +254,17 @@ export function valeMoved(battle,map,actor,{now=Date.now(),random=Math.random,pa
   return news;
 }
 function meet(battle,map,actor,random,quiet){
-  const reserve=battle.actors.filter(entry=>entry.origin==='vale-reserve');
+  const area=groundOf(actor);
+  const reserve=battle.actors.filter(entry=>entry.origin==='vale-reserve'&&(entry.sceneKey??area.key)===area.key);
   if(!quiet&&reserve.length&&random()<.45){
     const kind=reserve[Math.floor(random()*reserve.length)].name.replace(/\s\d+$/,'');
-    const name=kind.startsWith('Wolf')?'Wolf':kind.startsWith('Boar')?'Boar':'Bandit';
+    // The longest kind that fits, so a Winter Wolf is not taken for a Wolf.
+    const name=[...new Set([...area.reserve,'Wolf','Boar','Skeleton'])].sort((a,b)=>b.length-a.length).find(word=>kind.startsWith(word))??'Bandit';
     const band=reserve.filter(entry=>entry.name.startsWith(name)).slice(0,strength(battle)>=3?2:1);
     const spots=ambushSquares(battle,map,actor,band[0],band.length,random);
     if(spots.length){
       spots.forEach((spot,i)=>Object.assign(band[i],spot,{origin:'vale-trail'}));
-      const text={Wolf:'Grey shapes slip between the trunks. Wolves.',Boar:'Something heavy crashes out of the brush, tusks first.',Bandit:'“Nice day for it,” says a voice, over the creak of a crossbow.'}[name];
+      const text={Wolf:'Grey shapes slip between the trunks. Wolves.',Boar:'Something heavy crashes out of the brush, tusks first.',Skeleton:'Something dry and patient climbs up out of the ditch.',Bandit:'“Nice day for it,” says a voice, over the creak of a crossbow.',...area.meetings}[name];
       log(battle,text);
       return {title:'Trouble on the trail',text,fight:true};
     }
@@ -262,7 +277,7 @@ function meet(battle,map,actor,random,quiet){
     recordTale(battle,actor,'A small find',text);
     return {title:'A small find',text};
   }
-  const text=PEACEFUL[Math.floor(random()*PEACEFUL.length)];
+  const lines=area.quiet??PEACEFUL,text=lines[Math.floor(random()*lines.length)];
   log(battle,text);
   return {title:'On the trail',text};
 }
@@ -275,9 +290,9 @@ export const valeWiped=battle=>{
 export function rescue(battle,map,random=Math.random){
   if(!valeWiped(battle))throw Error('Somebody is still standing.');
   if(battle.round)endInitiative(battle,random);
-  const taken=new Set();
+  const taken=new Set(),area=areaOf(map)??AREAS[0];
   for(const actor of valeHeroes(battle)){
-    const spot=[[40,48],[41,48],[38,47],[40,49],[41,49],[38,49],[42,48],[37,48]].find(([x,z])=>!taken.has(x+':'+z)&&walkable(x,z));
+    const spot=area.rescue.spots.find(([x,z])=>!taken.has(x+':'+z)&&area.walkable(x,z));
     if(!spot)break;
     taken.add(spot[0]+':'+spot[1]);
     leaveBoat(battle,actor);
@@ -286,18 +301,19 @@ export function rescue(battle,map,random=Math.random){
   }
   // Whatever came out of the trees has gone back into them.
   battle.actors=battle.actors.filter(actor=>actor.origin!=='vale-trail');
-  log(battle,'Old Perrin finds you face down in the grass and drags you, one by one, back to his fire.');
+  log(battle,area.rescue.text);
 }
 
 // ---------- what is beside you ----------
 const person=(battle,hubId)=>battle.actors.find(actor=>actor.hubId===hubId&&onVale(actor)&&occupies(actor));
 const forageHere=(battle,actor,now)=>{
   const gone=new Set(picked(battle,now));
-  return FORAGE.find(item=>!gone.has(item.id)&&apart(actor,item.x,item.z)<=1);
+  return groundOf(actor).forage.find(item=>!gone.has(item.id)&&apart(actor,item.x,item.z)<=1);
 };
 /** The nearest open water within casting reach of a hero standing at its edge, or null. */
 export function castSpot(actor){
   if(!Number.isInteger(actor?.x))return null;
+  const {waterAt}=groundOf(actor);
   if(![-1,0,1].some(dx=>[-1,0,1].some(dz=>waterAt(actor.x+dx,actor.y+dz))))return null;
   let best=null;
   for(let dx=-4;dx<=4;dx++)for(let dz=-4;dz<=4;dz++){
@@ -311,7 +327,7 @@ export function castSpot(actor){
   return best&&{x:best.x,y:best.y};
 }
 /** Whether a hero could drop a float on that square from where they are. */
-export const canCast=(actor,spot)=>Boolean(spot&&castSpot(actor)&&waterAt(spot.x,spot.y)&&!walkable(spot.x,spot.y)&&
+export const canCast=(actor,spot)=>Boolean(spot&&castSpot(actor)&&groundOf(actor).waterAt(spot.x,spot.y)&&!groundOf(actor).walkable(spot.x,spot.y)&&
   Math.hypot(spot.x-actor.x,spot.y-actor.y)<=CAST_RANGE);
 /** Every square of water within a cast of a hero. */
 export function castCells(actor){
@@ -323,14 +339,14 @@ export function castCells(actor){
   return cells;
 }
 /** Which water a hero is fishing, for what lives in it. */
-export const watersAt=(x,z)=>Math.hypot(x-28.5,z-7.5)<5?'falls':z<28&&x<34||x<31&&z<34||x>86&&onRiver(x,z)?'beck':
+export const watersAt=(x,z,scene=VALE)=>scene!==VALE?'beck':Math.hypot(x-28.5,z-7.5)<5?'falls':z<28&&x<34||x<31&&z<34||x>86&&onRiver(x,z)?'beck':
   Math.hypot(x-ISLE.x,z-ISLE.z)<8||x<88&&Math.hypot(x-63,z-108)<16&&Math.hypot(x-MERE_ISLE.x,z-MERE_ISLE.z)>6?'deep':'shore';
 
 const usedToday=(battle,actor,what,now)=>valeState(battle).daily[actor.id+':'+what]===today(now);
 const useToday=(battle,actor,what,now)=>{valeState(battle).daily[actor.id+':'+what]=today(now);};
 const forageCount=bag=>Object.keys(FORAGE_NAMES).reduce((sum,kind)=>sum+bag[kind],0);
 const takeForage=(bag,count)=>{
-  for(const kind of ['berries','mushrooms','herbs','moonberries'])while(count&&bag[kind]){bag[kind]--;count--;}
+  for(const kind of ['berries','apples','mushrooms','herbs','honey','moonberries'])while(count&&bag[kind]){bag[kind]--;count--;}
 };
 
 /**
@@ -338,7 +354,9 @@ const takeForage=(bag,count)=>{
  * Action ids are 'vale|verb|arg'.
  */
 export function valeCard(battle,map,actor,{now=Date.now()}={}){
-  if(!actor||!onVale(actor,map))return null;
+  const area=actor&&areaOfActor(actor,map);
+  if(!area)return null;
+  const home=area.key===VALE;
   if(valeWiped(battle))return {seat:'vale:wiped',title:'Everyone is down',text:'Somebody will have to come looking.',
     actions:[{id:'vale|rescue',label:'Wait for help'}],fixed:true};
   const boat=boatOf(battle,actor);
@@ -391,11 +409,12 @@ export function valeCard(battle,map,actor,{now=Date.now()}={}){
   const master=person(battle,MASTER.hubId);
   if(master&&inColosseum(actor.x,actor.y)){
     const alone=battle.actors.filter(entry=>isPlayerCharacter(entry)&&!entry.dead&&!entry.removedByHost).length<2;
-    offer(over(master),'The Colosseum','“'+FOLK.find(entry=>entry.hubId===MASTER.hubId).lines[0]+'”',
+    offer(over(master),'The Colosseum','“'+area.folk.find(entry=>entry.hubId===MASTER.hubId).lines[0]+'”',
       act('bouts','',alone?'A bout needs a second character':'Arrange a PvP bout',alone),act('talk',MASTER.hubId,'Talk'));
   }
-  for(const folk of TOWNSFOLK)if(!folk.arena&&near(actor,person(battle,folk.hubId)??{x:-99,y:-99},10)){
-    const shop=TOWN_SHOPS[folk.shop],here=[];
+  for(const folk of area.townsfolk)if(!folk.arena&&near(actor,person(battle,folk.hubId)??{x:-99,y:-99},10)){
+    // A trader who is waiting on something has nothing on the counter until it is done.
+    const shop=folk.site&&!siteCleared(battle,folk.site)?null:TOWN_SHOPS[folk.shop],here=[];
     if(shop)here.push(act('shop',folk.shop,shop.buys?'Trade':'Buy rations'));
     if(folk.shop==='bakery'){
       const had=usedToday(battle,actor,'pie',now),amount=pieHp(actor);
@@ -407,7 +426,7 @@ export function valeCard(battle,map,actor,{now=Date.now()}={}){
       here.push(act('mend','',hurt.length?'Heal '+(hurt.length>1?'the '+hurt.length+' of you':hurt[0]===actor?'me':hurt[0].name)+' ('+coinValueText(price)+')':'Nobody here needs healing',
         !hurt.length||copperBalance(actor.currency)<price));
     }
-    offer(over(person(battle,folk.hubId)),shop?.name??(folk.shop==='chapel'?'The Lantern Chapel':folk.name),'“'+folk.lines[0]+'”',
+    offer(over(person(battle,folk.hubId)),shop?.name??(folk.shop==='chapel'?'The Lantern Chapel':folk.name),'“'+folkLines(battle,folk)[0]+'”',
       ...here,act('talk',folk.hubId,'Talk'));
   }
   const owlbear=campFoes(battle,'owlbear')[0];
@@ -418,17 +437,28 @@ export function valeCard(battle,map,actor,{now=Date.now()}={}){
   const bush=forageHere(battle,actor,now);
   if(bush)offer(square(bush.x,bush.z),{berries:'A berry bush',mushrooms:'Mushrooms',herbs:'Wild herbs',moonberries:'Moonberries'}[bush.kind],'',
     act('pick',bush.id,'Gather '+FORAGE_NAMES[bush.kind]));
-  const fire=FIRES.find(entry=>apart(actor,entry.x,entry.z)<=2);
+  const find=area.finds.find(entry=>apart(actor,entry.x,entry.z)<=2);
+  if(find){
+    const kind=FINDS[find.type],stands=findState(battle,actor,find,now);
+    offer(square(find.x,find.z),kind.built&&state.built[find.id]?kind.built:kind.name,findWords(find),
+      ...stands.done?[]:[act('find',find.id,stands.label,stands.disabled)]);
+  }
+  // The way down into a delve that is out here. The whole party is asked before anyone goes.
+  for(const [id,site] of Object.entries(SITES))if(site.area===area.key&&apart(actor,site.x,site.z)<=3&&!battle.round){
+    offer(square(site.x,site.z),site.name,siteCleared(battle,id)?site.done:site.card+' '+site.promise,
+      act('delve',id,site.floors>1?'Go in ('+site.floors+' floors)':'Go down (one floor)'));
+  }
+  const fire=area.fires.find(entry=>apart(actor,entry.x,entry.z)<=2);
   if(fire&&!(owlbear&&apart(actor,owlbear.x,owlbear.y)<=7)){
     offer(square(fire.x,fire.z),'A campfire','Something hot would do everyone good.',
       act('cook','stew','Cook a stew (2 foraged)',forageCount(bag)<2),
       act('cook','fish','Grill a fish',!bag.fish.length));
   }
-  if(apart(actor,69,35)<=1){
+  if(home&&apart(actor,69,35)<=1){
     const used=usedToday(battle,actor,'stones',now);
     offer(square(69,35),'The Standing Stones','The altar stone is warm, though the sun is not on it.',act('stones','',used?'The stones are silent today':'Sit among the stones',used));
   }
-  if(apart(actor,6,4)<=2){
+  if(home&&apart(actor,6,4)<=2){
     offer(square(6,4),'The summit cairn','Every traveller adds a stone.',
       act('cairn','',usedToday(battle,actor,'cairn',now)?'Your stone is on the pile':'Add a stone',usedToday(battle,actor,'cairn',now)));
     view='summit';
@@ -442,19 +472,79 @@ export function valeCard(battle,map,actor,{now=Date.now()}={}){
     view??='sunset';
   }
   // A signpost takes a hero to anywhere already found.
-  const post=WAYPOSTS.find(entry=>apart(actor,entry.x,entry.z)<=2);
+  const post=area.posts.find(entry=>apart(actor,entry.x,entry.z)<=2);
   if(post&&!battle.round){
-    const known=WAYPOSTS.filter(entry=>entry!==post&&(!entry.place||state.places.includes(entry.place)));
+    const known=ALL_POSTS.filter(entry=>entry.id!==post.id&&(!entry.place||state.places.includes(entry.place)));
     offer(square(post.x,post.z),'The signpost',known.length>1?'Fingers point every way. You know these roads.':'Places you have found will be painted here.',
-      ...known.map(entry=>act('travel',entry.id,'Walk to '+entry.name)));
+      ...known.map(entry=>act('travel',entry.id,'Walk to '+entry.name.replace(/^The /,'the '))));
   }
-  if(actor.x>=HILL.x0&&actor.x<=HILL.x1&&actor.y>=HILL.z0&&actor.y<=HILL.z1){
+  if(home&&actor.x>=HILL.x0&&actor.x<=HILL.x1&&actor.y>=HILL.z0&&actor.y<=HILL.z1){
     offer(over(actor),'Lantern Hill','Roofs, river, lake, the long green plains, and the mountains behind.');
     view='overlook';
   }
 
   if(!actions.length&&!view)return null;
   return seated();
+}
+
+/** How a find stands for one hero: what its button says, and whether it can be pressed. */
+function findState(battle,actor,find,now){
+  const kind=FINDS[find.type],state=valeState(battle);
+  if(kind.act==='build')return {label:kind.label,done:Boolean(state.built[find.id])};
+  if(['search','mine','gather'].includes(kind.act)&&now-state.found[find.id]<FIND_AGAIN_MS)
+    return {label:kind.act==='gather'?'Nothing ripe just now':'Nothing more here for now',disabled:true};
+  if(kind.act==='rest'&&usedToday(battle,actor,'rest',now))return {label:'You have rested today',disabled:true};
+  if(kind.act==='wish'&&copperBalance(actor.currency)<1)return {label:kind.label,disabled:true};
+  return {label:kind.label};
+}
+/** Do the one thing a find offers. */
+function useFind(battle,actor,find,{now,random}){
+  const kind=FINDS[find.type],state=valeState(battle),bag=bagOf(battle,actor),one=list=>list[Math.floor(random()*list.length)];
+  const spend=()=>{
+    for(const [id,at] of Object.entries(state.found))if(now-at>=FIND_AGAIN_MS)delete state.found[id];
+    state.found[find.id]=now;
+  };
+  const told=text=>{log(battle,text);return {status:text,title:kind.name};};
+  const won=text=>{recordTale(battle,actor,'A find',text);return told(text);};
+  const coins=copper=>{reward(battle,actor,copper,random);return coinValueText(copper);};
+  switch(kind.act){
+    case 'search':{
+      spend();
+      const roll=random();
+      if(roll<.45)return won(actor.name+' turns up '+coins(3+Math.floor(random()*9))+'.');
+      if(roll<.65){
+        const food=one(['berries','mushrooms','herbs','apples']);
+        bag[food]++;
+        return won(actor.name+' finds a handful of '+FORAGE_NAMES[food]+', still good.');
+      }
+      return told(actor.name+' '+one(['finds a single boot, and no other.','finds a letter gone to pulp.','finds nothing anyone would carry home.',
+        'finds a wooden horse, somebody’s toy, and puts it back.','finds a very offended beetle.']));
+    }
+    case 'mine':spend();return won(actor.name+' chips off a bright sliver worth '+coins(3+Math.floor(random()*9))+'.');
+    case 'gather':{
+      spend();
+      const count=1+Math.floor(random()*2);
+      bag[kind.yields]+=count;
+      const what={honey:count>1?'two combs of honey':'a comb of honey',apples:count>1?'two armfuls of apples':'a few apples'}[kind.yields]
+        ??(count>1?count+' handfuls of ':'a handful of ')+FORAGE_NAMES[kind.yields];
+      return won(actor.name+' gathers '+what+'.');
+    }
+    case 'read':return told(kind.lines[(find.x*5+find.z*3)%kind.lines.length]);
+    case 'echo':return told(one(kind.lines));
+    case 'wish':{
+      charge(battle,actor,1);
+      if(random()<1/12)return won(one(kind.lines)+' Something bright bobs up: '+coins(8)+'.');
+      return told(one(kind.lines));
+    }
+    case 'rest':{
+      useToday(battle,actor,'rest',now);
+      const amount=2+delveLevel(actor);
+      actor.tempHp=Math.max(actor.tempHp??0,amount);
+      return told(actor.name+' rests a while and has '+actor.tempHp+' temporary hit points.');
+    }
+    case 'build':state.built[find.id]=true;return won(actor.name+' builds a snowman. '+one(kind.lines));
+  }
+  throw Error('That can’t be done here.');
 }
 
 // ---------- doing it ----------
@@ -472,6 +562,8 @@ function creelLine(fish){
   return ' In your creel: '+fish.length+' fish worth '+coinValueText(creelWorth(fish))+(fish.length>1?', the best a '+best.cm+' cm '+fishName(best.id).toLowerCase()+' at '+coinValueText(fishPrice(best.id,best.cm))+'.':'.');
 }
 const pieHp=actor=>3+delveLevel(actor);
+/** What somebody has to say, which changes with what the party has done for them. */
+const folkLines=(battle,folk)=>folk.after&&siteCleared(battle,'castle')?folk.after:folk.open&&siteCleared(battle,folk.site)?folk.open:folk.lines;
 /** Heroes within reach of the chapel door who are short of hit points, the fallen among them. */
 const wounded=(battle,asker)=>valeHeroes(battle).filter(actor=>actor.hp<actor.maxHp&&distanceFt(actor,asker)<=15);
 const mendPrice=hurt=>hurt.reduce((sum,actor)=>sum+MEND_COPPER_PER_LEVEL*delveLevel(actor),0);
@@ -497,13 +589,20 @@ export function valeUse(battle,map,actor,verb,arg='',{now=Date.now(),random=Math
   const bag=bagOf(battle,actor),say=text=>{log(battle,text);if(news)recordTale(battle,actor,news,text);return {status:text};};
   switch(verb){
     case 'pick':{
-      const item=FORAGE.find(entry=>entry.id===arg),count=item.kind==='moonberries'?1:1+Math.floor(random()*2);
+      const item=groundOf(actor).forage.find(entry=>entry.id===arg),count=item.kind==='moonberries'?1:1+Math.floor(random()*2);
       state.picked[item.id]=now;
       bag[item.kind]+=count;
       return say(actor.name+' gathers '+(count>1?count+' handfuls of ':'a handful of ')+FORAGE_NAMES[item.kind]+'.');
     }
+    case 'find':return useFind(battle,actor,groundOf(actor).finds.find(entry=>entry.id===arg),{now,random});
     case 'travel':{
-      const post=WAYPOSTS.find(entry=>entry.id===arg),gone=[];
+      const post=ALL_POSTS.find(entry=>entry.id===arg),gone=[],{walkable}=post.area,here=areaOfActor(actor,map);
+      // A signpost in another area: the whole party is moved there by the table, which knows how to change maps.
+      if(post.area!==here){
+        const status=actor.name+' takes the road to '+post.name.replace(/^The /,'the ')+'.';
+        log(battle,status);
+        return {status,go:{map:post.area.map,landing:{x:post.land[0],y:post.land[1]}}};
+      }
       for(const one of [actor,...followers]){
         const [x,y]=post.land;
         let spot=null;
@@ -519,7 +618,7 @@ export function valeUse(battle,map,actor,verb,arg='',{now=Date.now(),random=Math
       return {...say((gone.length>1?actor.name+' and '+(gone.length-1)+' more walk':actor.name+' walks')+' to '+post.name+'.'),moved:true};
     }
     case 'talk':{
-      const who=FOLK.find(entry=>entry.hubId===arg),line=who.lines[Math.floor(random()*who.lines.length)];
+      const who=groundOf(actor).folk.find(entry=>entry.hubId===arg),lines=folkLines(battle,who),line=lines[Math.floor(random()*lines.length)];
       const speaker=person(battle,arg);
       log(battle,who.name+': '+line);
       return {status:who.name+' answers.',speech:speaker&&{actorId:speaker.id,name:who.name,lines:[line]}};

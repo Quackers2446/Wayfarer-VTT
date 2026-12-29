@@ -81,7 +81,7 @@ export function regeneration(actor) {
 
 /** At 0 hit points but not finished: it will stand up on its turn unless the right damage stopped it. */
 export const regeneratingDown = actor => Boolean(actor && !actor.dead && actor.hp === 0 && !actor.knockedOut &&
-  !actor.regenStopped && regeneration(actor)?.fromZero);
+  (actor.rebirthPending || !actor.regenStopped && regeneration(actor)?.fromZero));
 
 // ── Area effects written as prose (legendary and lair actions) ──
 export function parseBlast(body) {

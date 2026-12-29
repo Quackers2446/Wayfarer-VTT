@@ -1,6 +1,6 @@
 // Stat block traits and reactions that change how a fight goes.  Read on demand from what the creature
 // carries, so monsters already standing in a saved room get them too.
-import {actorIsUp,canStand,distanceFt,heal,incapacitated,log,makeActor,occupies,savingThrow} from './combat.mjs';
+import {actorIsUp,canStand,distanceFt,heal,incapacitated,lineClear,log,makeActor,occupies,recordDamage,rollDice,savingThrow} from './combat.mjs';
 import {resistKnockdown} from './artificer-play.mjs';
 import {sizeRank} from './actor-space.mjs';
 import {canReact} from './conditions.mjs';
@@ -98,6 +98,62 @@ export function holdsOn(battle, actor, damage) {
   actor.relentlessSpent = true;
   log(battle, actor.name + ' will not fall (Relentless).');
   return true;
+}
+
+// ── Frost ──
+const turnStamp = battle => (battle.combatId ?? '') + '|' + (battle.round ?? 0) + '|' + (battle.turn ?? 0);
+const auraDice = actor => {const entry = monsterTrait(actor, /^Freezing Aura$/i); return entry && dice(plain(entry.entries));};
+function chill(battle, source, creature, formula, random, map) {
+  const roll = rollDice(formula, {random, label: source.name + ' · Freezing Aura'});
+  log(battle, creature.name + ' is bitten by the cold around ' + source.name + '.');
+  recordDamage(battle, creature, roll.total, 'cold', roll.breakdown, false, random, source, {map});
+}
+
+/** Freezing Aura, as a turn begins: friend or foe, anyone this close is caught. */
+export function freezingStart(battle, actor, map, random) {
+  if (!battle.round || !up(actor)) return;
+  for (const source of battle.actors) {
+    const formula = source !== actor && up(source) && auraDice(source);
+    if (formula && up(actor) && distanceFt(source, actor) <= 5 && lineClear(battle, source, actor, map)) chill(battle, source, actor, formula, random, map);
+  }
+}
+
+/** Freezing Aura, on a melee hit from within 5 feet. */
+export function freezingHit(battle, attacker, target, ranged, {map, random}) {
+  const formula = !ranged && auraDice(target);
+  if (formula && distanceFt(attacker, target) <= 5) chill(battle, target, attacker, formula, random, map);
+}
+
+/** Fire is remembered for the turn it lands in. */
+export function noteFire(battle, actor, amount) {if (amount > 0 && battle.round) actor.burnedTurn = turnStamp(battle);}
+
+/** Rebirth in Ice: once a day, brought to 0 hit points with no fire on her that turn, she freezes instead of dying.
+ *  True while the ice holds. Fire in the same turn melts it. */
+export function iceHolds(battle, actor, before, fire) {
+  if (!monsterTrait(actor, /^Rebirth in Ice/i)) return false;
+  const now = turnStamp(battle);
+  if (actor.rebirthPending) {
+    if (!(fire > 0 && battle.round && actor.rebirthPending === now)) return true;
+    delete actor.rebirthPending;
+    log(battle, 'Fire melts the ice around ' + actor.name + '.');
+    return false;
+  }
+  const burned = fire > 0 || battle.round && actor.burnedTurn === now;
+  if (before <= 0 || burned || (battle.elapsed ?? 0) - (actor.rebornAt ?? -86400) < 86400) return false;
+  Object.assign(actor, {rebirthPending: now, rebornAt: battle.elapsed ?? 0});
+  log(battle, actor.name + ' freezes into an egg of ice.');
+  return true;
+}
+
+/** At the start of her next turn she bursts out. */
+export function burstFromIce(battle, actor) {
+  if (!actor.rebirthPending) return;
+  delete actor.rebirthPending;
+  if (actor.dead || actor.hp) return;
+  const body = plain(monsterTrait(actor, /^Rebirth in Ice/i)?.entries);
+  actor.hp = Math.min(Number(body.match(/with (\d+) hit points/i)?.[1]) || 1, actor.maxHp);
+  actor.prone = false;
+  log(battle, actor.name + ' bursts out of the ice with ' + actor.hp + ' HP!');
 }
 
 /** Split: an ooze cut or shocked while still sturdy becomes two smaller ones. */

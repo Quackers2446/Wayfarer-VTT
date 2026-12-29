@@ -1,7 +1,7 @@
+import {isGreatBeast} from './actor-space.mjs';
 import {attackEffect,monsterTraitFields,lairOptions} from './monster-traits.mjs';
 import {withSpecials} from './monster-specials.mjs';
 import {driftwoodMap} from "./driftwood-tavern.mjs";
-import {valeMap} from "./wilds-map.mjs";
 import {delveMap} from "./delve.mjs";
 import {cleanPixelPalette} from "./character-sprites.mjs";
 import {cleanPixelArt} from "./pixel-art-schema.mjs";
@@ -336,7 +336,7 @@ export function partyActor(record) {
     ...([...(character.items ?? []).map(item=>item.name),...(character.importedFeatures ?? [])].some(text=>/adamantine (armor|chain|plate|splint|scale|breastplate|half)/i.test(text)) ? {adamantineArmor:true} : {}),
     strength:character.abilities.find(ability=>ability.abbr==='STR')?.score,items:structuredClone(character.items ?? []),currency:structuredClone(character.currency ?? {}),xp,...(character.journal && {journal:structuredClone(character.journal)}),...(character.stash && {stash:structuredClone(character.stash)}),
     id:"party:" + character.id, side:"party", resolveDeath:true, name:character.name,
-    creatureSize:customSpecies || character.sheetEdits?.size || character.creation?.size || sizeCode==='S' ? sizeCode : undefined,
+    creatureSize:isGreatBeast(character.name) ? 'L' : customSpecies || character.sheetEdits?.size || character.creation?.size || sizeCode==='S' ? sizeCode : undefined,
     ...(customSpecies && {customSpecies:true}),
     ac:character.equipmentBaseAC ?? character.ac, tokenImage:character.tokenImage,
     pixelSprite:character.pixelSprite,pixelPalette:cleanPixelPalette(character.pixelPalette),
@@ -764,7 +764,8 @@ export const ypHubMaps = [
 ];
 
 // Drawn as pixel isometric from its own floor plan, not from artwork.
-ypHubMaps.push(driftwoodMap,valeMap);
+// wild-areas.mjs adds the open country after this.
+ypHubMaps.push(driftwoodMap);
 
 /** Hardcoded Cragmaw Hideout stub for hub depart when the archive is not attached yet. */
 const cragmawSource = { width: 165, height: 165, x: -7, y: -13, divisions: 1 };

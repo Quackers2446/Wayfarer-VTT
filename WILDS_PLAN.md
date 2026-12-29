@@ -41,10 +41,26 @@ chunks. The picture sent for mood was a film still; the city, its buildings and 
 | Bellwater | Red-roofed streets, the Driftwood among them, Market Square, the Bell Tower, Millbridge, Lake Quay |
 | Lantern Hill | South-east of the city: two flights up, and the view over roofs, Mere and mountains (V) |
 | South of High Street | The Colosseum (`dist/colosseum.mjs`, art in `dist/pixel/colosseum-art.mjs`): walled oval; Varro, Master of Games, takes PvP challenges. Laid after everything else so the rest of the country does not shift |
+| Far east | The East Road out of Eastwood to the Count's Country: a second area with its own map (`dist/march-map.mjs`); see `WORLD_PLAN.md`. Everything the two areas share is listed per area in `dist/wild-areas.mjs` |
+| The other regions | The caves, the Underdark, the Ashlands, the Broken Hold, the Frozen Reach and Black Tarn (`dist/region-*.mjs`): each its own map, with its own ground, weather and light. A region's map is left out of the save while nobody is in it |
+| Far south | The South Road (a broken wagon and its chest, a fairy ring) down to Thistledown: Berta's Stores, a well, three people (`dist/wilds-south.mjs`, rows 160 to 239) |
 | West | Bellwater Mere with boats and Chapel Isle (a chest, herbs; boat only) |
 | North | The Silverrun from Silverrun Head, Gannet's Mill, Longmeadow, Orchard Farms |
 | South-west | The Elderwood, the Mossy Shrine, Woodcutters' Rest, Thornwood Hideout (bandits, a chest) |
 | East | Eastwood |
+
+**Finds** (`dist/wild-finds.mjs`) are small themed clusters laid by seed in open ground off the ways, about
+150 across all the areas: camps and wrecks to search, apples, honey and mushrooms to gather, graves and
+carvings to read, wells, shrines and haystacks, crystal seams, snowmen. A new kind is one entry there; where
+they stand follows from the area's seed. Searched or picked, one is spent for half an hour.
+
+**Animals can be petted** (`dist/petting.mjs`): click one, press F, or use the button over it. Cats, dogs,
+chickens and ducks stay put; rabbits and frogs keep a short distance; deer, foxes and herons only let a hero
+near who carries foraged food. A petted dog follows for a while. Others nearby see it, sent like an emote.
+
+**The first-person map** (`dist/pixel/minimap.mjs`) starts blank out in the country and fills in where the party
+has been (`dist/explored.mjs`, twelve squares' sight, shared by the room). Marked from the start: the city, roads
+out, each area's main delve and where its towns lie. Side delves, chests, signposts and camps have to be found.
 
 - The Driftwood's back door opens onto Driftwood Lane. Its front door still leads to the Yawning Portal.
 - **Signposts** walk a hero (and followers) to another. Only the Driftwood is listed from the start; the

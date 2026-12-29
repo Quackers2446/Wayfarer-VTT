@@ -31,13 +31,15 @@ assert.equal(foleyLevel({x:1,y:1},{x:7,y:1},6),0);
 
 for (const themeId of Object.keys(THEMES)) {
   const track = BIOME_SOUNDTRACKS[themeId];
+  // The Frozen Reach and the Crystal Hollows play recordings that are free to use commercially.
+  const openSky = themeId === 'frost' || themeId === 'crystal';
   assert.ok(track, `Delve biome "${themeId}" has a soundtrack entry`);
   const relFile = 'assets/audio/' + track.file;
   const credit = credits.clips.find(entry => entry.file === relFile);
   assert.ok(credit, `credits.json includes ${relFile}`);
-  // The older floors use non-commercial recordings, tracked for removal; the Frozen Reach's are CC BY.
-  assert.equal(credit.license, themeId === 'frost' ? 'CC-BY-4.0' : 'CC-BY-NC-ND-4.0');
-  assert.equal(Boolean(credit.nonCommercial), themeId !== 'frost');
+  // The older floors use non-commercial recordings, tracked for removal; the newer ones are CC BY.
+  assert.equal(credit.license, openSky ? 'CC-BY-4.0' : 'CC-BY-NC-ND-4.0');
+  assert.equal(Boolean(credit.nonCommercial), !openSky);
   const bytes = await readFile(new URL('../dist/' + relFile, import.meta.url));
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   assert.equal(sha256, credit.sha256, `${relFile} sha256 matches credits.json`);
@@ -57,7 +59,8 @@ for (const theme of Object.keys(THEMES)) {
   const map = {module:'Delve',key:'delve:'+theme,pixel:{theme}};
   assert.equal(sceneSoundtrack(map,exploring,hero),BIOME_SOUNDTRACKS[theme]);
   assert.equal(sceneSoundtrack(map,fighting,{id:'scout'}),BIOME_SOUNDTRACKS[theme]);
-  assert.equal(sceneSoundtrack(map,fighting,hero).file,`delve-${theme}-combat.mp3`);
+  // The Crystal Hollows has no recordings of its own yet: it borrows two of the freely licensed ones.
+  assert.equal(sceneSoundtrack(map,fighting,hero).file,`delve-${theme==='crystal'?'underdark':theme}-combat.mp3`);
   trackFiles.add(sceneSoundtrack(map,fighting,hero).file);
 }
 assert.equal(sceneSoundtrack(undermountain,exploring,hero).file,'undermountain-ambient.mp3');

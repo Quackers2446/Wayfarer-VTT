@@ -74,7 +74,7 @@ export function advanceRoad(battle,map,walked=[]){
     // Walk far enough from something and it is behind you. The weather comes along.
     if(!heroes.length||heroes.some(hero=>distanceFt(hero,travel.pending)<=GONE))return null;
     const stop=road[travel.pending.index];
-    if(stop.kind==='blizzard')pushThrough(battle,map,heroes,Math.random);
+    if(stop.kind==='blizzard')pushThrough(battle,map,heroes,Math.random,stop);
     else{delete travel.pool[travel.pending.index];tell(battle,stop.name,stop.left);}
     delete travel.pending;
     return null;
@@ -122,15 +122,16 @@ function check(actor,skill,random){
 }
 
 /** Everyone takes the weather on the chin: a Constitution save each, or the cold. */
-function pushThrough(battle,map,heroes,random){
+function pushThrough(battle,map,heroes,random,stop){
   const dc=dcOf(map),lines=[];
   if(!battle.round)advanceTime(battle,600);
   for(const hero of heroes){
     const save=savingThrow(hero,'con',{battle,dc,map,random,damaging:true});
-    if(!save.saved)recordDamage(battle,hero,rollDice(coldDice(map),{random}).total,'cold','the blizzard',false,random);
-    lines.push(hero.name+(save.saved?' holds up':' is bitten by the cold')+' ('+save.total+' vs '+dc+')');
+    if(!save.saved)recordDamage(battle,hero,rollDice(coldDice(map),{random}).total,stop.damage??'cold',stop.cause??'the blizzard',false,random);
+    lines.push(hero.name+(save.saved?' holds up':stop.hurt??' is bitten by the cold')+' ('+save.total+' vs '+dc+')');
   }
-  tell(battle,'Into the white','You walk into it. '+lines.join(', ')+'.');
+  const [title,lead]=stop.pushed??['Into the white','You walk into it. '];
+  tell(battle,title,lead+lines.join(', ')+'.');
 }
 
 /** Answer the card. Returns {ambush:{hero,foe}} when it ends in a fight. */
@@ -157,12 +158,14 @@ export function useRoad(battle,map,actor,choice,random=Math.random){
       if(foe)result={ambush:{hero:actor,foe,unaware:!slip&&win}};
     }else if(stop.kind==='blizzard'){
       const heroes=up(battle,map);
-      if(choice==='push'){pushThrough(battle,map,heroes,random);return;}
+      if(choice==='push'){pushThrough(battle,map,heroes,random,stop);return;}
       const roll=check(actor,'Survival',random),line=actor.name+' looks for a lee (Survival '+roll.total+' vs '+dc+'). ';
       advanceTime(battle,3600);
-      if(roll.total>=dc){tell(battle,'Out of the wind',line+'An hour under an overhang, and it blows itself out. Nobody is the worse.');return;}
-      for(const hero of heroes)recordDamage(battle,hero,rollDice(coldDice(map,true),{random}).total,'cold','a poor shelter',false,random);
-      tell(battle,'A poor shelter',line+'An hour of the wind finding every gap. Everyone is chilled to the bone.');
+      const [calm,rest]=stop.calm??['Out of the wind','an hour under an overhang, and it blows itself out. Nobody is the worse.'];
+      const [poor,worse]=stop.poor??['A poor shelter','An hour of the wind finding every gap. Everyone is chilled to the bone.'];
+      if(roll.total>=dc){tell(battle,calm,line+rest.charAt(0).toUpperCase()+rest.slice(1));return;}
+      for(const hero of heroes)recordDamage(battle,hero,rollDice(coldDice(map,true),{random}).total,stop.damage??'cold','a poor shelter',false,random);
+      tell(battle,poor,line+worse);
     }else if(stop.kind==='stranger'){
       if(choice==='feed'){
         const food=actor.items.find(item=>/^rations\b/i.test(item.name)&&(item.quantity??1)>0),runId=activeDelveId(battle);
@@ -174,12 +177,12 @@ export function useRoad(battle,map,actor,choice,random=Math.random){
         return;
       }
       const roll=check(actor,'Persuasion',random),line=actor.name+' asks the way (Persuasion '+roll.total+' vs '+dc+'). ';
-      tell(battle,stop.name,line+(roll.total>=dc?whereNext(battle,map,actor):'The answer is all chattering teeth, and no use to anyone.'));
+      tell(battle,stop.name,line+(roll.total>=dc?whereNext(battle,map,actor):stop.vague??'The answer is all chattering teeth, and no use to anyone.'));
     }else{
       const roll=check(actor,'Athletics',random),line=actor.name+' digs (Athletics '+roll.total+' vs '+dc+'). ';
       if(roll.total<dc){
-        recordDamage(battle,actor,rollDice(coldDice(map,true),{random}).total,'cold','frozen fingers',false,random);
-        tell(battle,stop.name,line+'The ice keeps what it has, and takes the feeling out of your hands.');return;
+        recordDamage(battle,actor,rollDice(coldDice(map,true),{random}).total,stop.damage??'cold',stop.cause??'frozen fingers',false,random);
+        tell(battle,stop.name,line+(stop.stuck??'The ice keeps what it has, and takes the feeling out of your hands.'));return;
       }
       const gp=level(map)*3,runId=activeDelveId(battle);
       // Found on the delve, so lost with it if the party falls.

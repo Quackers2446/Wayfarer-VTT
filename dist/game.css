@@ -7492,6 +7492,7 @@ body:has(.delve-board-panel) .speech-bubble-layer { visibility: hidden; }
 .dm-form { display: grid; gap: 6px; }
 .dm-form input:not([type="checkbox"]), .dm-form select { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid #6d7a68; border-radius: 6px; background: #f6f1e2; color: #1b2a20; }
 .dm-selected span { flex: 1; font-weight: 600; }
+.dm-hp { padding-top: 6px; border-top: 1px solid #6d7a68; }
 
 /* The delve send-off: over the top of the tavern, with the heroes still in view below. */
 .send-off {
@@ -7588,6 +7589,67 @@ body.ui-hidden.ui-idle, body.ui-hidden.ui-idle * { cursor: none !important; }
 }
 body.ui-idle .ui-show { opacity: 0; }
 
+dialog.roll-prompt {
+  width: min(340px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  margin-top: 72px;
+  padding: 16px;
+  border: 1px solid #8a7a4c;
+  border-radius: 14px;
+  background: #19271f;
+  color: #f4efdf;
+  text-align: center;
+}
+dialog.roll-prompt::backdrop { background: rgb(0 0 0 / .35); }
+.roll-prompt form, .roll-prompt label { display: grid; gap: 8px; }
+.roll-prompt h2 { margin: 0; font-size: 2rem; color: #edcf90; }
+.roll-prompt p { margin: 0; }
+.roll-prompt-who { font-weight: 700; }
+.roll-prompt input { padding: 8px; border: 1px solid #6d7a68; border-radius: 8px; background: #f6f1e2; color: #1b2a20; font-size: 1.6rem; text-align: center; }
+.roll-prompt button { min-height: 36px; padding: 6px 12px; border: 1px solid #5d6e58; border-radius: 8px; background: #2c3f32; color: #f4efdf; cursor: pointer; }
+.roll-prompt .roll-prompt-use { background: #e8ce91; border-color: #e8ce91; color: #1b2a20; font-weight: 700; }
+.roll-prompt-others { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.dm-roll {
+  position: fixed;
+  z-index: 1200;
+  top: max(64px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  gap: 8px;
+  width: min(380px, calc(100vw - 24px));
+  max-height: calc(100dvh - 80px);
+  overflow: auto;
+  padding: 14px 16px;
+  border: 2px solid #e8ce91;
+  border-radius: 14px;
+  background: #19271f;
+  color: #f4efdf;
+  text-align: center;
+  box-shadow: 0 12px 32px rgb(0 0 0 / .45);
+}
+.dm-roll p { margin: 0; }
+.dm-roll[data-paused]::before { content: 'Game paused'; font-size: 1.2rem; font-weight: 700; color: #edcf90; }
+.dm-roll[data-paused] > * { opacity: .45; }
+.dm-roll-who { font-weight: 700; }
+.dm-roll .dm-roll-total { font-size: 2.6rem; line-height: 1; font-weight: 700; color: #edcf90; }
+.dm-roll-detail:empty { display: none; }
+.dm-roll-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.dm-roll input { width: 5.5em; padding: 6px; border: 1px solid #6d7a68; border-radius: 8px; background: #f6f1e2; color: #1b2a20; font-size: 1rem; text-align: center; }
+.dm-roll button { min-height: 36px; padding: 6px 12px; border: 1px solid #5d6e58; border-radius: 8px; background: #2c3f32; color: #f4efdf; cursor: pointer; }
+.dm-roll button[aria-pressed="true"] { border-color: #e8ce91; background: #55684a; }
+.dm-roll .dm-roll-next { min-height: 44px; background: #e8ce91; border-color: #e8ce91; color: #1b2a20; font-weight: 700; font-size: 1.1rem; }
+.dm-roll .dm-roll-quiet { min-height: 30px; padding: 3px 10px; background: transparent; font-size: .85rem; }
+.dm-roll-reactions { display: grid; gap: 6px; padding-block: 2px; }
+.dm-roll-reactions:empty { display: none; }
+.dm-roll .dm-roll-react { border-color: #e8ce91; font-weight: 700; }
+.dm-roll .dm-roll-react[aria-pressed="true"] { background: #e8ce91; color: #1b2a20; }
+.dm-roll-other { font-size: .95rem; color: #edcf90; }
+/* Held dice lie on the board with only their numbers; the card says the rest. */
+.dice-theatre.held .dice-heading,
+.dice-theatre.held .dice-tallies { visibility: hidden; }
+.game-screen .game-typing-rolls { color: #edcf90; white-space: nowrap; }
+
 dialog.keybinds {
   width: min(440px, calc(100vw - 24px));
   max-height: min(640px, calc(100dvh - 32px));
@@ -7637,3 +7699,12 @@ dialog.keybinds::backdrop { background: rgb(0 0 0 / .55); }
 }
 .game-bout p { display: grid; margin: 0; text-align: center; }
 .game-bout small { color: var(--theme-muted, #b9c8b6); }
+
+/* Through a character's eyes, F presses the card's first button: say so on it. */
+@media (pointer: fine) {
+  .game-screen:has(.board-frame.eyes) .game-notices [data-play="fixture-use"]:enabled:first-of-type::after,
+  .game-screen:has(.board-frame.eyes) .game-notices:not(:has([data-play="fixture-use"])) [data-play="manage-light"]:enabled:first-of-type::after,
+  .game-screen:has(.board-frame.eyes) .game-notices:not(:has([data-play="fixture-use"], [data-play="manage-light"])) .game-stuck [data-play="hotbar-select"]:enabled:first-of-type::after {
+    content: 'F'; margin-left: 6px; padding: 0 5px; border: 1px solid currentColor; border-radius: 4px; font-size: 11px; line-height: 1.4; opacity: .8;
+  }
+}

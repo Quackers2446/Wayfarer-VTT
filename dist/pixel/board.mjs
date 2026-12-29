@@ -1,5 +1,6 @@
 // Stands in for the game's flat board: same controls in, same pointer answers out, drawn as pixel isometric.
-import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrophies,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,setOccupants,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson,hasChestModel,aimOnBridge,bridgeClickedThrough,setSkyWindow,setForage,setFishingLines,setBoats,setRod,rodFloat,setSkyClock,setFootlockers} from './scene.mjs';
+import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrophies,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,setOccupants,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson,hasChestModel,aimOnBridge,bridgeClickedThrough,setSkyWindow,setForage,setFishingLines,setBoats,setRod,rodFloat,setSkyClock,setFootlockers,setBait,animalUnder,animalNear,animalAt,petAnimal} from './scene.mjs';
+import {PET_REACH,animalName} from '../petting.mjs';
 import {fishingLines,picked} from '../wilds.mjs';
 import {boatList} from '../wilds-boats.mjs';
 import {createEyes} from './first-person.mjs';
@@ -16,7 +17,7 @@ import {hasExplored} from '../fog-memory.mjs';
 import {looseLights,sceneLighting} from '../adventure-lighting.mjs';
 import {delveLootBlock,delveWon} from '../delve-result.mjs';
 import {trophyHeads} from '../delve-records.mjs';
-import {lootLying} from '../delve-objects.mjs';
+import {lootLying,fixtureName} from '../delve-objects.mjs';
 import {petFigures} from '../pet-follow.mjs';
 import {PETS} from '../pets.mjs';
 import {itemIdentity} from '../magic-inventory.mjs';
@@ -73,7 +74,15 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(saved?.center)centerOn(saved.center);
     }
     const panel=extras.panel(frame);
-    const mine=target=>target.closest?.('.map-controls,.dungeon-panel,.eyes-hud,.bridge-aim');
+    const mine=target=>target.closest?.('.map-controls,.dungeon-panel,.eyes-hud,.bridge-aim,.pet-animal');
+    // Out in the country, a button rides over the nearest animal to hand; a click on the animal does the same.
+    const petButton=floor.wilds?frame.appendChild(document.createElement('button')):null,petRay=new THREE.Raycaster();
+    let petTarget=null,said=null;
+    const askPet=animal=>Boolean(animal)&&!frame.dispatchEvent(new CustomEvent('pet-wanted',{bubbles:true,cancelable:true,detail:animal}));
+    if(petButton){
+      petButton.type='button';petButton.className='pet-animal';petButton.hidden=true;
+      petButton.addEventListener('click',event=>{event.stopPropagation();askPet(petTarget);},{signal});
+    }
     // A see-through bridge is clicked through to the floor. This turns clicks back onto its planks.
     const planksButton=frame.appendChild(document.createElement('button'));
     planksButton.type='button';planksButton.className='bridge-aim';planksButton.hidden=true;
@@ -239,6 +248,8 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     // The walking keys mean ahead, back and aside while looking through a character's eyes.
     surface.walkHeading=step=>through()?eyes.step(step):step;
     surface.walkVector=step=>through()?eyes.heading(step):step;
+    surface.hop=ms=>through()?eyes.hop(ms):0;
+    surface.soar=feet=>eyes?.soar(feet);
 
     const at3=new THREE.Vector3();
     const labels=createLabels(surface,{
@@ -315,6 +326,12 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(event.metaKey||event.ctrlKey||event.altKey){held.clear();return;}
       if(!frame.isConnected||busy(event.target))return;
       const pan=panCode(event),swing={KeyQ:-1,KeyE:1}[event.code]??{q:-1,e:1}[event.key.toLowerCase()];
+      // Looking about with the mouse held there is no cursor for the button: F reaches out instead.
+      if(petTarget&&!petButton.hidden&&!event.shiftKey&&(event.code==='KeyF'||event.key.toLowerCase()==='f')){
+        event.preventDefault();event.stopImmediatePropagation();
+        if(!event.repeat)askPet(petTarget);
+        return;
+      }
       if(eyes&&(event.code==='KeyV'||event.key.toLowerCase()==='v')&&!event.shiftKey){
         event.preventDefault();event.stopImmediatePropagation();
         if(!event.repeat){held.clear();switchEyes();}
@@ -364,7 +381,14 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     // A drag must not also count as a click on the square where it ended.
     frame.addEventListener('click',event=>{
       if(dragged){event.preventDefault();event.stopPropagation();dragged=false;}
-      else if(!mine(event.target))onTap?.(event);
+      else if(!mine(event.target)){
+        if(petButton&&event.target===surface){
+          petRay.setFromCamera(local(event.clientX,event.clientY),activeCamera());
+          // Only an animal within reach is petted: otherwise the click is the walk it always was.
+          if(askPet(animalUnder(petRay))){event.preventDefault();event.stopPropagation();return;}
+        }
+        onTap?.(event);
+      }
     },{capture:true,signal});
     frame.addEventListener('contextmenu',event=>{if(dragged)event.preventDefault();},{signal});
     frame.addEventListener('wheel',event=>{
@@ -397,9 +421,40 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(!clear&&planks)aimPlanks(false);
       if((floor.authored||floor.wilds)&&syncDecalWindow())draw();
       labels.place();
+      if(petButton)placePet();
     });
+    function placePet(){
+      const hero=selected&&figures.get(selected);
+      const free=hero&&current&&!current.round&&hero.actor.side==='party'&&(surface.ownsActor?.(selected)??true)&&!(through()&&eyes.expanded);
+      // What it made of your hand is said over it for a moment; otherwise the offer to put one out.
+      if(said&&performance.now()>said.until)said=null;
+      const answer=said&&animalAt(said.herd,said.n);
+      const near=!answer&&free?animalNear(Math.floor(hero.group.position.x),Math.floor(hero.group.position.z),PET_REACH):null;
+      petTarget=near&&!near.held?near:null;
+      const animal=answer??petTarget;
+      if(animal)at3.set(animal.x,animal.y+.8,animal.z).project(activeCamera());
+      const off=!animal||at3.z>1||Math.abs(at3.x)>.96||Math.abs(at3.y)>.94;
+      if(petButton.hidden!==off)petButton.hidden=off;
+      if(off)return;
+      petButton.classList.toggle('said',Boolean(answer));
+      const label=answer?said.text:'♥ Pet the '+animalName(animal.kind)+(matchMedia('(pointer: fine)').matches?' · F':'');
+      if(petButton.textContent!==label)petButton.textContent=label;
+      petButton.style.left=(at3.x+1)/2*100+'%';petButton.style.top=(1-at3.y)/2*100+'%';
+    }
+    document.addEventListener('wayfarer:pet',({detail:{herd,n,actorId,line}})=>{
+      // Seen through your own eyes it stops a few paces off, where it can be looked at, and you turn to it.
+      const mine=Boolean(line),close=mine&&through(),gap=close?1.7:.75,where=()=>figures.get(actorId)?.group.position;
+      if(!frame.isConnected||!petAnimal(herd,n,where,gap))return;
+      if(!mine)return;
+      said={herd,n,text:line,until:performance.now()+3200};
+      const animal=animalAt(herd,n),hero=where();
+      if(close&&animal&&hero){
+        const dx=animal.x-hero.x,dz=animal.z-hero.z,long=Math.hypot(dx,dz)||1;
+        eyes.attend(hero.x+dx/long*gap,hero.z+dz/long*gap);
+      }
+    },{signal});
 
-    let painter=null,current=null,sight=null,sceneryMarkers=null;
+    let painter=null,current=null,sight=null,sceneryMarkers=null,plates=[];
     // Through the eyes and out of a fight, the mouse turns the head.
     const endMouseLook=eyes?offerMouseLook({frame,surface,
       allowed:()=>through()&&!eyes.expanded&&!current?.round,
@@ -445,6 +500,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         const card=near&&marker.sealed?{title:marker.rolls+' rolls, each:',rows:chestChances(marker)}:null;
         words.push({text:hint?marker.name+' · '+hint:marker.name,color:'#ffd75e',up:card?0:.7,card,onlyInView:true,x:(marker.x+.5)*CELL,y:(marker.y+.5)*CELL});
       }
+      // A plate is only a few dots across, so a painted dungeon names it: in full while only the DM knows.
+      for(const trap of plates)if(areaShown(trap.x,trap.y))
+        words.push({text:trap.unfound?'Hidden trap · '+trap.name:'Trap',color:'#ff9d8a',up:.35,x:(trap.x+.5)*CELL,y:(trap.y+.5)*CELL});
       // Point out the chosen character's chest; a tag on every one would bury them.
       const own=lockers.find(chest=>chest.id===ownLocker);
       if(own&&areaShown(own.x,own.y))words.push({text:'Your chest',color:'#ffd75e',up:.7,x:(own.x+.5)*CELL,y:(own.y+.5)*CELL});
@@ -462,7 +520,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
           if(!areaShown(fixture.x,fixture.z))continue;
           // A guarded chest needs no name of its own: the chest and its keeper are both there to see.
           const name=fixture.kind==='stray'?!current.delveFixtures?.[fixture.id]?.taken&&PETS[fixture.pet].name
-            :{shrine:'Shrine',fountain:'Spring',trader:'Peddler',guide:'Your scout',omen:'Frozen warden',relic:'Rime shard'}[fixture.kind];
+            :fixture.kind==='guide'?'Your scout':fixtureName(map,fixture.kind);
           if(!name)continue;
           const up={fountain:1.8,trader:1.75,guide:1.5,omen:2.3}[fixture.kind]??1.1;
           words.push({text:name,color:'#8fe3ff',up,x:(fixture.x+.5)*CELL,y:(fixture.z+.5)*CELL});
@@ -499,11 +557,15 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         setBeacons(openLeads(drawingMap,battle));
         setTrophies(trophyHeads(battle));
         sceneryMarkers=setTrapTiles(options.markers);
+        plates=drawingMap.module==='custom'?(options.markers??[]).filter(marker=>marker.kind==='trap'&&marker.state==='revealed'):[];
         // A chest standing on the board needs no flat icon under it, which would show faintly through it.
         for(const marker of options.markers??[])if(hasChestModel(marker.id))sceneryMarkers.add(marker.id);
         const fog=options.fog;
         sight=fog&&(floor.authored||sceneLighting(battle,drawingMap).mode==='authored')?fog:null;
-        setCarried(looseSpots(battle,drawingMap,options.visible));
+        // Down in the caves a soft light goes with each hero, so nobody walks blind.
+        setCarried([...looseSpots(battle,drawingMap,options.visible),...floor.wilds?.underground?battle.actors
+          .filter(actor=>actor.side==='party'&&(actor.sceneKey??drawingMap.key)===drawingMap.key&&Number.isInteger(actor.x))
+          .map(actor=>({id:'walking:'+actor.id,x:actor.x,z:actor.y,color:0xffd9a8,power:7,reach:8})):[]]);
         // Walls stay down in front of what is in sight, and of anyone on the board.
         const stood=new Set(battle.actors.filter(actor=>(actor.sceneKey??drawingMap.key)===drawingMap.key&&Number.isInteger(actor.x)&&
           (!options.visible||options.visible.has(actor.id))).flatMap(actor=>actorCells(actor).map(cell=>cell.x+':'+cell.y)));
@@ -515,6 +577,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
           // Your own float is drawn by your rod; the rest are as the room has them.
           setFishingLines(fishingLines(battle).filter(line=>line.actorId!==angler));
           setBoats(boatList(battle),id=>figures.get(id)?.base??null);
+          // Somebody with food in their bag can get near the wary ones.
+          setBait(new Set(battle.actors.filter(actor=>actor.side==='party'&&Number.isInteger(actor.x)&&
+            Object.entries(battle.story?.wilds?.bags?.[actor.id]??{}).some(([kind,count])=>kind!=='fish'&&count>0)).map(actor=>actor.x+':'+actor.y)));
         }
         if(floor.painted)setPaintedFog((x,y)=>!sight||sight.visible.has(x+':'+y)?1:hasExplored(sight.memory,x,y)?.3:0);
         if(floor.painted)setPaintedSeats(battle.actors.filter(actor=>(actor.sceneKey??drawingMap.key)===drawingMap.key&&Number.isInteger(actor.x))
@@ -525,8 +590,10 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
         const pets=petFigures(battle,drawingMap,petMemory).filter(pet=>pet.stray
           ? !fog||fog.visible.has(pet.x+':'+pet.y)
           : !options.visible||options.visible.has(pet.id.slice('petfollow:'.length)));
-        syncFigures({map:drawingMap,battle:pets.length?{...battle,actors:[...battle.actors,...pets]}:battle,
-          options:options.visible&&pets.length?{...options,visible:new Set([...options.visible,...pets.map(pet=>pet.id)])}:options});
+        // The creature a DM is about to set down is drawn with them, see-through.
+        const extra=options.placement?.figure?[...pets,options.placement.figure]:pets;
+        syncFigures({map:drawingMap,battle:extra.length?{...battle,actors:[...battle.actors,...extra]}:battle,
+          options:options.visible&&extra.length?{...options,visible:new Set([...options.visible,...extra.map(figure=>figure.id)])}:options});
         airState={battle,key:drawingMap.key,won:delveWon(battle,drawingMap)};
         breathe();
         extras.watch(battle);

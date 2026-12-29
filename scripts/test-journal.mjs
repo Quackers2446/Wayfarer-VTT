@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {cleanJournal,combineJournals,mergeJournal,noteFish,noteSeen,noteSlain,noteWager} from '../dist/journal.mjs';
-import {bestiaryGroups} from '../dist/journal-catalogue.mjs';
+import {bestiaryGroups,bestiarySource} from '../dist/journal-catalogue.mjs';
 import {economyOf,syncActorEconomy} from '../dist/character-sync.mjs';
 import {makeActor,startInitiative} from '../dist/combat.mjs';
 import {awardDefeatXP} from '../dist/encounter-rewards.mjs';
@@ -9,7 +9,7 @@ import {awardDefeatXP} from '../dist/encounter-rewards.mjs';
 // Every creature the bestiary promises has a stat block behind it.
 const stats=JSON.parse(await readFile(new URL('../dist/rest-encounters.json',import.meta.url))).monsters;
 const listed=bestiaryGroups().flatMap(group=>group.names);
-assert.deepEqual(listed.filter(name=>!stats[name.toLowerCase()+'|mm']),[]);
+assert.deepEqual(listed.filter(name=>!stats[name.toLowerCase()+'|'+bestiarySource(name).toLowerCase()]),[]);
 assert.ok(new Set(listed).size>100);
 
 // Only player characters keep a journal, and a numbered creature is counted as its kind.

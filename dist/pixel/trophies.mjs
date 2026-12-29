@@ -102,6 +102,22 @@ const HEADS={
     '.oRRRrrrrrr.....',
   ],
   // The Long Winter: a white head under a spread of ice.
+  // A crystal dragon: swept-back horns of glass and a ruby in the brow.
+  prism:[
+    'i..............i',
+    'ii...l....l...ii',
+    '.Ii..il..li..iI.',
+    '..Ii.iiiiii.iI..',
+    '...IiiiiiiiiI...',
+    '...iiiirriiii...',
+    '...iwkiiiikwi...',
+    '...IiiiiiiiiI...',
+    '....IiiiiiiI....',
+    '.....giiiig.....',
+    '.....gkiikg.....',
+    '......gwwg......',
+    '.......gg.......',
+  ],
   winter:[
     'i..i........i..i',
     'ii.i..i..i..i.ii',

@@ -10,7 +10,7 @@ import {equipmentSlots} from "./loadout-state.mjs";
 import {hasHestiasFury,hestiaName} from './hestias-fury.mjs';
 import {escape, plural, signed, text} from "./format.mjs";
 import {icon} from "./icons.mjs";
-import {tokenPortrait} from "./character-token.mjs";
+import {characterPortrait} from "./pixel-art-token.mjs";
 import {sheetSkills} from "./character-rules.mjs";
 import {sheetEditor} from "./sheet-editor.mjs";
 import {sheetEffectsPanel} from "./sheet-effects.mjs";
@@ -581,7 +581,7 @@ export function characterPage(character, requestedSection, {embedded = false, to
   };
   const levelUp = levelEditable && levelUpClasses(character).length && (!character.gameActorId || canLevelUp(character)) ?
     '<button class="button small outline" type="button" data-action="level-up">'+icon("plus",14)+' Level up</button>' : "";
-  const portrait = `<div class="sheet-avatar${character.tokenImage ? " has-photo" : ""}" aria-hidden="true">${tokenPortrait(initials(character.name),character.tokenImage,character.tokenSession)}</div>`;
+  const portrait = `<div class="sheet-avatar${character.tokenImage ? " has-photo" : ""}" aria-hidden="true">${characterPortrait(initials(character.name),character,character.tokenSession)}</div>`;
   const lookable = tokenEditable && (!embedded || character.roomInventoryEditable);
   // What stands on the 2.5D board; the preview is painted once the page is up.
   const boardToken = lookable ? `<section class="sheet-board-token" aria-label="Board token">

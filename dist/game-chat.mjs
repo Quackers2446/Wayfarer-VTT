@@ -317,6 +317,8 @@ export function createGameChat(id, senderId) {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       if (!send.disabled) form.requestSubmit();
+      // Through a character's eyes, Enter on nothing puts the chat away and hands the keys back to walking.
+      else if (!body.value.trim() && document.querySelector('.board-frame.eyes')) { body.blur(); setOpen(false); }
     }
   });
   form.addEventListener("submit",async (event) => {

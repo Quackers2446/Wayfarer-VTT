@@ -10,6 +10,7 @@ import {keep} from './dungeon-rooms-keep.mjs';
 import {underdark} from './dungeon-rooms-underdark.mjs';
 import {forge} from './dungeon-rooms-forge.mjs';
 import {frost} from './dungeon-frost.mjs';
+import {crystal} from './dungeon-crystal.mjs';
 import {hold} from './dungeon-hold.mjs';
 import {putToSleep} from './sleepers.mjs';
 import {tell} from './delve-scenes.mjs';
@@ -22,6 +23,7 @@ import {delveWon,recordDelveStart} from './delve-result.mjs';
 import {chestMarkers,seeded} from './delve-loot.mjs';
 import {CROWN_NEEDS,FINALES,bossesOf,finaleBoss,finaleTier,rallyRank,sizeScale,strengthOf} from './delve-finale-data.mjs';
 import {delveRecords,delveUnlocked} from './delve-records.mjs';
+import {SITES,boonFor,gatherScene} from './delve-sites.mjs';
 import {startFinale} from './delve-finale.mjs';
 import {monsterLoot} from './delve-objects.mjs';
 
@@ -32,7 +34,7 @@ export {DIFFICULTIES,delveLevel};
 /** Where the board can send you, in the order it offers them. */
 /** The last delve is not a place of its own: it goes down through the three it takes to open it. */
 const crown={id:'crown',name:'The Hollow Crown',floors:3,stages:CROWN_NEEDS,needs:CROWN_NEEDS};
-export const THEMES={keep,underdark,forge,frost};
+export const THEMES={keep,underdark,forge,frost,crystal};
 export const DESTINATIONS={...THEMES,hold,crown};
 /** The floors that belong to one delve only, found again by the name the floor keeps. */
 const STOREYS=Object.fromEntries(hold.storeys.map(storey=>[storey.storey,storey]));
@@ -69,11 +71,15 @@ export function delveCheck(battle,actor,{actors=battle.actors,focus=DRIFTWOOD,st
     if(controller && controller!==holder && !voting.has(controller))excluded.push(member.id);
   }
   const staying=all.filter(member=>excluded.includes(member.id)),members=all.filter(member=>!excluded.includes(member.id));
+  // A way down out in the country stands only as long as the question about it does.
+  const site=state.site&&state.proposal&&Date.now()-state.proposal.at<=CALL_MS?state.site:null;
+  const gather=gatherScene(site,DRIFTWOOD);
   const roster=delveRoster({...battle,actors},partyId,focus,excluded);
   const prior=state.roster?.filter(member=>!excluded.includes(member.id));
   const ready=sameDelveRoster(prior,roster)?state.ready.filter(id=>!excluded.includes(id)):[];
-  const away=new Set(roster.filter(entry=>entry.scene!==DRIFTWOOD).map(entry=>entry.id));
-  return {members,staying,roster,ready,away:members.filter(member=>away.has(member.id)),step:state.step,theme:themeOf(state.theme).id};
+  const away=new Set(roster.filter(entry=>entry.scene!==gather).map(entry=>entry.id));
+  return {members,staying,roster,ready,away:members.filter(member=>away.has(member.id)),step:state.step,
+    theme:themeOf(site?SITES[site].theme:state.theme).id,...(site&&{site})};
 }
 
 export function delveWaiting(battle,actor,scope){
@@ -121,6 +127,7 @@ function call(state,actor){
 export function setDelveStep(battle,actor,step){
   if(!DIFFICULTIES.some(entry=>entry.step===step))throw Error('Choose a difficulty from the board.');
   const state=stateFor(battle,actorPartyId(actor));
+  delete state.site;
   Object.assign(state,{step,ready:[]});
   call(state,actor);
 }
@@ -130,13 +137,24 @@ export function setDelveTheme(battle,actor,theme){
   if(!Object.hasOwn(DESTINATIONS,theme))throw Error('Choose a destination from the board.');
   if(!delveUnlocked(battle,actorPartyId(actor),theme))throw Error(DESTINATIONS[theme].name+' is sealed until the Keep, the Underdark and the Forge have each been cleared.');
   const state=stateFor(battle,actorPartyId(actor));
+  delete state.site;
   Object.assign(state,{theme,ready:[]});
+  call(state,actor);
+}
+
+/** Standing at a way down out in the country: asks the party to go in there. */
+export function setDelveSite(battle,actor,site){
+  if(!Object.hasOwn(SITES,site))throw Error('There is no way down here.');
+  const state=stateFor(battle,actorPartyId(actor));
+  Object.assign(state,{site,ready:[]});
   call(state,actor);
 }
 
 /** Nobody wants to go after all. */
 export function cancelDelveCall(battle,actor){
-  Object.assign(stateFor(battle,actorPartyId(actor)),{ready:[],staying:[],proposal:null});
+  const state=stateFor(battle,actorPartyId(actor));
+  delete state.site;
+  Object.assign(state,{ready:[],staying:[],proposal:null});
 }
 
 export function setDelveStaying(battle,actor,id,stay,scope) {
@@ -161,7 +179,7 @@ export function delveCall(battle,actor,scope){
   const mine=check.members.filter(member=>battle.controllers?.[member.id]===holder);
   const avg=Math.max(1,Math.round(levels.reduce((sum,level)=>sum+level,0)/(levels.length||1)));
   const at=Math.max(1,avg+check.step);
-  return {key:partyId+':'+proposal.id,by:proposal.by,place:themeOf(check.theme).name,step:check.step,
+  return {key:partyId+':'+proposal.id,by:proposal.by,place:SITES[check.site]?.name??themeOf(check.theme).name,step:check.step,
     difficulty:DIFFICULTIES.find(entry=>entry.step===check.step).name,
     level:at,avgLevel:avg,partySize:levels.length,
     partyLabel:levels.length+' level-'+at+' '+(levels.length===1?'character':'characters'),
@@ -177,7 +195,7 @@ export function delveCall(battle,actor,scope){
 export function setDelveReady(battle,actor,ready,random=Math.random,scope){
   const partyId=actorPartyId(actor),state=stateFor(battle,partyId);
   const check=delveCheck(battle,actor,scope);
-  if(check.away.length)throw Error('Gather the whole party at Driftwood before readying.');
+  if(check.away.length)throw Error('Gather the whole party '+(check.site?'here':'at Driftwood')+' before readying.');
   if(!check.roster.some(member=>member.id===actor.id))throw Error('Choose a character in this party.');
   const holder=battle.controllers?.[actor.id];
   if(scope?.shared&&!holder)throw Error('Claim a character before readying.');
@@ -189,11 +207,17 @@ export function setDelveReady(battle,actor,ready,random=Math.random,scope){
   state.ready.push(...mine);
   if(delveWaiting(battle,actor,scope).length)return null;
   const seed=1+Math.floor(random()*999999);
+  const {site}=check,side=Boolean(SITES[site]?.side);
+  // A side delve's gift goes to its story delve, and to the board's delve of the same place.
+  const boonId=site??Object.keys(SITES).find(id=>!SITES[id].side&&SITES[id].theme===check.theme);
+  const boon=side?null:boonFor(battle,boonId);
   const plan={mode:'separate',id:crypto.randomUUID(),partyIds:[partyId],roster:check.roster,step:state.step,theme:check.theme,seed,
-    ...chooseBosses(battle,partyId,check.theme,seed),
+    ...(site&&{site}),...(!side&&chooseBosses(battle,partyId,check.theme,seed)),
+    // A region's own delve has one master, whoever the board might send.
+    ...(!side&&SITES[site]?.boss&&{boss:SITES[site].boss}),...(boon&&{boon}),
     ...(check.staying.length && {staying:check.staying.map(member=>member.id)})};
   (battle.story.hubExpeditions??={})[hubExpeditionKey(DELVE,partyId)]=plan;
-  state.ready=[];state.staying=[];state.proposal=null;
+  state.ready=[];state.staying=[];state.proposal=null;delete state.site;
   // Lord Henry comes and goes: decided now, seen when the party gets back.
   (battle.story.driftwood??={}).henry=random()<.5;
   return plan;
@@ -201,8 +225,9 @@ export function setDelveReady(battle,actor,ready,random=Math.random,scope){
 
 /** What the tavern hands the game to open: the floor itself is grown when the room is made. */
 export const delveDeparture=(battle,actor,plan)=>({
-  module:DELVE,key:'delve-'+plan.id,title:themeOf(plan.theme).name,
+  module:DELVE,key:'delve-'+plan.id,title:SITES[plan.site]?.name??themeOf(plan.theme).name,
   plan:{id:plan.id,seed:plan.seed,step:plan.step,theme:themeOf(plan.theme).id,
+    ...(plan.site&&{site:plan.site}),...(plan.boon&&{boon:plan.boon}),
     ...(plan.boss&&{boss:plan.boss}),...(plan.returned&&{returned:plan.returned})},levels:plan.roster?.map(entry=>entry.level)??delveMembers(battle,actor).map(delveLevel),
 });
 
@@ -238,19 +263,22 @@ export function delveMap({plan,levels,depth=1,faced=[]}){
   // What the party really is, which is what its boss is chosen for: the floor itself is built deeper.
   const level=Math.max(1,Math.round(levels.reduce((a,b)=>a+b,0)/levels.length)+plan.step);
   const strength=strengthOf(level,levels.length);
-  const lord=place.generate?null:bossFor(theme,depth,strength,plan);
+  const site=SITES[plan.site],side=Boolean(site?.side),floors=site?.floors??floorsOf(theme.id);
+  const lord=place.generate||side?null:bossFor(theme,depth,strength,plan);
   // Nobody leads twice in a run, and the boss at the bottom is never met on the way there.
-  const last=theme.stages?null:finaleTier(theme.id,strength,plan.boss);
+  const last=theme.stages||side?null:finaleTier(theme.id,strength,plan.boss);
   const banned=new Set([...faced,...(last?[last.name,...bossesOf(theme.id).map(boss=>boss.boss)]:[])]);
   const floor=generateFloor({theme:place,seed,levels:levels.map(level=>level+depth-1),step:plan.step,lord,banned});
   if(place.storey)floor.storey=place.storey;
   // Ids carry the plan's own id, so two delves from the same seed never share creatures or fog.
   floor.id+='-'+plan.id.slice(0,8);
-  const floors=floorsOf(theme.id),bottom=depth===floors;
-  if(bottom&&FINALES[theme.id])floor.finale=true;
+  const bottom=depth===floors;
+  if(bottom&&!side&&FINALES[theme.id])floor.finale=true;
   const key='delve-'+plan.id+(depth===1?'':'-floor-'+depth);
   const leader=floor.foes.find(foe=>foe.leader);
-  return floorMap(floor,{module:DELVE,key,id:key,title:depth===1?(theme.stages?theme.name:floor.title):(theme.stages?theme.name:floor.title)+' · Floor '+depth,
+  const named=site?.name??(theme.stages?theme.name:floor.title);
+  return floorMap(floor,{module:DELVE,key,id:key,title:depth===1?named:named+' · Floor '+depth,
+    ...(plan.site&&{delveSite:plan.site}),...(plan.boon&&{delveBoon:plan.boon}),
     delveDepth:depth,delveSeed:plan.seed,delveFloors:floors,delveTheme:theme.id,delveLevel:level,delveSize:levels.length,
     delveFaced:[...faced,...(leader?[leader.nickname]:[])],
     ...(plan.boss&&{delveBoss:plan.boss}),...(plan.returned&&{delveReturned:plan.returned})});
@@ -261,7 +289,8 @@ export function deeperDelveMap(battle,map){
   if(depth>mapFloors(map))throw Error('This is the last floor of the delve.');
   const floor=map.pixel,id=battle.story?.delveRun?.id??map.key.replace(/^delve-/,'');
   const levels=battle.actors.filter(actor=>actor.side==='party'&&!actor.removedByHost).map(delveLevel);
-  const plan={id,seed:map.delveSeed??floor.seed,step:floor.step,theme:map.delveTheme??floor.theme,boss:map.delveBoss,returned:map.delveReturned};
+  const plan={id,seed:map.delveSeed??floor.seed,step:floor.step,theme:map.delveTheme??floor.theme,boss:map.delveBoss,returned:map.delveReturned,
+    site:map.delveSite,boon:map.delveBoon};
   return delveMap({plan,levels,depth,faced:map.delveFaced});
 }
 
@@ -301,13 +330,18 @@ export const monsterStats=()=>stats??=fetch(new URL('./rest-encounters.json',imp
   .then(data=>data.monsters)
   .catch(error=>{stats=null;throw error;});
 
+/** A delve's stat block by name: the Monster Manual's, or Fizban's for the crystal dragons it lacks. */
+const statsFor=(monsters,name)=>{
+  const id=name.toLowerCase(),data=monsters[id+'|mm']??monsters[id+'|ftd'];
+  return {source:data?.source??'MM',data};
+};
 /** Put the monsters, chests and party on a fresh floor. Runs once; the room keeps what it made. */
 export async function seedDelve(map,battle,monsters){
   if(battle.sceneReady)return;
   const floor=map.pixel;
   monsters??=await monsterStats();
   const foes=await Promise.all(floor.foes.map(async({id,name,nickname,room,x,z,leader,cr,offGuard},i)=>{
-    const actor=await creatureActor({name,source:'MM',nickname,side:'hostile',data:monsters[name.toLowerCase()+'|mm']});
+    const actor=await creatureActor({name,...statsFor(monsters,name),nickname,side:'hostile'});
     // Those who share a room wake together. Ids come from the floor, so every player names them alike.
     return Object.assign(actor,{id:floor.id+':'+id,x,y:z,origin:floor.theme+'-room-'+room,sceneKey:map.key,...(leader&&{catchesLedges:true}),...(offGuard&&{offGuard:true}),
       // What it carried, and what can be cut from it once it is dead.
@@ -319,7 +353,7 @@ export async function seedDelve(map,battle,monsters){
   if(battle.sceneReady)return;
   // Bands that are met on the road wait off the board until the party walks into them.
   const waiting=await Promise.all((floor.road??[]).map((stop,index)=>Promise.all((stop.foes??[]).map(async({id,name,nickname,cr},i)=>{
-    const actor=await creatureActor({name,source:'MM',nickname,side:'hostile',data:monsters[name.toLowerCase()+'|mm']});
+    const actor=await creatureActor({name,...statsFor(monsters,name),nickname,side:'hostile'});
     return Object.assign(actor,{id:floor.id+':'+id,origin:floor.theme+'-road-'+index,sceneKey:map.key,
       loot:[...(actor.loot??[]),...monsterLoot(name,{cr,random:seeded(floor.seed*103+index*11+i)})]});
   }))));
@@ -332,14 +366,18 @@ export async function seedDelve(map,battle,monsters){
   floor.foes.forEach((foe,i)=>{
     if(!foe.leader)return;
     Object.assign(foes[i],{delveLord:true,...(floor.finale&&{delveFinale:true})});
-    if(boss&&foe.name===boss.name)fitBoss(foes[i],boss,size);
+    if(boss&&foe.name===boss.name){
+      fitBoss(foes[i],boss,size);
+      // What the side delves took from it.
+      if(floor.finale&&map.delveBoon?.weaken)foes[i].maxHp=foes[i].hp=Math.max(1,Math.round(foes[i].maxHp*(1-map.delveBoon.weaken)));
+    }
   });
   // Its help is made now, so every player has the same creatures, and waits until the fight turns.
   const place=floor.finale?theme.id:null,named=place?finaleBoss(place,map.delveBoss):null;
   const lair=floor.foes.find(foe=>foe.leader);
   const muster=(count,pick,id,title,extra)=>Promise.all(Array.from({length:count},async(_,i)=>{
     const name=pick(i);
-    const actor=await creatureActor({name,source:'MM',nickname:title(name,i),side:'hostile',data:monsters[name.toLowerCase()+'|mm']});
+    const actor=await creatureActor({name,...statsFor(monsters,name),nickname:title(name,i),side:'hostile'});
     return Object.assign(actor,{id:floor.id+':'+id+'-'+i,origin:floor.theme+'-room-'+lair?.room,sceneKey:map.key,...extra,
       loot:[...(actor.loot??[]),...monsterLoot(name,{cr:actor.cr,random:seeded(floor.seed*107+i)})]});
   }));
@@ -366,12 +404,19 @@ export async function seedDelve(map,battle,monsters){
   settleHeights(battle);
   const {history,landmark}=STOREYS[floor.storey]??themeOf(floor.theme);
   // Who built the place, what to steer by, and word of who waits at the bottom: one card, not three.
-  const omen=finaleBoss(theme.id,map.delveBoss)?.omens?.[floor.finale?2:depth-1];
+  // A one-floor side delve has its own way in, and none of the lord below to warn of.
+  const entry=SITES[map.delveSite]?.side?SITES[map.delveSite].enter:null;
+  const omen=entry?null:finaleBoss(theme.id,map.delveBoss)?.omens?.[floor.finale?2:depth-1];
   // The history is told on the way in. Below that only the warning is new (the open Reach has none to give).
-  const arrived=omen&&depth>1||omen&&floor.finale?[omen]:[history,floor.landmark?landmark.line:'',omen];
+  const arrived=entry?[entry]:omen&&depth>1||omen&&floor.finale?[omen]:[history,floor.landmark?landmark.line:'',omen];
   if(history)tell(battle,map.title??floor.title,arrived.filter(Boolean).join(' '));
+  const boon=map.delveBoon;
+  if(boon&&depth===1){
+    if(boon.temp)for(const hero of battle.actors.filter(actor=>actor.side==='party'&&actorIsUp(actor)))hero.tempHp=Math.max(hero.tempHp??0,3+delveLevel(hero));
+    for(const line of boon.lines)log(battle,line);
+  }
   if(pool.length){
-    battle.delveFinale={floor:floor.id,place,boss:named?.id,strength,size,pool,brood};
+    battle.delveFinale={floor:floor.id,place,boss:named?.id,strength,size,pool,brood,...(boon?.fewer&&{fewer:boon.fewer})};
     startFinale(battle,map);
   }else delete battle.delveFinale;
   recordDelveStart(battle,map.key.replace(/^delve-/,''));
@@ -409,7 +454,8 @@ function darkness(battle,map){
     if(darkvisionRange(actor)>0||actor.items?.some(item=>isTorchItem(item)||isLanternItem(item)))continue;
     (actor.items??=[]).push({name:'Torch',reference:'phb|torch',quantity:3,weight:1,valueCp:1});
     actor.rewardsRevision=(actor.rewardsRevision??0)+1;
-    log(battle,'Mme Roseanne presses three torches into '+actor.name+'’s hands. '+(under?'It is black down there.':'Some rooms down there are kept dark.'));
+    // At a door out in the country there is no landlady to hand them over.
+    log(battle,(map.delveSite?actor.name+' digs three torches out of the party’s packs. ':'Mme Roseanne presses three torches into '+actor.name+'’s hands. ')+(under?'It is black down there.':'Some rooms down there are kept dark.'));
   }
 }
 

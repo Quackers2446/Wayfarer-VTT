@@ -11,7 +11,9 @@ import { actorIsUp, canStand, distanceFt, lineClear, log, makeActor, occupies, p
 import { regionCells, YP_ROOF_KEY, ypHubMaps } from "./encounters.mjs";
 import { BAR_LEDGER, DELVE_BOARD, DRIFTWOOD, DRIFTWOOD_DOOR, VALE_DOOR, driftwoodMap, isDriftwood } from "./driftwood-tavern.mjs";
 import { footlockerReach, settleFootlockers } from "./footlockers.mjs";
-import { VALE, isVale, valeMap, ARRIVAL, CITY_DOOR } from "./wilds-map.mjs";
+import { VALE, valeMap, ARRIVAL, CITY_DOOR } from "./wilds-map.mjs";
+import { areaOf, isWild, roadShut } from "./wild-areas.mjs";
+import { SITES, gatherScene } from "./delve-sites.mjs";
 import { seedVale, seedValeGround } from "./wilds.mjs";
 import { delveState, isDelve } from "./delve.mjs";
 import { delvePaid, delveReceipt, delveResult, extractionStatus, voteToExtract } from "./delve-result.mjs";
@@ -208,7 +210,7 @@ export function ypFloorGeometry(map,battle,sceneAlignment) {
 export async function ensureYpFloorScenery(state,map) {
   if (!state || !isYpHub(map)) return state;
   // Nor does the vale: it is drawn from its own plan, and its camps are filled as somebody arrives.
-  if (isVale(map)) {
+  if (isWild(map)) {
     const draft = clientFloorBattle(state,map);
     if (map.key !== state.currentMap?.key && draft._ypFloorKey !== map.key) {
       for (const key of sceneFields) delete draft[key];
@@ -458,7 +460,7 @@ export function hubPartyQuest(battle, partyId = DEFAULT_PARTY_ID) {
 /** The next person or notice the tavern is waiting on this party to approach. Reads only. */
 export function hubPrompts(battle, map, partyId) {
   // Nothing in the vale is waiting on anybody.
-  if (!isYpHub(map) || isVale(map)) return [];
+  if (!isYpHub(map) || isWild(map)) return [];
   if (isDriftwood(map)) {
     const roseanne = battle.actors.find(entry => entry.hubId === "roseanne" && occupies(entry) && (entry.sceneKey ?? map.key) === map.key);
     const state = delveState(battle, partyId);
@@ -515,7 +517,7 @@ export function expeditionStateForParties(state, plan, adventure = "LMoP") {
     (adventure!=="Delve" || !plan.staying?.includes(actor.id)));
   if (adventure === "Delve" && plan.roster) {
     const roster=delveRoster(next.battle,plan.partyIds[0],state.currentMap?.key,plan.staying);
-    if (!sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==DRIFTWOOD)) {
+    if (!sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==gatherScene(plan.site,DRIFTWOOD))) {
       throw new Error("The party changed. Reset the ready check at the delve board.");
     }
   }
@@ -713,7 +715,7 @@ function seedDriftwood(map, battle) {
 
 export function seedYpHubScene(map, battle) {
   if (!isYpHub(map)) return;
-  if (isVale(map)) {
+  if (isWild(map)) {
     seedValeGround(map, battle);
     seedHubPatrons(map, battle);
     return;
@@ -1003,6 +1005,26 @@ export function collectWellAscent(battle,actor,receipt) {
  * Hub / expedition contextual actions for the selected party member.
  * @returns {{id:string,label:string}[]}
  */
+/** The things in a tavern that a click can mean: where each stands and what can be done there. */
+export function hubPlaces(battle, map) {
+  if (!isYpHub(map) || isWild(map)) return [];
+  const at = (action, fallback) => hubFeatureCell(battle, action) ?? fallback;
+  const places = HUB_TABLES.filter(table => table.floor === map.key)
+    .map(table => ({name: "the table", square: {x: table.x, y: table.y}, actions: ["sit:" + table.id]}));
+  const add = (name, square, ...actions) => { if (square) places.push({name, square, actions}); };
+  if (isDriftwood(map)) {
+    add("the delve board", at("delve-board", DELVE_BOARD), "delve-board");
+    add("the Ledger", at("bar-ledger", BAR_LEDGER), "bar-ledger");
+  }
+  if (map.key === YP_FIRST) {
+    add("the quest board", at("read-board", {x: 4, y: 21}), "read-board");
+    add("the well", at("inspect-well", {x: 22, y: 13}), "inspect-well");
+  }
+  add("the cask", hubFeatureCell(battle, "cellar-cask"), "cellar-cask");
+  for (const stair of hubFeatureCells(battle, ["stairs", "stairs-up", "stairs-down"])) add("the stairs", stair, "stairs-up", "stairs-down");
+  return places;
+}
+
 export function hubActions(battle, map, actor, { hubSessionId, parties, roster = battle.actors, online } = {}) {
   if (!actorIsUp(actor) || actor.side !== "party" || battle.round) return [];
   const actions = [];
@@ -1078,9 +1100,11 @@ export function hubActions(battle, map, actor, { hubSessionId, parties, roster =
     const start = map.pixel.rooms[0];
     const atStart = actor.x >= start.x && actor.x < start.x + start.w && actor.y >= start.z && actor.y < start.z + start.d;
     const {waiting,status} = extractionStatus(battle,map,actor,online);
-    if (delveResult(battle)) actions.push({id:"delve-return",label:"Return to Driftwood Tavern"});
-    else if (atStart || delvePaid(status)) actions.push({id:"delve-return",label:waiting.size>1?"Vote to return to Driftwood":
-      delvePaid(status)?"Extract to Driftwood":"Withdraw to Driftwood"});
+    // A delve entered out in the country comes back out where it was entered.
+    const home=SITES[map.delveSite]?.home??"Driftwood";
+    if (delveResult(battle)) actions.push({id:"delve-return",label:"Return to "+(home==="Driftwood"?"Driftwood Tavern":home)});
+    else if (atStart || delvePaid(status)) actions.push({id:"delve-return",label:waiting.size>1?"Vote to return to "+home:
+      delvePaid(status)?"Extract to "+home:"Withdraw to "+home});
   }
 
   if (isEntryWell(map) && isPlayerCharacter(actor) && occupies(actor) && distanceFt(actor,wellRope(map))<=10) {
@@ -1106,15 +1130,22 @@ function addDiscovery(battle, map, key, name, entries) {
 export function tavernDoor(map) {
   if (!isYpHub(map)) return null;
   if (isDriftwood(map)) return {action:"walk-portal", name:"the door", square:{...DRIFTWOOD_DOOR}, label:"To the Yawning Portal", door:true};
-  if (isVale(map)) return {action:"walk-home", name:"the tavern door", square:{...CITY_DOOR}, label:"Into the Driftwood Tavern", door:true};
+  if (isWild(map)) return map.key===VALE ? {action:"walk-home", name:"the tavern door", square:{...CITY_DOOR}, label:"Into the Driftwood Tavern", door:true}
+    : roadDoors(map)[0]??null;
   if (map.key === YP_FIRST) return {action:"walk-driftwood", name:"the front door", square:{...PORTAL_DOOR}, label:"To the Driftwood Tavern", door:true};
   return null;
 }
+
+/** The roads out of this area of the country, marked and used as doors are. */
+const roadDoors = map => (areaOf(map)?.exits ?? []).map(exit => ({action:exit.action, name:exit.name, square:{...exit.square}, label:exit.label, door:true}));
+/** Where a finished delve lets the party out: where it was entered. */
+export const delveHome = map => areaOf(SITES[map.delveSite]?.area)?.map ?? driftwoodMap;
 
 /** Every door on this floor: the Driftwood has one to the city and one down to the vale. */
 export function tavernDoors(map) {
   const first = tavernDoor(map);
   if (!first) return [];
+  if (isWild(map)) return map.key===VALE ? [first, ...roadDoors(map)] : roadDoors(map);
   return isDriftwood(map)
     ? [first, {action:"walk-wilds", name:"the back door", square:{...VALE_DOOR}, label:"Out into Bellwater", door:true}] : [first];
 }
@@ -1153,16 +1184,22 @@ export function runHubAction(actionId, battle, map, actor, {hubSessionId,partyPa
   }
 
   if (actionId === "delve-return" || withdrawing) {
-    if (voteToExtract(battle,map,actor,online)) return {travelExpedition:structuredClone(driftwoodMap),
+    if (voteToExtract(battle,map,actor,online)) return {travelExpedition:structuredClone(delveHome(map)),
       status:delveReceipt(delveResult(battle)).title};
     const {waiting}=extractionStatus(battle,map,actor,online);
-    return {status:"Waiting for "+[...waiting.values()].join(", ")+" to confirm the return to Driftwood."};
+    return {status:"Waiting for "+[...waiting.values()].join(", ")+" to confirm the return to "+(SITES[map.delveSite]?.home??"Driftwood")+"."};
   }
   if (actionId === "walk-portal") {
     return {travelActor: ypDefaultMap(), landing: {...PORTAL_DOOR}, together: true, status: "You walk across the city to the Yawning Portal."};
   }
   if (actionId === "walk-wilds") {
     return {travelActor: structuredClone(valeMap), landing: {x:ARRIVAL.x,y:ARRIVAL.z}, together: true, status: "You step out into the streets of Bellwater."};
+  }
+  const road = areaOf(map)?.exits.find(exit => exit.action===actionId);
+  if (road) {
+    // A region not yet beaten keeps the way on shut, and says why.
+    const shut=roadShut(battle,road);
+    return shut?{status:shut}:{travelActor: structuredClone(areaOf(road.to).map), landing: {...road.landing}, together: true, status: road.status};
   }
   if (actionId === "walk-home") {
     return {travelActor: structuredClone(driftwoodMap), landing: {...VALE_DOOR}, together: true, status: "You push open the Driftwood’s door."};

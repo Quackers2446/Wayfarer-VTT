@@ -2,6 +2,7 @@ import {actorIsUp,canStand,log} from './combat.mjs';
 import {freshRoomVitals} from './character-sync.mjs';
 import {recordDelveArrival} from './delve-result.mjs';
 import {DRIFTWOOD,delvePartyMembers} from './hub-expeditions.mjs';
+import {gatherScene} from './delve-sites.mjs';
 import {characterSheetEditors,characterSheetOwner,removedFromDelve} from './parties.mjs';
 
 /** Add only the player's travelers who were left behind at departure. */
@@ -9,8 +10,8 @@ export function addDelveArrivals(battle,map,hub,plan,controller,hubFocus) {
   const members=delvePartyMembers(hub.actors,plan.partyIds[0]).filter(actor=>
     hub.controllers?.[actor.id]===controller && plan.staying?.includes(actor.id) &&
     !removedFromDelve(battle,actor.id) && !battle.actors.some(current=>current.id===actor.id));
-  if (members.some(actor=>!actorIsUp(actor) || (actor.sceneKey ?? hubFocus)!==DRIFTWOOD)) {
-    throw Error('Bring your conscious character to Driftwood before joining the delve.');
+  if (members.some(actor=>!actorIsUp(actor) || (actor.sceneKey ?? hubFocus)!==gatherScene(plan.site,DRIFTWOOD))) {
+    throw Error('Bring your conscious character to '+(plan.site?'the way down':'Driftwood')+' before joining the delve.');
   }
   const entrance=map.pixel?.rooms?.[0];
   const cells=(map.pixel?.start ?? []).map(([x,y])=>({x,y}));

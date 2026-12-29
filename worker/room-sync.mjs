@@ -175,7 +175,7 @@ export class RoomSync {
     }
 
     const type = msg?.type;
-    if (type === 'ping' || type === 'intent' || type === 'emote' || type === 'tactical-view') {
+    if (type === 'ping' || type === 'intent' || type === 'emote' || type === 'pet' || type === 'tactical-view') {
       if (raw.length > tacticalBytes || new TextEncoder().encode(raw).byteLength > tacticalBytes) return;
       this.handleTactical(ws, msg, meta);
       return;

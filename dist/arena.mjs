@@ -14,7 +14,7 @@ import {createDamageEffects} from './damage-effects.mjs';
 import {createZoneVisuals} from './zone-visuals.mjs';
 import {monsterArtwork} from './monster-art.mjs';
 import {characterTokenArtwork} from './character-token.mjs';
-import {drawnTokenArtwork} from './pixel-art-token.mjs';
+import {drawnTokenArtwork,spriteTokenArtwork} from './pixel-art-token.mjs';
 import {escape} from './format.mjs';
 import {icon} from './icons.mjs';
 
@@ -621,7 +621,7 @@ function play({map,battle,hero,scene,figureArt,createLabels}){
   const images=new Map();
   function artwork(actor){
     if(actor.spectralWeapon)return;
-    const art=actor.side==='party'?actor.tokenImage&&characterTokenArtwork(actor.tokenImage,undefined,()=>{})||drawnTokenArtwork(actor):monsterArtwork(actor,map,()=>{});
+    const art=actor.side==='party'?actor.tokenImage&&characterTokenArtwork(actor.tokenImage,undefined,()=>{})||drawnTokenArtwork(actor)||spriteTokenArtwork(actor,()=>{}):monsterArtwork(actor,map,()=>{});
     if(art)images.set(actor.id,art);
   }
 

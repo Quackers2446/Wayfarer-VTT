@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {test} from 'node:test';
 
-import {currentActor, endTurn, makeActor, newBattle, startInitiative} from '../dist/combat.mjs';
+import {currentActor, dropFromInitiative, endTurn, listedInOrder, makeActor, newBattle, startInitiative} from '../dist/combat.mjs';
 import {creatureActor} from '../dist/encounters.mjs';
 import {monsterStats} from '../dist/delve.mjs';
-import {dmTakesTurn, isDm, setRevealed, unrevealed} from '../dist/dm.mjs';
+import {dmChangeHp, dmTakesTurn, isDm, setRevealed, unrevealed} from '../dist/dm.mjs';
 import {dmAbilities, useDmAbility} from '../dist/dm-turn.mjs';
 import {enemyTurnPending, runEnemyTurns} from '../dist/enemy-turn.mjs';
 import {doorwayAt, dungeonFloor, dungeonMap, newDungeon, setFloor} from '../dist/custom-dungeon.mjs';
@@ -109,4 +109,85 @@ test('a hidden creature stays out of the fight until it is revealed', async () =
   assert.ok(!battle.order.includes('lurker'));
   setRevealed(battle, lurker, true);
   assert.equal(unrevealed(lurker), false);
+});
+
+test('the DM can change a monster’s hit points by hand', async () => {
+  const {map, battle, foe} = await fight('Goblin');
+  const max = foe.maxHp, change = (kind, amount) => dmChangeHp(battle, foe, kind, amount, {map});
+  change('damage', 2);
+  assert.equal(foe.hp, max - 2);
+  change('heal', 500);
+  assert.equal(foe.hp, max);
+  change('set', max + 20);
+  assert.deepEqual([foe.hp, foe.maxHp], [max + 20, max + 20]);
+  change('max', 50);
+  assert.deepEqual([foe.hp, foe.maxHp], [50, 50]);
+  change('set', 0);
+  assert.ok(foe.dead);
+  assert.equal(foe.hp, 0);
+  assert.throws(() => change('damage', 1), /already defeated/);
+  change('heal', 7);
+  assert.ok(!foe.dead && !foe.prone);
+  assert.equal(foe.hp, 7);
+  assert.ok(battle.order.includes(foe.id));
+  assert.throws(() => change('set', NaN), /Enter a number/);
+  assert.throws(() => change('damage', 0), /Enter a number/);
+});
+
+test('changing a hidden monster’s hit points says nothing to the table', async () => {
+  const {map, battle, foe} = await fight('Goblin');
+  setRevealed(battle, foe, false);
+  const lines = battle.log.length;
+  dmChangeHp(battle, foe, 'damage', 3, {map});
+  dmChangeHp(battle, foe, 'set', 0, {map});
+  dmChangeHp(battle, foe, 'heal', 4, {map});
+  assert.equal(foe.hp, 4);
+  assert.deepEqual(battle.log.slice(lines), []);
+});
+
+test('removing a creature from a fight costs nobody else their turn', async () => {
+  const line = async () => {
+    const {battle, foe} = await fight('Goblin');
+    for (const id of ['second', 'third']) battle.actors.push(await monster('Goblin', {id, x: id === 'second' ? 14 : 15, y: 5}));
+    battle.order = ['foe', 'second', 'hero', 'third'];
+    battle.turn = 2;
+    battle.round = 1;
+    return {battle, foe, actor: id => battle.actors.find(entry => entry.id === id)};
+  };
+
+  // One that has already had its turn: the same creature is still up.
+  let run = await line();
+  dropFromInitiative(run.battle, run.actor('second'), () => .5);
+  assert.deepEqual(run.battle.order, ['foe', 'hero', 'third']);
+  assert.equal(currentActor(run.battle).id, 'hero');
+
+  // One still to come: nothing moves.
+  run = await line();
+  dropFromInitiative(run.battle, run.actor('third'), () => .5);
+  assert.equal(currentActor(run.battle).id, 'hero');
+
+  // The one whose turn it is: the next in line gets it, in the same round.
+  run = await line();
+  run.battle.turn = 1;
+  dropFromInitiative(run.battle, run.actor('second'), () => .5);
+  assert.deepEqual(run.battle.order, ['foe', 'hero', 'third']);
+  assert.equal(currentActor(run.battle).id, 'hero');
+  assert.equal(run.battle.round, 1);
+
+  // The last in the order: round to the top.
+  run = await line();
+  run.battle.turn = 3;
+  dropFromInitiative(run.battle, run.actor('third'), () => .5);
+  assert.equal(currentActor(run.battle).id, 'foe');
+  assert.equal(run.battle.round, 2);
+});
+
+test('a slain foe is no longer listed in the order but keeps its place in the fight', async () => {
+  const {map, battle, foe} = await fight('Goblin');
+  const order = [...battle.order];
+  dmChangeHp(battle, foe, 'damage', 500, {map});
+  assert.equal(foe.dead, true);
+  assert.equal(listedInOrder(foe), false);
+  assert.deepEqual(battle.order, order);
+  assert.equal(listedInOrder(hero({dead: true, hp: 0})), true, 'the party’s fallen are still shown');
 });

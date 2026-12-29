@@ -4,7 +4,7 @@ import {distanceFt, lineClear, log, makeActor, occupies} from "./combat.mjs";
 import {bestiaryTokenPath} from "./rules-library.mjs";
 import {DRIFTWOOD} from "./driftwood-tavern.mjs";
 import {isChristmas} from "./season.mjs";
-import {VALE,FOLK} from "./wilds-map.mjs";
+import {AREAS} from "./wild-areas.mjs";
 
 const YP_FIRST = "/assets/yawning-portal/1st-floor.webp";
 const YP_SECOND = "/assets/yawning-portal/2nd-floor.webp";
@@ -178,7 +178,7 @@ const patronsByFloor = {
   [YP_THIRD]: TOP_FLOOR_PATRONS,
   [YP_CELLAR]: CELLAR_PATRONS,
   [DRIFTWOOD]: DRIFTWOOD_PATRONS,
-  [VALE]: FOLK.map(({hubId,name,x,z,face,lines,shop,arena})=>({hubId,name,x,y:z,face,post:Boolean(shop||arena),statName:"Commoner",source:"MM",tokenArt:COMMONER,lines,greet:[lines[0]]})),
+  ...Object.fromEntries(AREAS.map(area => [area.key, area.folk.map(({hubId,name,x,z,face,lines,shop,arena})=>({hubId,name,x,y:z,face,post:Boolean(shop||arena),statName:"Commoner",source:"MM",tokenArt:COMMONER,lines,greet:[lines[0]]}))])),
 };
 
 function matchesPatron(actor, spec) {

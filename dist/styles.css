@@ -353,14 +353,6 @@ html{min-height:100%;background:var(--deep);overscroll-behavior:none}body{min-he
 .screen-loading{display:grid;place-items:center;gap:12px;min-height:40vh;padding:24px;text-align:center;font-size:1.05rem}
 .screen-loading p{margin:0;max-width:44ch}
 
-.dungeon-builder { display: grid; gap: 10px; }
-.dungeon-builder .builder-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.dungeon-builder label { display: flex; align-items: center; gap: 6px; }
-.dungeon-builder input[type="number"] { width: 72px; }
-.dungeon-builder [aria-pressed="true"] { background: #e8ce91; }
-.dungeon-builder [data-builder-status] { min-height: 1.4em; margin: 0; font-weight: 600; }
-.builder-canvas { overflow: auto; max-width: 100%; }
-.builder-canvas canvas { display: block; touch-action: none; cursor: crosshair; border: 1px solid #6d7a68; }
 
 /* Magic items: a framed picture in the colour of its rarity. */
 .item-badge {
@@ -451,4 +443,37 @@ html{min-height:100%;background:var(--deep);overscroll-behavior:none}body{min-he
   .inventory-item { flex-direction: column; gap: 5px; }
   .item-about { display: none; }
   .item-rarity { margin-inline-start: 0; display: block; width: fit-content; }
+}
+
+/* The desk's few places, and the tabs for the pages that share one. */
+.sidebar nav.desk-nav .nav-link{min-height:54px}
+.desk-nav .nav-link small{display:block;margin-top:1px;font-size:.73rem;font-weight:400;color:var(--theme-muted,#a8b3a4)}
+.sidebar-bottom{display:none}
+.can-install .sidebar-bottom,.can-download .sidebar-bottom{display:block}
+.desk-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}
+.desk-tab{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:6px 15px;border:1px solid var(--border);border-radius:999px;background:transparent;color:var(--ink,#2d523b);font:inherit;font-size:.88rem;font-weight:700;line-height:1.2;text-decoration:none;cursor:pointer}
+.desk-tab:hover{background:var(--pale,#ebede3)}
+.desk-tab:is([aria-current="page"],[aria-pressed="true"]){background:var(--green,#24382c);border-color:var(--green,#24382c);color:var(--gold,#e8cc8b)}
+.desk-tab>span{font-size:.76rem;font-weight:600;opacity:.75}
+.content:has(>#dungeon-builder-mount)>.desk-tabs{margin:0;padding:9px 12px;border-bottom:1px solid var(--border)}
+.content:has(>#dungeon-builder-mount){display:flex;flex-direction:column}
+.content>#dungeon-builder-mount{flex:1;min-height:0}
+.daily-card{display:flex;align-items:center;gap:14px;margin-top:20px;padding:13px 19px;border:1px solid var(--border);border-radius:13px;background:var(--paper);color:var(--ink,#2c4334);text-decoration:none}
+.daily-card>.icon{flex:none;color:var(--muted)}
+.daily-card>span:nth-of-type(1){flex:1;min-width:0}
+.daily-card strong,.daily-card small{display:block}
+.daily-card small{margin-top:2px;font-size:.85rem;color:var(--muted)}
+.daily-card+.dashboard-grid{margin-top:14px}
+.friends-open{gap:6px}
+.friends-open[aria-current="page"]{background:var(--green,#24382c);color:var(--gold,#e8cc8b)}
+.about-catalog{border:0;background:none;padding:0;font:inherit;font-size:.85rem;cursor:pointer;margin-left:auto}
+@media(max-width:800px){
+  .desk-nav .nav-link small{display:none}
+  .sidebar nav.desk-nav .nav-link{min-height:36px}
+  .desk-tabs{gap:6px;margin-bottom:12px}
+}
+@media(max-width:570px){
+  .sidebar nav.desk-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px}
+  .sidebar nav.desk-nav .nav-link{flex-direction:column;justify-content:center;gap:3px;padding:6px 2px;font-size:.7rem;text-align:center}
+  .friends-open>span{display:none}
 }

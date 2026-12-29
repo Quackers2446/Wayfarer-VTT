@@ -1,6 +1,6 @@
 // The Field Journal: everything a hero has met, caught, collected, won and lost, in one window.
 import {combineJournals} from './journal.mjs';
-import {bestiaryGroups} from './journal-catalogue.mjs';
+import {bestiaryGroups,bestiarySource} from './journal-catalogue.mjs';
 import {FISH} from './wilds-fishing.mjs';
 import {ART_H,ART_W,drawCatch} from './wilds-fish-art.mjs';
 import {ANIMALS} from './wilds.mjs';
@@ -57,7 +57,7 @@ function portrait(holder,name){
   // The initial stands in until the picture arrives, or for good when there is none.
   const ink=canvas.getContext('2d');
   ink.fillStyle='#aab3c8';ink.font='bold 38px sans-serif';ink.textAlign='center';ink.textBaseline='middle';ink.fillText(name[0],44,46);
-  const creature={id:'journal:'+name,name,statName:name,source:'MM',tokenArt:bestiaryTokenPath({name,source:'MM'})};
+  const creature={id:'journal:'+name,name,statName:name,source:bestiarySource(name),tokenArt:bestiaryTokenPath({name,source:bestiarySource(name)})};
   const draw=()=>{
     const art=monsterArtwork(creature,{module:'journal'},()=>{if(canvas.isConnected)draw();});
     if(art){ink.clearRect(0,0,88,88);ink.drawImage(art.image,0,0,88,88);}

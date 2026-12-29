@@ -7,12 +7,15 @@ import {floorWalls} from './dungeon-generator.mjs';
 import {seeded} from './delve-loot.mjs';
 import {CITY_ARRIVAL,CITY_DOOR,HILL,COUNTRY_BOATS,COUNTRY_CAMPS,COUNTRY_CHESTS,COUNTRY_FIRES,COUNTRY_PLACES,COUNTRY_WILDLIFE,MERE_ISLE,OLD_COLS,OLD_ROWS,
   TOWNSFOLK,WAYPOSTS,WORLD_COLS,WORLD_ROWS,inCity,inOldVale,layCountry,onRiver} from './wilds-country.mjs';
+import {SOUTH_CHESTS,SOUTH_PLACES,SOUTH_ROWS,SOUTH_WILDLIFE,laySouth} from './wilds-south.mjs';
+import {TOWN_SHOPS} from './town-shops.mjs';
+import {layFinds} from './wild-finds.mjs';
 export {CITY_DOOR,HILL,MERE_ISLE,TOWNSFOLK,WAYPOSTS,onRiver};
 
-export const VALE='glasswater-vale';
+import {VALE} from './area-keys.mjs';
+export {VALE};
 export const VALE_ID='glasswater';
-export const isVale=map=>map?.key===VALE;
-export const VALE_COLS=WORLD_COLS,VALE_ROWS=WORLD_ROWS;
+export const VALE_COLS=WORLD_COLS,VALE_ROWS=WORLD_ROWS+SOUTH_ROWS;
 /** The side of one piece of the country: the board builds only the pieces near the eye. */
 export const CHUNK=16;
 const COLS=VALE_COLS,ROWS=VALE_ROWS;
@@ -167,6 +170,9 @@ const PLACES=[
   ['pines','Pinewood',20,42,13,'Old pines, soft needles underfoot, and birdsong somewhere high up.'],
   ['road','The Hill Road',48,21,9,'A cart track under the hill, with the lake shining off to the south.'],
   ...COUNTRY_PLACES.slice(1),
+  ...SOUTH_PLACES,
+  ['cavepath','The Elderwood Cave',6,97,5,'A hole in the hillside, breathing cold. Somebody has hung a lantern hook beside it and never come back for it.'],
+  ['eastroad','The East Road',201,105,5,'The track leaves Eastwood and runs on between tall hedges. A long way off, one window is lit.'],
 ];
 export const placeSpot=id=>{const [,,x,z]=PLACES.find(([place])=>place===id);return {x,z};};
 
@@ -294,6 +300,50 @@ for(const id of water){
   if(random()<.02)scenery.push({kind:'lily',x,z});
 }
 
+// ---------- south to Thistledown ----------
+laySouth({grid,water,shallow,path,sand,solid,slow,cover,taken,keep,scenery,cobble:country.cobble,field:country.field,built:country.built,
+  buildings:HOUSES,random:seeded(20261227),grove,cellKey,each,stand,clearing,dry,forage},{top:WORLD_ROWS,cols:COLS,rows:ROWS,shop:TOWN_SHOPS.village});
+
+// ---------- east, to the Count's country ----------
+/** Where the east road leaves the map, where a party comes back in, and the signpost beside it. */
+export const EAST_EXIT={x:206,y:105},EAST_ARRIVAL={x:203,y:105};
+export const EAST_POST={id:'eastroad',name:'The East Road',x:200,z:103,land:[200,105],place:'The East Road'};
+// Cut through the last of the wood after everything is planted, so no tree anywhere else moves.
+{
+  const open=(x,z)=>{
+    const id=cellKey(x,z);
+    grid[z][x]='.';
+    for(const set of [solid,slow,cover,taken,water,shallow,sand])set.delete(id);
+    for(let i=scenery.length-1;i>=0;i--)if(scenery[i].x===x&&scenery[i].z===z)scenery.splice(i,1);
+    keep.add(id);
+  };
+  each(196,103,207,107,open);
+  for(let x=196;x<COLS;x++)for(const z of [105,106])path.add(cellKey(x,z));
+  stand('signpost',EAST_POST.x,EAST_POST.z,{block:true,over:true});
+}
+
+// ---------- west, to the caves ----------
+/** The mouth of the Deep Ways under the Elderwood, where a party comes back out, and the signpost beside it. */
+export const CAVE_EXIT={x:3,y:97},CAVE_ARRIVAL={x:6,y:98};
+export const CAVE_POST={id:'cavepath',name:'The Elderwood Cave',x:10,z:96,land:[10,98],place:'The Elderwood Cave'};
+{
+  const open=(x,z)=>{
+    const id=cellKey(x,z);
+    grid[z][x]='.';
+    for(const set of [solid,slow,cover,taken,water,shallow,sand])set.delete(id);
+    for(let i=scenery.length-1;i>=0;i--)if(scenery[i].x===x&&scenery[i].z===z)scenery.splice(i,1);
+    keep.add(id);
+  };
+  each(1,93,8,100,open);
+  for(const [ax,az,bx,bz] of [[3,98,11,98],[11,98,18,103]])for(let step=0,long=Math.max(Math.abs(bx-ax),Math.abs(bz-az));step<=long;step++){
+    const x=Math.round(ax+(bx-ax)*step/long),z=Math.round(az+(bz-az)*step/long);
+    each(x,z,x+1,z+1,(u,v)=>{open(u,v);path.add(cellKey(u,v));});
+  }
+  stand('cave',3,94,{over:true});
+  for(const [x,z] of [[2,94],[3,94],[4,94],[2,95],[4,95]])solid.add(cellKey(x,z));
+  stand('signpost',CAVE_POST.x,CAVE_POST.z,{block:true,over:true});
+}
+
 // ---------- every walkable square must be reachable ----------
 export const ARRIVAL=CITY_ARRIVAL;
 /** Squares a walker can reach from the arrival, up and down stairs only. */
@@ -369,6 +419,7 @@ export const CHESTS=[
   {id:'chest-isle',x:46,z:28,grade:'wooden',gp:4},
   ...COUNTRY_CHESTS,
   ...CAMPS.map(camp=>({id:'chest-'+camp.id,...camp.chest,camp:camp.id})),
+  ...SOUTH_CHESTS,
 ];
 for(const chest of CHESTS){
   const id=cellKey(chest.x,chest.z);
@@ -392,11 +443,25 @@ export const WILDLIFE=[
   {kind:'dog',x:41,z:47,n:1,range:3},
   {kind:'chicken',x:13,z:47,n:3,range:2},
   ...COUNTRY_WILDLIFE,
+  ...SOUTH_WILDLIFE,
 ];
+
+// Small things to come across, off the roads and well away from anybody's door.
+const spots=(list,r)=>list.map(spot=>({x:spot.x,z:spot.z??spot.y,r}));
+const raised=new Set(platforms.flatMap(platform=>platform.cells.map(cell=>cellKey(cell.x,cell.z))));
+const made=layFinds({seed:20261230,cols:COLS,rows:ROWS,area:'vale-',count:44,reached:reached(),scenery,solid,slow,cover,taken,cellKey,
+  open:(x,z)=>dry(x,z)&&![path,country.cobble,country.field,country.built,country.bridges,keep,raised].some(set=>set.has(cellKey(x,z)))&&
+    ![-1,0,1].some(dx=>[-1,0,1].some(dz=>raised.has(cellKey(x+dx,z+dz)))),
+  avoid:[...spots(FOLK,8),...spots(CHESTS,5),...spots(CAMPS.flatMap(camp=>camp.foes.map(([,,x,z])=>({x,z}))),10),...spots(WAYPOSTS,5),...spots(FIRES,6),
+    ...spots(FORAGE,4),...spots([ARRIVAL,EAST_ARRIVAL,CAVE_ARRIVAL,EAST_EXIT,CAVE_EXIT,{x:69,z:35},{x:6,z:4},ISLE,MERE_ISLE],10),
+    // Not in the city or the town's own streets.
+    {x:133,z:110,r:48},{x:128,z:221,r:24}]});
+export const VALE_FINDS=made.finds;
+WILDLIFE.push(...made.wildlife);
 
 const rows=grid.map(line=>line.join(''));
 export const valeFloor={
-  version:1,revision:2,id:VALE,style:'wilds',theme:'wilds',seed:20261224,title:'Glasswater Vale',cols:COLS,rows:ROWS,
+  version:1,revision:6,id:VALE,style:'wilds',theme:'wilds',seed:20261224,title:'Glasswater Vale',cols:COLS,rows:ROWS,
   grid:rows,area,rooms:rooms.map(({index,type,name,text,x,z,w,d,safe})=>({index,type,name,text,x,z,w,d,safe})),
   halls:[],doors:[],props:[],chests:CHESTS.map(({id,x,z,grade,gp})=>({id,x,z,grade,gp})),foes:[],fights:[],litter:[],rugs:[],sconces:[],decor:[],
   start:[0,1,-1,2,-2,3].flatMap(dx=>[[ARRIVAL.x+dx,ARRIVAL.z],[ARRIVAL.x+dx,ARRIVAL.z+1]]),
@@ -441,15 +506,6 @@ function joinWalls(walls){
 valeMap.wallData=floorWalls({...valeFloor,grid:marked});
 valeMap.wallData.walls=joinWalls(valeMap.wallData.walls);
 
-/** Why a chest in the vale will not open yet, or '' when it will: its keepers have to be dealt with. */
-export function valeLootBlock(battle,source){
-  const camp=CAMPS.find(entry=>entry.id===source?.camp);
-  if(!camp)return '';
-  const awake=battle.actors.some(actor=>actor.origin==='vale-camp-'+camp.id&&!actor.dead&&actor.hp>0&&!actor.surrendered&&!actor.escaped);
-  if(!awake)return '';
-  if(camp.id==='owlbear')return battle.story?.wilds?.crept?'':'Old Scratch is curled round it.';
-  return 'Its owners are still about.';
-}
 /** What the ground itself does to whoever walks on it: deep water and trunks stop them, brush slows them. */
 export function valeTerrain(){
   const terrain={};

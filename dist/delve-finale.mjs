@@ -42,7 +42,9 @@ function roomCells(map,boss){
 function raiseAnchors(battle,map,boss,state){
   const move=moveOf(state);
   if(!move?.anchor)return;
-  const def=ANCHORS[move.anchor],at=rank(state.strength),count=state.size<=1?1:state.size>=5?3:2;
+  const def=ANCHORS[move.anchor],at=rank(state.strength);
+  // Fewer of them when a side delve has seen to it: the Count's coffins, once the chapel is put right.
+  const count=(state.size<=1?1:state.size>=5?3:2)-(move.anchor==='coffin'?state.fewer??0:0);
   const room=roomCells(map,boss),inRoom=new Set(room.map(cell=>cell.x+':'+cell.y));
   // Clear on every side where the room allows it, so nothing is walled in behind one.
   const open=room.filter(({x,y})=>[-1,0,1].every(dx=>[-1,0,1].every(dy=>inRoom.has((x+dx)+':'+(y+dy)))));

@@ -1,7 +1,7 @@
 import {escape} from './format.mjs';
 import {subscribeActionEvents} from './action-events.mjs';
 import {DRIFTWOOD} from './hub-expeditions.mjs';
-import {VALE} from './wilds-map.mjs';
+import {isWild} from './wild-areas.mjs';
 import {FOLEY_CLIPS} from './foley.mjs';
 
 const storageKey='wayfarer-audio-v1';
@@ -23,12 +23,15 @@ export const BIOME_SOUNDTRACKS=Object.freeze({
   underdark:tabletopAudio('delve-underdark.mp3','The Underdark'),
   forge:tabletopAudio('delve-forge.mp3','Forge of Fury'),
   frost:incompetech('delve-frost.mp3','Night Vigil','USUAN1900047'),
+  // The Hollows borrow the Underdark's quiet and the Reach's battle until they have music of their own.
+  crystal:incompetech('delve-frost.mp3','Night Vigil','USUAN1900047'),
 });
 const BIOME_COMBAT=Object.freeze({
   keep:incompetech('delve-keep-combat.mp3','Clash Defiant','USUAN1600003'),
   underdark:incompetech('delve-underdark-combat.mp3','The Descent','USUAN1200094'),
   forge:incompetech('delve-forge-combat.mp3','Volatile Reaction','USUAN1400039'),
   frost:incompetech('delve-frost-combat.mp3','Five Armies','USUAN1100875'),
+  crystal:incompetech('delve-underdark-combat.mp3','The Descent','USUAN1200094'),
 });
 const UNDERMOUNTAIN=incompetech('undermountain-ambient.mp3','Darkest Child','USUAN1100783');
 const UNDERMOUNTAIN_COMBAT=incompetech('undermountain-combat.mp3','Crusade','USUAN1100884');
@@ -46,7 +49,7 @@ const ANEIRIN=incompetech('aneirin.mp3','Sardana','USUAN1400055');
 /** The listener's current scene and initiative determine their local music. */
 export function sceneSoundtrack(map,battle,listener,{onWater=false}={}){
   // The vale: its own tune on land, another out on the lake, and drums when something comes at you.
-  if(map?.module==='YPHub'&&map.key===VALE){
+  if(map?.module==='YPHub'&&isWild(map)){
     if(onWater)return VALE_LAKE;
     return battle?.round&&listener&&battle.order?.includes(listener.id)?VALE_FIGHT:VALE_MUSIC;
   }

@@ -5,6 +5,7 @@ import {MAX_PARTIES,MAX_PARTY_SIZE,actorPartyId,characterSheetEditors,characterS
 import {copperBalance} from '../dist/coin-purse.mjs';
 import {deathAge,diamondPayment,consumeDiamonds} from '../dist/spell-materials.mjs';
 import {DELVE_DISCONNECT_MS,DRIFTWOOD,delveRoster,hubExpeditionKey,hubExpeditionsForParty,sameDelveRoster,WELL_FARE} from '../dist/hub-expeditions.mjs';
+import {gatherScene} from '../dist/delve-sites.mjs';
 import {addDelveArrivals} from '../dist/delve-arrivals.mjs';
 import {delveResult,descentStatus} from '../dist/delve-result.mjs';
 import {canDelveDeeper} from '../dist/delve.mjs';
@@ -525,7 +526,7 @@ async function create(request, env) {
       const roster=all.filter(member=>!staying.includes(member.id));
       if (plan.partyIds.length!==1 || new Set(staying).size!==staying.length ||
           staying.some(id=>!all.some(member=>member.id===id && member.controller)) ||
-          !sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==DRIFTWOOD)) {
+          !sameDelveRoster(plan.roster,roster) || roster.some(entry=>entry.scene!==gatherScene(plan.site,DRIFTWOOD))) {
         return fail(409,"The party changed. Reset the ready check at the delve board.");
       }
     }

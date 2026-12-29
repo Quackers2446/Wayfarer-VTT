@@ -213,8 +213,11 @@ export function ceilingAt(battle, map, x, y) {
     if (Number.isFinite(n) && n > 0) return n;
     return Infinity;
   }
-  return Infinity;
+  return cavernCeilingFt(map) ?? Infinity;
 }
+
+/** A drawn cavern has a roof of its own; a square of its height is ten feet. */
+const cavernCeilingFt = (map) => map?.pixel?.cavern ? map.pixel.cavern.height * 10 : null;
 
 export function ceilingOverActor(battle, map, actor) {
   if (!occupies(actor)) return ceilingAt(battle, map, 0, 0);
@@ -416,7 +419,7 @@ export function setAltitude(battle, map, actor, nextAltitudeFt, {
 /** Default map ceiling for a module (10 indoor / dungeon, unlimited otherwise). */
 export function defaultCeilingForMap(map) {
   if (!map || map.module === "YPHub" || map.module === "training") return null;
-  return INDOOR_CEILING_FT;
+  return cavernCeilingFt(map) ?? INDOOR_CEILING_FT;
 }
 
 /** Ensure battle has elevation fields when first loading a scene. */

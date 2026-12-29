@@ -783,6 +783,6 @@ export function floorWalls({id:floorId,grid,doors,cols,rows,platforms,climbs}){
   const floorBands=platformBands(platforms);
   // Ids carry the floor's, so a ladder burned on one floor is not burned on the next.
   const links=climbs?.map(({id,kind,x,z,tx,tz,dc})=>({id:floorId+':'+id,kind,x,y:z,tx,ty:tz,...(dc&&{dc})}));
-  return {manual:true,walls,cover,...(floorBands.length&&{floorBands}),...(links?.length&&{climbs:links}),doors:doors.map(({id,x1,y1,x2,y2,side,barred,warded,label})=>
-    ({id,x1,y1,x2,y2,state:barred||warded?'locked':'closed',...(barred&&{bar:side,label:'Barred door'}),...(warded&&{warded:true,label})}))};
+  return {manual:true,walls,cover,...(floorBands.length&&{floorBands}),...(links?.length&&{climbs:links}),doors:doors.map(({id,x1,y1,x2,y2,side,barred,warded,secret,window,label})=>
+    ({id,x1,y1,x2,y2,state:barred||warded?'locked':secret?'secret':window?'window':'closed',...(barred&&{bar:side,label:'Barred door'}),...(warded&&{warded:true,label})}))};
 }

@@ -174,7 +174,9 @@ export function createCombatCues({skipDice = false} = {}) {
     return at!==undefined && performance.now()-at<5000;
   };
 
-  const hasDice = event => Boolean(event?.rolls?.some(roll => roll.dice?.length) && (event.kind !== "initiative" || event.side === "party"));
+  // Dice already rolled in front of the table, while the DM held them, are not thrown a second time.
+  const unshown = event => event.rolls?.some(roll => roll.shown) ? {...event,rolls:event.rolls.filter(roll => !roll.shown)} : event;
+  const hasDice = event => Boolean(event?.rolls?.some(roll => roll.dice?.length && !roll.shown) && (event.kind !== "initiative" || event.side === "party"));
   const backlogDepth = () => queue.length + inFlight + (isRolling ? 1 : 0);
   const settled = () => !queue.length && !isRolling && !inFlight && !spellVisuals.active && !damageEffects.active && !pixels.active && !impactAnimations.size;
   const pacedMonster = event => view?.paceMonsters && event?.side==='hostile' && event.visible && !event.reaction;
@@ -538,11 +540,7 @@ export function createCombatCues({skipDice = false} = {}) {
       });
     };
 
-    if (batch.length === 1) {
-      dice.play(batch[0], finishRoll, hasMore, {reaction, onReaction});
-    } else {
-      dice.play(offerEvent, finishRoll, hasMore, {reaction, onReaction});
-    }
+    dice.play(unshown(offerEvent), finishRoll, hasMore, {reaction, onReaction});
   }
 
   function reset() {
@@ -657,6 +655,10 @@ export function createCombatCues({skipDice = false} = {}) {
       return entry;
     },
     place,
+    /** Dice for a roll the DM is holding; null when this screen has dice turned off. */
+    showDice(event) {
+      return skipDice || !dice.enabled ? null : dice.show(event);
+    },
     hasSummonAnimation:zoneVisuals.hasSummonAnimation,
     zoneView(sight, visibleActors) {
       if (!view) return;

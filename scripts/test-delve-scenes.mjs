@@ -38,7 +38,9 @@ for(const [key,theme] of Object.entries(THEMES)){
       assert.ok(loops.length>=1&&loops.length<=2,label+': there is a way round');
       assert.ok(loops.filter(door=>door.barred).length<=1&&!loops[0].barred,label+': the first way round stands open');
     }
-    assert.ok(floor.landmark&&floor.grid[floor.landmark.z][floor.landmark.x]==='#',label+': the landmark stands in rock');
+    // The Crystal Hollows steers by the ruby spire at its heart, not by something set in the rock.
+    if(theme.id==='crystal')assert.ok(floor.props.some(prop=>prop.kind==='rootstone'),label+': the spire stands');
+    else assert.ok(floor.landmark&&floor.grid[floor.landmark.z][floor.landmark.x]==='#',label+': the landmark stands in rock');
     for(const [room,line] of Object.entries(floor.scenes)){
       assert.ok(line&&['fight','elite','puzzle'].includes(floor.rooms[room].type),label);
       assert.ok(floor.foes.filter(foe=>foe.room===+room).every(foe=>foe.offGuard||foe.dozing||floor.rooms[room].type==='puzzle'&&foe.asleep),label+': they are busy');

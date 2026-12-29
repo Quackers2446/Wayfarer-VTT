@@ -39,6 +39,15 @@
 .homebrew-list{list-style:none;padding:0;margin:0;display:grid;gap:8px}
 .homebrew-list li{display:flex;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid #d9d9ca;border-radius:8px;background:#fffcf4}
 .homebrew-hint code{font-size:.85em}
+.homebrew-statblock{padding:16px 18px;border:1px solid #b4beaa;border-radius:12px;background:#fffcf4;color:#21392a;line-height:1.5;overflow-wrap:anywhere}
+.homebrew-statblock .homebrew-selected{display:flex;align-items:center;gap:16px}
+.homebrew-statblock h3{margin:14px 0 6px;padding-bottom:4px;border-bottom:1px solid #b4beaa;font-family:var(--display)}
+.homebrew-statblock p{margin:4px 0}
+.homebrew-beast{flex:none;background-position:0 0;background-repeat:no-repeat;image-rendering:pixelated}
+.homebrew-scores{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:10px 0;text-align:center}
+.homebrew-scores dt{font-weight:700}
+.homebrew-scores dd{margin:0}
+@media(max-width:650px){.homebrew-scores{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:1000px){
   .homebrew-workspace{grid-template-columns:minmax(140px,170px) minmax(0,1fr)}
   .homebrew-fields,.homebrew-attack{grid-template-columns:repeat(2,minmax(0,1fr))}

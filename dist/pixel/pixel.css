@@ -43,11 +43,14 @@ dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background
 
 /* First person (dist/pixel/first-person.mjs): the switch, the little map and what is out of view. */
 .eyes-hud{position:absolute;inset:0;z-index:2;pointer-events:none;font-family:inherit}
-.eyes-map{position:absolute;right:12px;top:150px;width:176px;height:176px;border:1px solid #d9b56a88;border-radius:10px;background:#0d0b10dd;box-shadow:0 4px 16px #000a}
+.eyes-map{position:absolute;right:12px;top:12px;width:208px;height:208px;border:2px solid #b8945a;border-radius:16px;background:#d3bd8f;box-shadow:0 0 0 1px #2e2015,0 6px 20px #000b}
 .eyes-map{pointer-events:auto;cursor:zoom-in}
-.eyes-map.big{left:50%;right:auto;top:50%;transform:translate(-50%,-50%);z-index:3;cursor:zoom-out;background:#0d0b10f2}
-.eyes-map-close{position:absolute;left:calc(50% + var(--map-size)/2 - 44px);top:calc(50% - var(--map-size)/2 + 8px);z-index:4;width:36px;height:36px;pointer-events:auto;border:1px solid #d9b56a88;border-radius:8px;background:#1c1620;color:#e8ddc3;cursor:pointer}
-.eyes-help{position:absolute;right:12px;top:332px;width:176px;margin:0;font-size:11px;line-height:1.35;color:#e8ddc3;text-align:center;text-shadow:0 1px 3px #000}
+.eyes-map.big{left:50%;right:auto;top:50%;transform:translate(-50%,-50%);z-index:3;cursor:zoom-out}
+.eyes-map-close{position:absolute;left:calc(50% + var(--map-width)/2 - 44px);top:calc(50% - var(--map-height)/2 + 8px);z-index:4;width:34px;height:34px;pointer-events:auto;border:1px solid #2e2015;border-radius:50%;background:#2a1c10;color:#f6e7c2;cursor:pointer}
+.eyes-help{position:absolute;right:12px;top:230px;width:208px;margin:0;text-wrap:balance;font-size:11px;line-height:1.35;color:#e8ddc3;text-align:center;text-shadow:0 1px 3px #000}
+/* The big map is read on its own: it goes over the portraits and the markers hung in the world. */
+.eyes-hud:has(.eyes-map.big){z-index:20}
+body:has(.eyes-map.big) .talk-marker-layer{visibility:hidden}
 .eyes-arrows>div{position:absolute;top:44%;display:grid;gap:5px}
 /* Clear of the party strip on the left, and under the little map on the right. */
 .eyes-arrows .eyes-left{left:96px;justify-items:start}
@@ -57,8 +60,6 @@ dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background
 @media (max-width:700px),(max-height:520px){
   .eyes-map{top:108px;width:112px;height:112px}
   .eyes-help{display:none}
-  /* The big map is wide enough to meet the party portraits, so it goes over them. */
-  .eyes-hud:has(.eyes-map.big){z-index:6}
 }
 /* The window on the sky: the canvas beneath paints inside it. */
 .sky-window{position:absolute;right:12px;top:12px;width:168px;height:68px;box-sizing:border-box;border:1px solid #d9b56a88;box-shadow:0 4px 16px #000a;pointer-events:none}
@@ -72,3 +73,8 @@ dl.chest-odds:not(.crypt-chip dl){padding:8px 10px;border-radius:10px;background
 .eyes-aim i{display:none;position:absolute;left:50%;top:50%;width:6px;height:6px;transform:translate(-50%,-50%);border-radius:50%;background:#fff7dc;box-shadow:0 0 0 1.5px #000c}
 .eyes-aim.captured i{display:block}
 .eyes-aim span{position:absolute;left:50%;bottom:10px;transform:translateX(-50%);padding:4px 12px;border:1px solid #d9b56a88;border-radius:999px;background:#0d0b10dd;color:#e8ddc3;font-size:12px;white-space:nowrap}
+/* The button that rides over an animal to hand. */
+.pet-animal{position:absolute;z-index:3;transform:translate(-50%,-100%);padding:4px 11px;border:1px solid #b8945a;border-radius:999px;background:#231a12ee;color:#f6e7c4;font:600 13px/1.3 system-ui,sans-serif;white-space:nowrap;cursor:pointer;box-shadow:0 3px 10px #0009}
+.pet-animal:hover{background:#3a2a1a}
+.pet-animal[hidden]{display:none}
+.pet-animal.said{max-width:min(260px,70vw);white-space:normal;text-align:center;text-wrap:balance;width:max-content;font-weight:500;border-radius:14px;pointer-events:none}

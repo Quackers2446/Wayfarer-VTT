@@ -6,6 +6,7 @@
 /** The whole country, and the corner of it the old vale was drawn in. */
 import {TOWN_SHOPS} from './town-shops.mjs';
 import {colosseumPlan,MASTER} from './colosseum.mjs';
+import {SOUTH_FOLK,SOUTH_POST} from './wilds-south.mjs';
 export const WORLD_COLS=208,WORLD_ROWS=160;
 export const OLD_COLS=80,OLD_ROWS=64;
 export const inOldVale=(x,z)=>x<OLD_COLS&&z<OLD_ROWS;
@@ -77,6 +78,8 @@ export const TOWNSFOLK=[
   // The Colosseum's keeper, who takes the challenges (colosseum.mjs).
   {hubId:MASTER.hubId,name:'Varro, Master of Games',x:MASTER.x,z:MASTER.z,sprite:'dwarf_m',face:[0,1],arena:true,
     lines:['Blue gate or red? Name who you mean to fight.','Nobody dies on my sand. Pride is another matter.','Put your coin where your sword is.']},
+  // Thistledown, down the south road (wilds-south.mjs).
+  ...SOUTH_FOLK,
 ];
 
 export const COUNTRY_CAMPS=[
@@ -110,6 +113,7 @@ export const WAYPOSTS=[
   {id:'trailhead',name:'the Trailhead',x:73,z:54,land:[72,55],place:'The Trailhead'},
   {id:'landing',name:"Perrin's Landing",x:36,z:49,land:[37,49],place:"Perrin's Landing"},
   {id:'woods',name:'Woodcutters’ Rest',x:27,z:130,land:[28,130],place:'Woodcutters’ Rest'},
+  SOUTH_POST,
 ];
 
 /** Where the hill with the view stands, how high, and its two flights. */
@@ -227,7 +231,7 @@ export function layCountry(kit){
   build({x:152,z:99,w:9,d:7,kind:'church',roof:'slate',wall:'stone',chimney:false});
   build({x:162,z:101,w:3,d:3,kind:'tower',roof:'green',wall:'stone',chimney:false});
   // High Street's shops, and what stands out front of each to say what it is.
-  for(const [shop,{house}] of Object.entries(TOWN_SHOPS))build({...house,kind:'shop',shop});
+  for(const [shop,{house}] of Object.entries(TOWN_SHOPS))if(house&&house.z<ROWS)build({...house,kind:'shop',shop});
   for(const [kind,x,z] of [['breadtable',115,115],['rack',124,115],['anvil',125,115],['forge',128,115],['barrel',150,115],['crate',151,115],
     ['phials',156,115],['orb',162,115]])stand(kind,x,z,{block:true,over:true});
   build({x:102,z:25,w:4,d:4,kind:'mill',roof:'orange',wall:'white',chimney:false});
@@ -273,7 +277,7 @@ export function layCountry(kit){
   }
   for(const [x,z] of [[94,89],[94,104],[94,128]])stand('streetlamp',x,z,{block:true,over:true});
   // The trailhead keeps the old vale's own signpost.
-  for(const post of WAYPOSTS)if(post.id!=='trailhead'&&post.id!=='colosseum'){
+  for(const post of WAYPOSTS)if(post.id!=='trailhead'&&post.id!=='colosseum'&&post.z<ROWS){
     const id=cellKey(post.x,post.z);
     scenery.push({kind:'signpost',x:post.x,z:post.z});solid.add(id);taken.add(id);
   }

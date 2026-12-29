@@ -47,6 +47,19 @@ export function adventureFeatures(battle,map) {
   });
 }
 
+/** Traps nobody has found yet, for the eyes of whoever laid them. */
+export function unfoundTraps(battle,map){
+  return propsFor(battle,map).flatMap(prop=>{
+    const delta=propDelta(battle,map,prop.id);
+    if (prop.kind!=='trap' || propDiscovered(prop,delta) || delta.state==='disarmed') return [];
+    const position=projectAdventureProp(prop,map,baseWalls(battle,map));
+    if (!position) return [];
+    const note=prop.name+': nobody has found it yet. Only you can see it.';
+    return [{...position,id:adventureId(prop.id),adventureKind:'trap',kind:'trap',name:prop.name,state:'revealed',unfound:true,
+      presentAs:'prop',surfaceText:note,truthText:note}];
+  });
+}
+
 function updateProp(battle,map,prop,changes) {
   const entries=battle.sceneProps ??= {};
   entries[map.key]={...entries[map.key],[prop.id]:{...propDelta(battle,map,prop.id),...changes}};
