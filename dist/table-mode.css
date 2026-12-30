@@ -87,6 +87,16 @@ button.tm-who { cursor: pointer; }
 .tm-card { width: min(460px, 90%); box-sizing: border-box; padding: 14px 16px; border-radius: 12px; background: #16231d; color: #f4efe2;
   border: 2px solid #e9c46a; box-shadow: 0 12px 40px #0008; font: 15px/1.4 'DM Sans', system-ui, sans-serif; }
 .tm-card p { margin: 0; }
+.tm-card.tm-stats { width: min(560px, 92%); }
+.tm-stats [data-scroll] { max-height: min(68vh, 640px); overflow-y: auto; line-height: 1.45; font-size: 15px; text-align: left; }
+.tm-stats h3 { margin: 0; font-size: 22px; }
+.tm-stats h4 { margin: 14px 0 6px; border-bottom: 1px solid #c9a75a; font-size: 16px; }
+.tm-stats p { margin: 0 0 5px; }
+.tm-stats .stat-entry { margin-bottom: 8px; }
+.tm-stats .stat-entry > strong { display: inline; }
+.tm-stats .stat-entry > strong + p { display: inline; }
+.tm-stats table { width: 100%; margin: 8px 0; border-collapse: collapse; text-align: center; }
+.tm-stats th { font-size: 12px; opacity: .75; }
 .tm-card.tm-note { width: min(640px, 92%); }
 .tm-note input, .tm-note textarea { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
 .tm-note textarea { resize: vertical; max-height: 60vh; font-size: 16px; line-height: 1.5; }
@@ -110,3 +120,5 @@ button.tm-who { cursor: pointer; }
   .tm-panel { inset: auto 0 0 0; width: auto; height: 46vh; border-left: 0; border-top: 1px solid #3d5347; }
   .tm-open .game-screen { bottom: 46vh; }
 }
+/* Not in the fight yet: faded, but not struck through like the fallen. */
+.tm-unused .tm-who { opacity: .65; }

@@ -495,8 +495,10 @@ export function fromFile(text){
   dungeon.traps=list('traps').filter(here).map(({x,z,kind,dc})=>({x,z,kind:TRAPS.some(trap=>trap.id===kind)?kind:TRAPS[0].id,
     dc:Number.isInteger(dc)&&dc>=5&&dc<=25?dc:13}));
   dungeon.monsters=list('monsters').filter(item=>here(item)&&typeof item.name==='string')
-    .map(({name,x,z,size,side,hidden})=>({name:name.slice(0,80),x,z,size:'TSMLHG'.includes(size||' ')?size:'M',
-      side:['hostile','party','neutral'].includes(side)?side:'hostile',hidden:Boolean(hidden)}));
+    .map(({name,x,z,size,side,hidden,label})=>({name:name.slice(0,80),x,z,size:'TSMLHG'.includes(size||' ')?size:'M',
+      side:['hostile','party','neutral'].includes(side)?side:'hostile',hidden:Boolean(hidden),
+      // What this one is called at the table, where the book gives it a name.
+      ...(typeof label==='string'&&label.trim()&&{label:label.trim().slice(0,40)})}));
   if(Array.isArray(source.start)&&isFloor(dungeon,source.start[0],source.start[1]))dungeon.start=[source.start[0],source.start[1]];
   const platforms=list('platforms').flatMap(platform=>{
     const cells=(Array.isArray(platform?.cells)?platform.cells:[]).slice(0,MAX_SIDE*MAX_SIDE)

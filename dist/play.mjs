@@ -199,6 +199,7 @@ import { applySceneFogDefault, cellCenter, creatureActor, isBuiltinModule, modul
 import { cellsNearSpawn, createSpawnMarker, defaultSpawn, findSpawn, removeSpawnMarker, resolveSpawn, spawnMarkers } from "./spawn-points.mjs";
 import { listHomebrew } from "./homebrew-store.mjs?v=species-library";
 import { monsterStatBlock } from "./homebrew-schema.mjs?v=species-library";
+import { statBlockHtml } from "./stat-block.mjs";
 import { summonForms, pocketFamiliar, recallFamiliar } from "./summons.mjs";
 import { interactReach, DISGUISES } from "./utility-spells.mjs";
 import { heatMetalEquipment, meteorsFree, spellSustainActions } from "./spell-sustain.mjs";
@@ -4512,18 +4513,19 @@ async function builderMimic(chestId) {
 
 async function placeBuilderCreatures() {
   const painted = savedDungeons().find(entry => "custom-" + entry.id === map.key);
-  for (const { name, x, z, side, hidden } of painted?.monsters ?? []) {
-    try { await spawnCreature(x, z, name, side, hidden && Boolean(battle.dm)); }
+  for (const { name, x, z, side, hidden, label } of painted?.monsters ?? []) {
+    try { await spawnCreature(x, z, name, side, hidden && Boolean(battle.dm), label); }
     catch (error) { log(battle, name + " was left off the map: " + error.message); }
   }
 }
 
-async function spawnCreature(x, y, typed, side, unseen) {
+async function spawnCreature(x, y, typed, side, unseen, label) {
   const found = namedCreature(await loadBestiary(), typed);
   if (!found) throw new Error("No creature called " + typed + ". Pick one from the list." + (hasArchive() ? "" : " Other books’ creatures need your 5etools archive attached."));
   const {name, source} = found, data = found.data ?? await archiveStats(name, source);
   const count = battle.actors.filter(entry => entry.statName?.toLowerCase() === name.toLowerCase()).length;
-  const actor = await creatureActor({name, source, data, side, ...(count && {nickname:name + " " + (count + 1)})});
+  const nickname = label || (count && name + " " + (count + 1));
+  const actor = await creatureActor({name, source, data, side, ...(nickname && {nickname})});
   actor.side = side;
   if (unseen && side !== "party") actor.unrevealed = true;
   if (!canStand(battle, actor, x, y, map)) throw new Error("There isn’t room for " + actor.name + " on that square.");
@@ -4657,6 +4659,15 @@ const tableScreen = createTableScreen({
       try { await loadBestiary(); } catch (error) { status = error.message; }
       redraw({soft:true});
     }
+  },
+  async statBlock(id) {
+    const actor = battle.actors.find(entry => entry.id === id);
+    if (!actor?.statName) return "";
+    const found = [...(await loadBestiary()).values()].find(entry => entry.name === actor.statName && entry.source === actor.source);
+    // The archive's record has the whole text; the built-in ones keep only what the game plays.
+    const data = (hasArchive() && await archiveStats(actor.statName, actor.source)) || found?.data;
+    if (!data) throw new Error("Attach your 5etools archive to read " + actor.name + "’s stat block.");
+    return statBlockHtml(data, actor.name);
   },
   openScreen() {
     if (!table) return;

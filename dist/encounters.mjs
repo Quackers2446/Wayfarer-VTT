@@ -534,11 +534,15 @@ export function repeatedAttacks(actions, attacks = []) {
   return routine.length > 1 ? routine : null;
 }
 
+// Some books write hit points as a sentence: "127 (17d8 + 51) reduced to 107; …".
+const writtenHp = hp => hp?.average ?? (Number(/reduced to (\d+)/.exec(hp?.special ?? "")?.[1] ?? /^(\d+) \(/.exec(hp?.special ?? "")?.[1]) || undefined);
+
 export async function creatureActor({name, source, nickname, hp, side, currentHp, disarmed, named,data:providedData}) {
   const data = providedData ?? await monsterRecord(name, source);
-  if (!data || !data.hp?.average || !data.ac?.[0]) throw new Error("A full stat block is unavailable for " + name + " (" + source + ").");
+  const bookHp = writtenHp(data?.hp);
+  if (!data || !bookHp || !data.ac?.[0]) throw new Error("A full stat block is unavailable for " + name + " (" + source + ").");
   const baseAC = data.ac[0];
-  const maxHp = hp ?? data.hp.average;
+  const maxHp = hp ?? bookHp;
   const speed = data.speed?.walk;
   const modeSpeed = (mode) => {
     const value = data.speed?.[mode];

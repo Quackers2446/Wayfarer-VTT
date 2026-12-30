@@ -17,11 +17,11 @@ const button=(label,act,{id,value,pressed,disabled,kind='',title}={})=>'<button 
 
 /**
  * `api`: act(change) saves a change to the room and resolves true once it is in; tool(name), find(id),
- * openScreen(), addHero(data), traps() and toggleTrap(id).
+ * openScreen(), addHero(data), traps(), toggleTrap(id) and statBlock(id).
  */
 export function createTableScreen(api){
   let model=null,panel=null,card=null,labels=null,drawn='',cardDrawn='',expanded=null,lastSelected=null,showAll=false,adding=false;
-  let error='',owed=[],noteDraft=null,collapsed=false,autoRoll=false;
+  let error='',owed=[],noteDraft=null,collapsed=false,autoRoll=false,stats='',removing='';
   const draft=new Map(),undo=[];
   try{autoRoll=localStorage.getItem(AUTO)==='1';}catch{/* storage unavailable */}
 
@@ -48,7 +48,7 @@ export function createTableScreen(api){
     panel?.remove();card?.remove();labels?.remove();
     panel=card=labels=null;
     document.body.classList.remove('tm-open','tm-players','tm-folded');
-    model=null;draft.clear();undo.length=0;owed=[];noteDraft=null;expanded=null;error='';
+    model=null;draft.clear();undo.length=0;owed=[];noteDraft=null;expanded=null;error='';stats='';removing='';
   }
 
   const actorOf=id=>model.battle.actors.find(actor=>actor.id===id);
@@ -70,8 +70,9 @@ export function createTableScreen(api){
   function candidates(){
     const {battle,map}=model,sight=partySight(battle,map);
     const here=battle.actors.filter(actor=>Number.isInteger(actor.x) && (actor.sceneKey ?? map.key)===map.key &&
-      actor.side!=='neutral' && !out(actor));
-    return here.map(actor=>({actor,likely:actor.side==='party' || !actor.unrevealed && sight.has(actor.x+':'+actor.y)}));
+      !out(actor));
+    // A bystander is left out until the DM ticks them: sometimes the talking stops.
+    return here.map(actor=>({actor,likely:actor.side==='party' || actor.side!=='neutral' && !actor.unrevealed && sight.has(actor.x+':'+actor.y)}));
   }
   const using=({actor,likely})=>draft.get('use:'+actor.id) ?? likely;
   const rollFor=actor=>draft.set('init:'+actor.id,String(rollInitiative(actor)));
@@ -88,7 +89,8 @@ export function createTableScreen(api){
     const pips=(kind,count)=>[1,2,3].map(n=>button(n<=count ? (kind==='success' ? '✓' : '✗') : '·','death',
       {id,value:kind+':'+(n===count ? n-1 : n),kind:'tm-pip tm-'+kind,title:kind==='success' ? 'Death save passed' : 'Death save failed'})).join('');
     return '<div class="tm-sheet">'+
-      '<div class="tm-row">'+button('Move on the map','move',{id})+button('Find','find',{id})+'</div>'+
+      '<div class="tm-row">'+button('Move on the map','move',{id})+button('Find','find',{id})+
+        (actor.side!=='party' && actor.statName ? button('Stat block','stats',{id,kind:'tm-primary'}) : '')+'</div>'+
       '<div class="tm-row tm-hp"><input type="number" inputmode="numeric" min="0" max="9999" placeholder="HP" aria-label="Hit points to change" data-key="hp:'+escape(id)+'">'+
         button('Damage','damage',{id,kind:'tm-harm'})+button('Heal','heal',{id,kind:'tm-help'})+button('Temp','temp',{id,title:'Temporary hit points'})+
         button('Set','set',{id,title:'Set current hit points'})+'</div>'+
@@ -97,7 +99,8 @@ export function createTableScreen(api){
         CONDITIONS.filter(name=>!conditionsOf(model.battle,id).includes(name)).map(name=>'<option>'+name+'</option>').join('')+'</select></div>'+
       '<div class="tm-row">'+(inOrder && model.battle.tracker.round ? button('↑','up',{id,title:'Act earlier'})+button('↓','down',{id,title:'Act later'})+
         button('Take out of the order','leave',{id}) : '')+
-        (actor.side!=='party' ? button(actor.unrevealed ? 'Show to players' : 'Hide from players','reveal-actor',{id}) : '')+'</div>'+
+        (actor.side!=='party' ? button(actor.unrevealed ? 'Show to players' : 'Hide from players','reveal-actor',{id})+
+          button(removing===id ? 'Really remove?' : 'Remove','remove',{id,kind:'tm-harm'}) : '')+'</div>'+
     '</div>';
   }
 
@@ -106,7 +109,7 @@ export function createTableScreen(api){
     if(!actor)return '';
     const current=currentEntry(model.battle)?.id===actor.id,open=expanded===actor.id;
     return '<li class="tm-entry'+(current ? ' tm-current' : '')+(out(actor) ? ' tm-out' : '')+(actor.side==='party' ? ' tm-hero' : ' tm-foe')+'">'+
-      '<div class="tm-line"><input class="tm-init" type="number" aria-label="Initiative of '+escape(actor.name)+'" data-key="order:'+escape(actor.id)+'" data-value="'+item.init+'">'+
+      '<div class="tm-line"><input class="tm-init" type="number" aria-label="Initiative of '+escape(actor.name)+'" data-key="order:'+escape(actor.id)+'" data-value="'+escape(item.init)+'">'+
       '<button type="button" class="tm-who" data-tm="pick" data-id="'+escape(actor.id)+'" aria-expanded="'+open+'"><strong>'+escape(actor.name)+
         (actor.unrevealed ? ' <em>hidden</em>' : '')+'</strong><span>'+escape(hpText(actor))+' HP · AC '+escape(actor.ac)+
         (actor.hp<=0 ? ' · '+(actor.dead ? 'Dead' : actor.stable ? 'Stable' : 'Down') : '')+'</span></button></div>'+
@@ -119,11 +122,11 @@ export function createTableScreen(api){
     return '<p class="tm-hint">Type each player’s total, or let the game roll. Click a creature on the map to add it.</p>'+
       '<label class="tm-check"><input type="checkbox" data-key="auto"'+(autoRoll ? ' checked' : '')+'> Roll the monsters’ initiative for me</label>'+
       '<ul class="tm-list">'+shown.map(row=>{const {actor}=row,used=using(row);
-        return '<li class="tm-entry '+(actor.side==='party' ? 'tm-hero' : 'tm-foe')+(used ? '' : ' tm-out')+'"><div class="tm-line">'+
+        return '<li class="tm-entry '+(actor.side==='party' ? 'tm-hero' : 'tm-foe')+(used ? '' : ' tm-unused')+'"><div class="tm-line">'+
           '<input type="checkbox" aria-label="'+escape(actor.name)+' is in this fight" data-key="use:'+escape(actor.id)+'"'+(used ? ' checked' : '')+'>'+
           '<button type="button" class="tm-who" data-tm="pick" data-id="'+escape(actor.id)+'" aria-expanded="'+(expanded===actor.id)+'"><strong>'+escape(actor.name)+
             (actor.unrevealed ? ' <em>hidden</em>' : '')+'</strong><span>'+
-          escape(hpText(actor))+' HP · '+signed(initiativeBonus(actor))+' initiative</span></button>'+
+          escape(hpText(actor))+' HP · '+escape(signed(initiativeBonus(actor)))+' initiative</span></button>'+
           '<input class="tm-init" type="number" placeholder="–" aria-label="Initiative of '+escape(actor.name)+'" data-key="init:'+escape(actor.id)+'">'+
           button('🎲','roll',{id:actor.id,title:'Roll d20 '+signed(initiativeBonus(actor))})+'</div>'+
           (expanded===actor.id ? sheet(actor,false) : '')+'</li>';}).join('')+'</ul>'+
@@ -180,7 +183,7 @@ export function createTableScreen(api){
     const outside=model.selectedId && round && !battle.tracker.list.some(item=>item.id===model.selectedId) ? actorOf(model.selectedId) : null;
     const loose=!round && model.selectedId && expanded!==model.selectedId && !candidates().some(row=>row.actor.id===model.selectedId) ? actorOf(model.selectedId) : null;
     const picked=outside ?? loose;
-    return '<header><h2>'+(round ? 'Round '+round : 'Initiative')+'</h2>'+button('Players’ screen ⧉','screen',{disabled:!model.shared,title:model.shared ? 'Open the view your players watch' : 'Open a room first'})+
+    return '<header><h2>'+(round ? 'Round '+escape(round) : 'Initiative')+'</h2>'+button('Players’ screen ⧉','screen',{disabled:!model.shared,title:model.shared ? 'Open the view your players watch' : 'Open a room first'})+
         button(collapsed ? '‹' : '›','fold',{title:collapsed ? 'Show the tracker' : 'Fold the tracker away'})+'</header>'+
       '<div class="tm-body" data-scroll>'+(error ? '<p class="tm-error" role="alert">'+escape(error)+'</p>' : '')+
       (picked ? '<div class="tm-entry tm-picked"><div class="tm-line"><span class="tm-who"><strong>'+escape(picked.name)+'</strong><span>'+escape(hpText(picked))+' HP · AC '+escape(picked.ac)+'</span></span></div>'+sheet(picked,false)+'</div>' : '')+
@@ -192,13 +195,13 @@ export function createTableScreen(api){
     const {battle,visible}=model,round=battle.tracker.round,current=currentEntry(battle)?.id,next=round ? nextEntry(battle)?.id : null;
     const items=round ? battle.tracker.list.map(item=>({item,actor:actorOf(item.id)})) :
       battle.actors.filter(actor=>actor.side==='party').map(actor=>({actor}));
-    return '<header><h2>'+(round ? 'Round '+round : 'The party')+'</h2></header><div class="tm-body" data-scroll><ul class="tm-list">'+
+    return '<header><h2>'+(round ? 'Round '+escape(round) : 'The party')+'</h2></header><div class="tm-body" data-scroll><ul class="tm-list">'+
       items.map(({item,actor})=>{
         if(!actor || actor.side!=='party' && actor.unrevealed)return '';
         const seen=actor.side==='party' || !visible || visible.has(actor.id);
         if(!seen && !item)return '';
         return '<li class="tm-entry'+(actor.id===current ? ' tm-current' : '')+(out(actor) ? ' tm-out' : '')+(actor.side==='party' ? ' tm-hero' : ' tm-foe')+'">'+
-          '<div class="tm-line">'+(item ? '<b class="tm-init">'+item.init+'</b>' : '')+'<span class="tm-who"><strong>'+escape(seen ? actor.name : 'Something unseen')+
+          '<div class="tm-line">'+(item ? '<b class="tm-init">'+escape(item.init)+'</b>' : '')+'<span class="tm-who"><strong>'+escape(seen ? actor.name : 'Something unseen')+
           (actor.id===next ? ' <em>next</em>' : '')+'</strong><span>'+(!seen ? '' : actor.side==='party' ? escape(hpText(actor))+' HP' : healthWord(actor))+'</span></span></div>'+
           (seen ? '<div class="tm-row tm-tags">'+conditionChips(actor.id,false)+'</div>' : '')+'</li>';}).join('')+'</ul></div>';
   }
@@ -214,6 +217,8 @@ export function createTableScreen(api){
       if(actor)return '<div class="tm-card tm-ask" role="alertdialog" aria-label="Concentration"><p><strong>'+escape(actor.name)+'</strong> is concentrating: Constitution save, <strong>DC '+dc+'</strong>.</p>'+
         '<div class="tm-row">'+button('Kept it','owed-kept',{kind:'tm-primary'})+button('Lost it','owed-lost',{kind:'tm-harm'})+'</div></div>';
     }
+    if(stats && role==='dm')return '<div class="tm-card tm-stats" role="dialog" aria-label="Stat block"><div data-scroll>'+stats+'</div>'+
+      '<div class="tm-row">'+button('Close','stats-close',{kind:'tm-primary'})+'</div></div>';
     // What the next click on the map will do, said where it cannot be missed.
     const hint=role!=='dm' ? '' : moving ? 'Click where <strong>'+escape(actorOf(moving)?.name ?? '')+'</strong> should go.' :
       dmTool==='note' ? 'Click the square to pin a note on.' : dmTool==='reveal' ? 'Click a square: players see everything visible from it.' :
@@ -399,6 +404,13 @@ export function createTableScreen(api){
       }
       case 'leave': await change(battle=>leaveOrder(battle,id));break;
       case 'up':case 'down': await change(battle=>shiftOrder(battle,id,act==='up' ? -1 : 1));break;
+      case 'stats': try{stats=await api.statBlock(id);error='';}catch(failure){error=failure.message;}render();break;
+      case 'stats-close': stats='';render();break;
+      case 'remove':
+        if(removing!==id){removing=id;render();break;}
+        removing='';
+        await change(battle=>{leaveOrder(battle,id);battle.actors=battle.actors.filter(item=>item.id!==id);},{undoable:false});
+        break;
       case 'reveal-actor': await change(battle=>{
         const actor=battle.actors.find(item=>item.id===id);
         if(!actor)return;
