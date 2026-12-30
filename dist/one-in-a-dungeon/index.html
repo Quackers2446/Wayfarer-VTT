@@ -279,8 +279,7 @@ let offered='';
 function answer(text,late){text=text.trim();if(S.step!=='play'||!text&&!late)return;const m=judge(prompt(S.hits.length),text);
  // A word that only matched by correcting its spelling is offered first. Go again takes it; typing anything else drops it.
  if(m?.fuzzy&&!late&&offered!==key(text)){offered=key(text);const n=$('no');n.className='ask';n.innerHTML=`Did you mean <b>${esc(m.name)}</b>? Press Go to use it, or change your answer.`;note(330,0,.08,'triangle',.04);$('a').focus();return}
- if(!m&&text){const q=S.tries??=[],i=S.order[S.hits.length];if(!q.some(x=>x.i===i&&key(x.a)===key(text)))q.push({i,a:text})}
- if(!m&&!late){save();$('no').className='';$('no').textContent='Not recognised. Try again.';const f=$('f');f.classList.remove('no');void f.offsetWidth;f.classList.add('no');note(130,0,.16,'square',.05,90);$('a').focus();$('a').select();return}
+ if(!m&&!late){$('no').className='';$('no').textContent='Not recognised. Try again.';const f=$('f');f.classList.remove('no');void f.offsetWidth;f.classList.add('no');note(130,0,.16,'square',.05,90);$('a').focus();$('a').select();return}
  S.hits.push({t:m?m.t:-1,name:m?m.name:'',typed:''});S.step='rev';save();render()}
 // Each keystroke lets a couple of embers go from just above the cursor.
 const ruler=document.createElement('canvas').getContext('2d');
@@ -321,20 +320,20 @@ const card=()=>{const streak=S.practice?0:record().streak;
   streak>1&&`🔥 ${streak} day streak`,!S.practice&&standing!==null&&`Beat ${standing}% of players`,link()].filter(Boolean).join('\n')};
 async function copy(b,text,area){try{await navigator.clipboard.writeText(text);b.textContent='Copied, now paste it'}catch{area.focus();area.select();b.textContent='Selected'}}
 // A box to copy from is as tall as what is in it, with no empty line underneath.
-const fit=box=>{if(!box)return;box.style.height='auto';box.style.height=box.scrollHeight+'px'},fitAll=()=>{fit($('share'));fit($('fl'))};
-addEventListener('resize',fitAll);
-function result(){const n=total(),paid=haul(),fl=(S.tries||[]).map(x=>SETS[(S.day-1)%SETS.length][x.i].q+': '+x.a);
+const fitShare=()=>{const box=$('share');if(!box)return;box.style.height='auto';box.style.height=box.scrollHeight+'px'};
+addEventListener('resize',fitShare);
+function result(){const n=total(),paid=haul();
  $('res').innerHTML=`<div class="top"><div class="hold"><div class="take"><div id="big" class="t${rank(n)[2]}">0</div><p>gold collected</p></div><div class="standing"><h2 id="rk" class="t${rank(n)[2]}">&nbsp;</h2><p class="s">${n} of ${MAX} monsters slain</p></div><div class="row"><button id="cp">Share result</button><button class="q" id="down">See answers</button>${dayNo>1?'<button class="q" id="pr" aria-expanded="false">Past days</button>':''}${S.practice?'<button class="q" id="bk">Today</button>':''}</div><div class="row" id="past" hidden></div></div></div><div id="crowd" ${S.practice?'hidden':''}></div><textarea id="share" rows="1" readonly aria-label="Result to share">${esc(card())}</textarea>
  ${S.practice?'':(st=>`<dl class="stats"><div><dt>Streak</dt><dd>${st.streak}</dd></div><div><dt>Played</dt><dd>${st.played}</dd></div><div><dt>Best gold</dt><dd>${st.best}</dd></div><div><dt>Average gold</dt><dd>${st.average}</dd></div></dl><p class="s" id="next">${until()}</p>`)(record())}
  <ul>${S.hits.map((h,i)=>`<li><b class="t${h.t}">+${gain(i)}</b><span class="s">${esc(prompt(i).q)}</span><span>${esc(h.name||'Out of time')} <span class="t${h.t}">${LOOT[h.t]} ${h.t<0?'Natural 1':TIER[h.t]}</span></span>${h.t<topTier(prompt(i))?`<span class="s">Best: ${esc(best(prompt(i)))}</span>`:''}</li>`).join('')}</ul>
- ${fl.length?`<p>Not recognised</p><textarea id="fl" rows="1" readonly aria-label="Answers to review">${esc(fl.join('\n'))}</textarea><button class="q" id="cf">Copy these</button>`:''}<section id="social"></section><a class="go" href="../index.html">Back to Wayfarer</a><p class="s" style="font-size:14px">Unofficial fan game. Not affiliated with Wizards of the Coast.</p>`;
- fitAll();document.fonts.ready.then(fitAll);
+ <section id="social"></section><a class="go" href="../index.html">Back to Wayfarer</a><p class="s" style="font-size:14px">Unofficial fan game. Not affiliated with Wizards of the Coast.</p>`;
+ fitShare();document.fonts.ready.then(fitShare);
  standing=null;clearInterval(wait);wait=setInterval(nextLine,3e4);nextLine();
- window.OiadSocial?.mount($('social'),{day:S.day,practice:S.practice,hits:S.hits,prompts:S.hits.map((_,i)=>prompt(i)),rows:[...$('res').querySelector('ul').children],answers,judge,words,key,TIER,LOOT,slain:n,gold:paid,goldOf,coin:GOLD,top:7*POWER.at(-1),crowd:$('crowd'),ranked:beat=>{standing=beat;if($('share')){$('share').value=card();fit($('share'))}}});
+ window.OiadSocial?.mount($('social'),{day:S.day,practice:S.practice,hits:S.hits,prompts:S.hits.map((_,i)=>prompt(i)),rows:[...$('res').querySelector('ul').children],answers,judge,words,key,TIER,LOOT,slain:n,gold:paid,goldOf,coin:GOLD,top:7*POWER.at(-1),crowd:$('crowd'),ranked:beat=>{standing=beat;if($('share')){$('share').value=card();fitShare()}}});
  clearInterval(count);let c=calm?paid:0;const step=Math.max(GOLD,Math.ceil(paid/24/GOLD)*GOLD);const R=rank(n)[2],done=()=>{$('big').textContent=paid;$('rk').textContent=rank(n)[1];pop($('rk'));if(R<0){down=1;$('c').classList.add('sad');if(!calm)womp()}else if(!calm){FAN[R]();if(R>1)coins([0,0,40,110,240][R]);if(R>2){flash(COL[R]);glow=last;shake=10}}};
  if(calm||paid===0)done();else count=setInterval(()=>{if(!$('big')||S.step!=='res'){clearInterval(count);return}c=Math.min(paid,c+step);$('big').textContent=c;note(200+c/step*30,0,.05,'square',.035);if(c>=paid){clearInterval(count);done()}},60);
  $('down').onclick=()=>$('res').querySelector('ul').scrollIntoView({behavior:calm?'auto':'smooth'});
- $('cp').onclick=()=>copy($('cp'),card(),$('share'));if(fl.length)$('cf').onclick=()=>copy($('cf'),fl.join('\n'),$('fl'));
+ $('cp').onclick=()=>copy($('cp'),card(),$('share'));
  if($('pr'))$('pr').onclick=()=>{const box=$('past');box.hidden=!box.hidden;$('pr').setAttribute('aria-expanded',!box.hidden);
   box.innerHTML=Array.from({length:Math.min(30,dayNo-1)},(_,i)=>`<button class="q" data-day="${dayNo-1-i}">Day ${dayNo-1-i}</button>`).join('');
   for(const b of box.children)b.onclick=()=>{S=fresh(+b.dataset.day,true);render(true);scrollTo(0,0)}};if($('bk'))$('bk').onclick=()=>{S=today();render(true);scrollTo(0,0)}}
