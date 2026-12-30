@@ -1,54 +1,85 @@
-// What table mode puts on the screen: the DM's score sheet, the same list without controls for everyone
-// else, names over the tokens and the DM's pinned notes. It keeps its own elements on the page, so a board
-// redraw never takes the cursor out of a box the DM is typing in.
+// The DM's sidebar, the same list without controls for everyone else, names over the tokens, the DM's pinned
+// notes and what is drawn over the map for them. It keeps its own elements on the page, so a board redraw
+// never takes the cursor out of a box the DM is typing in.
 import {cellCenter} from './map-grid.mjs';
 import {tokenRadius} from './actor-space.mjs';
 import {boardProjection} from './board-views.mjs';
 import {escape} from './format.mjs';
-import {CONDITIONS,NOTE_LENGTH,beginOrder,changeHp,conditionsOf,coverAll,currentEntry,deathSave,endOrder,healthWord,initiativeBonus,
-  joinOrder,leaveOrder,nextEntry,notesFor,out,partySight,removeNote,restore,rollInitiative,saveNote,setInitiative,setTableMode,
-  shiftOrder,snapshot,stepTurn,toggleCondition} from './table-mode.mjs';
+import {icon} from './icons.mjs';
+import {legendaryResistanceMax} from './monster-traits.mjs';
+import {NOTE_LENGTH,addArea,aimed,beginOrder,brushCells,changeHp,hideAll,inMap,paintFog,playerSight,roomCells,setWalking,shownTo,currentEntry,deathSave,endOrder,ensureTracker,
+  healthWord,inArea,joinOrder,leaveOrder,notesFor,pingAt,removeArea,removeNote,restore,rollFormula,rollInitiative,saveNote,
+  setInitiative,setTableMode,setView,shiftOrder,snapshot,stepTurn,toggleCondition,viewOf} from './table-mode.mjs';
+import {TABS,button,candidates,initOf,onMap,using,watcherPanel} from './table-panel.mjs';
+import {createOverlay} from './table-overlay.mjs';
+import {movableIds,setPlace,setTogether} from './marching.mjs';
+import {reachable,setDash,takeBack,turnMoves} from './turn-move.mjs';
 
-const AUTO='wayfarer-table-roll-monsters';
-const signed=value=>value<0 ? '−'+-value : '+'+value;
-const button=(label,act,{id,value,pressed,disabled,kind='',title}={})=>'<button type="button" class="tm-button '+kind+'" data-tm="'+act+'"'+
-  (id===undefined ? '' : ' data-id="'+escape(id)+'"')+(value===undefined ? '' : ' data-value="'+escape(value)+'"')+
-  (pressed===undefined ? '' : ' aria-pressed="'+pressed+'"')+(disabled ? ' disabled' : '')+(title ? ' title="'+escape(title)+'"' : '')+'>'+label+'</button>';
+const AUTO='wayfarer-table-roll-monsters',TAB='wayfarer-dm-tab',FOLDED='wayfarer-dm-folded';
+const stored=key=>{try{return localStorage.getItem(key);}catch{return null;}};
+const store=(key,value)=>{try{localStorage.setItem(key,value);}catch{/* storage unavailable */}};
+const PING_MS=6000;
+
+/** Dice and attack bonuses in a stat block become buttons that roll them. */
+export const rollable=html=>html.split(/(<[^>]*>)/).map((part,i)=>i%2 ? part :
+  part.replace(/\b\d{0,3}d\d{1,3}(?:\s?[+−–-]\s?\d{1,3}\b(?!d))?|[+−–-]\d{1,2}(?=\s+to hit)/g,found=>
+    '<button type="button" class="tm-inline" data-tm="stat-roll" data-value="'+found.replace(/"/g,'')+'">'+found+'</button>')).join('');
 
 /**
  * `api`: act(change) saves a change to the room and resolves true once it is in; tool(name), find(id),
- * openScreen(), addHero(data), traps(), toggleTrap(id) and statBlock(id).
+ * move(id, going), moveAlone(), openScreen(), addHero(data), traps(), toggleTrap(id), statBlock(id), creatures(), thumb(name),
+ * choose({pick,side,unseen}), play(action, id, amount) for what the game itself does, and camera().
  */
+// How the veil looks. On the players' screen nothing shows through. The DM's is see-through: blue over what is
+// hidden and warm over what is on show, which tells apart better than light and dark on a map this dim.
+const PLAYER_VEIL={dim:0,shade:[0,0,0],tint:[0,0,0]},DM_VEIL={dim:.75,shade:[.02,.045,.12],tint:[.16,.11,.02]};
+
 export function createTableScreen(api){
-  let model=null,panel=null,card=null,labels=null,drawn='',cardDrawn='',expanded=null,lastSelected=null,showAll=false,adding=false;
-  let error='',owed=[],noteDraft=null,collapsed=false,autoRoll=false,stats='',removing='';
+  let model=null,panel=null,card=null,labels=null,drawn=null,cardDrawn=null,lastSelected=null,error='',owed=[],noteDraft=null,stats='',linked='';
+  let framed=false,creatures=null,creatureError='',loading=false,ruler=null,areaFrom=null,pingSeen=null,pingUntil=0,pingTimer=0,statRoll='';
+  const ui={tab:stored(TAB) ?? 'fight',expanded:null,showAll:false,adding:false,removing:'',hits:new Set(),saved:new Set(),rolls:[],
+    picked:new Set(),autoRoll:stored(AUTO)==='1',collapsed:stored(FOLDED)==='1' || stored(FOLDED)===null && globalThis.innerWidth<=760,
+    order:false,myTurn:''};
   const draft=new Map(),undo=[];
-  try{autoRoll=localStorage.getItem(AUTO)==='1';}catch{/* storage unavailable */}
+  const overlay=createOverlay(view=>void change(battle=>setView(battle,{follow:false,x:view.x,y:view.y,across:view.across,azimuth:view.azimuth}),{undoable:false}));
 
   function mount(){
     if(panel?.isConnected)return;
     panel=Object.assign(document.createElement('aside'),{className:'tm-panel'});
     card=Object.assign(document.createElement('div'),{className:'tm-card-host'});
     labels=Object.assign(document.createElement('div'),{className:'tm-labels'});
-    for(const node of [panel,card])node.addEventListener('click',click);
     for(const node of [panel,card]){
+      node.addEventListener('click',click);
       node.addEventListener('input',input);
       node.addEventListener('change',changed);
       node.addEventListener('keydown',key);
     }
+    panel.addEventListener('dragstart',dragStart);
+    panel.addEventListener('dragover',dragOver);
+    panel.addEventListener('drop',drop);
     labels.addEventListener('click',event=>{
       const pin=event.target.closest('[data-note]');
       if(pin)openNote(pin.dataset.note);
     });
     document.body.append(labels,panel,card);
-    drawn=cardDrawn='';
+    for(const [type,listen] of WATCHED)globalThis.addEventListener?.(type,listen,true);
+    drawn=cardDrawn=null;
   }
 
   function close(){
-    panel?.remove();card?.remove();labels?.remove();
+    for(const [type,listen] of WATCHED)globalThis.removeEventListener?.(type,listen,true);
+    document.querySelector('#play-grid')?.veil?.(null);
+    panel?.remove();card?.remove();labels?.remove();overlay.close();
     panel=card=labels=null;
-    document.body.classList.remove('tm-open','tm-players','tm-folded');
-    model=null;draft.clear();undo.length=0;owed=[];noteDraft=null;expanded=null;error='';stats='';removing='';
+    document.body.classList.remove('tm-open','tm-players','tm-folded','tm-table','tm-dm','tm-aiming','tm-fogging','tm-map');
+    model=null;draft.clear();undo.length=0;clearMap();linked='';error='';
+  }
+  // What was being done on one map means nothing on the next.
+  function clearMap(){
+    stroke=hover=null;
+    owed=[];noteDraft=null;stats='';ruler=areaFrom=null;pingSeen=null;pingUntil=0;
+    Object.assign(ui,{expanded:null,showAll:false,adding:false,removing:''});
+    ui.hits.clear();ui.saved.clear();ui.picked.clear();
   }
 
   const actorOf=id=>model.battle.actors.find(actor=>actor.id===id);
@@ -58,176 +89,89 @@ export function createTableScreen(api){
     let before;
     error='';
     const ok=await api.act(battle=>{
-      if(undoable && battle.tracker)before=snapshot(battle);
+      ensureTracker(battle);
+      if(undoable)before=snapshot(battle);
       run(battle);
     },message=>{error=message;});
     if(ok && before){undo.push(before);if(undo.length>30)undo.shift();}
-    render();
+    redraw();
     return ok;
   }
 
-  // The creatures that would join a new fight: the party, and whatever it can see.
-  function candidates(){
-    const {battle,map}=model,sight=partySight(battle,map);
-    const here=battle.actors.filter(actor=>Number.isInteger(actor.x) && (actor.sceneKey ?? map.key)===map.key &&
-      !out(actor));
-    // A bystander is left out until the DM ticks them: sometimes the talking stops.
-    return here.map(actor=>({actor,likely:actor.side==='party' || actor.side!=='neutral' && !actor.unrevealed && sight.has(actor.x+':'+actor.y)}));
-  }
-  const using=({actor,likely})=>draft.get('use:'+actor.id) ?? likely;
-  const rollFor=actor=>draft.set('init:'+actor.id,String(rollInitiative(actor)));
-
-  // ---- the DM's panel ----
-  const conditionChips=(id,controls)=>conditionsOf(model.battle,id).map(name=>controls
-    ? button(escape(name)+' ✕','condition-off',{id,value:name,kind:'tm-chip',title:'Remove '+name})
-    : '<span class="tm-chip">'+escape(name)+'</span>').join('');
-
-  const hpText=actor=>actor.hp+' / '+actor.maxHp+(actor.tempHp ? ' +'+actor.tempHp : '');
-
-  function sheet(actor,inOrder){
-    const id=actor.id,saves=model.battle.tracker.saves?.[id] ?? {s:0,f:0};
-    const pips=(kind,count)=>[1,2,3].map(n=>button(n<=count ? (kind==='success' ? '✓' : '✗') : '·','death',
-      {id,value:kind+':'+(n===count ? n-1 : n),kind:'tm-pip tm-'+kind,title:kind==='success' ? 'Death save passed' : 'Death save failed'})).join('');
-    return '<div class="tm-sheet">'+
-      '<div class="tm-row">'+button('Move on the map','move',{id})+button('Find','find',{id})+
-        (actor.side!=='party' && actor.statName ? button('Stat block','stats',{id,kind:'tm-primary'}) : '')+'</div>'+
-      '<div class="tm-row tm-hp"><input type="number" inputmode="numeric" min="0" max="9999" placeholder="HP" aria-label="Hit points to change" data-key="hp:'+escape(id)+'">'+
-        button('Damage','damage',{id,kind:'tm-harm'})+button('Heal','heal',{id,kind:'tm-help'})+button('Temp','temp',{id,title:'Temporary hit points'})+
-        button('Set','set',{id,title:'Set current hit points'})+'</div>'+
-      (actor.side==='party' && actor.hp<=0 ? '<div class="tm-row tm-deaths"><span>Death saves</span>'+pips('success',saves.s)+pips('failure',saves.f)+'</div>' : '')+
-      '<div class="tm-row">'+conditionChips(id,true)+'<select aria-label="Add a condition" data-key="condition:'+escape(id)+'"><option value="">+ Condition</option>'+
-        CONDITIONS.filter(name=>!conditionsOf(model.battle,id).includes(name)).map(name=>'<option>'+name+'</option>').join('')+'</select></div>'+
-      '<div class="tm-row">'+(inOrder && model.battle.tracker.round ? button('↑','up',{id,title:'Act earlier'})+button('↓','down',{id,title:'Act later'})+
-        button('Take out of the order','leave',{id}) : '')+
-        (actor.side!=='party' ? button(actor.unrevealed ? 'Show to players' : 'Hide from players','reveal-actor',{id})+
-          button(removing===id ? 'Really remove?' : 'Remove','remove',{id,kind:'tm-harm'}) : '')+'</div>'+
-    '</div>';
+  const redraw=()=>{drawn=cardDrawn=null;render();};
+  const setTab=tab=>{
+    ui.tab=tab;ui.collapsed=false;ui.removing='';
+    // The brush belongs to the Players tab, where what it does can be seen.
+    if(tab!=='players' && painting())api.cancel();
+    store(TAB,tab);store(FOLDED,'0');
+    redraw();
+  };
+  function loadCreatures(){
+    if(creatures || loading || !api.creatures)return;
+    loading=true;
+    api.creatures().then(list=>{creatures=list;creatureError='';},failure=>{creatureError=failure.message;})
+      .finally(()=>{loading=false;redraw();});
   }
 
-  function dmRow(item){
-    const actor=actorOf(item.id);
-    if(!actor)return '';
-    const current=currentEntry(model.battle)?.id===actor.id,open=expanded===actor.id;
-    return '<li class="tm-entry'+(current ? ' tm-current' : '')+(out(actor) ? ' tm-out' : '')+(actor.side==='party' ? ' tm-hero' : ' tm-foe')+'">'+
-      '<div class="tm-line"><input class="tm-init" type="number" aria-label="Initiative of '+escape(actor.name)+'" data-key="order:'+escape(actor.id)+'" data-value="'+escape(item.init)+'">'+
-      '<button type="button" class="tm-who" data-tm="pick" data-id="'+escape(actor.id)+'" aria-expanded="'+open+'"><strong>'+escape(actor.name)+
-        (actor.unrevealed ? ' <em>hidden</em>' : '')+'</strong><span>'+escape(hpText(actor))+' HP · AC '+escape(actor.ac)+
-        (actor.hp<=0 ? ' · '+(actor.dead ? 'Dead' : actor.stable ? 'Stable' : 'Down') : '')+'</span></button></div>'+
-      (open ? sheet(actor,true) : '<div class="tm-row tm-tags">'+conditionChips(actor.id,false)+'</div>')+'</li>';
-  }
+  // What table-panel.mjs draws from.
+  const context=()=>({model,draft,expanded:ui.expanded,showAll:ui.showAll,adding:ui.adding,removing:ui.removing,hits:ui.hits,saved:ui.saved,picked:ui.picked,
+    rolls:ui.rolls,autoRoll:ui.autoRoll,undo:undo.length,creatures,creatureError,first:api.first?.() ?? [],archive:api.archive?.() ?? false,
+    thumb:name=>api.thumb?.(name) ?? null,maps:api.maps?.() ?? [],traps:api.traps?.() ?? [],framed:framed=Boolean(api.camera?.()),
+    resist:actor=>legendaryResistanceMax(actor)});
 
-  function setup(){
-    const rows=candidates(),shown=rows.filter(row=>row.likely || showAll || using(row));
-    if(autoRoll)for(const row of shown)if(row.actor.side!=='party' && using(row) && !draft.get('init:'+row.actor.id))rollFor(row.actor);
-    return '<p class="tm-hint">Type each player’s total, or let the game roll. Click a creature on the map to add it.</p>'+
-      '<label class="tm-check"><input type="checkbox" data-key="auto"'+(autoRoll ? ' checked' : '')+'> Roll the monsters’ initiative for me</label>'+
-      '<ul class="tm-list">'+shown.map(row=>{const {actor}=row,used=using(row);
-        return '<li class="tm-entry '+(actor.side==='party' ? 'tm-hero' : 'tm-foe')+(used ? '' : ' tm-unused')+'"><div class="tm-line">'+
-          '<input type="checkbox" aria-label="'+escape(actor.name)+' is in this fight" data-key="use:'+escape(actor.id)+'"'+(used ? ' checked' : '')+'>'+
-          '<button type="button" class="tm-who" data-tm="pick" data-id="'+escape(actor.id)+'" aria-expanded="'+(expanded===actor.id)+'"><strong>'+escape(actor.name)+
-            (actor.unrevealed ? ' <em>hidden</em>' : '')+'</strong><span>'+
-          escape(hpText(actor))+' HP · '+escape(signed(initiativeBonus(actor)))+' initiative</span></button>'+
-          '<input class="tm-init" type="number" placeholder="–" aria-label="Initiative of '+escape(actor.name)+'" data-key="init:'+escape(actor.id)+'">'+
-          button('🎲','roll',{id:actor.id,title:'Roll d20 '+signed(initiativeBonus(actor))})+'</div>'+
-          (expanded===actor.id ? sheet(actor,false) : '')+'</li>';}).join('')+'</ul>'+
-      '<div class="tm-row">'+button('Roll the blank ones','roll-all')+(rows.some(row=>!row.likely) ?
-        button(showAll ? 'Only creatures in sight' : 'Every creature on the map','show-all') : '')+'</div>'+
-      '<div class="tm-row">'+button('Start the fight','start',{kind:'tm-primary',disabled:!shown.some(using)})+
-        (undo.length ? button('Undo','undo') : '')+'</div>';
-  }
-
-  function running(){
-    const {battle}=model,next=nextEntry(battle);
-    const outside=model.selectedId && !battle.tracker.list.some(item=>item.id===model.selectedId) ? actorOf(model.selectedId) : null;
-    const waiting=candidates().filter(({actor})=>!battle.tracker.list.some(item=>item.id===actor.id))
-      .sort((a,b)=>Number(b.likely)-Number(a.likely));
-    const pick=draft.get('join') ?? waiting.find(row=>row.actor.id===outside?.id)?.actor.id ?? waiting[0]?.actor.id;
-    return '<div class="tm-turns">'+button('◀ Back','back',{title:'Previous turn'})+button('Next turn ▶','next',{kind:'tm-primary'})+'</div>'+
-      (next ? '<p class="tm-hint">Next: <strong>'+escape(actorOf(next.id)?.name ?? '')+'</strong></p>' : '')+
-      '<ul class="tm-list">'+battle.tracker.list.map(dmRow).join('')+'</ul>'+
-      (adding && waiting.length ? '<div class="tm-row tm-join"><select aria-label="Creature to add" data-key="join">'+waiting.map(({actor})=>
-          '<option value="'+escape(actor.id)+'"'+(actor.id===pick ? ' selected' : '')+'>'+escape(actor.name)+'</option>').join('')+'</select>'+
-        '<input class="tm-init" type="number" placeholder="roll" aria-label="Their initiative" data-key="join-init">'+button('Add','join',{kind:'tm-primary'})+
-        '<p class="tm-hint">Leave the number blank to roll it.</p></div>' : '')+
-      '<div class="tm-row">'+(waiting.length ? button('Add to the fight','adding',{pressed:adding}) : '')+
-        button('Undo','undo',{disabled:!undo.length})+button('End the fight','end')+'</div>';
-  }
-
-  function tools(){
-    const {battle,dmTool}=model,fog=battle.tracker.fog ?? 'party',traps=api.traps();
-    const option=(value,label)=>'<option value="'+value+'"'+(fog===value ? ' selected' : '')+'>'+label+'</option>';
-    return '<section class="tm-section"><h3>On the map</h3><div class="tm-row">'+
-        button('Move','tool',{value:'move',pressed:dmTool==='move',title:'Click a creature, then where it goes'})+
-        button('Add monsters','tool',{value:'place',pressed:dmTool==='place'})+
-        button('Pin a note','tool',{value:'note',pressed:dmTool==='note',title:'Only you see notes'})+'</div></section>'+
-      '<section class="tm-section"><h3>Players see</h3><select aria-label="What the players’ screen shows" data-key="fog">'+
-        option('party','What the party has walked past')+option('manual','Only what I uncover')+option('all','The whole map')+'</select>'+
-        (fog==='all' ? '' : '<div class="tm-row">'+button('Uncover','tool',{value:'reveal',pressed:dmTool==='reveal',title:'Click a square to show all that can be seen from it'})+
-          button('Cover','tool',{value:'cover',pressed:dmTool==='cover',title:'Click a square to hide what can be seen from it'})+
-          button('Cover all','cover-all')+'</div>')+'</section>'+
-      (traps.length ? '<details class="tm-section" data-key="traps"'+(draft.get('traps-open') ? ' open' : '')+'><summary>Traps ('+traps.length+')</summary><ul class="tm-traps">'+
-        traps.map(trap=>'<li><span>'+escape(trap.label)+'</span>'+button('Find','find-trap',{id:trap.id})+
-          button(trap.shown ? 'Hide' : 'Show players','trap',{id:trap.id,pressed:trap.shown})+'</li>').join('')+'</ul></details>' : '')+
-      '<details class="tm-section" data-key="hero"'+(draft.get('hero-open') ? ' open' : '')+'><summary>Add a player on paper</summary>'+
-        '<p class="tm-hint">For someone whose character sheet isn’t in Wayfarer.</p><div class="tm-form">'+
-        '<input data-key="hero-name" placeholder="Name" aria-label="Character name" maxlength="40">'+
-        '<input data-key="hero-hp" type="number" min="1" placeholder="Max HP" aria-label="Maximum hit points">'+
-        '<input data-key="hero-ac" type="number" min="1" placeholder="AC" aria-label="Armour class">'+
-        '<input data-key="hero-init" type="number" placeholder="Init +" aria-label="Initiative bonus">'+
-        button('Add to the map','hero',{kind:'tm-primary'})+'</div></details>'+
-      '<section class="tm-section"><div class="tm-row">'+button('Leave table mode','off')+'</div></section>';
-  }
-
+  // ---- the panel ----
   function dmHtml(){
-    const {battle}=model,round=battle.tracker.round;
-    const outside=model.selectedId && round && !battle.tracker.list.some(item=>item.id===model.selectedId) ? actorOf(model.selectedId) : null;
-    const loose=!round && model.selectedId && expanded!==model.selectedId && !candidates().some(row=>row.actor.id===model.selectedId) ? actorOf(model.selectedId) : null;
-    const picked=outside ?? loose;
-    return '<header><h2>'+(round ? 'Round '+escape(round) : 'Initiative')+'</h2>'+button('Players’ screen ⧉','screen',{disabled:!model.shared,title:model.shared ? 'Open the view your players watch' : 'Open a room first'})+
-        button(collapsed ? '‹' : '›','fold',{title:collapsed ? 'Show the tracker' : 'Fold the tracker away'})+'</header>'+
-      '<div class="tm-body" data-scroll>'+(error ? '<p class="tm-error" role="alert">'+escape(error)+'</p>' : '')+
-      (picked ? '<div class="tm-entry tm-picked"><div class="tm-line"><span class="tm-who"><strong>'+escape(picked.name)+'</strong><span>'+escape(hpText(picked))+' HP · AC '+escape(picked.ac)+'</span></span></div>'+sheet(picked,false)+'</div>' : '')+
-      (round ? running() : setup())+tools()+'</div>';
-  }
-
-  // ---- everyone else ----
-  function watcherHtml(){
-    const {battle,visible}=model,round=battle.tracker.round,current=currentEntry(battle)?.id,next=round ? nextEntry(battle)?.id : null;
-    const items=round ? battle.tracker.list.map(item=>({item,actor:actorOf(item.id)})) :
-      battle.actors.filter(actor=>actor.side==='party').map(actor=>({actor}));
-    return '<header><h2>'+(round ? 'Round '+escape(round) : 'The party')+'</h2></header><div class="tm-body" data-scroll><ul class="tm-list">'+
-      items.map(({item,actor})=>{
-        if(!actor || actor.side!=='party' && actor.unrevealed)return '';
-        const seen=actor.side==='party' || !visible || visible.has(actor.id);
-        if(!seen && !item)return '';
-        return '<li class="tm-entry'+(actor.id===current ? ' tm-current' : '')+(out(actor) ? ' tm-out' : '')+(actor.side==='party' ? ' tm-hero' : ' tm-foe')+'">'+
-          '<div class="tm-line">'+(item ? '<b class="tm-init">'+escape(item.init)+'</b>' : '')+'<span class="tm-who"><strong>'+escape(seen ? actor.name : 'Something unseen')+
-          (actor.id===next ? ' <em>next</em>' : '')+'</strong><span>'+(!seen ? '' : actor.side==='party' ? escape(hpText(actor))+' HP' : healthWord(actor))+'</span></span></div>'+
-          (seen ? '<div class="tm-row tm-tags">'+conditionChips(actor.id,false)+'</div>' : '')+'</li>';}).join('')+'</ul></div>';
+    const {battle,table,map,shared}=model,round=table && battle.tracker.round;
+    const c=context(),[,,content]=TABS.find(([id])=>id===ui.tab) ?? TABS[0];
+    const head='<header class="tm-head">'+(ui.collapsed ? '' : '<div><h2>'+(round ? 'Round '+escape(round) : 'Dungeon Master')+'</h2><small>'+escape(map.title ?? '')+'</small></div>'+
+      button('TV ⧉','screen',{disabled:!shared,title:shared ? 'Open the view your players watch' : 'Open a room first'}))+
+      button(ui.collapsed ? '‹' : '›','fold',{title:ui.collapsed ? 'Show the DM panel' : 'Fold the panel away',label:ui.collapsed ? 'Show the DM panel' : 'Fold the DM panel away'})+'</header>';
+    if(ui.collapsed)return head;
+    return head+'<nav class="tm-tabs" aria-label="DM panel">'+TABS.map(([id,label])=>button(label,'tab',{value:id,pressed:ui.tab===id})).join('')+'</nav>'+
+      '<div class="tm-body" data-scroll>'+(error ? '<p class="tm-error" role="alert">'+escape(error)+'</p>' : '')+content(c)+'</div>'+
+      '<footer class="tm-foot"><label class="tm-switch"><input type="checkbox" data-key="table-mode"'+(table ? ' checked' : '')+(!table && model.game?.fighting ? ' disabled' : '')+'>'+
+        '<span><strong>Table mode</strong><small>'+(table ? 'Players roll real dice; you keep score.' : 'The game runs the rules.')+'</small></span></label></footer>';
   }
 
   // ---- cards over the top of the board ----
   function cardHtml(){
-    const {battle,role,dmTool,moving}=model;
-    if(noteDraft && role==='dm')return '<form class="tm-card tm-note" aria-label="Note"><input data-key="note-title" placeholder="Title" aria-label="Note title" maxlength="80">'+
+    const {battle,role,dmTool,moving,table}=model,dm=role==='dm',curtain=battle.tracker?.curtain;
+    if(!dm && curtain?.on)return '<div class="tm-curtain" role="status"><p>'+escape(curtain.text || 'One moment…')+'</p></div>';
+    if(noteDraft && dm)return '<form class="tm-card tm-note" aria-label="Note"><input data-key="note-title" placeholder="Title" aria-label="Note title" maxlength="80">'+
       '<textarea data-key="note-text" rows="18" placeholder="Only you see this." aria-label="Note text" maxlength="'+NOTE_LENGTH+'"></textarea>'+
-      '<div class="tm-row">'+button('Save','note-save',{kind:'tm-primary'})+button('Close','note-close')+(noteDraft.id ? button('Delete','note-delete') : '')+'</div></form>';
-    if(owed.length && role==='dm'){
+      '<div class="tm-row">'+button('Save','note-save',{kind:'tm-primary'})+button('Close','note-close')+(noteDraft.id ? button('Delete','note-delete',{kind:'tm-harm'}) : '')+'</div></form>';
+    if(owed.length && dm){
       const {id,dc}=owed[0],actor=actorOf(id);
       if(actor)return '<div class="tm-card tm-ask" role="alertdialog" aria-label="Concentration"><p><strong>'+escape(actor.name)+'</strong> is concentrating: Constitution save, <strong>DC '+dc+'</strong>.</p>'+
         '<div class="tm-row">'+button('Kept it','owed-kept',{kind:'tm-primary'})+button('Lost it','owed-lost',{kind:'tm-harm'})+'</div></div>';
     }
-    if(stats && role==='dm')return '<div class="tm-card tm-stats" role="dialog" aria-label="Stat block"><div data-scroll>'+stats+'</div>'+
-      '<div class="tm-row">'+button('Close','stats-close',{kind:'tm-primary'})+'</div></div>';
+    if(linked && dm)return '<div class="tm-card tm-ask" role="dialog" aria-label="Players’ sheet link"><p><strong>Send this to your players.</strong> It’s copied. Each one signs in and picks their character.</p>'+
+      '<input readonly data-key="link" data-value="'+escape(linked)+'" aria-label="Players’ sheet link"><div class="tm-row">'+button('Close','link-close',{kind:'tm-primary'})+'</div></div>';
+    if(stats && dm)return '<div class="tm-card tm-stats" role="dialog" aria-label="Stat block">'+(statRoll ? '<p class="tm-rolled" role="status">'+escape(statRoll)+'</p>' : '')+
+      '<div data-scroll>'+stats+'</div><div class="tm-row">'+button('Close','stats-close',{kind:'tm-primary'})+'<span class="tm-hint">Press a number to roll it.</span></div></div>';
     // What the next click on the map will do, said where it cannot be missed.
-    const hint=role!=='dm' ? '' : moving ? 'Click where <strong>'+escape(actorOf(moving)?.name ?? '')+'</strong> should go.' :
-      dmTool==='note' ? 'Click the square to pin a note on.' : dmTool==='reveal' ? 'Click a square: players see everything visible from it.' :
-      dmTool==='cover' ? 'Click a square to hide everything visible from it.' : dmTool==='place' ? 'Click the map to put the creature down.' : '';
-    if(hint)return '<div class="tm-prompt" role="status"><span>'+hint+'</span>'+button(moving ? 'Cancel' : 'Done','tool-off')+'</div>';
-    if(role!=='dm' && battle.tracker.round){
+    const going=moving && model.going?.length>1 ? model.going.map(id=>actorOf(id)?.name).filter(Boolean) : [];
+    const who=going.length ? going.slice(0,-1).join(', ')+' and '+going.at(-1) : actorOf(moving)?.name ?? '';
+    const hint=!dm ? '' : moving ? 'Click where <strong>'+escape(who)+'</strong> should go.' :
+      dmTool==='note' ? 'Click the square to pin a note on.' : dmTool==='fog' ? 'Click a room to show or hide it. Drag to paint.' : dmTool==='point' ? 'Click the spot to flash on the players’ screen.' :
+      dmTool==='measure' ? (ruler?.length===1 ? 'Now click the other end.' : 'Click the two squares to measure between.') :
+      dmTool==='area' ? (areaFrom ? 'Now click towards where it goes.' : 'Click where the area '+(aimed(draft.get('area-shape')) ? 'starts.' : 'is centred.')) :
+      dmTool==='place' ? (model.pick ? 'Click the map to put down <strong>'+escape(model.pick)+'</strong>.' : 'Pick a creature in the Monsters tab.') : '';
+    if(hint)return '<div class="tm-prompt" role="status"><span>'+hint+'</span>'+(going.length ? button('Just '+escape(actorOf(moving)?.name ?? ''),'move-alone') : '')+
+      button(moving ? 'Cancel' : 'Done','tool-off')+'</div>';
+    if(!dm && model.dark)return '<div class="tm-banner tm-waiting" role="status">The DM is setting the scene…</div>';
+    if(!dm && table && battle.tracker.round){
       const item=currentEntry(battle),actor=item && actorOf(item.id);
-      if(actor)return '<div class="tm-banner" role="status">'+(actor.side!=='party' && (actor.unrevealed || model.visible && !model.visible.has(actor.id))
-        ? 'The DM’s turn' : escape(actor.name)+'’s turn')+'</div>';
+      if(actor){
+        const yours=model.mine?.includes(actor.id);
+        // On a computer or tablet the board itself is where they walk, so what is left is said here.
+        const moves=yours && !dm ? turnMoves(battle,model.map,actor.id) : null;
+        if(moves)return '<div class="tm-banner tm-mine" role="status"><strong>'+icon('sword',22)+' Your turn, '+escape(actor.name)+'</strong>'+
+          '<small>'+icon('footprints',15)+'<span>'+(moves.held ? 'You can’t move while '+escape(moves.held.toLowerCase()) : '<b>'+escape(moves.left)+' ft</b> left · '+(moves.left<5 ? 'no movement left' : 'tap a lit square to move'))+'</span></small>'+
+          '<div class="tm-row">'+button('Dash','dash',{id:actor.id,pressed:moves.dash,disabled:!moves.speed})+(moves.from ? button('Take it back','move-back',{id:actor.id}) : '')+'</div></div>';
+        return '<div class="tm-banner'+(yours ? ' tm-yours' : '')+'" role="status">'+(yours ? 'Your turn, '+escape(actor.name) : actor.side!=='party' && (actor.unrevealed || model.visible && !model.visible.has(actor.id))
+          ? 'The DM’s turn' : escape(actor.name)+'’s turn')+'</div>';
+      }
     }
     return '';
   }
@@ -235,15 +179,17 @@ export function createTableScreen(api){
   // Redraws a container only when what it says has changed, and leaves the box being typed in as it was.
   function paint(host,html){
     const active=host.contains(document.activeElement) ? document.activeElement : null;
-    const key=active?.dataset.key ?? null,caret=active && ['text','textarea'].includes(active.type) ? [active.selectionStart,active.selectionEnd] : null;
-    const scroll=host.querySelector('[data-scroll]')?.scrollTop ?? 0;
+    const key=active?.dataset.key ?? null,caret=active && ['text','textarea','search'].includes(active.type) ? [active.selectionStart,active.selectionEnd] : null;
+    const scrolls=['[data-scroll]','[data-scroll-inner]','.tm-picks'].map(query=>[query,host.querySelector(query)?.scrollTop ?? 0]);
     host.innerHTML=html;
     for(const field of host.querySelectorAll('input:not([type=checkbox]),textarea')){
       const value=draft.get(field.dataset.key) ?? field.dataset.value;
       if(value!==undefined)field.value=value;
     }
-    const body=host.querySelector('[data-scroll]');
-    if(body)body.scrollTop=scroll;
+    for(const [query,top] of scrolls){
+      const body=host.querySelector(query);
+      if(body)body.scrollTop=top;
+    }
     if(key){
       const again=host.querySelector('[data-key="'+CSS.escape(key)+'"]');
       again?.focus({preventScroll:true});
@@ -253,38 +199,67 @@ export function createTableScreen(api){
 
   function render(){
     if(!model || !panel)return;
-    const html=model.role==='dm' ? dmHtml() : watcherHtml();
+    const dm=model.role==='dm';
+    if(dm && ui.tab==='monsters')loadCreatures();
+    const html=dm ? dmHtml() : model.role==='screen' || model.table ? watcherPanel(context()) : '';
     if(html!==drawn)paint(panel,drawn=html);
+    panel.hidden=!html;
     const over=cardHtml();
     if(over!==cardDrawn)paint(card,cardDrawn=over);
-    document.body.classList.add('tm-open');
+    document.body.classList.toggle('tm-open',Boolean(html));
+    document.body.classList.toggle('tm-dm',dm);
+    document.body.classList.toggle('tm-table',Boolean(model.table));
     document.body.classList.toggle('tm-players',model.role==='screen');
-    document.body.classList.toggle('tm-folded',collapsed && model.role==='dm');
+    document.body.classList.toggle('tm-folded',dm && ui.collapsed);
+    // While a click on the map is spoken for, the note pins let it through.
+    document.body.classList.toggle('tm-aiming',dm && !['','move'].includes(model.dmTool ?? ''));
+    document.body.classList.toggle('tm-fogging',painting());
+    // The order a player called up is put away when their turn comes: the map is wanted then.
+    const up=model.table && model.battle.tracker?.round ? currentEntry(model.battle)?.id : null,myTurn=up && model.mine?.includes(up) ? up : '';
+    if(myTurn && myTurn!==ui.myTurn)ui.order=false;
+    ui.myTurn=myTurn;
+    document.body.classList.toggle('tm-map',model.role==='player' && Boolean(model.table) && !ui.order);
     place();
   }
 
-  // ---- names and notes on the map ----
+  // ---- names, notes and drawings on the map ----
   function marks(){
-    const {battle,map,role,visible}=model,current=currentEntry(battle)?.id,out_=[];
-    const listed=new Set(battle.tracker.list.map(item=>item.id));
+    const {battle,map,role,visible,table}=model,current=table ? currentEntry(battle)?.id : null,found=[];
+    const listed=new Set(battle.tracker?.list?.map(item=>item.id));
     // Close in, the board's own plates already name everyone, so only whose turn it is needs saying.
     const plated=Boolean(document.querySelector('.board-frame .crypt-labels:not(.far)'));
-    for(const actor of battle.actors){
+    for(const actor of table || role==='screen' ? battle.actors : []){
       if(plated && actor.id!==current)continue;
       if(!Number.isInteger(actor.x) || (actor.sceneKey ?? map.key)!==map.key)continue;
       if(!listed.has(actor.id) && actor.side!=='party' && actor.id!==model.selectedId)continue;
       if(role!=='dm' && (actor.side!=='party' && (actor.unrevealed || visible && !visible.has(actor.id))))continue;
       const state=role==='dm' ? actor.hp+'/'+actor.maxHp : actor.side==='party' ? '' : healthWord(actor);
-      out_.push({key:actor.id,actor,current:actor.id===current,hero:actor.side==='party',text:actor.name,state});
+      found.push({key:actor.id,actor,current:actor.id===current,hero:actor.side==='party',text:actor.name,state});
     }
-    if(role==='dm')for(const note of notesFor(battle,map))out_.push({key:'note:'+note.id,square:{x:note.x,y:note.y},note:note.id,text:note.title});
-    return out_;
+    if(role==='dm')for(const note of notesFor(battle,map))found.push({key:'note:'+note.id,square:{x:note.x,y:note.y},note:note.id,text:note.title});
+    return found;
+  }
+
+  function drawOverlay(surface){
+    if(!overlay || !model || !document.createElementNS)return;
+    const {battle,map,role}=model,tracker=battle.tracker,curtained=role!=='dm' && tracker?.curtain?.on;
+    const view=viewOf(battle);
+    // The frame is the DM's to move while they are looking after the players' screen.
+    const framed=role==='dm' && !ui.collapsed && ui.tab==='players' && !model.moving && !['fog','point','place'].includes(model.dmTool);
+    const live=view.follow || view.x===undefined ? api.camera?.()?.suggest?.(view) : view;
+    const sight=role!=='dm' && model.fogged && tracker ? playerSight(battle,map) : null;
+    overlay.draw({surface,map,known:sight && ((x,y)=>sight.visible.has(x+':'+y) || sight.remembered.has(x+':'+y)),areas:curtained ? [] : tracker?.areas,ping:Date.now()<pingUntil ? tracker?.ping : null,
+      ruler:role==='dm' ? ruler : null,frame:framed ? live : null,brush:painting() ? stroke ?? hover : walkable()});
   }
 
   const shown=new Map();
   function place(){
     if(!model || !labels)return;
     const {map}=model,surface=document.querySelector('#play-grid');
+    // The panel was drawn before the board was up: now that the camera can be aimed, say so.
+    if(model.role==='dm' && ui.tab==='players' && !ui.collapsed && framed!==Boolean(api.camera?.()))return void render();
+    if(!overlay.dragging)drawOverlay(surface);
+    drawVeil(surface);
     const bounds=surface?.getBoundingClientRect(),frame=surface?.closest('.board-frame')?.getBoundingClientRect();
     const wanted=new Map(bounds && frame && bounds.width>1 ? marks().map(mark=>[mark.key,mark]) : []);
     for(const [key,el] of shown)if(!wanted.has(key) || !el.isConnected){el.remove();shown.delete(key);}
@@ -328,29 +303,149 @@ export function createTableScreen(api){
     if(!note)return;
     noteDraft=note;
     draft.set('note-title',note.title);draft.set('note-text',note.text);
-    cardDrawn='';render();
+    redraw();
   }
   function newNote(square){
     noteDraft={x:square.x,y:square.y};
     draft.delete('note-title');draft.delete('note-text');
-    cardDrawn='';render();
+    redraw();
     card.querySelector('[data-key="note-title"]')?.focus();
   }
-  const closeNote=()=>{noteDraft=null;draft.delete('note-title');draft.delete('note-text');render();};
+  const closeNote=()=>{noteDraft=null;draft.delete('note-title');draft.delete('note-text');redraw();};
 
-  function amountFor(id){
-    const value=draft.get('hp:'+id);
-    return value===undefined || value==='' ? NaN : Number(value);
+  // ---- the fog ----
+  // The players' screen is veiled to the square. The DM sees the same veil, thinly, while looking after it.
+  function drawVeil(surface){
+    if(!surface?.veil || !model)return;
+    const {battle,map,role,dmTool}=model,dm=role==='dm',tracker=battle.tracker;
+    const wanted=dm ? !ui.collapsed && ui.tab==='players' || dmTool==='fog' : model.fogged;
+    if(!wanted || !tracker || tracker.fog==='all')return void surface.veil(null);
+    const stamp=[role,map.key,tracker.fog,tracker.seen,tracker.shown,battle.wallRevision ?? 0,
+      ...battle.actors.filter(actor=>actor.side==='party').map(actor=>actor.x+','+actor.y)].join('|');
+    surface.veil(stamp,()=>{
+      const {visible,remembered}=playerSight(battle,map);
+      return (x,y)=>visible.has(x+':'+y) ? 1 : remembered.has(x+':'+y) ? (dm ? .7 : .45) : 0;
+    },dm ? DM_VEIL : PLAYER_VEIL);
   }
+
+  // On their own turn, a player sees on the board where their character can walk. Worked out once a move.
+  let lit={stamp:'',brush:null};
+  function walkable(){
+    const {battle,map,role,table,mine}=model,up=role!=='dm' && table && battle.tracker?.round ? currentEntry(battle)?.id : null;
+    if(!up || !mine?.includes(up))return null;
+    const {tracker}=battle,stamp=[map.key,tracker.round,up,JSON.stringify(tracker.moves?.[up] ?? 0),tracker.seen,tracker.shown,tracker.fog,
+      battle.wallRevision ?? 0,JSON.stringify(tracker.conditions?.[up] ?? 0),...battle.actors.map(actor=>actor.x+','+actor.y+','+actor.hp)].join('|');
+    if(stamp!==lit.stamp){
+      const cells=new Set(reachable(battle,map,up).keys());
+      lit={stamp,brush:cells.size ? {cells,reach:true} : null};
+    }
+    return lit.brush;
+  }
+
+  // Click a room to show or hide it; drag to paint. What the first square was decides which.
+  let stroke=null,hover=null;
+  const painting=()=>model?.role==='dm' && model.dmTool==='fog';
+  /** The square of floor under the pointer, if it is over the board at all; a wall means the floor beside it. */
+  function underPointer(event){
+    const surface=document.querySelector('#play-grid'),frame=surface?.closest('.board-frame') ?? surface;
+    if(!surface?.pixelView || !frame.contains(event.target) || event.target.closest?.('button,input,select,.map-controls'))return null;
+    const at=surface.pixelView.at(event.clientX,event.clientY),x=Math.floor(at.x),y=Math.floor(at.y);
+    for(const [dx,dy] of [[0,0],[0,1],[1,0],[0,-1],[-1,0],[1,1],[-1,-1],[1,-1],[-1,1]])
+      if(inMap(model.battle,model.map,x+dx,y+dy))return {x:x+dx,y:y+dy};
+    return null;
+  }
+  const brush=(cells,open)=>change(battle=>paintFog(battle,model.map,cells,open),{undoable:false});
+  function fogDown(event){
+    if(!painting() || event.button!==0)return;
+    const square=underPointer(event);
+    // A drag that starts out in the dark still slides the map.
+    if(!square)return;
+    event.preventDefault();event.stopPropagation();
+    stroke={pointer:event.pointerId,from:square,last:square,open:!shownTo(model.battle,model.map,square),cells:new Set(),dragged:false};
+  }
+  function fogMove(event){
+    if(!painting())return;
+    const square=underPointer(event);
+    if(!stroke){
+      if(!square){if(hover){hover=null;place();}return;}
+      const open=!shownTo(model.battle,model.map,square);
+      if(hover?.open===open && hover.cells.has(square.x+':'+square.y))return;
+      hover={cells:roomCells(model.battle,model.map,square),open};
+      return void place();
+    }
+    if(event.pointerId!==stroke.pointer)return;
+    event.stopPropagation();
+    const {last}=stroke;
+    if(!square || square.x===last.x && square.y===last.y)return;
+    // Every square on the way, so that a quick sweep leaves no gaps.
+    const steps=Math.max(Math.abs(square.x-last.x),Math.abs(square.y-last.y));
+    for(let i=0;i<=steps;i++)for(const cell of brushCells(model.battle,model.map,
+      {x:Math.round(last.x+(square.x-last.x)*i/steps),y:Math.round(last.y+(square.y-last.y)*i/steps)}))stroke.cells.add(cell);
+    stroke.last=square;stroke.dragged=true;
+    place();
+  }
+  async function fogUp(event){
+    if(!stroke || event.pointerId!==stroke.pointer)return;
+    event.stopPropagation();
+    const {open,cells,dragged,from}=stroke;
+    stroke=hover=null;
+    if(event.type==='pointercancel')return place();
+    await brush(dragged ? cells : roomCells(model.battle,model.map,from),open);
+    place();
+  }
+  // The click that follows a press on the board is spoken for too.
+  function fogClick(event){
+    if(painting() && underPointer(event)){event.preventDefault();event.stopPropagation();}
+  }
+  function fogKey(event){
+    if(painting() && event.key==='Escape'){stroke=hover=null;api.cancel();}
+  }
+  const WATCHED=[['pointerdown',fogDown],['pointermove',fogMove],['pointerup',fogUp],['pointercancel',fogUp],['click',fogClick],['keydown',fogKey]];
+
+  /** The map tools that belong to the panel: pointing, measuring, drawing areas and, on a flat board, fog. */
+  async function mapClick(tool,square){
+    if(tool==='fog')return void await brush(roomCells(model.battle,model.map,square),!shownTo(model.battle,model.map,square));
+    if(tool==='point')return void await change(battle=>pingAt(battle,square),{undoable:false});
+    if(tool==='measure'){ruler=ruler?.length===1 ? [ruler[0],square] : [square];redraw();return;}
+    if(tool!=='area')return;
+    const shape=draft.get('area-shape') ?? 'circle',size=Number(draft.get('area-size') ?? 20);
+    if(aimed(shape) && !areaFrom){areaFrom=square;redraw();return;}
+    const from=areaFrom ?? square;
+    if(aimed(shape) && from.x===square.x && from.y===square.y)return;
+    areaFrom=null;
+    await change(battle=>addArea(battle,{shape,size,x:from.x,y:from.y,...(aimed(shape) && {tx:square.x,ty:square.y})}),{undoable:false});
+  }
+
+  const rolled=(label,expression)=>{
+    const result=rollFormula(expression);
+    if(!result){error='Write dice like 2d6+3.';return null;}
+    ui.rolls.unshift({label,...result});ui.rolls.length=Math.min(ui.rolls.length,6);
+    return result;
+  };
+
   async function hurt(id,kind){
-    const amount=amountFor(id);
-    if(!Number.isSafeInteger(amount)){error='Type a number first.';return render();}
+    const value=draft.get('hp:'+id),amount=value===undefined || value==='' ? NaN : Number(value);
+    if(!Number.isSafeInteger(amount)){error='Type a number first.';return redraw();}
+    if(!model.table){
+      draft.delete('hp:'+id);
+      api.play({damage:'dm-damage',heal:'dm-heal',set:'dm-set-hp',max:'dm-max-hp'}[kind],id,amount);
+      return;
+    }
     let dc=null;
     if(await change(battle=>{dc=changeHp(battle,id,kind,amount);})){
       draft.delete('hp:'+id);
       if(dc)owed.push({id,dc});
-      drawn='';render();
+      redraw();
     }
+  }
+
+  /** Where the players' view would sit if the DM took it as it is. */
+  const viewNow=()=>{
+    const view=viewOf(model.battle),camera=api.camera?.();
+    return view.follow || view.x===undefined ? camera?.suggest?.(view) : view;
+  };
+  async function aim(patch){
+    await change(battle=>setView(battle,patch),{undoable:false});
   }
 
   async function click(event){
@@ -362,82 +457,170 @@ export function createTableScreen(api){
     }
     event.preventDefault();
     const {tm:act,id,value}=target.dataset;
+    if(act!=='remove')ui.removing='';
+    error='';
     switch(act){
-      case 'fold': collapsed=!collapsed;render();break;
+      case 'fold': ui.collapsed=!ui.collapsed;store(FOLDED,ui.collapsed ? '1' : '0');redraw();break;
+      case 'order': ui.order=!ui.order;redraw();break;
+      case 'tab': setTab(value);break;
       case 'screen': api.openScreen();break;
-      case 'pick': expanded=expanded===id ? null : id;lastSelected=id;api.find(id);render();break;
-      case 'tool': api.tool(value);break;
+      case 'pick': ui.expanded=ui.expanded===id ? null : id;lastSelected=id;api.find(id);redraw();break;
+      case 'find-pick': lastSelected=null;api.find(id);break;
+      case 'tool': ruler=areaFrom=null;api.tool(value);break;
       case 'move': api.move(id);break;
-      case 'tool-off': api.cancel();break;
+      case 'move-alone': api.moveAlone();break;
+      case 'dash': await change(battle=>setDash(battle,model.map,id,!turnMoves(battle,model.map,id)?.dash),{undoable:false});break;
+      case 'move-back': await change(battle=>takeBack(battle,model.map,id),{undoable:false});break;
+      case 'march-pick': ui.picked.has(id) ? ui.picked.delete(id) : ui.picked.add(id);redraw();break;
+      // Sending those picked out, or everyone, is asking where to.
+      case 'march': {
+        const able=movableIds(model.battle,model.map),going=ui.picked.size ? able.filter(who=>ui.picked.has(who)) : able;
+        if(!going.length)break;
+        ui.picked.clear();api.move(going[0],going);redraw();
+        break;
+      }
+      case 'tool-off': ruler=areaFrom=null;api.cancel();break;
       case 'find': api.find(id);break;
-      case 'roll': rollFor(actorOf(id));draft.set('use:'+id,true);drawn='';render();break;
+      case 'choose': api.choose({pick:value});break;
+      case 'side': api.choose({side:value,keep:true});break;
+      case 'roll': draft.set('init:'+id,String(rollInitiative(actorOf(id))));draft.set('use:'+id,true);redraw();break;
       case 'roll-all':
-        for(const row of candidates())if(using(row) && !draft.get('init:'+row.actor.id) && (row.likely || showAll || draft.get('use:'+row.actor.id)))rollFor(row.actor);
-        drawn='';render();break;
-      case 'show-all': showAll=!showAll;render();break;
+        for(const row of candidates(model))if(using(context(),row) && !initOf(context(),row.actor.id))draft.set('init:'+row.actor.id,String(rollInitiative(row.actor)));
+        redraw();break;
+      case 'show-all': ui.showAll=!ui.showAll;redraw();break;
       case 'start': {
-        const rows=candidates().filter(row=>using(row) && (row.likely || showAll || draft.get('use:'+row.actor.id)));
-        const blank=rows.filter(row=>!draft.get('init:'+row.actor.id));
-        if(blank.length){error='Still waiting on '+blank.map(row=>row.actor.name).join(', ')+'.';return render();}
-        const entries=rows.map(({actor})=>({id:actor.id,init:Number(draft.get('init:'+actor.id))}));
+        const c=context(),rows=candidates(model).filter(row=>using(c,row) && (row.likely || ui.showAll || draft.get('use:'+row.actor.id)));
+        const blank=rows.filter(row=>!initOf(c,row.actor.id));
+        if(blank.length){error='Still waiting on '+blank.map(row=>row.actor.name).join(', ')+'.';return redraw();}
+        const entries=rows.map(({actor})=>({id:actor.id,init:Number(initOf(c,actor.id))}));
         if(await change(battle=>beginOrder(battle,entries))){
           for(const name of [...draft.keys()])if(/^(init|use):/.test(name))draft.delete(name);
-          expanded=null;showAll=false;
-          api.find(currentEntry(model.battle)?.id);render();
+          ui.expanded=null;ui.showAll=false;
+          api.find(currentEntry(model.battle)?.id);redraw();
         }
         break;
       }
       case 'next':case 'back':
         if(await change(battle=>stepTurn(battle,act==='next' ? 1 : -1))){
-          expanded=null;lastSelected=currentEntry(model.battle)?.id;
-          api.find(lastSelected);render();
+          ui.expanded=null;lastSelected=currentEntry(model.battle)?.id;
+          api.find(lastSelected);redraw();
         }
         break;
-      case 'end': if(await change(battle=>endOrder(battle))){adding=false;render();}break;
-      case 'adding': adding=!adding;render();break;
+      case 'end': if(await change(battle=>endOrder(battle))){ui.adding=false;redraw();}break;
+      case 'adding': ui.adding=!ui.adding;redraw();break;
       case 'join': {
         const chosen=panel.querySelector('[data-key="join"]')?.value,typed=draft.get('join-init'),actor=actorOf(chosen);
         if(!actor)break;
         const init=typed ? Number(typed) : rollInitiative(actor);
-        if(await change(battle=>joinOrder(battle,chosen,init))){draft.delete('join');draft.delete('join-init');adding=false;render();}
+        if(await change(battle=>joinOrder(battle,chosen,init))){draft.delete('join');draft.delete('join-init');ui.adding=false;redraw();}
         break;
       }
       case 'leave': await change(battle=>leaveOrder(battle,id));break;
       case 'up':case 'down': await change(battle=>shiftOrder(battle,id,act==='up' ? -1 : 1));break;
-      case 'stats': try{stats=await api.statBlock(id);error='';}catch(failure){error=failure.message;}render();break;
-      case 'stats-close': stats='';render();break;
+      case 'stats': try{const html=await api.statBlock(id);stats=html && rollable(html);statRoll='';}catch(failure){error=failure.message;}redraw();break;
+      case 'stats-close': stats='';redraw();break;
+      case 'stat-roll': {
+        const attack=/^[+−–-]/.test(value),result=rolled(attack ? 'To hit' : 'Damage',attack ? '1d20'+value.replace(/\s/g,'') : value);
+        if(result)statRoll=(attack ? 'To hit: ' : value+': ')+result.total+'   ('+result.detail+')';
+        redraw();break;
+      }
+      case 'die':case 'dice': {
+        const expression=act==='die' ? value : draft.get('dice') ?? '';
+        rolled(expression,expression);redraw();break;
+      }
+      case 'sheet': api.openSheet(id);break;
+      case 'sheet-link': linked=api.sheetLink();redraw();card.querySelector('input')?.select();break;
+      case 'link-close': linked='';redraw();break;
       case 'remove':
-        if(removing!==id){removing=id;render();break;}
-        removing='';
+        if(ui.removing!==id){ui.removing=id;redraw();break;}
+        ui.removing='';
+        if(!model.table){api.play('dm-remove',id);break;}
         await change(battle=>{leaveOrder(battle,id);battle.actors=battle.actors.filter(item=>item.id!==id);},{undoable:false});
         break;
-      case 'reveal-actor': await change(battle=>{
-        const actor=battle.actors.find(item=>item.id===id);
-        if(!actor)return;
-        if(actor.unrevealed)delete actor.unrevealed;else actor.unrevealed=true;
-      },{undoable:false});break;
-      case 'damage':case 'heal':case 'temp':case 'set': await hurt(id,act);break;
+      case 'reveal-actor':
+        if(!model.table){api.play('dm-reveal',id);break;}
+        await change(battle=>{
+          const actor=battle.actors.find(item=>item.id===id);
+          if(!actor)return;
+          if(actor.unrevealed)delete actor.unrevealed;else actor.unrevealed=true;
+        },{undoable:false});
+        break;
+      case 'damage':case 'heal':case 'temp':case 'set':case 'max': await hurt(id,act);break;
       case 'condition-off': await change(battle=>toggleCondition(battle,id,value,false));break;
       case 'death': {
         const [kind,count]=value.split(':');
         await change(battle=>deathSave(battle,id,kind,Number(count)));break;
+      }
+      case 'legend': {
+        const [kind,count]=value.split(':');
+        await change(battle=>{((battle.tracker.legend??={})[id]??={})[kind]=Number(count);});
+        break;
+      }
+      case 'spent': await change(battle=>{
+        const spent=battle.tracker.spent??={},list=spent[id]??[];
+        spent[id]=list.includes(value) ? list.filter(name=>name!==value) : [...list,value];
+      });break;
+      case 'recharge': {
+        const actor=actorOf(id),gone=model.battle.tracker.spent?.[id] ?? [];
+        const roll=1+Math.floor(Math.random()*6),back=(actor?.rechargeActions ?? []).filter(action=>gone.includes(action.name) && roll>=(action.min ?? 5)).map(action=>action.name);
+        ui.rolls.unshift({label:actor?.name+' recharge',total:roll,detail:back.length ? back.join(', ')+' is ready again' : 'still spent'});
+        await change(battle=>{const spent=battle.tracker.spent??={};spent[id]=(spent[id] ?? []).filter(name=>!back.includes(name));});
+        break;
       }
       case 'undo': {
         const saved=undo.pop();
         if(saved){owed=[];await change(battle=>restore(battle,saved),{undoable:false});}
         break;
       }
-      case 'cover-all': await change(battle=>coverAll(battle),{undoable:false});break;
-      case 'trap': await api.toggleTrap(id);render();break;
+      case 'aoe-saved': ui.saved.has(id) ? ui.saved.delete(id) : ui.saved.add(id);redraw();break;
+      case 'aoe-clear': ui.hits.clear();ui.saved.clear();redraw();break;
+      case 'aoe': {
+        const amount=Number(draft.get('aoe-amount')),list=[...ui.hits];
+        if(!draft.get('aoe-amount') || !Number.isSafeInteger(amount)){error='Type the damage first.';redraw();break;}
+        const due=[];
+        if(await change(battle=>{
+          due.length=0;
+          for(const who of list){
+            if(!battle.actors.some(actor=>actor.id===who))continue;
+            const dc=changeHp(battle,who,'damage',ui.saved.has(who) ? Math.floor(amount/2) : amount);
+            if(dc)due.push({id:who,dc});
+          }
+        })){owed.push(...due);ui.hits.clear();ui.saved.clear();draft.delete('aoe-amount');draft.set('aoe-open',false);redraw();}
+        break;
+      }
+      case 'area-hit': {
+        const area=model.battle.tracker.areas?.find(item=>item.id===id);
+        if(!area)break;
+        ui.hits.clear();ui.saved.clear();
+        for(const actor of inArea(model.battle,model.map,area))ui.hits.add(actor.id);
+        draft.set('aoe-open',true);setTab('fight');
+        panel.querySelector('[data-key="aoe-amount"]')?.focus();
+        break;
+      }
+      case 'area-off': await change(battle=>removeArea(battle,id),{undoable:false});break;
+      case 'follow': await aim({follow:true,across:undefined,azimuth:undefined,x:undefined,y:undefined});break;
+      case 'aim':case 'view-mine': {
+        const view=act==='view-mine' ? api.camera?.()?.mine() : viewNow();
+        if(view)await aim({follow:false,...view});
+        break;
+      }
+      case 'view-whole': await aim({follow:false,...api.camera?.()?.whole()});break;
+      case 'curtain': await change(battle=>{
+        battle.tracker.curtain={on:!battle.tracker.curtain?.on,text:String(draft.get('curtain-text') ?? battle.tracker.curtain?.text ?? '').slice(0,80)};
+      },{undoable:false});break;
+      case 'fog-all': await change(battle=>{battle.tracker.fog='all';},{undoable:false});break;
+      case 'cover-all': await change(battle=>hideAll(battle),{undoable:false});break;
+      case 'trap': await api.toggleTrap(id);redraw();break;
       case 'find-trap': api.find(id);break;
       case 'hero': {
         const hero={name:draft.get('hero-name'),hp:Number(draft.get('hero-hp')),ac:Number(draft.get('hero-ac') || 10),initiative:Number(draft.get('hero-init') || 0)};
-        error='';
         if(await api.addHero(hero,message=>{error=message;}))for(const name of ['hero-name','hero-hp','hero-ac','hero-init'])draft.delete(name);
-        drawn='';render();break;
+        redraw();break;
       }
-      case 'off': await change(battle=>setTableMode(battle,false),{undoable:false});break;
-      case 'owed-kept': owed.shift();render();break;
+      case 'ability': api.play('dm-ability',id);break;
+      case 'game-start': api.play('start');break;
+      case 'game-end': api.play('end-initiative');break;
+      case 'owed-kept': owed.shift();redraw();break;
       case 'owed-lost': {
         const {id:who}=owed.shift();
         await change(battle=>toggleCondition(battle,who,'Concentrating',false));break;
@@ -456,29 +639,72 @@ export function createTableScreen(api){
     }
   }
 
+  // Heroes are dragged about the formation grid.
+  let carried='';
+  function dragStart(event){
+    const token=event.target.closest?.('[data-march]');
+    carried=token?.dataset.march ?? '';
+    if(carried)event.dataTransfer?.setData('text/plain',carried);
+  }
+  function dragOver(event){
+    if(carried && event.target.closest?.('[data-square]'))event.preventDefault();
+  }
+  async function drop(event){
+    const square=carried && event.target.closest?.('[data-square]');
+    if(!square)return;
+    event.preventDefault();
+    const id=carried,[col,row]=square.dataset.square.split(',').map(Number);
+    carried='';
+    await change(battle=>setPlace(battle,model.map,id,col,row),{undoable:false});
+  }
+
   function input(event){
     const {key:name}=event.target.dataset;
-    if(name && event.target.type!=='checkbox' && event.target.tagName!=='SELECT')draft.set(name,event.target.value);
+    if(!name || event.target.type==='checkbox' || event.target.tagName==='SELECT')return;
+    draft.set(name,event.target.value);
+    if(name==='m-search')redraw();
   }
 
   async function changed(event){
     const field=event.target,name=field.dataset.key;
     if(!name)return;
     if(name==='auto'){
-      autoRoll=field.checked;
-      try{localStorage.setItem(AUTO,autoRoll ? '1' : '0');}catch{/* storage unavailable */}
-    }else if(name.startsWith('use:'))draft.set(name,field.checked);
-    else if(name==='join')draft.set(name,field.value);
-    else if(name==='fog')await change(battle=>{battle.tracker.fog=field.value;},{undoable:false});
+      ui.autoRoll=field.checked;
+      store(AUTO,ui.autoRoll ? '1' : '0');
+      if(ui.autoRoll)autoRoll();
+    }else if(name==='table-mode'){
+      if(!model.table)api.play('table-mode');
+      else await change(battle=>setTableMode(battle,false),{undoable:false});
+    }else if(name==='unseen')api.choose({unseen:field.checked,keep:true});
+    else if(name==='paced')api.play('dm-pace');
+    else if(name==='typing')api.play('manual-dice');
+    else if(name.startsWith('use:')){draft.set(name,field.checked);if(ui.autoRoll)autoRoll();}
+    else if(name.startsWith('aoe:')){
+      const id=name.slice(4);
+      if(field.checked)ui.hits.add(id);else{ui.hits.delete(id);ui.saved.delete(id);}
+    }else if(['join','m-cr','area-shape'].includes(name))draft.set(name,field.value);
+    else if(name==='map'){drawn=null;api.goToMap(field.value);}
+    else if(name==='walking')await change(battle=>setWalking(battle,model.map,field.checked),{undoable:false});
+    else if(name==='together')await change(battle=>setTogether(battle,field.checked),{undoable:false});
     else if(name.startsWith('condition:')){
       if(field.value)await change(battle=>toggleCondition(battle,name.slice(10),field.value,true));
     }else if(name.startsWith('order:')){
       const value=Number(field.value);
       draft.delete(name);
       if(field.value!=='')await change(battle=>setInitiative(battle,name.slice(6),value));
-      drawn='';
     }else return;
-    render();
+    redraw();
+  }
+
+  // With the box ticked, each monster in the fight being set up has a number as soon as it is listed.
+  function autoRoll(){
+    if(!model?.table || model.role!=='dm' || model.battle.tracker.round)return false;
+    const c=context();
+    let added=false;
+    for(const row of candidates(model))if(row.actor.side!=='party' && (row.likely || ui.showAll || draft.get('use:'+row.actor.id)) && using(c,row) && !initOf(c,row.actor.id)){
+      draft.set('init:'+row.actor.id,String(rollInitiative(row.actor)));added=true;
+    }
+    return added;
   }
 
   function key(event){
@@ -487,34 +713,55 @@ export function createTableScreen(api){
     if(event.key!=='Enter' || event.target.tagName!=='INPUT')return;
     event.preventDefault();
     const name=event.target.dataset.key ?? '';
+    const press=act=>panel.querySelector('[data-tm="'+act+'"]')?.click();
     if(name.startsWith('hp:'))void hurt(name.slice(3),'damage');
     else if(name.startsWith('init:')){
       const boxes=[...panel.querySelectorAll('[data-key^="init:"]')];
       boxes[boxes.indexOf(event.target)+1]?.focus();
     }else if(name.startsWith('order:'))event.target.blur();
+    else if(name==='dice')press('dice');
+    else if(name==='aoe-amount')press('aoe');
+    else if(name==='join-init')press('join');
+    else if(name==='m-search')panel.querySelector('[data-tm="choose"]')?.click();
   }
 
   return {
-    /** next: {battle, map, role: 'dm'|'player'|'screen', selectedId, dmTool, visible, shared} */
+    /**
+     * next: {battle, map, role: 'dm'|'player'|'screen', table, selectedId, dmTool, moving, visible, shared,
+     * dark, mine, pick, side, unseen, game}
+     */
     sync(next){
       if(!next){close();return;}
       mount();
+      // What could be undone, or was being asked, was about the map just left.
+      if(model && model.map.key!==next.map.key){undo.length=0;clearMap();draft.clear();drawn=cardDrawn=null;}
       // Whatever happened to be selected when the sheet first opens was not picked by the DM.
       if(!model)lastSelected=next.selectedId;
       const fresh=model?.battle!==next.battle;
+      if(next.dmTool!==model?.dmTool){if(next.dmTool!=='measure')ruler=null;if(next.dmTool!=='area')areaFrom=null;}
       model=next;
       // A creature clicked on the map opens its row, and joins the fight being set up.
       if(next.selectedId && next.selectedId!==lastSelected){
         lastSelected=next.selectedId;
         if(next.role==='dm'){
-          expanded=next.selectedId;
-          if(!next.battle.tracker.round && next.battle.actors.find(actor=>actor.id===next.selectedId)?.side!=='neutral')draft.set('use:'+next.selectedId,true);
+          ui.expanded=next.selectedId;
+          if(next.table && !next.battle.tracker.round && next.battle.actors.find(actor=>actor.id===next.selectedId)?.side!=='neutral')draft.set('use:'+next.selectedId,true);
         }
       }
-      if(fresh)drawn=cardDrawn='';
+      // A new pointing shows for a few seconds; one already there when the screen opens does not.
+      const ping=next.battle.tracker?.ping?.n ?? 0;
+      if(pingSeen!==null && ping>pingSeen){
+        pingUntil=Date.now()+PING_MS;
+        clearTimeout(pingTimer);
+        pingTimer=setTimeout(()=>place(),PING_MS+50);
+      }
+      pingSeen=ping;
+      if(fresh)drawn=cardDrawn=null;
+      if(ui.autoRoll && next.role==='dm' && autoRoll())drawn=null;
       render();
     },
     place,
     newNote,
+    mapClick,
   };
 }

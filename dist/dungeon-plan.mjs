@@ -2,7 +2,7 @@
 // lays on the floor of the 2.5D view.
 import {doorSquares,isFloor,monsterCells,startSquare} from './custom-dungeon.mjs';
 
-export const FLOOR_TONES={keep:'#c9bd9c',underdark:'#a79ab8',forge:'#c89c80',frost:'#b9d2df',crystal:'#b4c2e8',tavern:'#c6a272'};
+export const FLOOR_TONES={keep:'#c9bd9c',underdark:'#a79ab8',forge:'#c89c80',frost:'#b9d2df',crystal:'#b4c2e8',jungle:'#a3bf7e',tavern:'#c6a272'};
 export const SIDE_TONES={hostile:'#e0654f',party:'#5aa0ff',neutral:'#c9c4b0'};
 const CHEST_TONES={wooden:'#9a6a36',iron:'#7d868c',gilded:'#e0a82e'};
 const WAYS={n:[0,-1],e:[1,0],s:[0,1],w:[-1,0]};
@@ -49,10 +49,16 @@ function outline(context,cells,s,width){
 export function paintMarks(context,s,{dungeon,ghost,lost=[],chosen,flat=false}){
   const {cols,rows}=dungeon;
   context.lineWidth=Math.max(1,s/24);
-  context.strokeStyle=flat?'#00000026':'#9fc3ae17';context.beginPath();
+  // Standing up, the grid over undug rock is only a whisper, and the dug floor carries the clear one.
+  context.strokeStyle=flat?'#00000026':'#9fc3ae0b';context.beginPath();
   for(let x=0;x<=cols;x++){context.moveTo(x*s,0);context.lineTo(x*s,rows*s);}
   for(let z=0;z<=rows;z++){context.moveTo(0,z*s);context.lineTo(cols*s,z*s);}
   context.stroke();
+  if(!flat){
+    context.strokeStyle='#9fc3ae1c';context.beginPath();
+    for(let z=0;z<rows;z++)for(let x=0;x<cols;x++)if(isFloor(dungeon,x,z))context.rect(x*s,z*s,s,s);
+    context.stroke();
+  }
   context.strokeStyle='#e8cc8b99';context.lineWidth=Math.max(2,s/10);context.strokeRect(0,0,cols*s,rows*s);
 
   context.fillStyle='#ff4d4d4d';
@@ -102,7 +108,7 @@ export function paintMarks(context,s,{dungeon,ghost,lost=[],chosen,flat=false}){
 const PIECES={barrel:['disc','#8b5a2b'],crate:['box','#9a6a36'],table:['wide','#7a4a24'],rack:['wide','#5f6b72'],coffin:['long','#5b4a63'],
   pillar:['disc','#6d7672'],brazier:['disc','#f08a24'],fountain:['ring','#3f8fd0'],shrine:['diamond','#4a78c2'],
   nest:['ring','#8a6ad0'],wyrm:['diamond','#cfe8ff'],elder:['diamond','#ffffff'],shards:['diamond','#4fb3b0'],obelisk:['long','#4fb3b0'],
-  bones:['dots','#efe8d6'],rubble:['dots','#6b6357'],candles:['dots','#ffd75e'],coins:['dots','#e0a82e'],pot:['disc','#a4553a'],statue:['disc','#9aa39d'],water:['fill','#3d7699'],chasm:['fill','#120d16'],rootstone:['diamond','#b03050']};
+  bones:['dots','#efe8d6'],rubble:['dots','#6b6357'],candles:['dots','#ffd75e'],coins:['dots','#e0a82e'],pot:['disc','#a4553a'],statue:['disc','#9aa39d'],water:['fill','#3d7699'],tree:['disc','#3f7a3a'],tent:['diamond','#c9a56a'],paving:['fill','#9b977f'],idol:['diamond','#7b8169'],ribs:['dots','#d3c9a6'],chasm:['fill','#120d16'],rootstone:['diamond','#b03050']};
 
 function paintPiece(context,s,kind,x,z){
   const [shape,tone]=PIECES[kind]??['box','#7a5230'],cx=(x+.5)*s,cz=(z+.5)*s;

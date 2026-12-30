@@ -23,6 +23,14 @@
   ],
   "packs": [
     {
+      "file": "assets/pixel/tombmonsters.png",
+      "sha256": "e99c51e6313783c38593b1a000c296947580a5ba80f63733458b472d0a870954",
+      "pack": "Wayfarer moving creatures (Dungeon Crawl tiles recoloured and animated by scripts/build-tomb-sprites.mjs, and creatures drawn for Wayfarer)",
+      "author": "Dungeon Crawl Stone Soup artists; Wayfarer",
+      "license": "CC0-1.0",
+      "source": "https://github.com/crawl/tiles/tree/master/releases"
+    },
+    {
       "file": "assets/pixel/crawl.png",
       "sha256": "0a839247ab6e51e016b3efcbcde77261359311ae01d84f7ebb36d47510ffe6a0",
       "pack": "Dungeon Crawl 32x32 tiles (a selection, trimmed, drop shadows removed, packed; some recoloured; a few taken from the repository’s 2010 release, and the bugbear, owlbear, displacer beast and spectator altered from its tiles; the gelatinous cube is drawn for Wayfarer)",

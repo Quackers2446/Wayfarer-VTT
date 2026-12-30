@@ -42,7 +42,7 @@ import {stormElements} from "./thundersmith-play.mjs";
 import {applyThundersmith,stormWeapons,syncStormArmory} from "./thundersmith-rules.mjs";
 import {syncItemSpells} from "./weapon-effects.mjs";
 import {flourishItem} from "./item-flourish.mjs";
-import {attunedWondrous,ringEntryId,ringLoad,ringOptions,ringPool,RING_LEVELS,storeInRing} from "./wondrous-items.mjs";
+import {attunedWondrous,wondrousCatalog,ringEntryId,ringLoad,ringOptions,ringPool,RING_LEVELS,storeInRing} from "./wondrous-items.mjs";
 import {frostCharges} from './staff-of-frost.mjs';
 import {projectLevelOntoActor,remainingAfterIncrease} from "./character-level-up.mjs";
 import {answerPlayerInspiration,executePlayerRoll,hasRemoteInspiration,playerRollRecipe,startPlayerInspiration} from "./player-inspiration.mjs";
@@ -84,7 +84,7 @@ import { directional, needsEndpoint } from './spell-shapes.mjs';
 import { allowsWallRing, formRule } from './spell-animation-library.mjs';
 import { armReaction, disarmReaction, isArmed, reactionSpells, canOfferManualReaction, manualReactionOptions, resolveManualReaction, silveryBarbsRef } from './reactions.mjs';
 import { resetSceneBoard } from "./board-reset.mjs";
-import { clientFloorBattle, commitHubFloorState, commitRoomState, compactRoomSnapshot, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, viewerFloorMap } from "./room-state.mjs";
+import { clientFloorBattle, commitHubFloorState, commitRoomState, compactRoomSnapshot, normalizeRoomState, roomBattle, travelActorFloor, travelRoom, travelExpedition, roomMapChoices, sceneFields, viewerFloorMap } from "./room-state.mjs";
 import {hubExpeditionsForParty,sameDelveRoster} from "./hub-expeditions.mjs";
 import {alignUndermountainGrid,isDungeonOpening,isEntryWell,sameUndermountainGrid,SLANTED_AREA} from "./adventure-library/wdmm/dungeon-level.mjs";
 import {alignUndermountainFallback,loadUndermountainArtwork} from "./undermountain-artwork.mjs";
@@ -189,12 +189,16 @@ import {asRolled,rollCard} from "./dm-roll.mjs";
 import {armedShields,choiceKey,heldReactions} from "./held-reactions.mjs";
 import {askRoll} from "./roll-prompt.mjs";
 import {dmAbilities,useDmAbility} from "./dm-turn.mjs";
-import {renderDmNotice,renderDmPanel} from "./dm-panel.mjs";
-import {currentEntry,joinOrder,paperHero,playerSight,rememberParty,reveal,rollInitiative as tableRoll,setTableMode,tableOn,uncoverSquare} from "./table-mode.mjs";
+import {renderDmNotice} from "./dm-panel.mjs";
+import {loadCreatureList} from "./creature-list.mjs";
+import {currentEntry,ensureTracker,viewOf,joinOrder,knownBounds,moveTracker,paperHero,playerSight,rememberParty,rollInitiative as tableRoll,setTableMode,tableOn,uncoverSquare} from "./table-mode.mjs";
 import {createTableScreen} from "./table-screen.mjs";
+import {takeStep,walked} from "./turn-move.mjs";
+import {marchers,marchTo} from "./marching.mjs";
+import {createPlayerSheet} from "./player-sheet.mjs";
 import {CUSTOM,dungeonMap,savedDungeons,startSquare} from "./custom-dungeon.mjs";
 import { icon, iconCursor } from "./icons.mjs";
-import { attachArchive, archiveName, formatEntries, hasArchive, hostedMapImage, loadRules, mapImage, monsterRecord } from "./rules-library.mjs";
+import { attachArchive, archiveName, cachedSpell, formatEntries, fullSpell, hasArchive, hostedMapImage, loadRules, mapImage, matchSpell, monsterRecord, readArchive, ruleKey, spellByKey, spellFacts } from "./rules-library.mjs";
 import { applySceneFogDefault, cellCenter, creatureActor, isBuiltinModule, moduleMaps, moduleMapsOrBuiltin, partyActor, regionAt, regionCells, resolveExpeditionMap, roomNotes, roomRoster, startingRegion, trainingActors, trainingMap } from "./encounters.mjs";
 import { cellsNearSpawn, createSpawnMarker, defaultSpawn, findSpawn, removeSpawnMarker, resolveSpawn, spawnMarkers } from "./spawn-points.mjs";
 import { listHomebrew } from "./homebrew-store.mjs?v=species-library";
@@ -330,7 +334,7 @@ let artworkNote = "";
 let customArtwork;
 let table;
 // The DM's own tools. What they are doing is theirs alone; only what it changes is shared.
-let dmTool="",dmPick="",dmSide="hostile",dmUnseen=false,dmMoving="",dmPanelOpen=true,dmBestiary=null,dmNames=[],dmStarters=[],dmBestiaryArchived=false,dmAmount="",dmGhost=null,dmPicked=null;
+let dmTool="",dmPick="",dmSide="hostile",dmUnseen=false,dmMoving="",dmGoing=[],dmBestiary=null,dmBestiaryArchived=false,dmAmount="",dmGhost=null,dmPicked=null;
 let manualDice=false;
 /** How long a shared room waits on someone rolling their own dice before their turn can be ended. */
 const ROLLING_TIME_MS=5*60_000;
@@ -1437,8 +1441,11 @@ const wallEditor = createWallEditor({
       { cosmetic: true, retryMove: () => scope === (table?.id ?? 'local') + ':' + map.key && JSON.stringify(battle.wallData ?? map.wallData ?? { manual: true, walls: [], doors: [] }) === expected });
   }
 });
+/** The shared screen, and anyone in a DM's room who has not taken a character: they see what the DM shows. */
+const onlooker = () => Boolean(table && battle && dmRun(battle)) && !amDm() &&
+  (spectating || !battle.actors.some(actor => actor.side === "party" && battle.controllers?.[actor.id] === controller));
 /** Everyone at the table but the DM, on the shared screen or their own phone, sees the same of the map. */
-const playersScreen = () => tableOn(battle) && !amDm();
+const playersScreen = () => !amDm() && (tableOn(battle) || Boolean(battle?.tracker) && onlooker());
 let screenSight;
 /** What players see in table mode: what the party sees now, over what it has walked past. */
 function screenFog() {
@@ -1939,8 +1946,11 @@ function collectArtwork(visible) {
   return result;
 }
 
-function paintTokenPreviews(images) {
-  for (const canvas of root().querySelectorAll("canvas[data-creature-portrait]")) {
+// What the board last drew each creature with, for pictures of them outside it.
+let boardPortraits = new Map();
+
+function paintTokenPreviews(images, scope = root()) {
+  for (const canvas of scope.querySelectorAll("canvas[data-creature-portrait]")) {
     const portrait = images.get(canvas.dataset.creaturePortrait);
     const initials = canvas.parentElement.querySelector("[data-token-initial]");
     canvas.hidden = !portrait;
@@ -2326,6 +2336,7 @@ function paintBoard(fog) {
   prepareHealth();
   if(fog===undefined)fog=sampleBoardFog();
   const placement = dmPlacement(), placing = dmAiming();
+  if (cursor?.movement && waitingTurn()) { cursor = null; pathPreview = tacticalMove = null; previewMessage = ""; updateMovementPreviewMessage(); }
   const actor = selectedActor();
   const choice = combatChoice === "" ? null : choices(actor)[Number(combatChoice)];
   const effect = choice?.usable && choice.mode === "spell" ? supportedSpell(choice.data.reference || choice.data.key) : null;
@@ -2355,6 +2366,7 @@ function paintBoard(fog) {
     const picture = tokenImages.get(placement.of) || drawnTokenArtwork(placement.figure) || monsterArtwork(placement.figure, map, repaintCreatureArt);
     if (picture) tokenImages.set(placement.figure.id, picture);
   }
+  boardPortraits = tokenImages;
   paintTokenPreviews(tokenImages);
   const alignmentOpen = element.querySelector("#grid-settings")?.open;
   const liveAlignment = alignmentOpen ? (gridDraft ?? map.printedGrid) : null;
@@ -3188,6 +3200,10 @@ function selectedActor() {
 const spectating = new URLSearchParams(globalThis.location?.search ?? "").get("screen") === "players";
 const hostRole = () => !spectating && table?.role === "dm";
 function amDm() { return !spectating && isDm(battle, controller, Boolean(table)); }
+/** At a real table a player walks only on their turn and only as far as their speed. */
+const walksFromSheet = () => tableOn(battle) && !amDm();
+// Between their turns a player is only looking, so no walk is drawn under the pointer.
+const waitingTurn = () => walksFromSheet() && !(battle.tracker?.round && battle.controllers?.[currentEntry(battle)?.id] === controller);
 function canControl(actor) {
   if (spectating) return false;
   if (actor && actor.side !== "party" && amDm()) return !actor.surrendered && !actor.escaped;
@@ -4433,8 +4449,6 @@ async function loadBestiary() {
     // The DM's own creatures go by their names alone.
     for (const data of DM_CREATURES) named.set(data.name, {name:data.name, source:data.source, data});
     for (const entry of listHomebrew("monsters")) named.set(entry.name + " (homebrew)", {name:entry.name, source:"HB", data:monsterStatBlock(entry)});
-    dmNames = [...named.keys()].sort();
-    dmStarters = [...named].filter(([, entry]) => entry.data).map(([label]) => label).sort();
     return named;
   }).catch(error => { dmBestiary = null; throw error; });
   return dmBestiary;
@@ -4442,17 +4456,6 @@ async function loadBestiary() {
 
 /** A crystal sanctuary offers its own dragons first, when the archive that holds them is attached. */
 const CRYSTAL_DRAGONS = ["Crystal Dragon Wyrmling", "Young Crystal Dragon", "Adult Crystal Dragon", "Ancient Crystal Dragon", "Crystal Greatwyrm"];
-/** What the creature box suggests: a short list to begin with, then whatever matches what has been typed. */
-function dmMonsterNames() {
-  const typed = dmPick.trim().toLowerCase();
-  if (typed) {
-    const matches = dmNames.filter(label => label.toLowerCase().includes(typed));
-    const starts = label => label.toLowerCase().startsWith(typed);
-    return [...matches.filter(starts), ...matches.filter(label => !starts(label))].slice(0, 60);
-  }
-  return map.pixel?.theme === "crystal" && hasArchive() ? [...CRYSTAL_DRAGONS.map(name => name + " (FTD)"), ...dmStarters] : dmStarters;
-}
-
 /** The creature a typed name means. Without a book named, the Monster Manual's, then the newest reprint. */
 function namedCreature(bestiary, typed) {
   const wanted = typed.toLowerCase(), all = [...bestiary];
@@ -4485,54 +4488,77 @@ async function dmPlace(x, y) {
 
 /** The creatures stood on the map in the dungeon builder take their places as the room opens. */
 /** What the builder laid out, set up in a new room: the height of the ground, the chests, the creatures. */
-async function furnishBuilderRoom(characters) {
+async function furnishBuilderRoom(characters, state = battle, board = map) {
   // Heights are read from the room's own walls, so it needs them before anything is stood on the ground.
-  Object.assign(battle, {wallData:structuredClone(map.wallData), wallRevision:1, worldLootVersion:1});
-  if (map.pixel.chests.length) {
+  Object.assign(state, {wallData:structuredClone(board.wallData), wallRevision:1, worldLootVersion:1});
+  if (board.pixel.chests.length) {
     // A fresh roll for every room: the same map run again holds different finds.
-    const chests = chestMarkers({...map.pixel, seed:Math.floor(Math.random()*1e9)}, characters);
+    const chests = chestMarkers({...board.pixel, seed:Math.floor(Math.random()*1e9)}, characters);
     for (const [i, marker] of chests.entries()) {
-      if (map.pixel.chests[i].mimic) {
-        try { marker.mimic = await builderMimic(marker.id); }
-        catch (error) { log(battle, "A mimic was left as a plain chest: " + error.message); }
+      if (board.pixel.chests[i].mimic) {
+        try { marker.mimic = await builderMimic(marker.id, board); }
+        catch (error) { log(state, "A mimic was left as a plain chest: " + error.message); }
       }
-      battle.markers.push(marker);
+      (state.markers ??= []).push(marker);
     }
   }
-  await placeBuilderCreatures();
-  settleHeights(battle);
+  await placeBuilderCreatures(state, board);
+  settleHeights(state);
 }
 
-async function builderMimic(chestId) {
+/**
+ * A painted map the room has not been to yet is furnished before the party arrives: walls, monsters, chests
+ * and the square they come in by. Returns what could not be placed.
+ */
+async function furnishForVisit(room, board) {
+  const scene = room.world?.maps?.[board.key];
+  if (scene?.environment) {
+    scene.environment.wallData ??= structuredClone(board.wallData);
+    return [];
+  }
+  const fresh = {...newBattle(), authoredLighting:true, dm:room.battle.dm, spellRules:room.battle.spellRules};
+  const [x, y] = board.pixel.start[0] ?? [0, 0];
+  createSpawnMarker(fresh, {x, y, name:"Party arrival"});
+  const heroes = new Set(room.battle.actors.filter(actor => actor.side === "party").map(actor => actor.id));
+  await furnishBuilderRoom(context.characters.filter(record => heroes.has("party:" + record.id)), fresh, board);
+  fresh.sceneReady = true;
+  room.world ??= {version:1, maps:{}};
+  room.world.maps[board.key] = {map:structuredClone(board), partyPositions:{}, alignment:null,
+    environment:Object.fromEntries(sceneFields.filter(key => fresh[key] !== undefined).map(key => [key, fresh[key]]))};
+  room.battle.actors = [...room.battle.actors, ...fresh.actors];
+  return fresh.log.filter(line => /left off the map|left as a plain chest/.test(line));
+}
+
+async function builderMimic(chestId, board) {
   const found = namedCreature(await loadBestiary(), "Mimic");
   if (!found) throw new Error("No mimic in the bestiary.");
   const {name, source} = found;
   const actor = await creatureActor({name, source, data:found.data ?? await archiveStats(name, source), side:"hostile"});
-  return Object.assign(actor, {id:"mimic-" + chestId, sceneKey:map.key});
+  return Object.assign(actor, {id:"mimic-" + chestId, sceneKey:board.key});
 }
 
-async function placeBuilderCreatures() {
-  const painted = savedDungeons().find(entry => "custom-" + entry.id === map.key);
+async function placeBuilderCreatures(state, board) {
+  const painted = savedDungeons().find(entry => "custom-" + entry.id === board.key);
   for (const { name, x, z, side, hidden, label } of painted?.monsters ?? []) {
-    try { await spawnCreature(x, z, name, side, hidden && Boolean(battle.dm), label); }
-    catch (error) { log(battle, name + " was left off the map: " + error.message); }
+    try { await spawnCreature(x, z, name, side, hidden && Boolean(state.dm), label, state, board); }
+    catch (error) { log(state, name + " was left off the map: " + error.message); }
   }
 }
 
-async function spawnCreature(x, y, typed, side, unseen, label) {
+async function spawnCreature(x, y, typed, side, unseen, label, state = battle, board = map) {
   const found = namedCreature(await loadBestiary(), typed);
   if (!found) throw new Error("No creature called " + typed + ". Pick one from the list." + (hasArchive() ? "" : " Other books’ creatures need your 5etools archive attached."));
   const {name, source} = found, data = found.data ?? await archiveStats(name, source);
-  const count = battle.actors.filter(entry => entry.statName?.toLowerCase() === name.toLowerCase()).length;
+  const count = state.actors.filter(entry => entry.statName?.toLowerCase() === name.toLowerCase()).length;
   const nickname = label || (count && name + " " + (count + 1));
   const actor = await creatureActor({name, source, data, side, ...(nickname && {nickname})});
   actor.side = side;
   if (unseen && side !== "party") actor.unrevealed = true;
-  if (!canStand(battle, actor, x, y, map)) throw new Error("There isn’t room for " + actor.name + " on that square.");
-  placeToken(battle, actor, x, y, map);
-  actor.sceneKey = map.key;
-  battle.actors.push(actor);
-  if (battle.round && !actor.unrevealed && actor.side !== "neutral") joinInitiative(battle, actor);
+  if (!canStand(state, actor, x, y, board)) throw new Error("There isn’t room for " + actor.name + " on that square.");
+  placeToken(state, actor, x, y, board);
+  actor.sceneKey = board.key;
+  state.actors.push(actor);
+  if (state.round && !actor.unrevealed && actor.side !== "neutral") joinInitiative(state, actor);
   return actor;
 }
 
@@ -4540,23 +4566,26 @@ async function spawnCreature(x, y, typed, side, unseen, label) {
 const fallenAt = (x, y) => battle.actors.find(actor => actor.dead && !actor.id.startsWith("party:") && actor.x != null &&
   onViewerFloor(actor) && containsCell(actor, x, y));
 
-const MARKING = ["note", "reveal", "cover"];
+const MARKING = ["note", "fog", "point", "measure", "area"];
 
 function dmClick(x, y) {
   if (dmTool === "place") return interact(() => dmPlace(x, y));
   if (dmTool === "note") return tableScreen.newNote({x, y});
-  if (dmTool === "reveal" || dmTool === "cover") {
-    const open = dmTool === "reveal";
-    return tableAct(() => reveal(battle, map, {x, y}, open), message => { status = message; redraw({soft:true}); })
-      .then(ok => { if (ok) { status = open ? "Uncovered for the players." : "Covered again."; redraw({soft:true}); } });
-  }
+  if (dmTool === "point" || dmTool === "measure" || dmTool === "area" || dmTool === "fog") return void tableScreen.mapClick(dmTool, {x, y});
   const here = tokenAt(x, y, pickedAt(x, y), false) ?? (dmMoving ? undefined : fallenAt(x, y));
-  if (here && here.id !== dmMoving) { dmMoving = selectedId = here.id; dmPicked = {id:here.id, turn:turnMark()}; redraw(); return; }
+  if (here && here.id !== dmMoving) { dmMoving = selectedId = here.id; dmGoing = marchers(battle, map, here.id); dmPicked = {id:here.id, turn:turnMark()}; redraw(); return; }
   if (!dmMoving) return;
-  const id = dmMoving;
+  const id = dmMoving, going = dmGoing.length > 1 ? dmGoing : null;
   return interact(() => {
     const actor = battle.actors.find(entry => entry.id === id);
     if (!actor) return;
+    if (going) {
+      const moved = marchTo(battle, map, going, {x, y});
+      dmMoving = "";
+      cursor = null;
+      status = moved.length + " heroes moved.";
+      return;
+    }
     if (!canStand(battle, actor, x, y, map)) throw new Error("There isn’t room for " + actor.name + " on that square.");
     placeToken(battle, actor, x, y, map);
     dmMoving = "";
@@ -4640,15 +4669,57 @@ function showOnBoard(id) {
   else if (trap) camera?.reveal(mapPoint({x: trap.x + .5, y: trap.y + .5}));
 }
 
+let faceOf = null, facesWanted = false;
+function creatureFace(name) {
+  if (!facesWanted) {
+    facesWanted = true;
+    void import("./dungeon-view.mjs").then(module => { faceOf = module.creatureThumb; syncTable(); }, () => { facesWanted = false; });
+  }
+  return faceOf?.(name) ?? null;
+}
+
+/** The DM's camera, as far as the players' view is concerned. */
+/** A view that takes in a box of squares, for a screen wider than it is high. */
+function framing({x0, y0, x1, y1}, azimuth) {
+  const sin = Math.abs(Math.sin(azimuth)), cos = Math.abs(Math.cos(azimuth)), w = x1 - x0, h = y1 - y0;
+  // The floor lies away from the eye, so its depth takes up about two thirds as much of the screen.
+  return {x: (x0 + x1) / 2, y: (y0 + y1) / 2, across: Math.max(14, w * cos + h * sin, (w * sin + h * cos) * .67 * 16 / 9) * 1.04, azimuth};
+}
+
+function dmCamera() {
+  const control = root()?.querySelector("#play-grid")?.pixelView, now = control?.get();
+  if (!now) return null;
+  return {
+    mine: () => control.get(),
+    // Where the frame is drawn while the screen follows along: on whoever is up, or else the party.
+    suggest(view) {
+      const up = battle.actors.find(actor => actor.id === currentEntry(battle)?.id && Number.isInteger(actor.x));
+      const party = up ? [up] : battle.actors.filter(actor => actor.side === "party" && Number.isInteger(actor.x) && onViewerFloor(actor));
+      // With nobody to go after, their screen takes in all that they know of.
+      const known = !party.length && knownBounds(battle, map);
+      if (known) return framing(known, now.azimuth);
+      const middle = key => party.length ? party.reduce((sum, actor) => sum + actor[key] + .5, 0) / party.length : (key === "x" ? map.cols : map.rows) / 2;
+      return {x: middle("x"), y: middle("y"), across: view.across ?? 30, azimuth: now.azimuth};
+    },
+    whole: () => framing({x0: 0, y0: 0, x1: map.cols, y1: map.rows}, now.azimuth),
+  };
+}
+
 const tableScreen = createTableScreen({
   act: tableAct,
   find: showOnBoard,
-  move(id) {
+  maps: dmMapChoices,
+  goToMap,
+  openSheet: id => playerSheet.show(id),
+  sheetLink: playerSheetLink,
+  move(id, going) {
     showOnBoard(id);
     resetActionSelection();
-    dmTool = category = "move"; tool = "move"; dmMoving = id;
+    dmTool = category = "move"; tool = "move"; dmMoving = id; dmGoing = going ?? marchers(battle, map, id);
     redraw({soft:true});
   },
+  // The one clicked sets off without the rest.
+  moveAlone() { dmGoing = [dmMoving]; redraw({soft:true}); },
   // Cancelling a move leaves the move tool out; finishing with any other tool goes back to it.
   cancel() { dmTool = "move"; dmMoving = ""; redraw({soft:true}); },
   async tool(name) {
@@ -4673,8 +4744,35 @@ const tableScreen = createTableScreen({
     if (!table) return;
     const url = location.pathname + "?screen=players" + sessionHash(table.id);
     if (!window.open(url, "wayfarer-players")) status = "Allow pop-ups, or open this address on the other screen: " + location.origin + url;
+    // The screen needs to know what the players may see.
+    if (!battle.tracker) void tableAct(ensureTracker);
     redraw({soft:true});
   },
+  creatures: loadCreatureList,
+  thumb: creatureFace,
+  archive: hasArchive,
+  first: () => map.pixel?.theme === "crystal" && hasArchive() ? CRYSTAL_DRAGONS.map(name => name + " (FTD)") : [],
+  choose({pick, side, unseen, keep}) {
+    if (pick !== undefined) dmPick = pick;
+    if (side !== undefined) dmSide = side;
+    if (unseen !== undefined) dmUnseen = unseen;
+    dmGhost = null;
+    // Picking a creature puts the placing tool in hand.
+    if (!keep && dmTool !== "place") { dmTool = "place"; dmMoving = ""; tacticalPoint = touchAim = null; resetActionSelection(); category = tool = "move"; }
+    redraw({soft:true});
+    if (dmTool === "place") void loadBestiary().then(() => redraw({soft:true}), error => { status = error.message; redraw({soft:true}); });
+  },
+  /** What the game itself does, asked of it the same way its own buttons ask. */
+  play(action, id, amount) {
+    if (amount !== undefined) dmAmount = String(amount);
+    const button = document.createElement("button");
+    button.type = "button"; button.hidden = true; button.dataset.play = action;
+    if (id !== undefined) button.dataset.id = id;
+    root()?.append(button);
+    button.click();
+    button.remove();
+  },
+  camera: dmCamera,
   traps: () => map.module === CUSTOM ? unfoundTraps(battle, map).map((trap, i) => ({id: trap.id, label: trap.name + " " + (i + 1),
     shown: Boolean(battle.tracker.shownTraps?.includes(trap.id))})) : [],
   toggleTrap: id => tableAct(state => {
@@ -4698,6 +4796,122 @@ const tableScreen = createTableScreen({
   }, onError),
 });
 
+/** The address a player opens on their phone: this room, on their sheet. */
+function playerSheetLink() {
+  const base = location.protocol.startsWith("http") ? location.origin + location.pathname : "https://wayfarer-vtt.pages.dev/";
+  const url = base + "?screen=sheet" + sessionHash(table.id);
+  navigator.clipboard?.writeText(url).catch(() => {});
+  return url;
+}
+
+/** Puts this player in a character's seat. */
+async function takeSeat(id) {
+  let failure = "";
+  const ok = await tableAct(state => {
+    const actor = state.actors.find(entry => entry.id === id && entry.side === "party");
+    if (!actor || actor.dead) throw new Error("That character can’t be taken.");
+    const owner = state.controllers?.[id];
+    if (owner && owner !== controller) throw new Error("Another player claimed this character.");
+    (state.controllers ??= {})[id] = controller;
+    selectedId = id;
+  }, message => { failure = message; });
+  if (!ok) throw new Error(failure || "That could not be saved. Try again.");
+  return id;
+}
+
+/** Brings one of this player's own characters into the room, as theirs. */
+async function bringOwnCharacter(characterId) {
+  const character = context.characters.find(entry => entry.id === characterId), connection = table;
+  if (!character || !connection) throw new Error("That character isn’t in your library.");
+  const actor = partyActor(character);
+  if (actor.tokenImage) await uploadSessionToken(connection.id, actor.tokenImage);
+  if (connection !== table) throw new Error("The room changed.");
+  let failure = "";
+  const ok = await tableAct(state => {
+    add(actor, room ?? startingRegion(map));
+    (state.sheets ??= {})[actor.id] = sharedSheet(character);
+    (state.controllers ??= {})[actor.id] = controller;
+  }, message => { failure = message; });
+  if (!ok) throw new Error(failure || "That could not be saved. Try again.");
+  return actor.id;
+}
+
+const playerSheet = createPlayerSheet({
+  act: tableAct,
+  claim: takeSeat,
+  bring: bringOwnCharacter,
+  available: () => context.characters.filter(record => !battle.actors.some(actor => actor.id === "party:" + record.id))
+    .map(record => ({id: record.id, name: record.name, meta: [record.level && "Level " + record.level, record.species, record.characterClass].filter(Boolean).join(" · ")})),
+  spell(spell) {
+    const base = spell.reference ? spellByKey(spell.reference) : matchSpell(spell.name);
+    const full = battle.reference?.spells?.[spell.reference] ?? (base && (cachedSpell(base) ?? base));
+    return {facts: base ? spellFacts(base) : [],
+      html: full?.entries?.length ? formatEntries(full.entries) + formatEntries(full.entriesHigherLevel ?? []) : ""};
+  },
+  about: item => item.unidentified ? "" : item.description ?? wondrousCatalog[item.wondrous]?.description ?? battle.reference?.items?.[ruleKey(item.name)] ?? "",
+  feat: name => battle.reference?.feats?.[ruleKey(name)],
+  fullSheet: id => document.dispatchEvent(new CustomEvent("wayfarer:inspect", {detail: currentRoomSheet(id)})),
+  // Their own picture if they have one, else the figure that stands for them on the board.
+  avatar(actor, letters) {
+    const own = !actor.wildShape && partyTokenImage(actor);
+    return own ? tokenPortrait(letters, own, table?.id)
+      : `<span data-token-initial>${escape(letters)}</span><canvas data-creature-portrait="${escape(actor.id)}" hidden></canvas>`;
+  },
+  paint(host) {
+    paintCharacterPortraits(host);
+    paintTokenPreviews(boardPortraits, host);
+  },
+}, {open: new URLSearchParams(globalThis.location?.search ?? "").get("screen") === "sheet"});
+
+// A DM's 5etools archive says what spells, feats and items do; the room carries the party's, so players can read them.
+const tableTextTried = new Set();
+let sharingTableText = false;
+async function shareTableText() {
+  if (sharingTableText || !table || !amDm() || !hasArchive()) return;
+  const connection = table, party = battle.actors.filter(isPlayerCharacter);
+  const missing = (kind, names) => [...new Set(names)].filter(name => name && !battle.reference?.[kind]?.[name] && !tableTextTried.has(connection.id + kind + name));
+  const spells = missing("spells", party.flatMap(actor => (actor.spells ?? []).map(spell => spell.reference)));
+  const feats = missing("feats", party.flatMap(actor => (actor.feats ?? []).map(ruleKey)));
+  const items = missing("items", party.flatMap(actor => (actor.items ?? [])
+    .filter(item => !item.unidentified && !item.description && !wondrousCatalog[item.wondrous]).map(item => ruleKey(item.name))));
+  if (!spells.length && !feats.length && !items.length) return;
+  sharingTableText = true;
+  const found = [];
+  try {
+    for (const [kind, names] of [["spells", spells], ["feats", feats], ["items", items]])
+      for (const name of names) tableTextTried.add(connection.id + kind + name);
+    for (const reference of spells) {
+      const base = spellByKey(reference), full = base && await fullSpell(base).catch(() => null);
+      if (full?.entries?.length) found.push(["spells", reference, {entries: full.entries, ...(full.entriesHigherLevel && {entriesHigherLevel: full.entriesHigherLevel})}]);
+    }
+    const books = async (...files) => (await Promise.all(files.map(([file, list]) => readArchive(file).then(data => data?.[list] ?? []).catch(() => [])))).flat();
+    for (const [kind, names, files] of [["feats", feats, [["feats.json", "feat"]]], ["items", items, [["items.json", "item"], ["items-base.json", "baseitem"]]]]) {
+      if (!names.length) continue;
+      const entries = await books(...files);
+      for (const name of names) {
+        const entry = entries.find(entry => entry.entries?.length && ruleKey(entry.name) === name);
+        if (entry) found.push([kind, name, entry.entries]);
+      }
+    }
+    if (table === connection && found.length) await tableAct(state => {
+      const reference = (state.reference ??= {});
+      // A room has only so much space, and the monsters come first.
+      for (const [kind, name, text] of found) if (JSON.stringify(reference).length < 160000) (reference[kind] ??= {})[name] = text;
+    });
+  } finally { sharingTableText = false; }
+}
+
+/** The players' own sheets, in a room with a DM. */
+function syncPlayerSheet() {
+  if (!context?.game || !battle || !map || !table || spectating || !dmRun(battle)) return playerSheet.sync(null);
+  const heroes = battle.actors.filter(actor => isPlayerCharacter(actor) && !actor.removedByHost).map(actor => {
+    const local = !battle.sheets?.[actor.id] && importedCharacter(actor);
+    return {actor, sheet: battle.sheets?.[actor.id] ?? (local ? sharedSheet(local) : null), ac: armorClass(actor, battle)};
+  });
+  playerSheet.sync({battle, map, heroes, mine: controller, dm: amDm()});
+  void shareTableText();
+}
+
 let followed = "", tableRoom = "", enlarged = null, waiting = 0;
 const later = () => { waiting ||= setTimeout(() => { waiting = 0; syncTable(); }, 500); };
 /** The players' screen opens close enough to read from across the table; it can still be zoomed by hand. */
@@ -4710,48 +4924,140 @@ function enlargePlayersView() {
   for (let step = 0; step < 12 && across() < 44; step++) camera.control("in");
   followed = "";
 }
-/** Brings the sheet, the names and the players' camera up to date with the board. */
+/** Brings the sheet, the panel, the names and the players' camera up to date with the board. */
 function syncTable() {
-  if (!context?.game || !battle || !map || !tableOn(battle)) {
+  syncPlayerSheet();
+  const playing = Boolean(context?.game && battle && map);
+  const on = playing && tableOn(battle), dm = playing && dmRun(battle) && amDm() && !spectating, watching = playing && onlooker();
+  if (tableRoom && !on) { tableRoom = ""; dmTool = dmMoving = ""; }
+  if (!on && !dm && !watching) {
     document.body.classList.remove("tm-players");
-    followed = "";
+    followed = aimedAt = "";
     return tableScreen.sync(null);
   }
   const role = spectating ? "screen" : amDm() ? "dm" : "player";
   // At the table the DM's click moves a creature, as a hand moves a miniature.
-  if (role === "dm" && tableRoom !== (table?.id ?? "local")) { tableRoom = table?.id ?? "local"; dmTool = "move"; }
-  tableScreen.sync({battle, map, role, selectedId: role === "dm" ? selectedId : "", dmTool, moving: role === "dm" ? dmMoving : "",
-    visible: role === "dm" ? null : visibleTokens(), shared: Boolean(table)});
-  if (role !== "screen") return;
+  if (role === "dm" && on && tableRoom !== (table?.id ?? "local")) { tableRoom = table?.id ?? "local"; dmTool = "move"; }
+  const sight = role !== "dm" && playersScreen() ? screenFog() : null;
+  const turn = battle.round ? currentActor(battle) : null;
+  // In a fight the selection follows whoever's turn it is; a creature picked out stays until that turn passes.
+  const picked = battle.round && dmPicked?.turn === turnMark() ? dmPicked.id : selectedId;
+  tableScreen.sync({battle, map, role, table: on, selectedId: role !== "dm" ? "" : on ? selectedId : picked, dmTool: role === "dm" ? dmTool : "",
+    moving: role === "dm" ? dmMoving : "", going: role === "dm" && dmMoving ? dmGoing : [], visible: role === "dm" ? null : visibleTokens(), shared: Boolean(table),
+    fogged: Boolean(sight),
+    dark: Boolean(sight) && !sight.visible.size && !sight.memory.bytes.some(Boolean),
+    mine: battle.actors.filter(actor => actor.side === "party" && battle.controllers?.[actor.id] === controller).map(actor => actor.id),
+    pick: dmPick, side: dmSide, unseen: dmUnseen,
+    game: role === "dm" && !on ? {
+      turn: turn && canControl(turn) && !battle.controllers?.[turn.id] ? turn.name : "",
+      abilities: turn && turn.side !== "party" && !battle.movement && !battle.classReaction ? dmAbilities(battle, map, turn).map(({id, name}) => ({id, name})) : [],
+      fighting: Boolean(battle.round), canStart: canRollInitiative(), paced: pacedRolls(), typing: manualDice,
+      busy: Boolean(table?.writing || battle.movement || battle.classReaction),
+    } : null});
+  if (role !== "dm") aimPlayersView(role);
+  if (role === "player" && on) aimAtOwnHero();
+  if (role === "dm" && on) aimAtTheParty();
+}
+
+let partyShown = "";
+/** At the table the DM's board opens close on the party, once for each map, not on the whole dungeon at a speck. */
+function aimAtTheParty() {
+  const stamp = (table?.id ?? "local") + ":" + map.key;
+  if (stamp === partyShown) return;
+  const party = battle.actors.filter(actor => actor.side === "party" && Number.isInteger(actor.x) && (actor.sceneKey ?? map.key) === map.key);
+  if (!party.length) return;
+  const surface = root()?.querySelector("#play-grid");
+  if (!surface?.clientWidth || !camera || camera.waiting?.()) return void later();
+  if (!surface.pixelView) return;
+  partyShown = stamp;
+  const middle = key => party.reduce((sum, actor) => sum + actor[key] + .5, 0) / party.length;
+  surface.pixelView.set({x: middle("x"), y: middle("y"), across: Math.max(16, Math.min(30, surface.clientWidth / 40))});
+}
+
+let turnShown = "", heroShown = "";
+/**
+ * A player's board opens on their own hero, close enough to tap a square, and goes back to them when their turn
+ * comes round. The rest of the time it stays wherever they have dragged it.
+ */
+function aimAtOwnHero() {
+  const own = battle.actors.filter(actor => actor.side === "party" && battle.controllers?.[actor.id] === controller &&
+    Number.isInteger(actor.x) && (actor.sceneKey ?? map.key) === map.key);
+  const up = battle.tracker?.round ? currentEntry(battle)?.id : null, turn = own.find(actor => actor.id === up), actor = turn ?? own[0];
+  if (!turn) turnShown = "";
+  if (!actor) return;
+  const home = (table?.id ?? "local") + ":" + map.key, stamp = turn ? home + ":" + battle.tracker.round + ":" + up : "";
+  if (turn ? stamp === turnShown : home === heroShown) return;
+  const surface = root()?.querySelector("#play-grid"), width = surface?.clientWidth;
+  if (!width || !camera || camera.waiting?.()) return void later();
+  if (!surface.pixelView) return;
+  heroShown = home;
+  turnShown = stamp;
+  // Wide enough for a whole move either way on a big screen; on a phone, big enough squares for a thumb.
+  surface.pixelView.set({x: actor.x + .5, y: actor.y + .5, across: Math.max(9, Math.min(18, width / 55))});
+}
+
+let aimedAt = "", aimedCamera = null;
+/** Points the shared screen, and anyone with no character, where the DM has aimed it or after whoever is up. */
+function aimPlayersView(role) {
+  const view = viewOf(battle), held = !view.follow && view.x !== undefined;
+  // A player with a character of their own keeps their own camera; someone only looking on keeps theirs
+  // until the DM takes it.
+  if (role !== "screen" && (!held || !onlooker())) { aimedAt = ""; return; }
   // The board may still be drawing itself the first time round.
-  if (!camera) return void later();
+  if (!camera || camera.waiting?.()) return void later();
+  const surface = root()?.querySelector("#play-grid");
+  if (held) {
+    const stamp = JSON.stringify([map.key, view, surface?.clientWidth, surface?.clientHeight]);
+    if (stamp !== aimedAt || aimedCamera !== camera) {
+      // A flat board has no camera to aim.
+      if (!surface?.pixelView) return;
+      surface.pixelView.set(view);
+      aimedAt = stamp; aimedCamera = camera;
+    }
+    followed = "";
+    return;
+  }
+  aimedAt = "";
+  const turn = currentEntry(battle)?.id, party = battle.actors.filter(actor => actor.side === "party" && Number.isInteger(actor.x) &&
+    (actor.sceneKey ?? map.key) === map.key);
+  // With no hero on the map and nobody's turn to watch, a screen left where it started can show only rock.
+  if (!party.length && !battle.actors.some(actor => actor.id === turn && visibleTokens()?.has(actor.id))) {
+    const bounds = knownBounds(battle, map), now = surface?.pixelView?.get();
+    const stamp = JSON.stringify(["known", map.key, bounds, surface?.clientWidth, surface?.clientHeight]);
+    if (bounds && now && stamp !== followed) { surface.pixelView.set(framing(bounds, now.azimuth)); followed = stamp; }
+    return;
+  }
   enlargePlayersView();
   // The players' screen follows whoever is up, and otherwise the party as it walks.
-  const turn = currentEntry(battle)?.id, party = battle.actors.filter(actor => actor.side === "party" && Number.isInteger(actor.x));
-  const stamp = JSON.stringify([turn, ...party.map(actor => [actor.id, actor.x, actor.y])]);
+  const stamp = JSON.stringify([turn, view.across, ...party.map(actor => [actor.id, actor.x, actor.y])]);
   if (stamp === followed) return;
-  const before = followed ? JSON.parse(followed) : [null];
+  const before = followed ? JSON.parse(followed) : [null, undefined];
   followed = stamp;
+  if (view.across !== before[1] && view.across) surface?.pixelView?.set({across: view.across});
   const actor = battle.actors.find(entry => entry.id === turn && visibleTokens()?.has(entry.id));
-  if (turn !== before[0] && actor) return void camera.control("token", cameraActorPoint(actor));
+  if (actor && (turn !== before[0] || view.across !== before[1])) return void camera.control("token", cameraActorPoint(actor));
   const moved = party.find(member => !before.some(entry => entry?.[0] === member.id && entry[1] === member.x && entry[2] === member.y));
   if (moved) camera.reveal(cameraActorPoint(moved));
 }
+addEventListener("resize", () => { if (aimedAt) later(); });
 
+/** Players are told when the DM is the one moving; the DM's own controls are in the panel at the side. */
 function dmPanelHtml() {
-  if (!context?.game || !dmRun(battle)) return "";
+  if (!context?.game || !dmRun(battle) || tableOn(battle) || amDm()) return "";
   const turn = battle.round ? currentActor(battle) : null;
-  if (tableOn(battle) && !amDm()) return "";
-  if (!amDm()) return turn && turn.side !== "party" ? renderDmNotice(visibleTokens()?.has(turn.id) ? turn.name : "a creature you can’t see") : "";
-  const mine = turn && turn.side !== "party" && !battle.movement && !battle.classReaction ? turn : null;
-  // In a fight the selection follows whoever's turn it is; a creature picked out stays on the panel until that turn passes.
-  const picked = battle.round && dmPicked?.turn === turnMark() ? battle.actors.find(entry => entry.id === dmPicked.id) : null;
-  const chosen = picked ?? battle.actors.find(entry => entry.id === selectedId);
-  return renderDmPanel({open:dmPanelOpen, turn:turn && canControl(turn) && !battle.controllers?.[turn.id] ? turn.name : "",
-    abilities:mine ? dmAbilities(battle, map, mine) : [], tool:dmTool, monsters:dmMonsterNames(), pick:dmPick, side:dmSide, unseen:dmUnseen,
-    moving:battle.actors.find(entry => entry.id === dmMoving)?.name ?? "",
-    selected:chosen && !chosen.id.startsWith("party:") ? chosen : null, amount:dmAmount, typing:manualDice, paced:pacedRolls(), table:tableOn(battle),
-    fighting:Boolean(battle.round), canStart:canRollInitiative(), busy:Boolean(table?.writing || battle.movement || battle.classReaction)});
+  return turn && turn.side !== "party" ? renderDmNotice(visibleTokens()?.has(turn.id) ? turn.name : "a creature you can’t see") : "";
+}
+
+/** The maps a DM can walk everyone to, in book order. Only a shared room has anyone to move. */
+function dmMapChoices() {
+  if (!table || isDelve(map) || isYpHub(map) || battle.boutId || maps.length < 2) return [];
+  return [...maps].sort((a, b) => a.title.localeCompare(b.title, undefined, {numeric:true}))
+    .map(entry => ({key:entry.key, title:entry.title, current:entry.key === map.key}));
+}
+
+function goToMap(key) {
+  const entry = maps.find(entry => entry.key === key);
+  if (entry && amDm()) void changeRoomMap(entry);
 }
 
 function playPage() {
@@ -6308,6 +6614,13 @@ function checkGameCell(x, y, region, token, step = false, pick = null) {
     status = "Choose a token as the target, or switch to Move.";
     return;
   }
+  if (walksFromSheet()) {
+    const up = battle.tracker.round ? currentEntry(battle)?.id : "";
+    if (!up || category === "jump" || battle.controllers?.[up] !== controller) { status = "You can walk your character on your own turn."; return; }
+    takeStep(battle, map, up, x, y);
+    status = "Moved " + walked(battle, up) + " ft this turn.";
+    return;
+  }
   if (!actor) throw new Error("Choose a party member to move.");
   const outsideCombat = battle.round && exploringMovement(battle,actor);
   if (category === "jump") {
@@ -7666,7 +7979,7 @@ export function showPlay(data) {
   if (data?.game && combatCues.diceEnabled) warmDiceRenderer();
   if (!data?.game) {syncRecoveryPolicy(null);clearTimeout(lightTimer);lightTimer=null;boardEffects.sync(null,null);setSoundtrack(null);} document.title = defaultPageTitle;
   if (!data?.game) turnNudge.update(null);
-  if (!data?.game) tableScreen.sync(null);
+  if (!data?.game) { tableScreen.sync(null); playerSheet.sync(null); }
   if (!data?.game) { pendingCombatVictory=null; tokenMotion.reset(); queuedMove = null; wallEditor.setMode(""); }
   if (!data?.game) focusedGameMap = null;
   if (!data?.sessionRoute) leaveTable();
@@ -8021,7 +8334,7 @@ async function interact(run, { cosmetic = false, retryMove, remaining = 6, quiet
     askIfNeeded();
     // Whatever the action put down, raised or spawned says how high it is before anyone reaches for it.
     settleHeights(battle);
-    if (tableOn(battle)) rememberParty(battle, map);
+    if (battle.tracker && dmRun(battle)) rememberParty(battle, map);
     if (result?.enemyResolutionCanceled) return finishCanceledAction();
     if(!cosmetic&&clockBefore&&battle.turnClock?.id===clockBefore&&canTakeTurn(battle,commandActor)&&
         turnBudgetStamp(battle,commandActor)!==budgetBefore)extendTurnClock(battle.turnClock,commandActor.id);
@@ -8983,15 +9296,6 @@ document.addEventListener("click", async (event) => {
     return;
   }
   if (play === 'end') { requestEndTurn(button); return; }
-  if (play === 'dm-panel') { dmPanelOpen = !dmPanelOpen; if (!dmPanelOpen) dmTool = dmMoving = ""; redraw({soft:true}); return; }
-  if (play === 'dm-tool') {
-    dmTool = dmTool === id ? "" : id; dmMoving = ""; tacticalPoint = touchAim = null;
-    // Picking a tool up puts away whatever attack or spell was being aimed.
-    if (dmTool) { resetActionSelection(); category = tool = "move"; }
-    redraw({soft:true});
-    if (dmTool === "place") void loadBestiary().then(() => redraw({soft:true}), error => { status = error.message; redraw({soft:true}); });
-    return;
-  }
   if (menu?.contains(button)) {
     if (document.activeElement === button) menu.querySelector("summary").focus({preventScroll:true});
     menu.open = false;
@@ -10171,6 +10475,9 @@ document.addEventListener("click", async (event) => {
         status = entry.name + " placed.";
         break;
       }
+      case "dm-sheet-link":
+        status = "Players’ sheet link copied: " + playerSheetLink();
+        break;
       case "table-mode":
         if (!amDm() || battle.round) break;
         setTableMode(battle, true);
@@ -10453,7 +10760,7 @@ let airUntil = 0;
 
 function roamActor() {
   const actor = battle.actors.find(actor => actor.id === selectedId) ?? selectedActor();
-  return context?.game && !battle.round && !battle.pausedAt && !dmTool && actor && canControl(actor) && actorIsUp(actor) && occupies(actor) &&
+  return context?.game && !walksFromSheet() && !battle.round && !battle.pausedAt && !dmTool && actor && canControl(actor) && actorIsUp(actor) && occupies(actor) &&
     !incapacitated(actor) && !battle.movement && !battle.classReaction && !enemyResolution && !pendingRoomInspiration() &&
     canMoveThisTurn(battle,actor) && !(isWild(map) && boatOf(battle, actor)) ? actor : null;
 }
@@ -11034,7 +11341,7 @@ document.addEventListener('pointermove', event => {
     paintBoard();
     return;
   }
-  if (tool!=='move' || event.pointerType==='touch' || event.buttons) return;
+  if (tool!=='move' || event.pointerType==='touch' || event.buttons || waitingTurn()) return;
   if (dmAiming()) {
     const {x,y}=gridPosition(map,event.target,event);
     if (tacticalPoint?.x===x && tacticalPoint.y===y) return;
@@ -12498,6 +12805,7 @@ function pickTalkMark(mark) {
 function approachThenAct(actor, inReach, job) {
   if (actor) settleAltitude(battle, actor);
   if (!actor || inReach(actor)) return false;
+  if (walksFromSheet()) { status = "You’re too far away. Move closer on your turn, or ask your DM."; return true; }
   const outsideCombat = battle.round && exploringMovement(battle,actor);
   const moved = approachForInteract(battle, actor, map, inReach);
   if (outsideCombat && !exploringMovement(battle,actor)) {
@@ -13436,20 +13744,25 @@ async function loadRoomMaps(connection) {
 }
 async function changeRoomMap(entry) {
   const connection = table;
-  if (!connection?.state || connection.writing) return;
+  if (!connection?.state || connection.writing || entry.key === map.key) return;
+  if (tableOn(battle) && battle.tracker.round) { status = "End the fight before changing maps."; redraw(); return; }
   connection.writing = true;
   status = "Changing map…";
   redraw();
   try {
     const previous = tableState();
+    const missing = entry.module === CUSTOM ? await furnishForVisit(previous, entry) : [];
+    if (table !== connection) return;
     const next = travelRoom(previous, entry);
+    moveTracker(next.battle, previous.currentMap.key, entry.key);
+    dmMoving = "";
     const destination = next.currentMap;
     const active = roomBattle(next, destination);
     // Match ensureScene: Map Studio template first, then populate / hub seed.
     if (isDungeonOpening(destination)) {
       await prepareExpeditionScene(destination,active);
     } else {
-      if (!active.sceneReady && destination.module !== "training") {
+      if (!active.sceneReady && destination.module !== "training" && destination.module !== CUSTOM) {
         if (!active._fromTemplate) await loadStartingTemplate(destination, active);
         await populateScene(destination, active);
       }
@@ -13459,7 +13772,8 @@ async function changeRoomMap(entry) {
     }
     for (const actor of active.actors.filter((a) => a.side === "party")) discoverStory(active, destination, actor);
     rememberVision(active, destination);
-    for (const actor of active.actors.filter((a) => a.side === "party")) {
+    // A DM says when a fight starts.
+    for (const actor of dmRun(active) ? [] : active.actors.filter((a) => a.side === "party")) {
       const enemy = enemyInSight(active, destination, actor);
       if (enemy) { engageEnemy(active, destination, actor, enemy, true); break; }
     }
@@ -13472,7 +13786,7 @@ async function changeRoomMap(entry) {
     } else {
       applyTableState(connection, { state, revision: result.revision });
       rooms = rememberRoom(connection.id, map, state);
-      status = "Party arrived at " + map.title + ".";
+      status = "Party arrived at " + map.title + "." + (missing.length ? " " + missing.join(" ") : "");
     }
   } catch (error) {
     status = error.message;
@@ -13487,16 +13801,3 @@ export function syncAccountCharacters(characters){
   // Items/gold changed on another device or tab: bring them into the open room.
   if(context?.game&&table?.state){economySyncAttempt="";scheduleEconomySync(table);}
 }
-
-// The DM's placing form keeps what was typed across redraws.
-document.addEventListener("input", event => {
-  if (event.target.id === "dm-hp") dmAmount = event.target.value;
-  if (event.target.id === "dm-monster") {
-    dmPick = event.target.value;
-    document.getElementById("dm-monsters")?.replaceChildren(...dmMonsterNames().map(name => new Option("", name)));
-  }
-});
-document.addEventListener("change", event => {
-  if (event.target.id === "dm-side") dmSide = event.target.value;
-  if (event.target.id === "dm-unseen") dmUnseen = event.target.checked;
-});

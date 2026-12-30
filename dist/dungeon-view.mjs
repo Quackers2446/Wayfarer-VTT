@@ -69,8 +69,19 @@ export function creatureThumb(name){
   const base=tile&&art.availableSprite(tile)?tile:art.spriteFor(actor);
   if(!base||!art.availableSprite(base))return null;
   const frame=art.frame(base,false,0),{w,h}=art.size(frame);
-  const picture=document.createElement('canvas');picture.width=w;picture.height=h;
-  art.tile(picture.getContext('2d'),frame,0,0);
+  const whole=document.createElement('canvas');whole.width=w;whole.height=h;
+  const ink=whole.getContext('2d',{willReadFrequently:true});
+  art.tile(ink,frame,0,0);
+  // Cut to what is drawn, so a small creature is not a speck in the middle of an empty tile.
+  const {data}=ink.getImageData(0,0,w,h);
+  let left=w,top=h,right=0,bottom=0;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(data[(y*w+x)*4+3]>40){
+    left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x+1);bottom=Math.max(bottom,y+1);
+  }
+  const side=Math.max(right-left,bottom-top,1);
+  const picture=document.createElement('canvas');picture.width=picture.height=side;
+  // Stood on the bottom edge, as they stand on the floor.
+  if(right>left)picture.getContext('2d').drawImage(whole,left,top,right-left,bottom-top,Math.floor((side-(right-left))/2),side-(bottom-top),right-left,bottom-top);
   const url=picture.toDataURL();
   faces.set(name,url);
   return url;

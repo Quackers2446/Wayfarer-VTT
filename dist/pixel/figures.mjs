@@ -215,7 +215,7 @@ function animate(figure,t){
   if(figure.canvas.width!==width||figure.canvas.height!==height)figure.texture.dispose();
   figure.texture.needsUpdate=true;
   // Drawings are bigger pictures than the tileset's: a whole one spans a square, so small folk stay small.
-  const unit=figure.beast?art.beastShape(base).unit:isMonsterAtlasSprite(base)?TILE:base==='holo'?art.HOLO_TILE:figure.drawn?PIXEL_ART_SIZE:DOTS;
+  const unit=figure.beast?art.beastShape(base).unit:art.movingUnit(base)??(isMonsterAtlasSprite(base)?TILE:base==='holo'?art.HOLO_TILE:figure.drawn?PIXEL_ART_SIZE:DOTS);
   const scale=(share<1?Math.min(1,MEDIUM_TALL*share*unit/inkHeight(figure,base)):1)*grown;
   const wide=figure.canvas.width/unit*scale,tall=figure.canvas.height/unit*scale;
   figure.frameLift=(anchors.lift ?? 0)*scale/unit*UPRIGHT;

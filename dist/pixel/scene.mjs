@@ -15,6 +15,8 @@ import {NOISE,setSky,skyAcross,skyMaterial,skyThroughEyes} from './sky.mjs';
 import {OUT} from '../dungeon-shelters.mjs';
 import {christmasTree,garland,stockings,wreath} from './festive.mjs';
 import {trophy} from './trophies.mjs';
+import {isGrown,jungleMaterials,layJungle} from './jungle.mjs';
+import {tickWater,waterMaterial,waterMaterials,waterSurface} from './water.mjs';
 import {isChristmas} from '../season.mjs';
 import {buildDiorama,inside,LOW as PAINTED_LOW,PARTITION,PLAN_HEIGHT,PLAN_WIDTH,TALL} from './diorama.mjs';
 import {fitFloor} from './authored-floor.mjs';
@@ -118,11 +120,14 @@ const finish=new THREE.ShaderMaterial({
   uniforms:{image:{value:small.texture},depth:{value:small.depthTexture},step:{value:new THREE.Vector2()},natural:{value:0},persp:{value:0},
     // All for floors under the open sky; `open` is 0 everywhere else, and none of it is read.
     open:{value:0},fade:{value:new THREE.Vector2(8,34)},unproject:{value:new THREE.Matrix4()},eye:{value:new THREE.Vector3()},haze:{value:new THREE.Color()},
-    drift:{value:0},overcast:{value:0},glimmer:{value:0},roofs:{value:Array.from({length:16},()=>new THREE.Vector4())}},
+    drift:{value:0},overcast:{value:0},glimmer:{value:0},roofs:{value:Array.from({length:16},()=>new THREE.Vector4())},
+    // The veil of a DM's room (see setVeil).
+    veiled:{value:0},veil:{value:null},veilSize:{value:new THREE.Vector2(1,1)},veilDim:{value:0},veilShade:{value:new THREE.Color(0,0,0)},veilTint:{value:new THREE.Color(0,0,0)}},
   vertexShader:'varying vec2 at;void main(){at=uv;gl_Position=vec4(position.xy,0.,1.);}',
   depthFunc:THREE.AlwaysDepth,
   fragmentShader:`uniform sampler2D image,depth;uniform vec2 step;uniform float natural,persp,open,drift,overcast,glimmer;varying vec2 at;
     uniform mat4 unproject;uniform vec2 fade;uniform vec3 eye,haze;uniform vec4 roofs[16];
+    uniform float veiled,veilDim;uniform sampler2D veil;uniform vec2 veilSize;uniform vec3 veilShade,veilTint;
     ${NOISE}
     void main(){
       float here=texture2D(depth,at).x,behind=0.;
@@ -167,6 +172,11 @@ const finish=new THREE.ShaderMaterial({
         gl_FragColor.rgb=mix(gl_FragColor.rgb,haze,gone);
       }
       #include <colorspace_fragment>
+      // What the players have not been shown, square by square, by where each dot of it is in the world.
+      if(veiled>.5&&persp<.5&&here<.999999){
+        float known=texture2D(veil,world_.xz/veilSize).r;
+        gl_FragColor.rgb=mix(gl_FragColor.rgb*veilDim+veilShade,gl_FragColor.rgb+veilTint,known);
+      }
       if(natural>.5)return;
       vec2 cell=mod(floor(gl_FragCoord.xy),2.);
       float dither=(cell.x*2.+cell.y*3.-cell.x*cell.y*4.)/4.-.375;
@@ -202,7 +212,10 @@ function draw(){
     scene.background=behind;renderer.autoClear=true;
     finish.uniforms.unproject.value.multiplyMatrices(eye.matrixWorld,eye.projectionMatrixInverse);
     finish.uniforms.eye.value.copy(eye.position);
-  }else renderer.render(scene,eye);
+  }else{
+    renderer.render(scene,eye);
+    if(veil)finish.uniforms.unproject.value.multiplyMatrices(eye.matrixWorld,eye.projectionMatrixInverse);
+  }
   renderer.setRenderTarget(null);renderer.render(screenScene,flat);
   // Token faces go on top, tested against the board's depth so walls and furniture still hide them.
   const {background}=scene;
@@ -229,7 +242,7 @@ const moon=new THREE.DirectionalLight(0x93a6da,1.1);
 moon.position.set(-8,20,6);
 scene.add(sky,moon);
 // Cold stone underground; a warm room upstairs.
-const DAYLIGHT={cave:[0x8a96bc,0x2e2630,1.55,0x98a8cc,.6],painted:[0xfff4e4,0xb89878,2.7,0xffe8c8,.8],authored:[0xb4bfe4,0x6a5442,3.3,0xd2d8f0,1.6],keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],frost:[0xb8ccf0,0x3a4660,1.7,0xcfdcff,1.1],forge:[0x8c8290,0x7a3416,1.6,0xd0a08a,.9],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9],crystal:[0xb4d0dc,0x1e2e36,1.5,0xdceef4,.85]};
+const DAYLIGHT={cave:[0x8a96bc,0x2e2630,1.55,0x98a8cc,.6],painted:[0xfff4e4,0xb89878,2.7,0xffe8c8,.8],authored:[0xb4bfe4,0x6a5442,3.3,0xd2d8f0,1.6],keep:[0x6f82b4,0x2a1d12,1.6,0x93a6da,1.1],underdark:[0x9ea0c0,0x302630,1.5,0x93a2d0,.7],frost:[0xb8ccf0,0x3a4660,1.7,0xcfdcff,1.1],forge:[0x8c8290,0x7a3416,1.6,0xd0a08a,.9],tavern:[0xd8b48a,0x3a2414,2.1,0xffd9a8,.9],crystal:[0xb4d0dc,0x1e2e36,1.5,0xdceef4,.85],jungle:[0xb4c6dc,0x34422a,1.9,0xffd8a4,1.05]};
 // ---------- the open sky ----------
 /** The sky as it stands, on a floor that has one over it. */
 let heavens=null,skyWindow=null;
@@ -383,6 +396,7 @@ function materials(style){
     shard:new THREE.MeshBasicMaterial({color:0xbff6ee}),
     block:new THREE.MeshLambertMaterial({color:0x8cd0c6,emissive:0x0c2a2c,transparent:true,opacity:.34,depthWrite:false}),
   };
+  if(style==='jungle')return {...made,...jungleMaterials(painted)};
   if(style!=='tavern')return made;
   return {...made,
     floor:stone(floorboards('#9a6b42','#b98a5a','#4a2e1b'),32,1,{color:0xfff0dc,vertexColors:true}),
@@ -430,7 +444,7 @@ function shared(){
     cloth:plain(0xece0c4),wine:plain(0x5a1634),cheese:plain(0xe8c24a),ham:plain(0xa4503a),glass:new THREE.MeshLambertMaterial({color:0x4fa59a,emissive:0x12403c}),
     felt:plain(0x1f6a48),chipWhite:plain(0xe9e1cf),chipRed:plain(0xb73a42),chipGreen:plain(0x2a8a5d),chipBlack:plain(0x2a2827),
     foam:plain(0xf4eedc),ale:new THREE.MeshLambertMaterial({color:0xc98a2c,emissive:0x2a1804}),
-    ember:new THREE.MeshBasicMaterial({color:0xd8480c}),copper:plain(0xa86a38),steel:plain(0x9aa0a8),water:plain(0x2f5a78),ripple:plain(0x6fa8c4),coal:plain(0x1b1619),
+    ember:new THREE.MeshBasicMaterial({color:0xd8480c}),copper:plain(0xa86a38),steel:plain(0x9aa0a8),water:plain(0x2f5a78),coal:plain(0x1b1619),
     deep:plain(0x221c1f),abyss:new THREE.MeshBasicMaterial({color:0x03030a}),stem:plain(0xc9c0ac),root:plain(0x6d5a62),
     capTeal:new THREE.MeshLambertMaterial({color:0x5fd0c0,emissive:0x1d6a60}),capViolet:new THREE.MeshLambertMaterial({color:0xa77ad8,emissive:0x3c2468}),
     crystal:new THREE.MeshLambertMaterial({color:0x8fd8ff,emissive:0x2b6c8c}),puff:new THREE.MeshLambertMaterial({color:0xa8c860,emissive:0x2c4412}),
@@ -603,7 +617,7 @@ function raisedSquare(x,z,cell){
 }
 let painting=null,paintedOutline=[],paintedWalls=null;
 /** Set on a floor under a winter sky (see winter.mjs), with the squares of those standing on it. */
-let winter=null,occupied=new Set(),occupiedStamp='';
+let winter=null,jungle=null,occupied=new Set(),occupiedStamp='';
 /** Set on a crystal sanctuary (see crystal.mjs). */
 let crystal=null;
 /** Set on the open country (see wilds.mjs); what has been picked there and who has a line in the water. */
@@ -658,6 +672,12 @@ function buildWalls(){
   const sx=Math.sign(Math.round(Math.sin(view.goal)*10)),sz=Math.sign(Math.round(Math.cos(view.goal)*10));
   if(crystal){
     crystal.walls({into:walls,shownAt,first:lens.first,sx,sz});
+    fitDoors();
+    shadowsDirty=true;
+    return;
+  }
+  if(jungle?.walled){
+    jungle.walls({into:walls,shownAt,first:lens.first,sx,sz,worldUV});
     fitDoors();
     shadowsDirty=true;
     return;
@@ -889,7 +909,7 @@ function layFloor(){
       const cell=heights.get(x+':'+z),top=.008;
       // Under raised ground the floor still runs, so nothing shows through at its foot.
       // Open snow under the sky lies evener than a cave floor.
-      tiles.push(tinted(block(1,.2,1,x+.5,-.2,z+.5,3),mat.snowfield&&floor.outdoors?between(.97,1.02):between(.82,1.05)));
+      tiles.push(tinted(block(1,.2,1,x+.5,-.2,z+.5,3),mat.snowfield&&floor.outdoors?between(.97,1.02):floor.theme==='jungle'?between(.93,1.04):between(.82,1.05)));
       // Where feet have packed it, the snow is greyer.
       if(trodden.has(x+','+z))tinted(tiles.at(-1),between(.74,.8),[1,.97,.94]);
       if(!cell){lines.push(x,top,z,x+1,top,z, x+1,top,z,x+1,top,z+1, x+1,top,z+1,x,top,z+1, x,top,z+1,x,top,z);continue;}
@@ -1583,12 +1603,10 @@ const FURNITURE={
     mesh(block(.5,.11,.16,x,.86,z),mat.cap,g);
     mesh(new THREE.SphereGeometry(.16,8,6).translate(x,1.2,z),mat.cap,g);
   },
-  // Standing water over the flagstones; an open drop is the floor itself left out.
-  water(x,z){
-    const g=groupAt(x,z);
-    mesh(new THREE.PlaneGeometry(1,1).rotateX(-Math.PI/2).translate(x,.03,z),mat.water,g,{cast:false,receive:false});
-    for(const [dx,dz,w] of [[-.18,-.22,.34],[.2,.06,.28],[-.08,.27,.22]])mesh(new THREE.BoxGeometry(w,.006,.035).translate(x+dx,.036,z+dz),mat.ripple,g,{cast:false,receive:false});
-  },
+  // Standing water is laid all at once when the floor is built (see layPools); an open drop is floor left out.
+  water(){},
+  // Trees, idols, bones and paving are sprites and slabs, laid all at once (see jungle.mjs).
+  tree(){},paving(){},idol(){},ribs(){},
   chasm(){},
   rubble(x,z){rubble(x,z,10,.36);},
   candles(x,z){candles(x,z,0,4,.24);},
@@ -2132,6 +2150,8 @@ const FURNITURE={
     mesh(mergeGeometries(lumps.map(([dx,dz,r])=>new THREE.SphereGeometry(r*.72,6,3,0,Math.PI*2,0,Math.PI/2).scale(1,.45,1).translate(x+dx,r*1.3,z+dz))),mat.snow,g);
   },
   tent(x,z){
+    // Among the jungle ruins it is a canvas sprite instead (see jungle.mjs).
+    if(floor.theme==='jungle')return;
     const g=groupAt(x,z);
     mesh(new THREE.ConeGeometry(.66,.85,4).rotateY(Math.PI/4).translate(x,.42,z),mat.hide,g);
     mesh(new THREE.ConeGeometry(.3,.38,4).rotateY(Math.PI/4).translate(x,.68,z),mat.snow,g);
@@ -2357,6 +2377,20 @@ function bake(group){
   walk(group);
   for(const node of spent){node.removeFromParent();node.geometry.dispose();}
   for(const {material,cast,parts} of batches.values())mesh(mergeGeometries(parts),material,group,{cast});
+}
+
+// ---------- water ----------
+// One surface for each room's water, so each square knows where its banks are.
+function layPools(style){
+  const pools=floor.props.filter(prop=>prop.kind==='water');
+  const wet=new Set(pools.map(prop=>prop.x+':'+prop.z)),rooms=new Map();
+  for(const {x,z} of pools){
+    const group=groupAt(x,z);
+    if(!rooms.has(group))rooms.set(group,[]);
+    rooms.get(group).push([x,z]);
+  }
+  for(const [group,squares] of rooms)
+    mesh(waterSurface(squares,(x,z)=>wet.has(x+':'+z),(x,z)=>rise(x+.5,z+.5)),waterMaterial(style),group,{cast:false});
 }
 
 // ---------- doors ----------
@@ -2752,6 +2786,59 @@ export function decalChanged(){
   decalTexture.needsUpdate=true;
 }
 
+// ---------- the veil ----------
+// In a DM's room the players see only what they have been shown, to the square, with a soft edge that fades
+// as it changes. On the DM's own screen the same veil dims what the players cannot see.
+let veil=null,veilWanted=null;
+/** level(x,z): 0 hidden to 1 in sight, made by `make` only when `stamp` changes. look: what hidden squares keep of
+ * their own colour (dim) and take on (shade), and what shown squares take on (tint). */
+export function setVeil(stamp,make,look){veilWanted=stamp===null?null:{stamp,make,look};}
+function liftVeil(){
+  veil?.texture.dispose();veil=null;
+  finish.uniforms.veiled.value=0;finish.uniforms.veil.value=null;
+}
+function tendVeil(dt){
+  if(!veilWanted||!floor||floor.painted||floor.authored||floor.wilds){if(veil)liftVeil();return;}
+  const {cols,rows,grid}=floor;
+  if(veil&&(veil.cols!==cols||veil.rows!==rows))liftVeil();
+  const first=!veil;
+  if(first){
+    const data=new Uint8Array(cols*rows);
+    const texture=new THREE.DataTexture(data,cols,rows,THREE.RedFormat,THREE.UnsignedByteType);
+    texture.unpackAlignment=1;texture.magFilter=texture.minFilter=THREE.LinearFilter;
+    veil={cols,rows,data,texture,now:new Float32Array(cols*rows),target:new Float32Array(cols*rows),stamp:null,moving:false};
+    finish.uniforms.veil.value=texture;finish.uniforms.veilSize.value.set(cols,rows);finish.uniforms.veiled.value=1;
+  }
+  const {stamp,make,look}=veilWanted;
+  finish.uniforms.veilDim.value=look.dim;finish.uniforms.veilShade.value.setRGB(...look.shade);finish.uniforms.veilTint.value.setRGB(...look.tint);
+  if(veil.stamp!==stamp){
+    veil.stamp=stamp;
+    const level=make(),open=(x,z)=>grid[z]?.[x]!==undefined&&grid[z][x]!=='#';
+    for(let z=0;z<rows;z++)for(let x=0;x<cols;x++){
+      let value=0;
+      if(open(x,z))value=level(x,z);
+      // Rock goes with whatever floor it walls in, corners and all.
+      else for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++)if(open(x+dx,z+dz))value=Math.max(value,level(x+dx,z+dz));
+      veil.target[z*cols+x]=value;
+    }
+    veil.moving=true;
+    if(first)veil.now.set(veil.target);
+  }
+  if(!veil.moving)return;
+  const step=Math.min(1,dt*7);
+  let moving=false;
+  for(let i=0;i<veil.now.length;i++){
+    let value=veil.now[i];
+    if(value!==veil.target[i]){
+      value+=(veil.target[i]-value)*step;
+      if(Math.abs(value-veil.target[i])<.01)value=veil.target[i];else moving=true;
+      veil.now[i]=value;
+    }
+    veil.data[i]=Math.round(value*255);
+  }
+  veil.moving=moving;veil.texture.needsUpdate=true;
+}
+
 // ---------- loop ----------
 let last=performance.now(),running=0,tick=null,sorted=0;
 const calm=globalThis.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -2785,10 +2872,13 @@ function frame(now){
   for(const {item,speed} of spinners)item.rotation.y=t*speed;
   painting?.tick(t);
   crystal?.tick(dt,t,view.target,{first:lens.first,still});
+  jungle?.tick({azimuth:view.azimuth,first:lens.first,clock:still?0:t,occupied});
   winter?.tick(dt,t,view.target,still,at=>lens.first?Math.atan2(lens.x-at.x,lens.z-at.z):view.azimuth,heavens?.daylight);
   // How far from the middle of the view the ground can be seen, so no more of the country is built than that.
   const reach=lens.first?52:Math.hypot(view.span*view.width/view.height,view.span/Math.sin(ELEVATION))/(2*view.zoom)+7;
   if(wild?.tick(dt,t,{azimuth:view.azimuth,first:lens.first,eye:lens,still,sky:heavens,occupied,target:view.target,reach}))shadowsDirty=true;
+  if(!still)tickWater(t);
+  tendVeil(dt);
   mat?.lava?.map.offset.set(t*.025%1,Math.sin(t*.4)*.04);
   slideWalls(dt);
   for(const {room,x,z,ripple,drops} of springs)if(room.visible){
@@ -2827,7 +2917,7 @@ export function stop(){cancelAnimationFrame(running);running=0;tick=null;}
 
 /** Take down the floor on show. Shared art and materials stay. */
 function clear(){
-  const made=new Set([...Object.values(mat??{}).flat(),...crystalKeeps(),paleFloor,authoredGridLines]);
+  const made=new Set([...Object.values(mat??{}).flat(),...crystalKeeps(),...waterMaterials(),paleFloor,authoredGridLines]);
   const shared=new Set([...licks,...[...tintedLicks.values()].flat(),...tileTextures.values(),glow,decalTexture]);
   world.traverse(node=>{
     if(node.isInstancedMesh)node.dispose();
@@ -2838,8 +2928,9 @@ function clear(){
     }
   });
   wild?.dispose();wild=null;
+  liftVeil();
   world.clear();walls.clear();forgetWalls();
-  winter=null;crystal=null;occupied=new Set();occupiedStamp='';closeSky();
+  winter=null;crystal=null;jungle=null;occupied=new Set();occupiedStamp='';closeSky();
   painting?.dispose();painting=null;paintedOutline=[];paintedWalls=null;finish.uniforms.natural.value=0;ratio=0;
   fixtureNodes.clear();fixtures=[];fixtureStamp='';
   authoredCells.clear();authoredFloors.clear();authoredGridLines?.dispose();authoredGridLines=null;fitted=null;
@@ -2928,16 +3019,16 @@ export async function build(next,{delveExit=false}={}){
   floor=next;seed=(floor.seed%2147483000)+11;
   festiveFloor=isChristmas()&&!floor.authored&&!floor.painted&&!floor.wilds&&(floor.style==='tavern'||Boolean(floor.outdoors&&floor.shelters));
   heights=reliefOf(floor.platforms);decks=decksOf(floor.platforms);
-  const style=floor.style==='tavern'?'tavern':['underdark','forge','frost','crystal'].includes(floor.theme)?floor.theme:'keep';
+  const style=floor.style==='tavern'?'tavern':['underdark','forge','frost','crystal','jungle'].includes(floor.theme)?floor.theme:'keep';
   // The delve's floors are natural stone; taverns and drawn maps keep what they had.
-  const look=floor.authored||floor.painted||style==='tavern'||style==='crystal'?null:floor.look??({underdark:'cave',forge:'forge',frost:'ice'}[style]??'smooth');
+  const look=floor.authored||floor.painted||style==='tavern'||style==='crystal'||style==='jungle'?null:floor.look??({underdark:'cave',forge:'forge',frost:'ice'}[style]??'smooth');
   const key=look??style;
   if(!painted_.has(key))painted_.set(key,look?terrainMaterials(look,materials(style)):materials(style));
   mat=painted_.get(key);
   const outdoors=Boolean(floor.outdoors&&floor.shelters&&!floor.authored&&!floor.painted);
   const snowbound=outdoors&&!floor.wilds;
   if(snowbound&&!mat.roofSnow)Object.assign(mat,winterMaterials(painted));
-  scene.background.set(style==='crystal'?0x0c181e:NIGHT);
+  scene.background.set(style==='crystal'?0x0c181e:style==='jungle'?0x0d170f:NIGHT);
   if(outdoors){
     // A floor under the sky is lit by the hour (see tendSky); roofed squares are left out of the weather.
     finish.uniforms.open.value=1;tendSky(0,true);
@@ -3041,16 +3132,18 @@ export async function build(next,{delveExit=false}={}){
   }
   // Under an open sky only the insides of cabins and caves need a fill of their own.
   const indoors=floor.outdoors&&new Set(floor.shelters.map(shelter=>shelter.room));
-  for(const room of floor.rooms)if(!floor.wilds&&style!=='crystal'&&(!indoors||indoors.has(room.index)))
+  for(const room of floor.rooms)if(!floor.wilds&&style!=='crystal'&&style!=='jungle'&&(!indoors||indoors.has(room.index)))
     lamp(room.index,room.x+room.w/2,(room.base??0)*FOOT+2.6,room.z+room.d/2,{color:soft,power:glowing,reach:Math.max(room.w,room.d)});
   for(const {group} of breakables.values())bake(group);
   for(const group of groups)bake(group);
+  layPools(style);
   doors=floor.doors.map(hang);
   if(floor.wilds){
     wild=layWilds({floor,world,groups,areaAt,rise,ledge:(x,z)=>heights.get(x+':'+z),raisedSquare,raised,flame,lamp,glow});
     wild.setForage(picked);wild.setLines(fishing);
   }
   if(style==='crystal')crystal=layCrystal({floor,mat,world,areaAt,rise,lamp,glow});
+  if(isGrown(floor))jungle=layJungle({floor,mat,world,groups,areaAt,rise,painted,glow});
   if(snowbound){
     winter=layWinter({floor,mat,world,groups,puffMap:glow,areaAt,festive:festiveFloor});
     // A lantern's worth of warmth at each cabin door.

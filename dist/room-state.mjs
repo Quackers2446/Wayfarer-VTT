@@ -73,9 +73,16 @@ function ensureWorldMap(state,map,alignment=null){
  */
 const unload=state=>{
   for(const [key,scene] of Object.entries(state.world?.maps??{})){
-    if(!scene.map||!isWild(key)||key===state.currentMap?.key)continue;
+    // A painted dungeon is the same: whoever can walk the party back to it has its file.
+    const painted=key.startsWith('custom-');
+    if(!scene.map||!(isWild(key)||painted)||key===state.currentMap?.key)continue;
     if(state.battle.actors.some(actor=>actor.side==='party'&&(actor.sceneKey??state.currentMap?.key)===key))continue;
-    const {map:_plan,...rest}=scene;
+    const {map:plan,...rest}=scene;
+    // Its walls only need keeping once a door has been opened or a wall broken.
+    if(painted&&rest.environment?.wallData&&JSON.stringify(rest.environment.wallData)===JSON.stringify(plan.wallData)){
+      const {wallData:_walls,...environment}=rest.environment;
+      rest.environment=environment;
+    }
     state.world.maps[key]=rest;
   }
   return state;

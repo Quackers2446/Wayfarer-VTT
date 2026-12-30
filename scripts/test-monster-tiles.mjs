@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
   ANIMATED_COLUMNS, ANIMATED_SHEET, COLUMNS, DELVE_SHEET, HOVERING, SHEET, TILE,
-  delveMonsterName, isMonsterAtlasSprite, monsterSprites, monsterTile, setMonsterSprites
+  TOMB_SHEET, delveMonsterName, isMonsterAtlasSprite, monsterSprites, monsterTile, setMonsterSprites, tombMonsterName
 } from '../dist/pixel/monster-tiles.mjs';
+import {MOVING, MOVING_FRAMES} from '../dist/pixel/moving-art.mjs';
 
 // The sheet holds exactly the sprites the list names, in cells of one size.
 const png = readFileSync(new URL('../dist/assets/pixel/crawl.png', import.meta.url));
@@ -85,3 +86,26 @@ for (const [name, tile] of [['Young Red Shadow Dragon','gloom_dragon'], ['Adult 
 }
 for (const name of ['Dragonclaw', 'Red Dragonborn Sorcerer', 'Drake'])
   assert.equal(monsterTile({name, side:'hostile'}), null, name);
+
+// The moving sheet is as big as its table says, and every creature named for it has a row.
+const moving = readFileSync(new URL('../dist/assets/pixel/tombmonsters.png', import.meta.url));
+const rows = Object.entries(MOVING).sort(([,a], [,b]) => a.y - b.y);
+assert.equal(moving.readUInt32BE(16), Math.max(...rows.map(([,row]) => row.cell)) * MOVING_FRAMES);
+assert.equal(moving.readUInt32BE(20), rows.reduce((top, [base, row]) => {
+  assert.equal(row.y, top, base);
+  return top + row.cell;
+}, 0));
+for (const name of TOMB_SHEET) {
+  const base = tombMonsterName(name);
+  assert.ok(MOVING[base], name);
+  assert.ok(isMonsterAtlasSprite(base));
+  assert.equal(monsterTile({name:'Renamed creature', statName:name, side:'hostile'}), base);
+}
+// A book's tag or a variant in brackets is the same creature; still pictures that now move keep their names.
+for (const [name, base] of [['Bodak (VGM)','tomb_bodak'], ['King of Feathers (ToA)','tomb_king_of_feathers'],
+  ['Yuan-ti Malison (Type 2)','tomb_yuan_ti_malison'], ['Bone Naga (Spirit)','tomb_bone_naga'], ['Half-Ogre (Ogrillon)','crawl_ogre']]) {
+  assert.equal(monsterTile({name, side:'hostile'}), base, name);
+}
+for (const base of Object.keys(MOVING).filter(base => !base.startsWith('tomb_'))) {
+  assert.ok(base.startsWith('crawl_') ? SHEET.includes(base.slice(6)) : DELVE_SHEET.some(([name]) => delveMonsterName(name) === base), base);
+}

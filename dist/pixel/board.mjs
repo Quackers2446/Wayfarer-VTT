@@ -1,5 +1,5 @@
 // Stands in for the game's flat board: same controls in, same pointer answers out, drawn as pixel isometric.
-import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrophies,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,setOccupants,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson,hasChestModel,aimOnBridge,bridgeClickedThrough,setSkyWindow,setForage,setFishingLines,setBoats,setRod,rodFloat,setSkyClock,setFootlockers,setBait,animalUnder,animalNear,animalAt,petAnimal} from './scene.mjs';
+import {THREE,DOTS,CELL,ELEVATION,renderer,camera,view,resize,placeCamera,pixelsPerUnit,panBy,turn,start,stop,setDoors,setVeil,setTracedGeometry,setChests,setBroken,setBraziers,setDrops,setLevers,setBeacons,setTrophies,setTrapTiles,setFixtures,setPaintedFog,setPaintedSeats,furnitureUnder,chestUnder,setSeen,setOccupants,areaShown,decal,decalWindow,syncDecalWindow,clipDecal,decalChanged,doors,setCarried,footing,pickSurface,setClimbs,isPainted,activeCamera,canStandOn,lens,setFirstPerson,hasChestModel,aimOnBridge,bridgeClickedThrough,setSkyWindow,setForage,setFishingLines,setBoats,setRod,rodFloat,setSkyClock,setFootlockers,setBait,animalUnder,animalNear,animalAt,petAnimal} from './scene.mjs';
 import {PET_REACH,animalName} from '../petting.mjs';
 import {fishingLines,picked} from '../wilds.mjs';
 import {boatList} from '../wilds-boats.mjs';
@@ -232,6 +232,37 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       const unseen=(x,y)=>through()&&eyes.hides(space.column(x),space.row(y));
       return {scaleX:unit/space.width,scaleY:unit/space.height,point,unproject,floor:(x,y,who)=>point(x,y,0,who),lift,firstPerson:through(),depth,unseen,head};
     };
+    // The players' view in a DM's room: read where this camera is, aim it, and find its edges on the floor.
+    // Squares are floor squares; `across` is how many of them the view takes in from side to side.
+    const ground_=(x,y)=>{
+      raycaster.setFromCamera(local(x,y),camera);
+      const at=raycaster.ray.intersectPlane(ground,new THREE.Vector3())??view.target;
+      return {x:at.x,y:at.z};
+    };
+    const axes=azimuth=>({right:[Math.cos(azimuth),-Math.sin(azimuth)],down:[Math.sin(azimuth),Math.cos(azimuth)],tilt:1/Math.sin(ELEVATION)});
+    surface.veil=setVeil;
+    surface.pixelView={
+      get:(wide=16/9)=>through()?null:{x:view.target.x,y:view.target.z,azimuth:view.goal,across:Math.min(view.width/view.height,wide)*view.span/view.zoom},
+      set({x,y,across,azimuth},wide=16/9){
+        if(through())return;
+        if(Number.isFinite(azimuth))view.azimuth=view.goal=azimuth;
+        if(Number.isFinite(x)&&Number.isFinite(y))view.target.set(THREE.MathUtils.clamp(x,0,floor.cols),0,THREE.MathUtils.clamp(y,0,floor.rows));
+        // At least that much side to side and the height that goes with it, whatever shape this screen is.
+        // A wide view may stand further back than scrolling goes.
+        if(across>0)view.zoom=THREE.MathUtils.clamp(Math.min(view.width/view.height,wide)*view.span/across,.05,MAX_ZOOM);
+        placeCamera();
+      },
+      corners({x,y,across,azimuth},wide=16/9){
+        const {right,down,tilt}=axes(azimuth??view.goal),w=across/2,h=across/wide/2*tilt;
+        return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>point(space.x(x+right[0]*w*a+down[0]*h*b),space.y(y+right[1]*w*a+down[1]*h*b),0));
+      },
+      at:ground_,
+      /** How wide a view centred as this one is must be for a corner of it to reach `at`. */
+      acrossTo({x,y,azimuth},at,wide=16/9){
+        const {right,down,tilt}=axes(azimuth??view.goal),dx=at.x-x,dy=at.y-y;
+        return 2*Math.max(Math.abs(dx*right[0]+dy*right[1]),Math.abs(dx*down[0]+dy*down[1])/tilt*wide);
+      },
+    };
     // For the menu: switch between the map and the character's eyes, where this floor has both.
     surface.switchView=eyes?switchEyes:undefined;
     // Out in the vale: this player's rod, a view taken from where they are, and the hour it is seen at.
@@ -377,11 +408,40 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     addEventListener('blur',()=>held.clear(),{signal});
 
     let drag=null,dragged=false;
+    /** Zooms about a point on the screen: whatever was under it stays under it. */
+    function zoomAt(x,y,factor){
+      const before=unproject(x,y);
+      view.zoom=clampZoom(view.zoom*factor);placeCamera();
+      const after=unproject(x,y);
+      view.target.x=THREE.MathUtils.clamp(view.target.x+(before.x-after.x)/space.width,0,floor.cols);
+      view.target.z=THREE.MathUtils.clamp(view.target.z+(before.y-after.y)/space.height,0,floor.rows);
+    }
+    // Two fingers pinch to zoom, and slide the map with them.
+    const fingers=new Map();
+    const pinch=()=>{const [a,b]=[...fingers.values()];return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,apart:Math.hypot(a.x-b.x,a.y-b.y)};};
     frame.addEventListener('pointerdown',event=>{
       if(mine(event.target))return;
+      if(event.pointerType==='touch'){
+        // The first finger down starts afresh, in case one was lifted where nothing heard it.
+        if(event.isPrimary)fingers.clear();
+        fingers.set(event.pointerId,{x:event.clientX,y:event.clientY});
+        if(fingers.size>1){drag=null;dragged=true;return;}
+      }
       drag={id:event.pointerId,x:event.clientX,y:event.clientY};dragged=false;
     },{signal});
     addEventListener('pointermove',event=>{
+      const finger=fingers.get(event.pointerId);
+      if(finger&&fingers.size>1){
+        const was=pinch();
+        Object.assign(finger,{x:event.clientX,y:event.clientY});
+        const now=pinch();
+        event.stopPropagation();
+        if(through()||!was.apart)return;
+        zoomAt(now.x,now.y,now.apart/was.apart);
+        panBy(now.x-was.x,now.y-was.y);
+        return;
+      }
+      if(finger)Object.assign(finger,{x:event.clientX,y:event.clientY});
       if(drag?.id!==event.pointerId)return;
       const dx=event.clientX-drag.x,dy=event.clientY-drag.y;
       if(!dragged&&Math.hypot(dx,dy)<8)return;
@@ -390,7 +450,14 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(through()){eyes.look(dx,dy);frame.dispatchEvent(new CustomEvent('board-pan',{bubbles:true}));}
       else panBy(dx,dy);
     },{capture:true,signal});
-    const release=event=>{if(drag?.id!==event.pointerId)return;drag=null;if(dragged)onGestureEnd?.();};
+    const release=event=>{
+      if(fingers.delete(event.pointerId)&&fingers.size===1){
+        // The finger left over carries on sliding.
+        const [[id,at]]=fingers;drag={id,...at};return;
+      }
+      if(drag?.id!==event.pointerId&&!(dragged&&!fingers.size))return;
+      drag=null;if(dragged)onGestureEnd?.();
+    };
     addEventListener('pointerup',release,{capture:true,signal});
     addEventListener('pointercancel',release,{capture:true,signal});
     // A drag must not also count as a click on the square where it ended.
@@ -410,12 +477,7 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       if(event.target.closest?.('.dungeon-panel'))return;
       event.preventDefault();
       if(through()){eyes.zoom(Math.exp(Math.max(-180,Math.min(180,event.deltaY))*.001));return;}
-      const before=unproject(event.clientX,event.clientY);
-      view.zoom=clampZoom(view.zoom*Math.exp(-Math.max(-180,Math.min(180,event.deltaY))*.002));placeCamera();
-      // Keep whatever was under the pointer under it.
-      const after=unproject(event.clientX,event.clientY);
-      view.target.x=THREE.MathUtils.clamp(view.target.x+(before.x-after.x)/space.width,0,floor.cols);
-      view.target.z=THREE.MathUtils.clamp(view.target.z+(before.y-after.y)/space.height,0,floor.rows);
+      zoomAt(event.clientX,event.clientY,Math.exp(-Math.max(-180,Math.min(180,event.deltaY))*.002));
     },{passive:false,signal});
 
     const fit=()=>{if(frame.clientWidth&&frame.clientHeight){resize(frame.clientWidth,frame.clientHeight);settle();}};
@@ -641,8 +703,8 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
       },
       destroy(){
         listeners.abort();observer.disconnect();stop();labels.destroy();panel.remove();
-        stopSettings();clearSceneEffects();delete surface.pixelEffects;
-        delete surface.boardProjection;delete surface.walkHeading;delete surface.walkVector;delete surface.switchView;
+        stopSettings();clearSceneEffects();delete surface.pixelEffects;setVeil(null);delete surface.veil;
+        delete surface.boardProjection;delete surface.pixelView;delete surface.walkHeading;delete surface.walkVector;delete surface.switchView;
         delete surface.angle;delete surface.lookOut;delete surface.lookBack;delete surface.skyClock;
         rodHand?.destroy();
         endMouseLook?.();

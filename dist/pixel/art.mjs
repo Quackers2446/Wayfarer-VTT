@@ -1,6 +1,7 @@
 // The pixel art: 0x72's tileset (CC0), plus the few crypt fittings it lacks, painted here to match.
 import {SUMMON_ART} from './summon-art.mjs';
 import {BEAST_ART,BEAST_FRAMES} from './beast-art.mjs';
+import {MOVING,MOVING_FRAMES} from './moving-art.mjs';
 import {disguiseSprite} from '../utility-spells.mjs';
 import {beastSprite,classPixelSprite,partyPixelSprite} from '../character-sprites.mjs';
 import {PIXEL_ART_SIZE} from '../pixel-art-schema.mjs';
@@ -30,7 +31,7 @@ let loading;
 export const load=()=>loading??=loadTiles().catch(error=>{loading=null;throw error;});
 async function loadTiles(){
   const root=new URL('../assets/pixel/',import.meta.url);
-  const [list,image,party,monsters,animated,delveMonsters,heroes,peddler,holo]=await Promise.all([
+  const [list,image,party,monsters,animated,delveMonsters,heroes,peddler,holo,moving]=await Promise.all([
     fetch(new URL('tiles.txt',root)).then(response=>{if(!response.ok)throw Error('The tileset is missing');return response.text();}),
     picture(new URL('dungeon.png',root)),
     picture(new URL('partysprites.png',root)).catch(()=>null),
@@ -40,6 +41,7 @@ async function loadTiles(){
     picture(new URL('heroes.png',root)).catch(()=>null),
     picture(new URL('peddler.png',root)).catch(()=>null),
     picture(new URL('holosprite.png',root)).catch(()=>null),
+    picture(new URL('tombmonsters.png',root)).catch(()=>null),
   ]);
   if(monsters)MONSTERS.forEach((tile,i)=>tiles.set(spriteName(tile)+'_idle_anim_f0',[i%COLUMNS*TILE,Math.floor(i/COLUMNS)*TILE,TILE,TILE,monsters]));
   if(animated)ANIMATED_SHEET.forEach((name,index)=>{
@@ -53,6 +55,10 @@ async function loadTiles(){
       tiles.set(base+'_'+action+'_anim_f'+frame,[frame*TILE,(index*2+row)*TILE,TILE,TILE,delveMonsters]);
     }
   });
+  // Moving monsters have one looping row each. Those the board had still (crawl_, delve_) are replaced.
+  if(moving)for(const [base,{y,cell}] of Object.entries(MOVING))for(let frame=0;frame<MOVING_FRAMES;frame++){
+    tiles.set(base+'_idle_anim_f'+frame,[frame*cell,y,cell,cell,moving]);
+  }
   // Each hero has a row of standing frames and a row of running ones.
   if(heroes)HEROES.forEach(({base},index)=>{
     for(const [row,action] of ['idle','run'].entries())for(let frame=0;frame<HERO_COLUMNS;frame++){
@@ -130,6 +136,8 @@ export const isBeast=base=>Object.hasOwn(BEAST_ART,base);
 /** Dots across the creature's own squares, and how far off the floor it rides. */
 export const beastShape=base=>BEAST_ART[base];
 export const beastStrike=base=>base+'_hit_anim_f0';
+/** Dots across its own squares for a moving monster's frames, once its sheet is in. */
+export const movingUnit=base=>Object.hasOwn(MOVING,base)&&tiles.get(base+'_idle_anim_f0')?.[2]===MOVING[base].cell?MOVING[base].unit:null;
 /** Whether this sprite was drawn dot by dot, and so has a swing of its own. */
 export const isDrawing=base=>drawnAnchors.has(base+'_hit_anim_f0');
 /** Whether this sprite has more dots to a square than the board does, and needs the finer render. */
@@ -181,6 +189,8 @@ export function frame(base,running,time){
     const pose=running?'run':'idle';
     return `${base}_${pose}_anim_f${Math.floor(time*BEAST_ART[base].speed[pose])%BEAST_FRAMES}`;
   }
+  // Its one loop serves for moving too, a little quicker. Without the sheet, the still picture below does.
+  if(movingUnit(base))return `${base}_idle_anim_f${Math.floor(time*MOVING[base].fps*(running?1.5:1))%MOVING_FRAMES}`;
   if(base==='holo'&&tiles.has('holo_idle_anim_f0')){
     const index=Math.floor(time*50/7)%HOLO_FRAMES; // The clip shows a frame every 140 ms.
     return `holo_${running?'run':'idle'}_anim_f${index}`;

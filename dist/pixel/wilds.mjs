@@ -189,7 +189,7 @@ const BIOMES={
  * A flat sprite stood on a point and turned to face the eye, many merged into one. `centre` is where it
  * stands, `corner` how far each of its corners is from there. Whatever would hide a hero is thinned out.
  */
-function billboardMaterial(texture,uniforms){
+export function billboardMaterial(texture,uniforms){
   const material=new THREE.MeshLambertMaterial({map:texture,alphaTest:.5,side:THREE.DoubleSide});
   material.onBeforeCompile=shader=>{
     Object.assign(shader.uniforms,uniforms);
@@ -221,7 +221,7 @@ function billboardMaterial(texture,uniforms){
 }
 
 /** Gathers sprites and lying quads for one patch, then merges each kind into one mesh. */
-function patch(){
+export function patch(){
   const up=[],flat=[],shadows=[];
   return {
     /** Stand a sprite: its foot at (x,y,z). `sway` is how much the wind moves its top. */

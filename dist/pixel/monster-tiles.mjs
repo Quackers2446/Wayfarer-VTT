@@ -63,12 +63,24 @@ const ANIMATED_BY_NAME={
 const TILESET_BY_NAME={goblin:'goblin',skeleton:'skelet',orc:'orc_warrior',ogre:'ogre',
   zombie:'zombie','ogre zombie':'big_zombie',imp:'imp','orc eye of gruumsh':'orc_shaman'};
 export const spriteName=tile=>'crawl_'+tile;
+// Creatures with a moving sprite of their own on tombmonsters.png (scripts/build-tomb-sprites.mjs).
+export const TOMB_SHEET=['King of Feathers','Tyrannosaurus Zombie','Beholder','Atropal','Aboleth','Bone Devil','Crawling Claw',
+  'Monodrone','Quadrone','Pentadrone','Nothic','Stone Juggernaut','Will-o\'-Wisp','Swarm of Insects','Swarm of Bats','Wereboar',
+  'Mister Threadneedle','Giant Four-Armed Gargoyle','Nalfeshnee','Acererak','Arcanaloth','Bodak','Bone Naga','Clay Golem','Commoner',
+  'Dao','Doppelganger','Dust Mephit','Erinyes','Fenthaza','Gray Slaad','Horned Devil','Invisible Stalker','Lizard','Mage','Mezzoloth',
+  'Nycaloth','Ras Nsi','Shadow Demon','Shambling Mound','Thug','Tomb Guardian','Water Weird','Withers','Night Hag',
+  'Yuan-ti Pureblood','Yuan-ti Malison','Yuan-ti Broodguard'];
+const TOMB_KEYS={'Will-o\'-Wisp':'will_o_wisp','Giant Four-Armed Gargoyle':'four_armed_gargoyle'};
+export const tombMonsterName=name=>'tomb_'+(TOMB_KEYS[name]??name.toLowerCase().replaceAll(/[ -]/g,'_'));
+const TOMB_BY_NAME=new Map(TOMB_SHEET.map(name=>[name.toLowerCase(),tombMonsterName(name)]));
 /** Drawn from above, so they lie on the floor; stood upright they seem to hang in the air. */
 export const SPRAWLED=new Set(['spider','wolf_spider','scorpion'].map(spriteName));
 export const HOVERING=new Set([animatedMonsterName('bat'),...['air_elemental','ghost','shadow_wraith'].map(spriteName),
-  ...['Flameskull','Stirge','Darkmantle','Grell','Steam Mephit','Smoke Mephit','Magma Mephit','Efreeti'].map(delveMonsterName)]);
+  ...['Flameskull','Stirge','Darkmantle','Grell','Steam Mephit','Smoke Mephit','Magma Mephit','Efreeti'].map(delveMonsterName),
+  // The wisp and the swarms are drawn in the air already.
+  ...['Beholder','Atropal','Shadow Demon','Dust Mephit','Invisible Stalker'].map(tombMonsterName)]);
 // Heroes (hero_…) are packed at the same 32 dots to a square.
-export const isMonsterAtlasSprite=base=>base.startsWith('crawl_')||base.startsWith('fantasy_')||base.startsWith('delve_')||base.startsWith('hero_');
+export const isMonsterAtlasSprite=base=>base.startsWith('crawl_')||base.startsWith('fantasy_')||base.startsWith('delve_')||base.startsWith('tomb_')||base.startsWith('hero_');
 
 /** The sprite that may stand in for this creature's token, if there is one. */
 export function monsterTile(actor){
@@ -80,7 +92,8 @@ export function monsterTile(actor){
   if(Object.hasOwn(ANIMATED_BY_NAME,name))return animatedMonsterName(ANIMATED_BY_NAME[name]);
   if(Object.hasOwn(TILESET_BY_NAME,name))return TILESET_BY_NAME[name];
   const tile=Object.hasOwn(BY_NAME,name)?BY_NAME[name]:dragonTile(name);
-  return tile?spriteName(tile):null;
+  // A book's tag or a variant in brackets does not change the creature: "Bodak (VGM)".
+  return tile?spriteName(tile):TOMB_BY_NAME.get(name.replace(/\s*\([^)]*\)$/,''))??null;
 }
 
 const KEY='wayfarer-monster-sprites-v1';

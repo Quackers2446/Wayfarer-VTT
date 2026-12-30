@@ -5,12 +5,12 @@ import {registerCustomMaps} from './encounters.mjs';
 
 export const CUSTOM='custom';
 export const MAX_SIDE=96;
-export const STYLES=[['keep','Stone keep'],['underdark','Cavern'],['forge','Forge'],['frost','Ice cave'],['crystal','Crystal sanctuary'],['tavern','Tavern']];
+export const STYLES=[['keep','Stone keep'],['underdark','Cavern'],['forge','Forge'],['frost','Ice cave'],['crystal','Crystal sanctuary'],['jungle','Jungle ruins'],['tavern','Tavern']];
 /** Furniture and what it does to its square: c gives cover, p blocks the way, f blocks but can be seen over. */
 export const PROPS=[['barrel','Barrel','c'],['crate','Crate','c'],['table','Table','c'],['rack','Weapon rack','c'],['coffin','Coffin','c'],
   ['pillar','Pillar','p'],['brazier','Brazier','p'],['fountain','Fountain','f'],['shrine','Shrine','f'],
   ['nest','Dragon nest','c'],['wyrm','Sleeping dragon','f'],['elder','Elder dragon','f'],['shards','Crystal outcrop','c'],
-  ['obelisk','Crystal obelisk','p'],['statue','Statue','p'],['water','Water','W'],['chasm','Open drop','~'],['bones','Bones','.'],['rubble','Rubble','.'],['candles','Candles','.'],['coins','Coins','.'],['pot','Pot','.']];
+  ['obelisk','Crystal obelisk','p'],['tree','Jungle tree','c'],['tent','Tent','p'],['paving','Paving','.'],['idol','Stone idol','p'],['ribs','Giant bones','c'],['statue','Statue','p'],['water','Water','W'],['chasm','Open drop','~'],['bones','Bones','.'],['rubble','Rubble','.'],['candles','Candles','.'],['coins','Coins','.'],['pot','Pot','.']];
 
 /** Chest grades the builder offers; what is inside follows the delve's rules (delve-loot.mjs). */
 export const CHEST_GRADES=[['wooden','Wooden'],['iron','Iron'],['gilded','Gilded']];

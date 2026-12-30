@@ -69,7 +69,7 @@ export function createLabels(surface,stage){
       // Far out, full tags would pile up on each other: keep just a small health bar.
       const cell=stage.cell(),far=cell<50;
       if(layer.classList.contains('far')!==far){layer.classList.toggle('far',far);for(const entry of plates.values())entry.stamp='';}
-      const shown=new Set(),creatures=stage.creatures();
+      const shown=new Set(),creatures=stage.creatures(),named=[];
       for(const creature of creatures){
         // Fallen foes need no tag; a downed hero still does.
         if(!creature.shown||creature.defeated&&creature.actor.side!=='party'||stage.hides?.(creature.x,creature.z))continue;
@@ -80,6 +80,11 @@ export function createLabels(surface,stage){
           const head=stage.screen(creature.x,creature.top,creature.z);
           move(entry.element,head.x-entry.width/2,Math.max(4,head.y-34));
         }else move(entry.element,foot.x-entry.width/2,foot.y+creature.drop*cell);
+        // Far out, a crowd of bystanders would print their names over one another: the first keeps its own.
+        const x=foot.x-entry.width/2,y=foot.y,crowded=far&&creature.actor.side==='neutral'&&
+          named.some(other=>x<other.x+other.width&&other.x<x+entry.width&&Math.abs(other.y-y)<14);
+        entry.element.classList.toggle('crowded',crowded);
+        if(far&&creature.actor.side==='neutral'&&!crowded)named.push({x,y,width:entry.width});
         shown.add(creature.id);
       }
       for(const [id,entry] of plates)if(!shown.has(id)){entry.element.remove();plates.delete(id);}

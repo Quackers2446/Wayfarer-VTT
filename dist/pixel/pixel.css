@@ -19,6 +19,7 @@
 .board-frame.iso-pixel #play-grid canvas{image-rendering:pixelated}
 /* People to talk to: a name, always. */
 .crypt-labels .crypt-plate.friend span,.crypt-labels.far .crypt-plate.friend span{display:block;color:#ffe2a0;font-size:11px}
+.crypt-labels.far .crypt-plate.friend.crowded span{display:none}
 /* Said across the top of the board, so it cannot be missed. */
 /* At the foot of the board: cards that ask something take the top. */
 .pixel-banner{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);z-index:3;display:grid;justify-items:center;gap:8px;width:max-content;max-width:min(420px,90%);padding:14px 22px;border:1px solid #ffd75e88;border-radius:12px;background:#17131cf2;color:#fff5dd;text-align:center;box-shadow:0 6px 24px #000c}

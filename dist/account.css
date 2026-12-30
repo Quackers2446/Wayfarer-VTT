@@ -65,7 +65,19 @@
 .session-player-name{display:flex;align-items:center;gap:8px}
 .chat-line strong:has(.chat-profile-avatar){display:inline-flex;align-items:center;gap:6px}
 .chat-profile-avatar{width:24px;height:24px;border-radius:50%;object-fit:cover;flex:none}
-@media(max-width:420px){.account-badge:has(.account-avatar){padding:3px}.account-badge:has(.account-avatar)>span:last-child{display:none}}
+/* A phone's header is one row: the page's button takes the room, the rest are icons. */
+@media(max-width:570px){
+  .topbar{height:auto;min-height:57px;padding-block:8px}
+  /* The lit tab and the page heading already say where you are; a character's sheet keeps its name. */
+  .topbar:not(.topbar-sheet)>.crumb{display:none}
+  .account-topbar-actions{flex:1;flex-wrap:nowrap;gap:6px;min-width:0}
+  .topbar-sheet .account-topbar-actions>a[href="#characters"]{display:none}
+  .account-topbar-actions>.button{min-width:0}
+  .account-topbar-actions>.button:first-child:not(.friends-open){flex:1}
+  .account-topbar-actions .ledger-open>span{display:none}
+  .account-badge:has(.account-avatar){flex:none;padding:3px}
+  .account-badge:has(.account-avatar)>span:last-child{display:none}
+}
 
 .theme-panel{min-width:0;overflow:hidden}
 .theme-panel p{margin-bottom:16px}
@@ -125,7 +137,7 @@
 .friend-add{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.friend-add label{display:grid;gap:6px;font-size:.9rem;font-weight:600;flex:1;min-width:180px}.friend-add input{padding:10px 12px;border:1px solid #b7c2ad;border-radius:7px;background:#fffdf7;font:inherit;color:#1f2b22;text-transform:uppercase;min-width:0}
 .friend-message{min-height:1.4em;margin:8px 0 0!important}.friend-message.is-error{color:var(--theme-danger,#a33a2b)!important}
 .friend-list{list-style:none;margin:12px 0;padding:0}.friend-list li{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--border)}
-.friend-avatar{width:40px;height:40px}.friend-name{display:grid;gap:4px;flex:1;min-width:150px;overflow-wrap:anywhere}.friend-name small{color:var(--muted);font-size:.84rem}.friend-actions{display:flex;gap:8px;flex-wrap:wrap}
+.friend-avatar{width:40px;height:40px}.friend-name{display:grid;gap:4px;flex:1;min-width:150px;overflow-wrap:break-word}.friend-name small{color:var(--muted);font-size:.84rem}.friend-actions{display:flex;gap:8px;flex-wrap:wrap}
 .friend-run{display:flex;flex-wrap:wrap;align-items:center;gap:3px}.friend-run span{margin-left:6px}
 .friend-hit{width:12px;height:12px;border-radius:2px;background:#b8b4aa}.friend-hit-1{background:#4f9e34}.friend-hit-2{background:#2f7fc4}.friend-hit-3{background:#d9731a}.friend-hit-4{background:#d4a50c}.friend-hit-miss{background:#8c2f22}
 .friend-name .friend-here{color:var(--text,inherit);font-size:.9rem}.friend-actions .button.primary{text-decoration:none}

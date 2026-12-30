@@ -5,13 +5,11 @@ import {MIN_COLS,MIN_ROWS,STAMPS,applyStamp,autoTorches,brushCells,carve,clearSq
   stampCells,thingAt,toFile,unreachable,wallsBy,HEIGHTS,fixtureProblem,placeChest,placeStairs,placeTrap,raise,stairPlan} from './dungeon-edit.mjs';
 import {FLOOR_TONES,SIDE_TONES,createPlanView,miniature,paintDrawing,paintMarks} from './dungeon-plan.mjs';
 import {crystalSanctuary} from './crystal-sanctuary.mjs';
-import {THEMES,monsterStats} from './delve.mjs';
+import {THEMES} from './delve.mjs';
 import {generateFloor} from './dungeon-generator.mjs';
 import {escape} from './format.mjs';
-import {listHomebrew} from './homebrew-store.mjs?v=species-library';
 import {hasArchive} from './rules-library.mjs';
-import {creatureSize} from './actor-space.mjs';
-import {DM_CREATURES} from './dm-creatures.mjs';
+import {CR_BANDS,describeCreature,loadCreatureList,searchCreatures} from './creature-list.mjs';
 
 const RUN_KEY='wayfarer-run-dungeon',VIEW_KEY='wayfarer-builder-view';
 
@@ -68,7 +66,6 @@ const TOOLS=[
 const keyName=code=>code.replace('Digit','').replace('Key','');
 const PANS=['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyQ','KeyE'];
 const EFFECT={c:'Gives cover',p:'Blocks the way',f:'Blocks, seen over','.':'Decoration'};
-const SIZE_NAMES={T:'Tiny',S:'Small',M:'Medium',L:'Large',H:'Huge',G:'Gargantuan'};
 const SIZES=[['Small',24,18],['Medium',32,24],['Large',48,40],['Huge',72,64]];
 const clone=value=>structuredClone(value);
 const styleName=id=>STYLES.find(([style])=>style===id)?.[1]??id;
@@ -142,7 +139,7 @@ function createEditor(){
   let dungeon=savedDungeons()[0]?clone(savedDungeons()[0]):newDungeon();
   let tool='room',mode='iso',view=null,module=null,pictures=null,starting=0,running=false,timer=0,toastTimer=0;
   let hover=null,stroke=null,drag=null,chosen=null,lost=[],spaceHeld=false,miniBase=null;
-  const options={brush:2,rock:1,passage:2,shape:'rect',chest:'wooden',mimic:false,trap:'spikes',dc:13,height:5,stairTurn:0,prop:'barrel',stamp:STAMPS[0].id,turn:0,side:'hostile',hidden:false,creature:null,search:''};
+  const options={brush:2,rock:1,passage:2,shape:'rect',chest:'wooden',mimic:false,trap:'spikes',dc:13,height:5,stairTurn:0,prop:'barrel',stamp:STAMPS[0].id,turn:0,side:'hostile',hidden:false,cr:'',creature:null,search:''};
   const held=new Set(),pointers=new Map(),histories=new Map();
   let creatures=null,creatureError='';
   try{if(localStorage.getItem(VIEW_KEY)==='plan')mode='plan';}catch{ /* private browsing */ }
@@ -410,7 +407,8 @@ function createEditor(){
     else if(tool==='raise')body='<h3>Height</h3>'+segment('height',options.height,[...HEIGHTS.map(ft=>[ft,ft+' ft up']),[0,'Flat']])+
       '<p class="dbx-help">Five feet is one step up. Ten feet needs stairs.</p>';
     else if(tool==='stairs')body='<button type="button" class="dbx-btn dbx-block" data-act="rotate">Turn them (R)</button><p class="dbx-help">They climb onto whatever is raised beside the square you click, adding a second step where the ledge is ten feet.</p>';
-    else if(tool==='monster')body=`<input type="search" class="dbx-search" placeholder="Search creatures…" value="${escape(options.search)}" aria-label="Search creatures">
+    else if(tool==='monster')body=`<div class="dbx-find"><input type="search" class="dbx-search" placeholder="Search creatures…" value="${escape(options.search)}" aria-label="Search creatures">
+      <select class="dbx-cr" aria-label="Challenge rating">${CR_BANDS.map(([value,label])=>`<option value="${value}"${options.cr===value?' selected':''}>${label}</option>`).join('')}</select></div>
       ${segment('side',options.side,[['hostile','Monster'],['party','Ally'],['neutral','Bystander']])}
       <label class="dbx-check"${options.side==='party'?' hidden':''}><input type="checkbox" data-field="hidden"${options.hidden?' checked':''}> Hidden until you reveal it</label>
       <div class="dbx-creatures"></div><div class="dbx-placed"></div>`;
@@ -465,36 +463,9 @@ function createEditor(){
   }
 
   async function loadCreatures(){
-    if(creatures)return;
-    try{
-      const stats=await monsterStats(),list=new Map();
-      const add=(label,size,cr,own)=>list.set(label.toLowerCase(),{name:label,size:String(size??'M')[0],cr,own});
-      if(hasArchive()){
-        const books=await fetch(new URL('./monster-search.json',import.meta.url)).then(response=>response.ok?response.json():[]);
-        for(const {name,source,cr} of books)add(source==='MM'?name:name+' ('+source+')',creatureSize({name,source}),cr,false);
-      }
-      for(const data of Object.values(stats))add(data.source==='MM'?data.name:data.name+' ('+data.source+')',
-        Array.isArray(data.size)?data.size[0]:data.size,typeof data.cr==='object'?data.cr?.cr:data.cr,true);
-      // The DM's own creatures go by their names alone, and are offered first.
-      for(const data of DM_CREATURES){add(data.name,data.size[0],data.cr,true);list.get(data.name.toLowerCase()).dm=true;}
-      for(const entry of listHomebrew('monsters'))add(entry.name+' (homebrew)',creatureSize({size:entry.size}),entry.cr,true);
-      creatures=[...list.values()].sort((a,b)=>a.name.localeCompare(b.name));
-      creatureError='';
-    }catch{creatureError='The creature list could not be read. Check your connection and pick the tool again.';}
-    if(tool==='monster')drawCreatures();
-  }
-  const COMMON=['Goblin','Kobold','Bandit','Skeleton','Zombie','Orc','Wolf','Giant Rat','Giant Spider','Hobgoblin','Bugbear','Cultist',
-    'Ghoul','Ogre','Owlbear','Mimic','Gelatinous Cube','Troll','Minotaur','Wight','Young Green Dragon','Lich','Beholder','Adult Red Dragon'];
-  function found(){
-    const typed=options.search.trim().toLowerCase();
-    if(!typed){
-      const by=new Map(creatures.map(entry=>[entry.name,entry]));
-      return [...creatures.filter(entry=>entry.dm),...COMMON.map(name=>by.get(name)).filter(Boolean),
-        ...creatures.filter(entry=>entry.own&&!entry.dm&&!COMMON.includes(entry.name))].slice(0,40);
-    }
-    const hits=creatures.filter(entry=>entry.name.toLowerCase().includes(typed));
-    const starts=entry=>entry.name.toLowerCase().startsWith(typed);
-    return [...hits.filter(starts),...hits.filter(entry=>!starts(entry))].slice(0,40);
+    try{creatures=await loadCreatureList();creatureError='';}
+    catch{creatureError='The creature list could not be read. Check your connection and pick the tool again.';}
+    if(tool==='monster'){drawCreatures();drawPlaced();}
   }
   const face=name=>{
     const url=module?.creatureThumb(name);
@@ -504,9 +475,9 @@ function createEditor(){
     const list=$('.dbx-creatures');
     if(!list)return;
     if(!creatures){list.innerHTML='<p class="dbx-help">'+(creatureError||'Opening the bestiary…')+'</p>';return;}
-    const rows=found();
+    const rows=searchCreatures(creatures,{text:options.search,cr:options.cr});
     list.innerHTML=rows.map(entry=>`<button type="button" class="dbx-creature" data-creature="${escape(entry.name)}" aria-pressed="${options.creature?.name===entry.name}">
-      ${face(entry.name)}<span><b>${escape(entry.name)}</b><small>${SIZE_NAMES[entry.size]??''}${entry.cr!=null?' · CR '+escape(entry.cr):''}</small></span></button>`).join('')||
+      ${face(entry.name)}<span><b>${escape(entry.name)}</b><small>${escape(describeCreature(entry))}</small></span></button>`).join('')||
       '<p class="dbx-help">No creature by that name.'+(hasArchive()?'':' Attaching your 5etools archive adds the other books.')+'</p>';
   }
   function drawPlaced(){
@@ -515,7 +486,7 @@ function createEditor(){
     const count=new Map();
     for(const {name} of dungeon.monsters??[])count.set(name,(count.get(name)??0)+1);
     box.innerHTML=count.size?'<h3>On this map</h3><ul>'+[...count].map(([name,n])=>
-      `<li><span>${escape(name)} × ${n}</span><button type="button" data-drop="${escape(name)}" aria-label="Remove one ${escape(name)}">${ICONS.minus}</button></li>`).join('')+'</ul>':'';
+      `<li>${face(name)}<span>${escape(name)}</span><b>× ${n}</b><button type="button" data-drop="${escape(name)}" aria-label="Remove one ${escape(name)}">${ICONS.minus}</button></li>`).join('')+'</ul>':'';
   }
 
   function drawMap(){
@@ -719,6 +690,7 @@ function createEditor(){
   root.addEventListener('change',async event=>{
     const target=event.target,field=target.dataset.field;
     if(target.classList.contains('dbx-name'))keep();
+    else if(target.classList.contains('dbx-cr')){options.cr=target.value;drawCreatures();}
     else if(target.classList.contains('dbx-file')){
       // Last name first, so that the first of them is the one left open and listed at the top.
       const files=[...target.files].sort((a,b)=>b.name.localeCompare(a.name));target.value='';
@@ -881,6 +853,7 @@ function createEditor(){
       $('.dbx-name').value=dungeon.name;
       $('[data-act=undo]').disabled=!history().undo.length;$('[data-act=redo]').disabled=!history().redo.length;
       drawTool();drawMap();
+      openLibrary();
       void startView();
     },
   };

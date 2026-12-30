@@ -16,7 +16,13 @@ body:has(.game-main) {
 .combat-victory-hud,
 .combat-turn-hud,
 .speech-bubble-layer,
-.talk-marker-layer {
+.talk-marker-layer,
+.tm-panel,
+.tm-card-host,
+.tm-labels,
+.tm-overlay,
+.dm-panel,
+.ps-root {
   --game-ground: var(--theme-ground, #19271f);
   --game-panel: var(--theme-panel, #24352a);
   --game-line: var(--theme-line, #4b5b48);
@@ -4127,7 +4133,7 @@ body:has(.game-notices) .story-toast-hud {
 }
 
 /* Theme-colored checkboxes (replace OS blue defaults in the table UI). */
-.game-screen input[type=checkbox] {
+:is(.game-screen, .tm-panel) input[type=checkbox] {
   appearance: none;
   -webkit-appearance: none;
   width: 15px;
@@ -4143,23 +4149,23 @@ body:has(.game-notices) .story-toast-hud {
   transition: background .12s ease, border-color .12s ease, box-shadow .12s ease
 }
 
-.game-screen input[type=checkbox]:hover {
+:is(.game-screen, .tm-panel) input[type=checkbox]:hover {
   border-color: var(--game-gold)
 }
 
-.game-screen input[type=checkbox]:focus-visible {
+:is(.game-screen, .tm-panel) input[type=checkbox]:focus-visible {
   outline: 2px solid var(--game-gold);
   outline-offset: 2px
 }
 
-.game-screen input[type=checkbox]:checked {
+:is(.game-screen, .tm-panel) input[type=checkbox]:checked {
   background: var(--game-gold);
   border-color: var(--game-gold);
   display: inline-grid;
   place-items: center
 }
 
-.game-screen input[type=checkbox]:checked::after {
+:is(.game-screen, .tm-panel) input[type=checkbox]:checked::after {
   content: "";
   width: 3.5px;
   height: 7px;
@@ -4169,7 +4175,7 @@ body:has(.game-notices) .story-toast-hud {
   transform: rotate(45deg)
 }
 
-.game-screen input[type=checkbox]:checked:hover {
+:is(.game-screen, .tm-panel) input[type=checkbox]:checked:hover {
   background-color: var(--game-gold-soft);
   border-color: var(--game-gold-soft)
 }
@@ -7477,22 +7483,10 @@ body:has(.delve-board-panel) .speech-bubble-layer { visibility: hidden; }
 .game-screen .game-character .game-button { font-size: .69rem; }
 .game-compact .hotbar-cost { font-size: .69rem; }
 
-/* The DM's controls, and the line players see on the DM's turns. */
-/* In the corner, so it stays off the squares the DM is clicking. */
-.dm-panel { position: fixed; top: 58px; right: 10px; z-index: 2; pointer-events: auto; display: grid; gap: 6px; width: min(300px, calc(100vw - 96px)); max-height: 55vh; overflow: auto;
-  padding: 8px 10px; border: 1px solid #9f8951; border-radius: 10px; background: #1b2a20; color: #f0ead8; font-size: 13px; }
-.dm-panel-closed, .dm-notice { width: auto; }
-.dm-notice { left: 50%; right: auto; transform: translateX(-50%); white-space: nowrap; }
-.dm-panel-closed { padding: 0; border: 0; background: none; }
-.dm-panel p { margin: 0; }
-.dm-panel header, .dm-row, .dm-form label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.dm-panel header { justify-content: space-between; }
-.game-screen .dm-panel .game-button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
-.dm-panel .game-button[aria-pressed="true"] { background: #e8ce91; color: #1b2a20; }
-.dm-form { display: grid; gap: 6px; }
-.dm-form input:not([type="checkbox"]), .dm-form select { flex: 1; min-width: 0; padding: 4px 8px; border: 1px solid #6d7a68; border-radius: 6px; background: #f6f1e2; color: #1b2a20; }
-.dm-selected span { flex: 1; font-weight: 600; }
-.dm-hp { padding-top: 6px; border-top: 1px solid #6d7a68; }
+/* What players read while the DM is the one moving. */
+.dm-notice { position: fixed; top: 58px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 8px 14px; white-space: nowrap;
+  border: 1px solid var(--game-gold-deep); border-radius: 10px; background: var(--game-ground); color: var(--game-text); font: 600 .85rem var(--body); }
+.dm-notice p { margin: 0; }
 
 /* The delve send-off: over the top of the tavern, with the heroes still in view below. */
 .send-off {

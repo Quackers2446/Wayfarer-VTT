@@ -5,8 +5,8 @@ import {makeActor, newBattle} from '../dist/combat.mjs';
 import {doorwayAt, dungeonMap, newDungeon, setFloor} from '../dist/custom-dungeon.mjs';
 import {fromFile, toFile} from '../dist/dungeon-edit.mjs';
 import {beginOrder, cellsSeen, changeHp, conditionsOf, currentEntry, deathSave, healthWord, joinOrder, leaveOrder,
-  nextEntry, notesFor, paperHero, playerSight, readCells, rememberParty, removeNote, restore, reveal, saveNote,
-  setInitiative, setTableMode, shiftOrder, snapshot, stepTurn, tableOn, toggleCondition, writeCells} from '../dist/table-mode.mjs';
+  nextEntry, notesFor, paperHero, playerSight, readCells, rememberParty, removeNote, restore, saveNote,
+  brushCells, hideAll, knownBounds, paintFog, roomCells, setWalking, shownTo, setInitiative, setTableMode, shiftOrder, snapshot, stepTurn, tableOn, toggleCondition, writeCells} from '../dist/table-mode.mjs';
 
 const actor = (id, extra) => makeActor({id, name: id, hp: 20, maxHp: 20, x: 2, y: 2, ...extra});
 
@@ -129,13 +129,41 @@ test('the players’ screen sees to the shut door, remembers, and shows what the
   sight = playerSight(battle, map);
   assert.equal(sight.visible.size, 0);
   assert.ok(sight.remembered.has('3:3'));
-  reveal(battle, map, {x: 13, y: 3}, true);
-  assert.ok(playerSight(battle, map).visible.has('15:5'));
-  reveal(battle, map, {x: 13, y: 3}, false);
+  const vault = roomCells(battle, map, {x: 13, y: 3});
+  paintFog(battle, map, vault, true);
+  assert.ok(playerSight(battle, map).visible.has('15:5') && shownTo(battle, map, {x: 15, y: 5}));
+  paintFog(battle, map, vault, false);
   assert.ok(!playerSight(battle, map).visible.has('15:5'));
   battle.tracker.fog = 'all';
   assert.equal(playerSight(battle, map), null);
   assert.ok(cellsSeen(battle, map, {x: 3, y: 3}).size > 20);
+});
+
+test('one click takes in a room or a passage, and a brush takes in what it passes', () => {
+  const {map, battle} = rooms();
+  const room = roomCells(battle, map, {x: 3, y: 3});
+  assert.ok(room.has('1:1') && room.has('6:6'), 'the whole room, to its corners');
+  assert.ok(!room.has('13:3') && !room.has('10:3'), 'not beyond the passage');
+  assert.ok(roomCells(battle, map, {x: 1, y: 1}).has('6:6'), 'from a corner too');
+  const passage = roomCells(battle, map, {x: 8, y: 3});
+  assert.ok(passage.has('7:4') && !passage.has('3:3') && !passage.has('10:3'), 'the passage stops at the shut door');
+  assert.equal(roomCells(battle, map, {x: 0, y: 0}).size, 0, 'rock is nowhere');
+  assert.equal(brushCells(battle, map, {x: 1, y: 1}).size, 4, 'the brush leaves rock alone');
+});
+
+test('hiding from a map on show leaves the rest on show, and walking can be turned off and on', () => {
+  const {map, battle} = rooms();
+  battle.tracker.fog = 'all';
+  paintFog(battle, map, roomCells(battle, map, {x: 13, y: 3}), false);
+  assert.equal(battle.tracker.fog, 'party');
+  assert.ok(!shownTo(battle, map, {x: 15, y: 5}) && shownTo(battle, map, {x: 8, y: 3}));
+  hideAll(battle);
+  rememberParty(battle, map);
+  setWalking(battle, map, false);
+  assert.equal(battle.tracker.fog, 'manual');
+  assert.ok(shownTo(battle, map, {x: 3, y: 3}), 'what they had walked past stays');
+  assert.ok(!shownTo(battle, map, {x: 15, y: 5}));
+  assert.deepEqual(knownBounds(battle, map).x0, 1);
 });
 
 test('squares survive being written to the room', () => {
@@ -154,3 +182,20 @@ test('the DM’s notes come with the map file and can be changed in play', () =>
   removeNote(battle, map, note.id);
   assert.equal(notesFor(battle, map).length, 1);
 });
+
+// Moving the party to another map.
+{
+  const {moveTracker,setTableMode:turnOn}=await import('../dist/table-mode.mjs');
+  const battle={actors:[],terrain:{}};
+  turnOn(battle,true);
+  Object.assign(battle.tracker,{seen:'AQ==',shown:'Ag==',notes:[{id:'n'}],shownTraps:['t'],fog:'manual'});
+  moveTracker(battle,'custom-a','custom-b');
+  assert.equal(battle.tracker.seen,undefined,'the next map starts unseen');
+  assert.equal(battle.tracker.notes,undefined,'and shows its own notes');
+  assert.equal(battle.tracker.fog,'manual');
+  battle.tracker.seen='BA==';
+  moveTracker(battle,'custom-b','custom-a');
+  assert.deepEqual([battle.tracker.seen,battle.tracker.shown,battle.tracker.notes.length,battle.tracker.shownTraps],['AQ==','Ag==',1,['t']]);
+  moveTracker(battle,'custom-a','custom-b');
+  assert.equal(battle.tracker.seen,'BA==');
+}
