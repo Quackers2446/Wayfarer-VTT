@@ -69,7 +69,8 @@ const danger=setup();
 const walker=actor('walker','party',8,6,{weight:160});
 danger.actors.push(walker);
 runAdventureHooks('ready',danger,map);
-exploreToken(danger,walker,13,6,map);
+// A walk past goes round the rubble, so this one heads onto it.
+exploreToken(danger,walker,11,6,map);
 assert.equal(danger.flags.cragmaw_ledge_collapsed,true);
 const lookout=actor('Lookout','hostile',15,4,{origin:'029',altitudeFt:20});
 danger.actors.push(lookout);

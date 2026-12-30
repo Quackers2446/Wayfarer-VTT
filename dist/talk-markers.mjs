@@ -30,8 +30,15 @@ export function createTalkMarkers(onPick) {
     // Stay smaller than the creature it sits on, so it never buries the board when zoomed out.
     const across = tokenRadius(map, mark.actor ?? {}) * 2 * projection.scaleX;
     el.style.setProperty('--size', `${Math.round(Math.max(14, Math.min(22, across * .6)))}px`);
-    const at = projection.point(cx, cy);
-    const x = at.x, y = at.y - tokenRadius(map, mark.actor ?? {}) * projection.scaleY;
+    // Through a character's eyes, a way out or a thing to hand is marked only once it is near enough to be seen:
+    // a signpost from across the country is nothing but a word in the sky.
+    const eyes = projection.firstPerson;
+    if (eyes && (mark.stays || mark.quiet) && projection.unseen?.(cx, cy)) { el.hidden = true; return; }
+    // There, how high a marker hangs has to shrink with distance, so it goes by what is in the room: about eye
+    // level at a door, otherwise clear of where names are read.
+    const head = eyes && mark.actor ? projection.head?.(mark.actor.id) : null;
+    const at = head ?? projection.point(cx, cy, eyes ? 1 : undefined);
+    const x = at.x, y = at.y - (eyes ? mark.door ? 0 : 34 : tokenRadius(map, mark.actor ?? {}) * projection.scaleY);
     const half = el.offsetWidth / 2, height = el.offsetHeight;
     const left = Math.max(8, frame.left + 8) + half, right = Math.min(innerWidth - 8, frame.right - 8) - half;
     const top = Math.max(8, frame.top + 8) + height, bottom = Math.min(innerHeight - 8, frame.bottom - 8);

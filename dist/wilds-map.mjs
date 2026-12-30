@@ -3,6 +3,7 @@
 // the old vale round its lake fills that corner, and the city of Bellwater, where the Driftwood stands, lies
 // to the south-east of it (see wilds-country.mjs). Nothing here rolls during play.
 import {floorMap} from './floor-map.mjs';
+import {paintGround} from './ground.mjs';
 import {floorWalls} from './dungeon-generator.mjs';
 import {seeded} from './delve-loot.mjs';
 import {CITY_ARRIVAL,CITY_DOOR,HILL,COUNTRY_BOATS,COUNTRY_CAMPS,COUNTRY_CHESTS,COUNTRY_FIRES,COUNTRY_PLACES,COUNTRY_WILDLIFE,MERE_ISLE,OLD_COLS,OLD_ROWS,
@@ -472,6 +473,7 @@ export const valeFloor={
     scenery,falls:FALLS,wildlife:WILDLIFE,fires:FIRES,chunk:CHUNK,
   },
 };
+paintGround(VALE,{road:[...path,...country.cobble,...country.bridges,...planks],soft:[...sand,...country.field]});
 /** What the board draws from: the same floor, its squares gathered into the pieces it builds one at a time. */
 export const boardFloor={...valeFloor,area:Array.from({length:ROWS},(_,z)=>Array.from({length:COLS},(_,x)=>
   Math.floor(z/CHUNK)*Math.ceil(COLS/CHUNK)+Math.floor(x/CHUNK)))};

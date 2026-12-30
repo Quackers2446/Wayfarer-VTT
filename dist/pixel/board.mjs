@@ -197,7 +197,16 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     // Labels hang from the middle of a standing figure, not from its feet.
     // `who` names a creature the thing belongs to, so it flies where they do.
     function point(x,y,up=.5,who){
-      const bounds=surface.getBoundingClientRect(),wx=space.column(x),wz=space.row(y),at=new THREE.Vector3(wx,up+(isPainted()?0:footing(wx,wz))+(who?figures.get(who)?.rise??0:up>0?riseAt(wx,wz):0),wz);
+      const wx=space.column(x),wz=space.row(y);
+      return onPage(new THREE.Vector3(wx,up+(isPainted()?0:footing(wx,wz))+(who?figures.get(who)?.rise??0:up>0?riseAt(wx,wz):0),wz));
+    }
+    /** The head of a creature as it is drawn, on the page; nothing if it has no figure. */
+    function head(who){
+      const figure=figures.get(who);
+      return figure?onPage(new THREE.Vector3(figure.group.position.x,headTop(figure),figure.group.position.z)):null;
+    }
+    function onPage(at){
+      const bounds=surface.getBoundingClientRect();
       // Behind the eyes, a projection comes out mirrored: keep it well off the screen instead.
       if(through()){
         at.applyMatrix4(activeCamera().matrixWorldInverse);
@@ -219,7 +228,9 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     }
     surface.boardProjection=()=>{
       const unit=through()?eyes.scale():pixelsPerUnit();
-      return {scaleX:unit/space.width,scaleY:unit/space.height,point,unproject,floor:(x,y,who)=>point(x,y,0,who),lift,firstPerson:through(),depth};
+      // Through the eyes: whether words about a spot should be left off, as name tags are (far off, or out of sight).
+      const unseen=(x,y)=>through()&&eyes.hides(space.column(x),space.row(y));
+      return {scaleX:unit/space.width,scaleY:unit/space.height,point,unproject,floor:(x,y,who)=>point(x,y,0,who),lift,firstPerson:through(),depth,unseen,head};
     };
     // For the menu: switch between the map and the character's eyes, where this floor has both.
     surface.switchView=eyes?switchEyes:undefined;
@@ -252,21 +263,25 @@ export function createBoard(floor,extras={panel:()=>({remove(){}}),watch(){}}){
     surface.soar=feet=>eyes?.soar(feet);
 
     const at3=new THREE.Vector3();
+    // How high a creature's head is, in squares: names and markers hang from it.
+    const headTop=({actor,body,group,token,flat,headHeight})=>
+      // A pet's name clears its own picture, hover and all.
+      through()&&actor.petKind?group.position.y+(body.position.y+(headHeight??.6)*body.scale.y)*group.scale.y
+        :group.position.y+(through()?token?.group.visible?.68:flat?.3:.82:token?.group.visible||flat?.92:1.6)*group.scale.y*(1+figureScale(actor))/2;
     const labels=createLabels(surface,{
       width:()=>view.width,cell:()=>through()?100:pixelsPerUnit(),
       hides:(x,z)=>through()&&eyes.hides(x,z),
       overhead:through,
       screen(x,up,z){at3.set(x,up,z).project(activeCamera());return {x:(at3.x+1)/2*view.width,y:(1-at3.y)/2*view.height};},
       ground:(x,z)=>isPainted()?0:footing(x,z),
-      creatures:()=>[...figures.values()].filter(figure=>!figure.actor.decor).map(({id,actor,body,defeated,group,token,flat,foot,headHeight})=>
-        ({id,actor,defeated,shown:body.visible&&group.visible,x:group.position.x,z:group.position.z,
+      creatures:()=>[...figures.values()].filter(figure=>!figure.actor.decor).map(figure=>{
+        const {id,actor,body,defeated,group,foot}=figure;
+        return {id,actor,defeated,shown:body.visible&&group.visible,x:group.position.x,z:group.position.z,
           // A flyer's name goes up with them.
           foot:foot==null?foot:foot+(figures.get(id)?.rise??0),
           // Small folk wear their names lower.
           // (Seen level, heads are where they look to be: no need to clear a figure drawn tall.)
-          // A pet's name clears its own picture, hover and all.
-          top:through()&&actor.petKind?group.position.y+(body.position.y+(headHeight??.6)*body.scale.y)*group.scale.y
-            :group.position.y+(through()?token?.group.visible?.68:flat?.3:.82:token?.group.visible||flat?.92:1.6)*group.scale.y*(1+figureScale(actor))/2,drop:.17*group.scale.x})),
+          top:headTop(figure),drop:.17*group.scale.x};}),
     });
     // Loops in the world come from two places: the place itself, and what the fight has put on its floor.
     let air=[],spellLoops=[],airState=null;

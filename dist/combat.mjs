@@ -5,7 +5,8 @@ import {spawnPet,rechargePet,restPetsAfterFight} from './pet-combat.mjs';
 import {hasMagicResistance,hasUndeadFortitude,legendaryResistanceMax,regeneratingDown,regeneration} from './monster-traits.mjs';
 import {runLairActions,runLegendaryActions} from './monster-actions.mjs';
 import {beginTurnClock} from './turn-clock.mjs';
-import {catchAlight,oilFlare,slickAt,surfaceStruck,surfaceTriggers,touchElement} from './surfaces.mjs';
+import {catchAlight,oilFlare,slickAt,surfaceStruck,surfacesAt,surfaceTriggers,touchElement} from './surfaces.mjs';
+import {paintedGround} from './ground.mjs';
 import {athletics,escapeBonus,carryPair,dragGrappled,intercept,isRidingPair,protect,releaseReadied,syncCombatStates,underwaterAttack,grappling} from './maneuvers.mjs';
 import {hasFeat,isLight,isMelee,isPolearm,isRangedWeapon,luckLeft,powerAttack,strikeKey} from './feats.mjs';
 import {finishCombatSurges,finishWildSurgeTurn,returningWildSurgeWeapon,surgingWeapon,wildSurgeArmor,wildSurgeRetaliates,wildSurgeRetaliation,wildSurgeTerrainSources,wildSurgeWeapon} from './wild-magic-barbarian.mjs';
@@ -1323,19 +1324,45 @@ export function jumpLandingCells(battle, actor, board) {
 }
 
 /** Boards with more squares than this are too wide to search in every direction at once. */
-const WIDE_BOARD=20000;
 /**
  * A queue for walking toward a known square: least total distance first, then fewest diagonals, then
  * whoever has already come farthest. The estimate never overshoots, so the route found is still a shortest one.
  */
-function aimedQueue(x,y) {
+// Out of a fight the way taken is the easiest one, not the shortest: each square asks this much of whoever
+// crosses it, where open ground asks 5. Feet walked, and movement in a fight, are counted as ever.
+const GOING={road:4,open:5,soft:7.5,rough:10,slick:15,water:30,harm:100};
+function goingFor(battle,actor,board) {
+  const flying=canFly(actor),swimmer=actor.swimSpeed>0,painted=paintedGround(board?.key);
+  const lying=new Map(surfacesAt(battle,board?.key).filter(surface=>surface.kind==='fire'||surface.kind==='bearings')
+    .flatMap(surface=>surface.cells.map(key=>[key,surface.kind==='fire'?GOING.harm:GOING.slick])));
+  // Spell areas that hurt whoever stands in them. An aura goes about with its caster, so it is left out.
+  const hurting=(battle.spellZones??[]).filter(zone=>!zone.follow&&zone.cells?.length&&zone.rule?.effects?.some(block=>block.damage?.length));
+  const ground=(cell,onDeck)=>{
+    const key=keyAt(cell.x,cell.y);
+    if(hurting.some(zone=>zone.cells.includes(key)&&zoneReaches(battle,board,zone,{...actor,x:cell.x,y:cell.y,onDeck}))) return GOING.harm;
+    // Over it all, or up on the bridge: what lies underneath is nothing to them.
+    if(flying) return GOING.open;
+    if(onDeck) return GOING.road;
+    const terrain=battle.terrain[key];
+    if(!swimmer && (terrain==='water'||terrain==='deep')) return Math.max(GOING.water,lying.get(key)??0);
+    return lying.get(key) ?? (painted?.road.has(key) ? GOING.road : painted?.soft.has(key) ? GOING.soft : GOING.open);
+  };
+  return {
+    // The least any square can ask, so a search aimed at one square never overlooks an easier way to it.
+    least:GOING.open,
+    step:(cells,onDeck,difficult)=>Math.max(difficult ? GOING.rough : 0,...cells.map(cell=>ground(cell,onDeck))),
+  };
+}
+
+function aimedQueue(x,y,least=0) {
   const items=[];
-  const before=(a,b)=>a.total-b.total || a.slant-b.slant || b.cell.cost-a.cell.cost || a.cell.bends-b.cell.bends;
+  // With no square to aim at, this is simply the easiest square first.
+  const before=(a,b)=>a.total-b.total || a.slant-b.slant || b.cell.effort-a.cell.effort || a.cell.bends-b.cell.bends;
   return {
     get length() {return items.length;},
     push(cell) {
-      const dx=Math.abs(x-cell.x), dy=Math.abs(y-cell.y);
-      const item={cell,total:cell.cost+5*Math.max(dx,dy),slant:cell.diagonals+Math.min(dx,dy)};
+      const dx=x==null ? 0 : Math.abs(x-cell.x), dy=x==null ? 0 : Math.abs(y-cell.y);
+      const item={cell,total:cell.effort+least*Math.max(dx,dy),slant:cell.diagonals+Math.min(dx,dy)};
       let at=items.push(item)-1;
       for(;at;) {
         const up=(at-1)>>1;
@@ -1364,7 +1391,7 @@ function aimedQueue(x,y) {
   };
 }
 
-function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor), narrow = false, dry = false, over: level} = {}) {
+function findPath(battle, actor, x, y, board, exploration = false, {goal, score, budget = exploration ? Infinity : moveLeft(battle,actor), narrow = false, over: level} = {}) {
   const origin = keyAt(actor.x, actor.y);
   const destination = keyAt(x, y);
   // Who is on each square, and how high. Two creatures are only in each other's way when neither is
@@ -1409,11 +1436,12 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
     const deck=deckAt(battle,x,y), levels=[lowerGroundAt(battle,x,y),...(deck!=null ? [deck] : [])];
     if(!footprintClear(battle,actor,x,y,board,false,held) || !flying && levels.every(height=>covers(x,y,height))) error('That space is blocked or occupied.');
   }
-  // Spend the fewest feet first. At equal cost, favor cardinal steps and fewer bends.
-  const compare=(a,b)=>a.cost-b.cost||a.diagonals-b.diagonals||a.bends-b.bends;
+  // In a fight, spend the fewest feet first; out of one, take the easiest going. Then favor cardinal steps and fewer bends.
+  const compare=(a,b)=>a.effort-b.effort||a.cost-b.cost||a.diagonals-b.diagonals||a.bends-b.bends;
+  const going=exploration ? goingFor(battle,actor,board) : null;
   // A cached height can outlive the floor it was earned on (a dais, the last level); on foot, the ground under us is the truth.
   const startAbs=Number(actor.altitudeFt)>0 ? absoluteAltitude(battle,actor) : groundUnder(battle,actor);
-  const start={x:actor.x,y:actor.y,cost:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs,absoluteAltitudeFt:startAbs,onDeck:actorOnDeck(actor)};
+  const start={x:actor.x,y:actor.y,cost:0,effort:0,diagonals:0,bends:0,dx:0,dy:0,previous:null,absolute:startAbs,absoluteAltitudeFt:startAbs,onDeck:actorOnDeck(actor)};
   // A bridge square is searched once for the bridge and once for the ground under it.
   const levelKey=(col,row,onDeck)=>keyAt(col,row)+(onDeck?':over':'');
   const known = new Map([[levelKey(start.x,start.y,start.onDeck),start]]);
@@ -1423,9 +1451,9 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
   const wantOver = destDeck!=null && (level ?? startAbs>=destDeck-WALK_STEP_FT);
   let otherLevel = null;
   // Ladders cross ground the estimate cannot see, so a floor with them is still searched outward.
-  const aimed = exploration && x!=null && y!=null && !goal && !score && board.cols*board.rows>WIDE_BOARD && !board.wallData?.climbs?.length;
-  const pending = aimed ? aimedQueue(x,y) : [start];
-  if (aimed) pending.push(start);
+  const aimed = exploration && x!=null && y!=null && !goal && !score && !board.wallData?.climbs?.length;
+  const pending = exploration ? aimedQueue(aimed ? x : null,y,going.least) : [start];
+  if (exploration) pending.push(start);
   let best = start;
   let bestScore = score ? score({...actor,...best}) : -Infinity;
   const flyingAbs=(cell)=>Number.isFinite(cell.absolute)?cell.absolute:startAbs;
@@ -1436,10 +1464,9 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
     }
     return {cost:cell.cost,path:path.reverse()};
   };
-  let nextUnvisited = 0;
-  while (exploration && !aimed ? nextUnvisited < pending.length : pending.length) {
+  while (pending.length) {
     if (!exploration) pending.sort((a,b) => compare(b,a));
-    const cell = exploration && !aimed ? pending[nextUnvisited++] : pending.pop();
+    const cell = pending.pop();
     const here = keyAt(cell.x, cell.y);
     if (cell !== known.get(levelKey(cell.x,cell.y,cell.onDeck))) continue;
     if (here === destination && !covers(cell.x,cell.y,cell.absolute)) {
@@ -1458,7 +1485,7 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         const col = cell.x + dx;
         const row = cell.y + dy;
         if (menacing.some(source=>distanceFt({...actor,x:col,y:row},source)<distanceFt({...actor,x:cell.x,y:cell.y},source))) continue;
-        if (!clearAt(col,row) || dry && battle.terrain[keyAt(col,row)]==='deep') continue;
+        if (!clearAt(col,row)) continue;
         const target={x:col,y:row};
         const crosses=width===1 ? crossesMapWall(board,cell,target,battle)
           : actorCells({...actor,...cell}).some(c=>!(held?.has(keyAt(c.x,c.y)) && held.has(keyAt(c.x+dx,c.y+dy))) &&
@@ -1495,7 +1522,8 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
         const tether=tethered ? stormMoveCost(battle,actor,{...actor,x:cell.x,y:cell.y},{...actor,x:col,y:row},board) : 1;
         if (!Number.isFinite(tether)) continue;
         const cost = cell.cost + (exploration ? 5 : (difficult ? 10 : 5) + (actor.prone ? 5 : 0))*tether;
-        const step={x:col,y:row,cost,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell,absolute:nextAbsolute,absoluteAltitudeFt:nextAbsolute,onDeck:nextOnDeck,difficult,via};
+        const effort = going ? cell.effort + going.step(actorCells({...actor,x:col,y:row}),nextOnDeck,difficult) : cost;
+        const step={x:col,y:row,cost,effort,diagonals:cell.diagonals+(dx&&dy?1:0),bends:cell.bends+(cell.previous&&(cell.dx!==dx||cell.dy!==dy)?1:0),dx,dy,previous:cell,absolute:nextAbsolute,absoluteAltitudeFt:nextAbsolute,onDeck:nextOnDeck,difficult,via};
         if (cost > budget || known.has(next)&&compare(step,known.get(next))>=0) continue;
         known.set(next,step);
         pending.push(step);
@@ -1506,7 +1534,7 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
       const surface = lowerGroundAt(battle,to.x,to.y);
       if (handsFull(actor,link) || !climbsFreely(actor,link) || !clearAt(to.x,to.y) || covers(to.x,to.y,surface,true)) continue;
       const cost = cell.cost + (exploration ? 5 : climbCost(battle,actor,link) + (actor.prone ? 5 : 0));
-      const step={x:to.x,y:to.y,cost,diagonals:cell.diagonals,bends:cell.bends,dx:to.x-cell.x,dy:to.y-cell.y,previous:cell,
+      const step={x:to.x,y:to.y,cost,effort:going ? cell.effort+GOING.open : cost,diagonals:cell.diagonals,bends:cell.bends,dx:to.x-cell.x,dy:to.y-cell.y,previous:cell,
         absolute:surface,absoluteAltitudeFt:surface,onDeck:false,climb:link.id};
       if (cost > budget || known.has(next)&&compare(step,known.get(next))>=0) continue;
       known.set(next,step);
@@ -1517,14 +1545,6 @@ function findPath(battle, actor, x, y, board, exploration = false, {goal, score,
 }
 
 function destinationPath(battle,actor,x,y,board,exploring,options={}) {
-  // Out of a fight every step costs the same, so look for the dry way first: nobody swims a lake to save a few paces.
-  if (exploring && !options.dry && !canFly(actor) && !(actor.swimSpeed>0) && canSwim(actor) && Object.values(battle.terrain).includes('deep')) {
-    const wet=findPath(battle,actor,x,y,board,exploring,options);
-    if (!wet?.path.some(step=>battle.terrain[keyAt(step.x,step.y)]==='deep')) return wet;
-    let dry=null;
-    try {dry=findPath(battle,actor,x,y,board,exploring,{...options,dry:true});} catch {/* only the water leads there */}
-    return dry && dry.cost<=wet.cost*2+20 ? dry : wet;
-  }
   const regular=findPath(battle,actor,x,y,board,exploring,options);
   const minCost=Math.max(Math.abs(x-actor.x),Math.abs(y-actor.y))*5;
   if (regular?.cost<=minCost || !passageOnRoute(board,actor,{x,y})) return regular;

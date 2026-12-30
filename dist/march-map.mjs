@@ -2,6 +2,7 @@
 // mill, and the Keep on its rise. One hand-laid area, the same at every table, in the same shape as the vale.
 // Nothing here rolls during play. Names are working names.
 import {floorMap} from './floor-map.mjs';
+import {paintGround} from './ground.mjs';
 import {floorWalls} from './dungeon-generator.mjs';
 import {seeded} from './delve-loot.mjs';
 import {joinWalls} from './region-map.mjs';
@@ -339,6 +340,7 @@ export const marchBoard={...marchFloor,area:Array.from({length:ROWS},(_,z)=>Arra
   Math.floor(z/CHUNK)*Math.ceil(COLS/CHUNK)+Math.floor(x/CHUNK)))};
 const marked=rows.map((line,z)=>[...line].map((mark,x)=>cover.has(cellKey(x,z))&&mark==='.'?'c':mark).join(''));
 const {area:_area,wilds:_wilds,...light}=marchFloor;
+paintGround(MARCH,{road:[...path,...cobble,...bridges,...planks],soft:[...sand,...field]});
 export const marchMap=floorMap({...light,world:MARCH_ID},{module:'YPHub',key:MARCH,id:MARCH_ID,sceneId:'hub:'+MARCH,title:'The Count’s Country',caption:'The Count’s Country'});
 marchMap.wallData=floorWalls({...marchFloor,grid:marked});
 marchMap.wallData.walls=joinWalls(marchMap.wallData.walls);

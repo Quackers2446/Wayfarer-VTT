@@ -2,6 +2,7 @@
 // there, and everything walking, camps, chests and signposts need to know. The same at every table: nothing
 // here rolls during play. The regions themselves are in region-*.mjs.
 import {floorMap} from './floor-map.mjs';
+import {paintGround} from './ground.mjs';
 import {floorWalls} from './dungeon-generator.mjs';
 import {seeded} from './delve-loot.mjs';
 import {layFinds} from './wild-finds.mjs';
@@ -256,6 +257,7 @@ function layRegion(spec){
   const map=floorMap({...light,world:id},{module:'YPHub',key,id,sceneId:'hub:'+key,title,caption:title});
   map.wallData=floorWalls({...floor,grid:marked});
   map.wallData.walls=joinWalls(map.wallData.walls);
+  paintGround(key,{road:[...path,...cobble,...bridges,...planks],soft:[...sand,...field]});
   const terrain=()=>{
     const ground={};
     for(const at of slow)ground[at]='difficult';
